@@ -6,6 +6,8 @@ headline.
 
 - Click an outline row to select that slide and edit its title there.
 - Click the headline on the canvas to edit the same title there.
+- The caret goes to the character boundary nearest the click, in either view.
+  A click during an input-method composition leaves the composition in place.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
   Shift to select. Ctrl+A selects all. Backspace and Delete remove a character
   or the selection.
@@ -48,7 +50,7 @@ display. Set `VISIDECK_CAPTURE_DIR` to save PNGs of the window at each step.
 
 ## Not here yet
 
-- Clicking inside a title does not place the caret; it goes to the end.
+- Dragging does not select text.
 - Titles are edited as a single line.
 - Slides cannot be reordered from the window, though the outline follows a
   reorder made through the deck.

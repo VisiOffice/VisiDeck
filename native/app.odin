@@ -238,8 +238,9 @@ app_select :: proc(app: ^App, slide: deck.Slide_Id) -> bool {
 	return ok
 }
 
-// Activating an outline row selects its slide and puts the caret in
-// that row. This is a dagda.Action_Handler, so a pointer click and an
+// Activating an outline row selects its slide and focuses that row,
+// with the caret at the end when the row was not already being
+// edited. A pointer click then moves the caret to where it landed. This is a dagda.Action_Handler, so a pointer click and an
 // invoke by object ID arrive here the same way.
 app_activate :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	app := (^App)(user_data)
@@ -254,15 +255,50 @@ app_activate :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Actio
 	return true
 }
 
+// place_caret moves the caret to the position nearest a click in the
+// selected title as the given view shows it, and clears any selection.
+// It changes view state only: the deck is not told.
+//
+// pointer_x is the click's window x. The painter draws titles straight
+// in window coordinates, so the layout's text origin already includes
+// the pane's position and its font size already includes the canvas
+// scale; the click is compared with them as it arrived.
+//
+// While an input-method composition is active a click in the title
+// being composed does nothing: the preedit stays where it began until
+// it is committed or cancelled.
+place_caret :: proc(app: ^App, view: View_Id, pointer_x: f32) {
+	if dagda.is_composing(&app.session) {
+		return
+	}
+	title := selected_title(app)
+	layout, found := title_layout(app, view, title.object.id)
+	if !found {
+		return
+	}
+	offset := sdlhost.font_hit_test_caret(&app.font, title.text, layout.px, pointer_x - layout.text_x)
+	app.session.caret = offset
+	app.session.anchor = offset
+	app.needs_redraw = true
+}
+
+// A click on a title first settles which slide is selected and which
+// view has the keyboard, then puts the caret where the click landed.
+// Moving to another view or slide cancels any composition, as it
+// always has, before the caret is placed.
 app_pointer_down :: proc(app: ^App, p: dagda.Point) {
 	if pane_contains(&app.outline, p) {
-		if dagda.click(app.outline.frame, pane_local(&app.outline, p), app_activate, app) != .Applied {
+		// The pane-local point only identifies the row that was hit.
+		if dagda.click(app.outline.frame, pane_local(&app.outline, p), app_activate, app) == .Applied {
+			place_caret(app, .Outline, p.x)
+		} else {
 			app_focus(app, .None)
 		}
 		return
 	}
 	if _, hit := dagda.hit_test(app.canvas.frame, pane_local(&app.canvas, p)); hit {
 		app_focus(app, .Canvas)
+		place_caret(app, .Canvas, p.x)
 	} else {
 		app_focus(app, .None)
 	}

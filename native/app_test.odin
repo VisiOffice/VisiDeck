@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 import sdl "vendor:sdl3"
 
@@ -26,8 +27,8 @@ Harness :: struct {
 	shots:  int,
 }
 
-start :: proc(t: ^testing.T, h: ^Harness) -> bool {
-	testing.expect_value(t, deck.init(&h.doc, {FIRST, SECOND}), deck.Error.None)
+start :: proc(t: ^testing.T, h: ^Harness, titles := [deck.SLIDE_COUNT]string{FIRST, SECOND}) -> bool {
+	testing.expect_value(t, deck.init(&h.doc, titles), deck.Error.None)
 	if !testing.expect(t, app_init(&h.app, &h.doc, 1180, 540), "the window did not open") {
 		deck.destroy(&h.doc)
 		return false
@@ -65,22 +66,15 @@ push :: proc(t: ^testing.T, ev: ^sdl.Event) {
 	testing.expect(t, sdl.PushEvent(ev), "SDL_PushEvent failed")
 }
 
-// click presses the left button in the middle of a title as one view shows it.
-click :: proc(t: ^testing.T, h: ^Harness, view: View_Id, id: dagda.Object_Id) {
+// click_after_text presses the left button just right of a title's
+// last glyph as one view shows it, which is where a person clicks to
+// carry on typing at the end.
+click_after_text :: proc(t: ^testing.T, h: ^Harness, view: View_Id, id: dagda.Object_Id) {
 	element, found := view_element(&h.app, view, id)
 	if !testing.expect(t, found, "the view does not show that title") {
 		return
 	}
-	ev: sdl.Event
-	ev.type = .MOUSE_BUTTON_DOWN
-	ev.button.windowID = sdl.GetWindowID(h.app.window)
-	ev.button.button = sdl.BUTTON_LEFT
-	ev.button.down = true
-	ev.button.clicks = 1
-	ev.button.x = element.bounds.x + element.bounds.width * 0.5
-	ev.button.y = element.bounds.y + element.bounds.height * 0.5
-	push(t, &ev)
-	pump(t, h)
+	click_x(t, h, view, id, min(caret_x(t, h, view, id, len(element.text)) + 8, element.bounds.x + element.bounds.width - 1))
 }
 
 type :: proc(t: ^testing.T, h: ^Harness, text: cstring) {
@@ -167,7 +161,7 @@ test_edit_one_title_from_outline_and_canvas :: proc(t: ^testing.T) {
 
 	// Select slide B from the outline. Both views now resolve to the
 	// deck's ID and role for B's title.
-	click(t, &h, .Outline, b)
+	click_after_text(t, &h, .Outline, b)
 	testing.expect_value(t, h.app.selected, h.slides[1])
 	testing.expect_value(t, h.app.focus, View_Id.Outline)
 	expect_canvas(t, &h, b, SECOND)
@@ -190,7 +184,7 @@ test_edit_one_title_from_outline_and_canvas :: proc(t: ^testing.T) {
 	capture(t, &h, "edited-from-outline")
 
 	// Edit B from the canvas: the outline shows the committed text.
-	click(t, &h, .Canvas, b)
+	click_after_text(t, &h, .Canvas, b)
 	testing.expect_value(t, h.app.focus, View_Id.Canvas)
 	testing.expect_value(t, h.app.selected, h.slides[1])
 	key(t, &h, sdl.K_BACKSPACE)
@@ -210,7 +204,7 @@ test_edit_one_title_from_outline_and_canvas :: proc(t: ^testing.T) {
 	capture(t, &h, "after-undo")
 
 	// Slide A was never touched.
-	click(t, &h, .Outline, a)
+	click_after_text(t, &h, .Outline, a)
 	testing.expect_value(t, h.app.selected, h.slides[0])
 	expect_title(t, &h, a, FIRST, 0)
 	expect_canvas(t, &h, a, FIRST)
@@ -233,7 +227,7 @@ test_caret_selection_and_composition_stay_in_the_view :: proc(t: ^testing.T) {
 	}
 	defer stop(&h)
 	a := h.titles[0]
-	click(t, &h, .Canvas, a)
+	click_after_text(t, &h, .Canvas, a)
 	testing.expect_value(t, h.app.focus, View_Id.Canvas)
 	testing.expect_value(t, h.app.session.caret, len(FIRST))
 
@@ -304,7 +298,7 @@ test_views_follow_changes_made_elsewhere :: proc(t: ^testing.T) {
 	}
 	defer stop(&h)
 	a, b := h.titles[0], h.titles[1]
-	click(t, &h, .Canvas, a)
+	click_after_text(t, &h, .Canvas, a)
 	type(t, &h, "!")
 	expect_title(t, &h, a, "Quarterly results!", 1)
 
@@ -339,4 +333,291 @@ test_views_follow_changes_made_elsewhere :: proc(t: ^testing.T) {
 	testing.expect_value(t, h.app.outline.frame.elements[1].info.id, a)
 	testing.expect_value(t, h.app.selected, h.slides[0])
 	expect_canvas(t, &h, a, "Q3 results")
+}
+
+// --- Click to place the caret ---
+
+// caret_x is where a view draws the caret for a byte offset into a
+// title, in window coordinates, measured the way the painter does.
+caret_x :: proc(t: ^testing.T, h: ^Harness, view: View_Id, id: dagda.Object_Id, offset: int) -> f32 {
+	layout, found := title_layout(&h.app, view, id)
+	testing.expect(t, found, "the view does not show that title")
+	return layout.text_x + sdlhost.font_measure_width(&h.app.font, layout.before[:offset], layout.px)
+}
+
+// click_x presses the left button at a window x on a title's row or box.
+click_x :: proc(t: ^testing.T, h: ^Harness, view: View_Id, id: dagda.Object_Id, x: f32) {
+	element, found := view_element(&h.app, view, id)
+	if !testing.expect(t, found, "the view does not show that title") {
+		return
+	}
+	testing.expect(t, x >= element.bounds.x && x < element.bounds.x + element.bounds.width, "the click would miss the title")
+	ev: sdl.Event
+	ev.type = .MOUSE_BUTTON_DOWN
+	ev.button.windowID = sdl.GetWindowID(h.app.window)
+	ev.button.button = sdl.BUTTON_LEFT
+	ev.button.down = true
+	ev.button.clicks = 1
+	ev.button.x = x
+	ev.button.y = element.bounds.y + element.bounds.height * 0.5
+	push(t, &ev)
+	pump(t, h)
+}
+
+// click_between clicks part of the way from the caret position at
+// one byte offset to the caret position at another: 0 is exactly on
+// the first, 1 exactly on the second.
+click_between :: proc(t: ^testing.T, h: ^Harness, view: View_Id, id: dagda.Object_Id, from, to: int, part: f32) {
+	x0 := caret_x(t, h, view, id, from)
+	x1 := caret_x(t, h, view, id, to)
+	click_x(t, h, view, id, x0 + (x1 - x0) * part)
+}
+
+expect_caret :: proc(t: ^testing.T, h: ^Harness, offset: int, loc := #caller_location) {
+	testing.expect_value(t, h.app.session.caret, offset, loc)
+	testing.expect_value(t, h.app.session.anchor, offset, loc)
+}
+
+@(test)
+test_click_places_caret_in_outline_title :: proc(t: ^testing.T) {
+	h: Harness
+	if !start(t, &h) {
+		return
+	}
+	defer stop(&h)
+	a, b := h.titles[0], h.titles[1]
+
+	// Slide A is selected and nothing is focused. One click between
+	// "Next" and " steps" in slide B's outline title selects B, focuses
+	// the outline and puts the caret there.
+	click_between(t, &h, .Outline, b, len("Nex"), len("Next"), 0.9)
+	testing.expect_value(t, h.app.selected, h.slides[1])
+	testing.expect_value(t, h.app.focus, View_Id.Outline)
+	expect_caret(t, &h, len("Next"))
+	type(t, &h, " three")
+	expect_title(t, &h, b, "Next three steps", 1)
+	expect_canvas(t, &h, b, "Next three steps")
+	expect_caret(t, &h, len("Next three"))
+
+	// A second click in the same, already focused title moves the
+	// caret, and typing follows it. A click nearer the left edge of a
+	// character lands before it.
+	click_between(t, &h, .Outline, b, len("Next three "), len("Next three s"), 0.2)
+	testing.expect_value(t, h.app.focus, View_Id.Outline)
+	expect_caret(t, &h, len("Next three "))
+	type(t, &h, "small ")
+	expect_title(t, &h, b, "Next three small steps", 2)
+	expect_canvas(t, &h, b, "Next three small steps")
+
+	// Left of the first glyph and right of the last give the two ends.
+	row, _ := view_element(&h.app, .Outline, b)
+	click_x(t, &h, .Outline, b, row.bounds.x + 2)
+	expect_caret(t, &h, 0)
+	click_x(t, &h, .Outline, b, row.bounds.x + row.bounds.width - 2)
+	expect_caret(t, &h, len("Next three small steps"))
+	type(t, &h, "!")
+	expect_title(t, &h, b, "Next three small steps!", 3)
+	expect_canvas(t, &h, b, "Next three small steps!")
+
+	// Placing a caret never changes the deck, and slide A was not touched.
+	testing.expect_value(t, deck.history_len(&h.doc), 3)
+	expect_title(t, &h, a, FIRST, 0)
+	capture(t, &h, "caret-outline")
+}
+
+@(test)
+test_click_places_caret_on_resized_canvas :: proc(t: ^testing.T) {
+	h: Harness
+	if !start(t, &h) {
+		return
+	}
+	defer stop(&h)
+	a, b := h.titles[0], h.titles[1]
+	click_after_text(t, &h, .Outline, b)
+	scale_before := h.app.canvas.frame.transform.scale
+
+	// Resize so the canvas is letterboxed at a different scale.
+	testing.expect(t, sdl.SetWindowSize(h.app.window, 940, 700))
+	_ = sdl.SyncWindow(h.app.window)
+	resized: sdl.Event
+	resized.type = .WINDOW_RESIZED
+	resized.window.windowID = sdl.GetWindowID(h.app.window)
+	push(t, &resized)
+	pump(t, &h)
+	transform := h.app.canvas.frame.transform
+	testing.expect_value(t, h.app.canvas.size, dagda.Size{width = 640, height = 700})
+	testing.expect(t, transform.scale != scale_before && transform.scale < 1, "the canvas did not rescale")
+	testing.expect(t, transform.offset.y > 0, "the canvas is not letterboxed")
+	testing.expect_value(t, h.app.canvas.origin.x, OUTLINE_WIDTH)
+
+	// The headline is drawn inside the canvas pane, to the right of
+	// the outline, at the scaled size.
+	layout, _ := title_layout(&h.app, .Canvas, b)
+	testing.expect_value(t, layout.px, HEADLINE_TEXT_PX * transform.scale)
+	testing.expect_value(t, layout.text_x, OUTLINE_WIDTH + transform.offset.x + (HEADLINE_BOUNDS.x + HEADLINE_TEXT_INSET) * transform.scale)
+
+	// First focus of the canvas, by a click between "Next" and " steps".
+	target := caret_x(t, &h, .Canvas, b, len("Next"))
+	testing.expect(t, target > OUTLINE_WIDTH)
+	click_x(t, &h, .Canvas, b, target + 1)
+	testing.expect_value(t, h.app.focus, View_Id.Canvas)
+	expect_caret(t, &h, len("Next"))
+	type(t, &h, " two")
+	expect_title(t, &h, b, "Next two steps", 1)
+	expect_canvas(t, &h, b, "Next two steps")
+
+	// The same x without the pane's offset is a different place: it
+	// falls in the outline, not on the canvas headline.
+	testing.expect(t, pane_contains(&h.app.outline, {x = target - OUTLINE_WIDTH, y = layout.box.y + 1}))
+
+	// A second click in the focused headline, most of the way across
+	// the "w", lands after it.
+	click_between(t, &h, .Canvas, b, len("Next t"), len("Next tw"), 0.8)
+	expect_caret(t, &h, len("Next tw"))
+	type(t, &h, "enty-tw")
+	expect_title(t, &h, b, "Next twenty-two steps", 2)
+	expect_canvas(t, &h, b, "Next twenty-two steps")
+
+	// Both ends, from inside the headline box.
+	click_x(t, &h, .Canvas, b, layout.box.x + 1)
+	expect_caret(t, &h, 0)
+	click_x(t, &h, .Canvas, b, layout.box.x + layout.box.width - 1)
+	expect_caret(t, &h, len("Next twenty-two steps"))
+
+	expect_title(t, &h, a, FIRST, 0)
+	capture(t, &h, "caret-canvas-resized")
+}
+
+@(test)
+test_click_cannot_split_a_combining_sequence :: proc(t: ^testing.T) {
+	// "e" followed by U+0301 COMBINING ACUTE ACCENT is one character
+	// to a person and three bytes to the deck.
+	ACCENTED :: "Cafe\u0301 menu"
+	h: Harness
+	if !start(t, &h, {FIRST, ACCENTED}) {
+		return
+	}
+	defer stop(&h)
+	a, b := h.titles[0], h.titles[1]
+	before_e := len("Caf")
+	after_accent := len("Cafe\u0301")
+	testing.expect_value(t, after_accent - before_e, 3)
+
+	// Sweep clicks across the "é" in both views, half a pixel at a
+	// time. No click may leave the caret inside the sequence.
+	for view in ([]View_Id{.Outline, .Canvas}) {
+		from := caret_x(t, &h, view, b, before_e) - 3
+		to := caret_x(t, &h, view, b, after_accent) + 3
+		for x := from; x <= to; x += 0.5 {
+			click_x(t, &h, view, b, x)
+			offset := h.app.session.caret
+			testing.expect_value(t, h.app.session.anchor, offset)
+			testing.expect(t, offset == len("Ca") || offset == before_e || offset == after_accent || offset == len(ACCENTED) - len("menu"), "the caret left the grapheme boundaries around the accent")
+		}
+	}
+	expect_title(t, &h, b, ACCENTED, 0)
+
+	// Through the event queue: a click on the left part of the "é"
+	// goes before it, a click on the right part goes after the accent.
+	click_between(t, &h, .Canvas, b, before_e, after_accent, 0.3)
+	testing.expect_value(t, h.app.focus, View_Id.Canvas)
+	expect_caret(t, &h, before_e)
+	click_between(t, &h, .Canvas, b, before_e, after_accent, 0.7)
+	expect_caret(t, &h, after_accent)
+	type(t, &h, "s")
+	expect_title(t, &h, b, "Cafe\u0301s menu", 1)
+	expect_canvas(t, &h, b, "Cafe\u0301s menu")
+
+	// The same in the outline, typing before the whole character.
+	click_between(t, &h, .Outline, b, before_e, after_accent, 0.3)
+	testing.expect_value(t, h.app.focus, View_Id.Outline)
+	expect_caret(t, &h, before_e)
+	type(t, &h, "f")
+	expect_title(t, &h, b, "Caffe\u0301s menu", 2)
+	expect_canvas(t, &h, b, "Caffe\u0301s menu")
+
+	// Slide A's text and revision are untouched.
+	expect_title(t, &h, a, FIRST, 0)
+	testing.expect_value(t, deck.history_len(&h.doc), 2)
+	capture(t, &h, "caret-combining")
+}
+
+@(test)
+test_click_during_composition :: proc(t: ^testing.T) {
+	h: Harness
+	if !start(t, &h) {
+		return
+	}
+	defer stop(&h)
+	a, b := h.titles[0], h.titles[1]
+	click_between(t, &h, .Canvas, a, len("Quarterly"), len("Quarterly "), 0.1)
+	expect_caret(t, &h, len("Quarterly"))
+	compose(t, &h, "é", 1, 0)
+	testing.expect(t, dagda.is_composing(&h.app.session))
+
+	// A click elsewhere in the title being composed changes nothing:
+	// the composition, the caret under it and the focus all stay.
+	headline, _ := view_element(&h.app, .Canvas, a)
+	click_x(t, &h, .Canvas, a, headline.bounds.x + 2)
+	testing.expect(t, dagda.is_composing(&h.app.session))
+	testing.expect_value(t, h.app.session.preedit, "é")
+	testing.expect_value(t, h.app.focus, View_Id.Canvas)
+	expect_caret(t, &h, len("Quarterly"))
+	// Committing it lands where the composition began, not at the click.
+	type(t, &h, "é")
+	expect_title(t, &h, a, "Quarterlyé results", 1)
+
+	// A click that moves focus to another view cancels the
+	// composition, as before, and then places the caret.
+	compose(t, &h, "x", 1, 0)
+	click_between(t, &h, .Outline, a, len("Q"), len("Qu"), 0.1)
+	testing.expect(t, !dagda.is_composing(&h.app.session))
+	testing.expect_value(t, h.app.focus, View_Id.Outline)
+	expect_caret(t, &h, len("Q"))
+	expect_title(t, &h, a, "Quarterlyé results", 1)
+
+	// So does a click that selects another slide.
+	compose(t, &h, "y", 1, 0)
+	click_between(t, &h, .Outline, b, len("Next"), len("Next "), 0.9)
+	testing.expect(t, !dagda.is_composing(&h.app.session))
+	testing.expect_value(t, h.app.selected, h.slides[1])
+	expect_caret(t, &h, len("Next "))
+	expect_title(t, &h, a, "Quarterlyé results", 1)
+	expect_title(t, &h, b, SECOND, 0)
+	testing.expect_value(t, deck.history_len(&h.doc), 1)
+}
+
+count_event :: proc(user_data: rawptr, event: deck.Event) {
+	(^int)(user_data)^ += 1
+}
+
+@(test)
+test_caret_clicks_leave_the_deck_alone :: proc(t: ^testing.T) {
+	h: Harness
+	if !start(t, &h) {
+		return
+	}
+	defer stop(&h)
+	a, b := h.titles[0], h.titles[1]
+	events := 0
+	testing.expect(t, deck.add_observer(&h.doc, count_event, &events))
+	defer deck.remove_observer(&h.doc, count_event, &events)
+
+	// First focus, a repeated click, another slide, the other view.
+	click_between(t, &h, .Outline, a, len("Quart"), len("Quarte"), 0.2)
+	expect_caret(t, &h, len("Quart"))
+	click_between(t, &h, .Outline, a, len("Quarterly r"), len("Quarterly re"), 0.8)
+	expect_caret(t, &h, len("Quarterly re"))
+	click_between(t, &h, .Outline, b, len("N"), len("Ne"), 0.2)
+	expect_caret(t, &h, len("N"))
+	click_between(t, &h, .Canvas, b, len("Next st"), len("Next ste"), 0.8)
+	expect_caret(t, &h, len("Next ste"))
+	click_after_text(t, &h, .Canvas, b)
+	expect_caret(t, &h, len(SECOND))
+
+	testing.expect_value(t, events, 0)
+	testing.expect_value(t, h.doc.revision, dagda.Revision(0))
+	testing.expect_value(t, deck.history_len(&h.doc), 0)
+	expect_title(t, &h, a, FIRST, 0)
+	expect_title(t, &h, b, SECOND, 0)
 }
