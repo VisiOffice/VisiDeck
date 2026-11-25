@@ -1,0 +1,363 @@
+package edit_bridge_test
+
+import "core:mem"
+import "core:testing"
+import "dagda:dagda"
+import deck "../../deck"
+import bridge "../../edit_bridge"
+
+DESKTOP :: deck.Author_Id(1)
+PERSON :: deck.Actor{author = DESKTOP, origin = .Human}
+AGENT :: deck.Actor{author = DESKTOP, origin = .Agent}
+
+SLIDE_A_TITLE :: "Quarterly results"
+SLIDE_B_TITLE :: "Next steps"
+
+Seen_Event :: struct {
+	kind:          deck.Change_Kind,
+	deck_revision: dagda.Revision,
+	actor:         deck.Actor,
+	slide:         deck.Slide_Id,
+	object:        dagda.Object_Id,
+	revision:      dagda.Revision,
+	buf:           [64]u8,
+	len:           int,
+}
+
+Recorder :: struct {
+	seen:  [16]Seen_Event,
+	count: int,
+}
+
+record_event :: proc(user_data: rawptr, event: deck.Event) {
+	r := (^Recorder)(user_data)
+	if r.count >= len(r.seen) {
+		return
+	}
+	s := &r.seen[r.count]
+	s.kind = event.kind
+	s.deck_revision = event.deck_revision
+	s.actor = event.actor
+	s.slide = event.slide
+	s.object = event.title.object.id
+	s.revision = event.title.revision
+	s.len = copy(s.buf[:], event.title.text)
+	r.count += 1
+}
+
+seen_text :: proc(s: ^Seen_Event) -> string {
+	return string(s.buf[:s.len])
+}
+
+Budget_State :: struct {
+	backing: mem.Allocator,
+	allowed: int,
+}
+
+budget_alloc_proc :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+	state := (^Budget_State)(data)
+	if mode == .Alloc || mode == .Alloc_Non_Zeroed {
+		if state.allowed <= 0 {
+			return nil, .Out_Of_Memory
+		}
+		state.allowed -= 1
+	}
+	return state.backing.procedure(state.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+@(test)
+test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	rec: Recorder
+	testing.expect(t, deck.add_observer(&d, record_event, &rec))
+
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+
+	// 1. Discover slide B's title through VisiDeck, then discover its
+	// advertised replace_text edit through Dagda using its discovered ID.
+	slides := deck.slide_order(&d)
+	slide_b := slides[1]
+	snap_b0, find_err := deck.find_title(&d, slide_b, deck.ROLE_TITLE)
+	testing.expect_value(t, find_err, deck.Error.None)
+	testing.expect_value(t, snap_b0.text, SLIDE_B_TITLE)
+	testing.expect_value(t, snap_b0.revision, dagda.Revision(0))
+	title_b_id := snap_b0.object.id
+	target_b0 := deck.target_of(snap_b0)
+
+	found_edits: [4]dagda.Advertised_Edit
+	written, total := dagda.edits_for(bridge.advertised_edits(&b), title_b_id, found_edits[:])
+	testing.expect_value(t, written, 1)
+	testing.expect_value(t, total, 1)
+	testing.expect_value(t, found_edits[0].object_id, title_b_id)
+	testing.expect_value(t, found_edits[0].edit, bridge.EDIT_REPLACE_TEXT)
+	testing.expect_value(t, found_edits[0].argument, dagda.Edit_Argument_Kind.Text)
+	discovered_edit := found_edits[0].edit
+
+	// 2. Preview a rename; verify the preview owns its proposed text,
+	// committed state and revision stay unchanged, no event fires, and
+	// release the preview cleanly.
+	proposed_buf := []u8{'A', 'g', 'e', 'n', 't', ' ', 'p', 'l', 'a', 'n'}
+	prev, prev_outcome := bridge.preview(&b, target_b0, discovered_edit, dagda.argument_text(string(proposed_buf)))
+	testing.expect_value(t, prev_outcome.result, dagda.Edit_Result.Applied)
+	testing.expect_value(t, prev_outcome.deck_err, deck.Error.None)
+	testing.expect_value(t, prev_outcome.current_revision, dagda.Revision(0))
+
+	// Mutate source buffer to prove preview owns its text copy.
+	proposed_buf[0] = 'X'
+	testing.expect_value(t, prev.target, target_b0)
+	testing.expect_value(t, prev.edit, discovered_edit)
+	testing.expect_value(t, prev.argument.text, "Agent plan")
+
+	after_preview, snap_err := deck.snapshot(&d, title_b_id)
+	testing.expect_value(t, snap_err, deck.Error.None)
+	testing.expect_value(t, after_preview.text, SLIDE_B_TITLE)
+	testing.expect_value(t, after_preview.revision, dagda.Revision(0))
+	testing.expect_value(t, rec.count, 0)
+
+	stale_target := prev.target
+	dagda.preview_destroy(&prev)
+	testing.expect_value(t, prev.edit, "")
+	testing.expect_value(t, prev.argument.text, "")
+
+	// 3. Person edits slide B's title first.
+	human_res := deck.commit(&d, target_b0, "Human roadmap", PERSON)
+	testing.expect_value(t, human_res.err, deck.Error.None)
+	testing.expect_value(t, human_res.revision, dagda.Revision(1))
+	testing.expect(t, human_res.changed)
+	testing.expect_value(t, rec.count, 1)
+
+	// Submit the agent's earlier (revision 0) proposal through Dagda's commit dispatch.
+	stale_outcome := bridge.commit(&b, stale_target, discovered_edit, dagda.argument_text("Agent plan"), AGENT)
+	testing.expect_value(t, stale_outcome.result, dagda.Edit_Result.Stale_Revision)
+	testing.expect_value(t, stale_outcome.deck_err, deck.Error.Stale_Revision)
+	testing.expect_value(t, stale_outcome.current_revision, dagda.Revision(1))
+	testing.expect(t, !stale_outcome.changed)
+	testing.expect(t, stale_outcome.dispatched)
+
+	// Person's text is preserved and no extra observer event fired.
+	after_stale, stale_snap_err := deck.snapshot(&d, title_b_id)
+	testing.expect_value(t, stale_snap_err, deck.Error.None)
+	testing.expect_value(t, after_stale.text, "Human roadmap")
+	testing.expect_value(t, after_stale.revision, dagda.Revision(1))
+	testing.expect_value(t, rec.count, 1)
+
+	// 4. Retry from a fresh target; verify one mutation, one event,
+	// desktop author + agent origin preserved, and undo through VisiDeck history.
+	fresh_target := deck.target_of(after_stale)
+	testing.expect_value(t, fresh_target.base_revision, stale_outcome.current_revision)
+
+	retry_outcome := bridge.commit(&b, fresh_target, discovered_edit, dagda.argument_text("Agent plan v2"), AGENT)
+	testing.expect_value(t, retry_outcome.result, dagda.Edit_Result.Applied)
+	testing.expect_value(t, retry_outcome.deck_err, deck.Error.None)
+	testing.expect_value(t, retry_outcome.current_revision, dagda.Revision(2))
+	testing.expect(t, retry_outcome.changed)
+	testing.expect(t, retry_outcome.dispatched)
+
+	after_retry, retry_snap_err := deck.snapshot(&d, title_b_id)
+	testing.expect_value(t, retry_snap_err, deck.Error.None)
+	testing.expect_value(t, after_retry.text, "Agent plan v2")
+	testing.expect_value(t, after_retry.revision, dagda.Revision(2))
+
+	// Exactly one new commit event with desktop author and Agent origin.
+	testing.expect_value(t, rec.count, 2)
+	testing.expect_value(t, rec.seen[1].kind, deck.Change_Kind.Commit)
+	testing.expect_value(t, rec.seen[1].actor, AGENT)
+	testing.expect_value(t, rec.seen[1].slide, slide_b)
+	testing.expect_value(t, rec.seen[1].object, title_b_id)
+	testing.expect_value(t, rec.seen[1].revision, dagda.Revision(2))
+	testing.expect_value(t, seen_text(&rec.seen[1]), "Agent plan v2")
+
+	// History entry records desktop author with Agent origin.
+	hist_len := deck.history_len(&d)
+	testing.expect_value(t, hist_len, 2)
+	last_change, ok := deck.history_at(&d, hist_len - 1)
+	testing.expect(t, ok)
+	testing.expect_value(t, last_change.actor, AGENT)
+	testing.expect_value(t, last_change.object, title_b_id)
+	testing.expect_value(t, last_change.before_revision, dagda.Revision(1))
+	testing.expect_value(t, last_change.after_revision, dagda.Revision(2))
+
+	// Desktop person undoes the agent's change through existing VisiDeck history.
+	undo_res := deck.undo(&d, PERSON)
+	testing.expect_value(t, undo_res.err, deck.Error.None)
+	testing.expect_value(t, undo_res.object, title_b_id)
+	testing.expect_value(t, undo_res.revision, dagda.Revision(3))
+
+	after_undo, undo_snap_err := deck.snapshot(&d, title_b_id)
+	testing.expect_value(t, undo_snap_err, deck.Error.None)
+	testing.expect_value(t, after_undo.text, "Human roadmap")
+	testing.expect_value(t, after_undo.revision, dagda.Revision(3))
+	testing.expect_value(t, rec.count, 3)
+	testing.expect_value(t, rec.seen[2].kind, deck.Change_Kind.Undo)
+	testing.expect_value(t, rec.seen[2].actor, PERSON)
+	testing.expect_value(t, seen_text(&rec.seen[2]), "Human roadmap")
+
+	// Slide A was never affected.
+	slide_a_snap, a_err := deck.find_title(&d, slides[0], deck.ROLE_TITLE)
+	testing.expect_value(t, a_err, deck.Error.None)
+	testing.expect_value(t, slide_a_snap.text, SLIDE_A_TITLE)
+	testing.expect_value(t, slide_a_snap.revision, dagda.Revision(0))
+}
+
+@(test)
+test_preview_rejects_stale_target_with_current_revision :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	rec: Recorder
+	testing.expect(t, deck.add_observer(&d, record_event, &rec))
+
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+
+	slides := deck.slide_order(&d)
+	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
+	testing.expect_value(t, find_err, deck.Error.None)
+	stale_target := deck.target_of(snap_b0)
+
+	// Advance slide B's title to revision 1.
+	human_res := deck.commit(&d, stale_target, "Human roadmap", PERSON)
+	testing.expect_value(t, human_res.err, deck.Error.None)
+	testing.expect_value(t, human_res.revision, dagda.Revision(1))
+	testing.expect_value(t, deck.history_len(&d), 1)
+	testing.expect_value(t, rec.count, 1)
+
+	// Preview against revision 0 must fail with Stale_Revision and report revision 1.
+	prev, outcome := bridge.preview(&b, stale_target, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Stale draft"))
+	testing.expect_value(t, outcome.result, dagda.Edit_Result.Stale_Revision)
+	testing.expect_value(t, outcome.deck_err, deck.Error.Stale_Revision)
+	testing.expect_value(t, outcome.current_revision, dagda.Revision(1))
+	testing.expect_value(t, prev.edit, "")
+	testing.expect_value(t, prev.argument.text, "")
+
+	// Title, revision, history, and observer count remain untouched.
+	after, snap_err := deck.snapshot(&d, snap_b0.object.id)
+	testing.expect_value(t, snap_err, deck.Error.None)
+	testing.expect_value(t, after.text, "Human roadmap")
+	testing.expect_value(t, after.revision, dagda.Revision(1))
+	testing.expect_value(t, deck.history_len(&d), 1)
+	testing.expect_value(t, rec.count, 1)
+}
+
+@(test)
+test_preview_rejects_invalid_utf8_and_exposes_deck_error :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	rec: Recorder
+	testing.expect(t, deck.add_observer(&d, record_event, &rec))
+
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+
+	slides := deck.slide_order(&d)
+	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
+	testing.expect_value(t, find_err, deck.Error.None)
+	target_b0 := deck.target_of(snap_b0)
+
+	bad_utf8 := []u8{0xff, 0xfe}
+	prev, outcome := bridge.preview(&b, target_b0, bridge.EDIT_REPLACE_TEXT, dagda.argument_text(string(bad_utf8)))
+	testing.expect_value(t, outcome.result, dagda.Edit_Result.Not_Handled)
+	testing.expect_value(t, outcome.deck_err, deck.Error.Invalid_Text)
+	testing.expect_value(t, outcome.current_revision, dagda.Revision(0))
+	testing.expect_value(t, prev.edit, "")
+	testing.expect_value(t, prev.argument.text, "")
+
+	// Title, revision, history, and observer count remain untouched.
+	after, snap_err := deck.snapshot(&d, snap_b0.object.id)
+	testing.expect_value(t, snap_err, deck.Error.None)
+	testing.expect_value(t, after.text, SLIDE_B_TITLE)
+	testing.expect_value(t, after.revision, dagda.Revision(0))
+	testing.expect_value(t, deck.history_len(&d), 0)
+	testing.expect_value(t, rec.count, 0)
+}
+
+@(test)
+test_preview_alloc_failure_cleans_up :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+
+	slides := deck.slide_order(&d)
+	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
+	testing.expect_value(t, find_err, deck.Error.None)
+	target_b0 := deck.target_of(snap_b0)
+
+	// Allow only the edit-name clone inside dagda.preview_edit so text clone fails;
+	// both temporary deck.Preview and partial dagda allocation must be released cleanly.
+	state := Budget_State{backing = context.allocator, allowed = 1}
+	failing_alloc := mem.Allocator{procedure = budget_alloc_proc, data = &state}
+
+	prev, outcome := bridge.preview(&b, target_b0, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Draft"), failing_alloc)
+	testing.expect_value(t, outcome.result, dagda.Edit_Result.Alloc_Failed)
+	testing.expect_value(t, outcome.deck_err, deck.Error.Alloc_Failed)
+	testing.expect_value(t, outcome.current_revision, dagda.Revision(0))
+	testing.expect_value(t, prev.edit, "")
+	testing.expect_value(t, prev.argument.text, "")
+}
+
+@(test)
+test_wrong_argument_kind_never_reaches_handler :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	rec: Recorder
+	testing.expect(t, deck.add_observer(&d, record_event, &rec))
+
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+
+	slides := deck.slide_order(&d)
+	snap_b, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
+	testing.expect_value(t, find_err, deck.Error.None)
+	target_b := deck.target_of(snap_b)
+
+	// Rect and None arguments must be rejected by Dagda before handle_edit is invoked.
+	rect_outcome := bridge.commit(
+		&b,
+		target_b,
+		bridge.EDIT_REPLACE_TEXT,
+		dagda.argument_rect({x = 10, y = 20, width = 100, height = 40}),
+		AGENT,
+	)
+	testing.expect_value(t, rect_outcome.result, dagda.Edit_Result.Wrong_Argument)
+	testing.expect(t, !rect_outcome.dispatched)
+	testing.expect_value(t, rect_outcome.deck_err, deck.Error.None)
+
+	none_outcome := bridge.commit(&b, target_b, bridge.EDIT_REPLACE_TEXT, dagda.argument_none(), AGENT)
+	testing.expect_value(t, none_outcome.result, dagda.Edit_Result.Wrong_Argument)
+	testing.expect(t, !none_outcome.dispatched)
+	testing.expect_value(t, none_outcome.deck_err, deck.Error.None)
+
+	// Preview also rejects wrong argument kind without allocating or mutating.
+	prev, prev_outcome := bridge.preview(&b, target_b, bridge.EDIT_REPLACE_TEXT, dagda.argument_rect({width = 1, height = 1}))
+	testing.expect_value(t, prev_outcome.result, dagda.Edit_Result.Wrong_Argument)
+	testing.expect_value(t, prev_outcome.deck_err, deck.Error.None)
+	testing.expect_value(t, prev.edit, "")
+	testing.expect_value(t, prev.argument.text, "")
+
+	// Deck state, history, and observers remain untouched.
+	after, snap_err := deck.snapshot(&d, snap_b.object.id)
+	testing.expect_value(t, snap_err, deck.Error.None)
+	testing.expect_value(t, after.text, SLIDE_B_TITLE)
+	testing.expect_value(t, after.revision, dagda.Revision(0))
+	testing.expect_value(t, deck.history_len(&d), 0)
+	testing.expect_value(t, rec.count, 0)
+}

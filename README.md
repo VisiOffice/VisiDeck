@@ -26,6 +26,8 @@ front ends is in this repository yet.
 Ownership of every returned string is documented on the type that carries it in
 `deck/deck.odin`.
 
+`edit_bridge/` exposes each title’s `replace_text` action through Dagda. Preview checks the current title revision and text validity. Commit checks again before recording a change.
+
 ## Test
 
 The tests need an Odin compiler matching the one Dagda pins (`dagda.lock` in the
@@ -36,7 +38,7 @@ Dagda repository; `dev-2026-11a` for the revision used here).
 ```
 
 The script clones Dagda at the pinned commit into `.deps/dagda` and runs the
-tests in `tests/deck` natively. Two environment variables adjust it:
+native suites in `tests/deck` and `tests/edit_bridge`. Two environment variables adjust it:
 
 | Variable | Meaning |
 |---|---|

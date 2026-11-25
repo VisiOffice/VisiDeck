@@ -1,0 +1,192 @@
+// Package edit_bridge adapts VisiDeck's headless deck model to Dagda's
+// advertised-edit discovery, preview, and commit dispatch API without
+// duplicating title storage or document policy.
+package edit_bridge
+
+import "dagda:dagda"
+import deck "../deck"
+
+EDIT_REPLACE_TEXT :: "replace_text"
+
+// Bridge binds one live deck.Deck to its Dagda advertised-edit table.
+// It owns no title text or history; every preview and commit validates
+// against and delegates directly to deck.
+Bridge :: struct {
+	d:     ^deck.Deck,
+	edits: [deck.SLIDE_COUNT]dagda.Advertised_Edit,
+}
+
+// Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
+// revision and specific deck.Error (e.g. Invalid_Text, which Dagda's enum
+// does not represent directly).
+Preview_Outcome :: struct {
+	result:           dagda.Edit_Result,
+	current_revision: dagda.Revision,
+	deck_err:         deck.Error,
+}
+
+// Commit_Outcome pairs Dagda's Edit_Result with the revision, change
+// status, and deck.Error returned by deck.commit, plus whether
+// dagda.commit_edit dispatched to the application handler.
+Commit_Outcome :: struct {
+	result:           dagda.Edit_Result,
+	current_revision: dagda.Revision,
+	changed:          bool,
+	deck_err:         deck.Error,
+	dispatched:       bool,
+}
+
+Dispatch_Context :: struct {
+	bridge:     ^Bridge,
+	actor:      deck.Actor,
+	commit_res: deck.Commit_Result,
+	dispatched: bool,
+}
+
+map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
+	switch err {
+	case .None:
+		return .Applied
+	case .Unknown_Object:
+		return .Unknown_Object
+	case .Stale_Revision:
+		return .Stale_Revision
+	case .Alloc_Failed:
+		return .Alloc_Failed
+	case .Invalid_Text, .Unknown_Slide, .Unknown_Role, .Invalid_Position, .Nothing_To_Undo, .Undo_Conflict:
+		return .Not_Handled
+	}
+	return .Not_Handled
+}
+
+// init discovers every slide's title through VisiDeck and advertises
+// replace_text (.Text) for each discovered title ID.
+init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
+	b^ = {}
+	order := deck.slide_order(d)
+	for slide_id, i in order {
+		snap, err := deck.find_title(d, slide_id, deck.ROLE_TITLE)
+		if err != .None {
+			b^ = {}
+			return err
+		}
+		b.edits[i] = {
+			object_id = snap.object.id,
+			edit      = EDIT_REPLACE_TEXT,
+			argument  = .Text,
+		}
+	}
+	b.d = d
+	return .None
+}
+
+advertised_edits :: proc(b: ^Bridge) -> []dagda.Advertised_Edit {
+	return b.edits[:]
+}
+
+// preview enforces both Dagda's advertised capability checks and
+// VisiDeck's document preview rules (target existence, revision match,
+// and UTF-8 validity) without mutating the deck.
+//
+// Ownership:
+// - When outcome.result == .Applied, the returned dagda.Edit_Preview owns
+//   copies of the edit name and proposed text allocated with allocator;
+//   the caller must release it with dagda.preview_destroy.
+// - On any failure (including allocation failure), the returned preview
+//   is zeroed and owns no memory; any temporary deck.Preview is released
+//   before returning.
+preview :: proc(
+	b: ^Bridge,
+	target: dagda.Action_Target,
+	edit: string,
+	arg: dagda.Edit_Argument,
+	allocator := context.allocator,
+) -> (dagda.Edit_Preview, Preview_Outcome) {
+	_, validation := dagda.validate_edit(b.edits[:], target.id, edit, arg)
+	if validation != .Applied {
+		return {}, {result = validation}
+	}
+	if edit != EDIT_REPLACE_TEXT {
+		return {}, {result = .Unknown_Edit}
+	}
+	if arg.kind != .Text {
+		return {}, {result = .Wrong_Argument}
+	}
+
+	deck_prev, rev, err := deck.preview(b.d, target, arg.text)
+	if err != .None {
+		return {}, {
+			result           = map_deck_error(err),
+			current_revision = rev,
+			deck_err         = err,
+		}
+	}
+	defer deck.preview_destroy(&deck_prev)
+
+	dagda_prev, res := dagda.preview_edit(
+		b.edits[:],
+		target,
+		edit,
+		dagda.argument_text(deck_prev.text),
+		allocator,
+	)
+	if res != .Applied {
+		return {}, {
+			result           = res,
+			current_revision = rev,
+			deck_err         = res == .Alloc_Failed ? .Alloc_Failed : .None,
+		}
+	}
+	return dagda_prev, {
+		result           = .Applied,
+		current_revision = rev,
+		deck_err         = .None,
+	}
+}
+
+handle_edit :: proc(
+	user_data: rawptr,
+	target: dagda.Action_Target,
+	edit: string,
+	arg: dagda.Edit_Argument,
+) -> dagda.Edit_Result {
+	ctx := (^Dispatch_Context)(user_data)
+	ctx.dispatched = true
+
+	if edit != EDIT_REPLACE_TEXT {
+		return .Unknown_Edit
+	}
+	if arg.kind != .Text {
+		return .Wrong_Argument
+	}
+
+	res := deck.commit(ctx.bridge.d, target, arg.text, ctx.actor)
+	ctx.commit_res = res
+	return map_deck_error(res.err)
+}
+
+// commit dispatches through dagda.commit_edit so unadvertised edits and
+// wrong argument kinds are rejected before handle_edit runs
+// (outcome.dispatched == false). When the handler runs, deck.commit
+// independently validates the target via dagda.check_target and reports
+// the title's current revision back through Commit_Outcome.
+commit :: proc(
+	b: ^Bridge,
+	target: dagda.Action_Target,
+	edit: string,
+	arg: dagda.Edit_Argument,
+	actor: deck.Actor,
+) -> Commit_Outcome {
+	ctx := Dispatch_Context{
+		bridge = b,
+		actor  = actor,
+	}
+	result := dagda.commit_edit(b.edits[:], target, edit, arg, handle_edit, &ctx)
+	return {
+		result           = result,
+		current_revision = ctx.commit_res.revision,
+		changed          = ctx.commit_res.changed,
+		deck_err         = ctx.commit_res.err,
+		dispatched       = ctx.dispatched,
+	}
+}
