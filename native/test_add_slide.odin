@@ -32,6 +32,26 @@ when TEST_ADD_SLIDE {
 		live:    bool,
 		closing: bool,
 		window:  ^Window,
+		// What the app described itself with before the trigger was put in front.
+		canvas:  proc(user_data: rawptr) -> dagda.Canvas,
+		ready:   proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle),
+	}
+
+	SAVE_AS_FLAG :: "--test-save-as"
+
+	// --test-save-as <file> is for tests, which have no way to operate
+	// the platform's file chooser. With it, Save As does not open one.
+	// It reads <file> instead: its contents are the path chosen, and a
+	// missing or empty file is the person cancelling. The answer takes
+	// the same route to the window as the real chooser's, and nothing
+	// asks before an existing file is replaced.
+	test_chooser_file: string
+
+	choose_from_test_file :: proc(_: ^Window, _: string) -> bool {
+		chosen, err := os.read_entire_file(test_chooser_file, context.allocator)
+		defer delete(chosen)
+		save_as_deliver(string(chosen), err == nil && len(chosen) > 0)
+		return true
 	}
 
 	trigger: Add_Trigger
@@ -54,7 +74,10 @@ when TEST_ADD_SLIDE {
 		}
 	}
 
-	trigger_ready :: proc(_: rawptr, handle: sdlhost.Rebuild_Handle) {
+	trigger_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
+		if trigger.ready != nil {
+			trigger.ready(user_data, handle)
+		}
 		sync.lock(&trigger.mu)
 		trigger.handle = handle
 		trigger.live = true
@@ -77,7 +100,7 @@ when TEST_ADD_SLIDE {
 			delete(title)
 		}
 		delete(titles)
-		return window_canvas(user_data)
+		return trigger.canvas(user_data)
 	}
 
 	// run_with_add_trigger runs the window with the watcher beside it.
@@ -86,6 +109,8 @@ when TEST_ADD_SLIDE {
 		trigger.path = path
 		trigger.window = window
 		defer trigger.window = nil
+		trigger.canvas = app.canvas
+		trigger.ready = app.on_ready
 		app.canvas = trigger_canvas
 		app.on_ready = trigger_ready
 		watcher := thread.create_and_start(trigger_watch)

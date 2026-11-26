@@ -34,9 +34,13 @@ MOVE_DOWN_BOUNDS :: dagda.Rect{x = 184, y = 348, width = 160, height = 48}
 MOVE_UP_LABEL :: "Move Up"
 // Save sits between the outline and the move controls. What the last
 // save came to is written under the slide.
-SAVE_BOUNDS :: dagda.Rect{x = 16, y = 284, width = 328, height = 48}
+SAVE_BOUNDS :: dagda.Rect{x = 16, y = 284, width = 160, height = 48}
+SAVE_AS_BOUNDS :: dagda.Rect{x = 184, y = 284, width = 160, height = 48}
 SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 500, width = 804, height = 36}
 SAVE_LABEL :: "Save"
+SAVE_AS_LABEL :: "Save As"
+// The longest path the window keeps for its document.
+MAX_PATH :: 4096
 SAVED_MESSAGE :: "Saved"
 
 // Save_Error is why a save did not happen. After any of them the
@@ -54,7 +58,19 @@ Save_Error :: enum {
 	Inspect_Failed,
 	// The temporary file could not be moved over the document.
 	Replace_Failed,
+	// Save As could not ask where to save: the chooser did not open.
+	Chooser_Failed,
+	// The chosen path is longer than MAX_PATH.
+	Path_Too_Long,
 }
+
+// Choose_Proc asks the person where to save, starting from current
+// (empty for an untitled deck), and reports whether it could ask. It
+// does not wait for the answer. The answer comes later, on the
+// window's thread, as one call to window_save_as_chosen. Confirming
+// that an existing file may be replaced is the chooser's business:
+// a path it hands back is one the person agreed to write.
+Choose_Proc :: #type proc(w: ^Window, current: string) -> bool
 
 // Save_Proc writes the whole deck to path. It must leave the file at
 // path either as it was or complete, and must not change the deck.
@@ -74,6 +90,10 @@ save_error_message :: proc(err: Save_Error) -> string {
 		return "Not saved: could not read the document's permissions."
 	case .Replace_Failed:
 		return "Not saved: could not replace the document."
+	case .Chooser_Failed:
+		return "Not saved: the file chooser could not be opened."
+	case .Path_Too_Long:
+		return "Not saved: that path is too long."
 	}
 	return ""
 }
@@ -113,12 +133,13 @@ ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
 ROLE_MOVE_UP :: "deck.move_up"
 ROLE_SAVE :: "deck.save"
+ROLE_SAVE_AS :: "deck.save_as"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for the largest deck: a row per slide, the status line, the
 // slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 8
+ELEMENT_COUNT :: deck.MAX_SLIDES + 9
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -147,11 +168,18 @@ Window :: struct {
 	// Save and the line that says what the last save came to.
 	save_id:    dagda.Object_Id,
 	save_status_id: dagda.Object_Id,
-	// Where the deck was opened from and what writes it back. Both are
-	// empty for a deck that was not opened from a file: there is
-	// nowhere to save it, and Save is not available.
+	save_as_id: dagda.Object_Id,
+	// Where Save writes: the file the deck was opened from, or the one
+	// the last Save As that worked wrote. Empty for a deck that has
+	// neither, which Save cannot save. The window keeps its own copy,
+	// in path_buf.
 	path:       string,
+	path_buf:   [MAX_PATH]u8,
+	// What writes the deck to a path, and what asks for a path.
 	save:       Save_Proc,
+	choose:     Choose_Proc,
+	// A chooser is open and has not answered.
+	choosing:   bool,
 	// What the last Save came to, and the deck revision it wrote.
 	save_tried: bool,
 	save_error: Save_Error,
@@ -195,7 +223,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_status_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || title_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -277,6 +305,9 @@ window_sync :: proc(w: ^Window) {
 	if title_now_or_later(w, w.save_id) {
 		w.save_id = 0
 	}
+	if title_now_or_later(w, w.save_as_id) {
+		w.save_as_id = 0
+	}
 	if title_now_or_later(w, w.save_status_id) {
 		w.save_status_id = 0
 	}
@@ -302,6 +333,9 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.save_id == 0 {
 		w.save_id = new_view_id(w)
+	}
+	if w.save_as_id == 0 {
+		w.save_as_id = new_view_id(w)
 	}
 	if w.save_status_id == 0 {
 		w.save_status_id = new_view_id(w)
@@ -391,17 +425,84 @@ window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
 	return deck.move_slide(w.doc, w.selected, to, actor) == .None
 }
 
+// window_adopt_path makes path the document Save writes to. The
+// window copies it. A path longer than MAX_PATH is refused and the
+// previous one stays.
+window_adopt_path :: proc(w: ^Window, path: string) -> bool {
+	if len(path) > len(w.path_buf) {
+		return false
+	}
+	// path may be the window's own copy.
+	n := copy(w.path_buf[:], path)
+	w.path = string(w.path_buf[:n])
+	return true
+}
+
 // window_set_document tells the window where its deck was opened from
-// and how to write it back, which makes Save available. The window
-// borrows path. A window that is never told has an untitled deck, and
-// its Save control is a label.
-window_set_document :: proc(w: ^Window, path: string, save: Save_Proc) {
-	w.path = path
+// (empty for an untitled deck) and how a deck is written to a path.
+// With a path, Save is available. A window that is never told cannot
+// save at all.
+window_set_document :: proc(w: ^Window, path: string, save: Save_Proc) -> bool {
 	w.save = save
+	return window_adopt_path(w, path)
+}
+
+// window_set_chooser gives the window a way to ask where to save,
+// which makes Save As available, for an untitled deck as well.
+window_set_chooser :: proc(w: ^Window, choose: Choose_Proc) {
+	w.choose = choose
 }
 
 window_can_save :: proc(w: ^Window) -> bool {
 	return w.path != "" && w.save != nil
+}
+
+window_can_save_as :: proc(w: ^Window) -> bool {
+	return w.save != nil && w.choose != nil
+}
+
+// window_save_as opens the chooser. Nothing is written and nothing
+// about the document changes until it answers. While one chooser is
+// open another is not opened.
+window_save_as :: proc(w: ^Window) -> bool {
+	if !window_can_save_as(w) || w.choosing {
+		return false
+	}
+	if !w.choose(w, w.path) {
+		w.save_error = .Chooser_Failed
+		w.save_tried = true
+		return true
+	}
+	w.choosing = true
+	return true
+}
+
+// window_save_as_chosen is the chooser's answer, given on the window's
+// thread: the path the person chose, or chosen = false if they
+// cancelled.
+//
+// Cancelling changes nothing at all: the document Save writes to, the
+// deck and the line under the slide are as they were. A chosen path is
+// written with the same save as Save. Only if that works does the path
+// become the document: the next Save goes there. If it fails, the
+// previous path is still the document, the deck is untouched, and the
+// line under the slide says why.
+window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Error {
+	w.choosing = false
+	if !chosen || w.save == nil {
+		return .None
+	}
+	err := Save_Error.Path_Too_Long
+	if len(path) > 0 && len(path) <= len(w.path_buf) {
+		err = w.save(w.doc, path)
+	}
+	if err == .None {
+		window_adopt_path(w, path)
+	}
+	w.save_error = err
+	w.save_tried = true
+	w.saved_revision = w.doc.revision
+	return err
 }
 
 // window_save writes the deck to the file it was opened from and
@@ -433,7 +534,7 @@ save_status :: proc(w: ^Window) -> string {
 
 // window_action is what the host calls when an element is activated: a
 // click on it, Enter or Space with the keyboard on it, or a driver's
-// invoke. The buttons are Save, Add Slide, Move Up and Move Down.
+// invoke. The buttons are Save, Save As, Add Slide, Move Up and Move Down.
 //
 // A local Add Slide activation selects the new slide. Driver activation
 // preserves the person's selection and the identity of their editable
@@ -453,6 +554,8 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		}
 		window_save(w)
 		return true
+	case w.save_as_id:
+		return window_save_as(w)
 	case w.up_id:
 		return window_move_selected(w, -1, action_actor(origin))
 	case w.down_id:
@@ -530,8 +633,11 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	index, _, selected_found := selected_position(w)
 	up: dagda.Element_Kind = selected_found && index > 0 ? .Button : .Label
 	down: dagda.Element_Kind = selected_found && index < count - 1 ? .Button : .Label
-	// Save is a button for a deck opened from a file and a label for an
-	// untitled one, which has nowhere to be saved to yet.
+	// Save is a button for a deck that has a file and a label for one
+	// that does not: an untitled deck is given a file with Save As.
+	save_as_kind: dagda.Element_Kind = window_can_save_as(w) ? .Button : .Label
+	w.elements[n] = {info = {id = w.save_as_id, role = ROLE_SAVE_AS}, kind = save_as_kind, text = SAVE_AS_LABEL, bounds = SAVE_AS_BOUNDS}
+	n += 1
 	save_kind: dagda.Element_Kind = window_can_save(w) ? .Button : .Label
 	w.elements[n] = {info = {id = w.save_id, role = ROLE_SAVE}, kind = save_kind, text = SAVE_LABEL, bounds = SAVE_BOUNDS}
 	n += 1

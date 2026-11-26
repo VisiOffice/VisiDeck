@@ -84,8 +84,22 @@ new one. If any step fails the temporary file this save created is removed, and 
 are as they were, and the line under the slide (role `deck.save_status`) says
 why; it reads "Saved" after a save until the deck next changes. Saving is not an
 edit: selection, revisions and the undo history do not move. A deck that was not
-opened from a file has nowhere to be saved to until there is Save As, and its
-Save control is a label with no action.
+opened from a file has nowhere for Save to write until Save As gives it one, and
+until then its Save control is a label with no action.
+
+Save As (role `deck.save_as`) is there for an untitled deck as well. It opens
+the platform's file chooser through SDL (`save_as.odin`), which is what asks
+before an existing file is replaced. The chosen path is written with the same
+`save_document`, and only when that works does it become the document: the
+next Save goes there, and for an untitled deck Save becomes available.
+Cancelling changes nothing. A write that fails leaves the previous document in
+place and says why under the slide. The chooser answers later, possibly on
+another thread, so the answer is parked and taken on the window's thread before
+the next frame; one chooser is open at a time.
+
+The acceptance executable has `--test-save-as <file>`, which the tests use in
+place of the chooser: each Save As reads the chosen path from `<file>`, and no
+file is a cancel. The normal build has no such flag.
 
 Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
 selected slide one place with `deck.move_slide`. The selection is a slide ID,

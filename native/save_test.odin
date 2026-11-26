@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:sys/posix"
 import "core:testing"
 import "dagda:dagda"
@@ -52,6 +53,9 @@ test_save_is_unavailable_for_an_untitled_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, window_save(w), Save_Error.None)
 	testing.expect(t, !w.save_tried)
 	testing.expect_value(t, save_status(w), "")
+	// And with no chooser there is no Save As either.
+	testing.expect_value(t, control_kind(t, w, w.save_as_id, ROLE_SAVE_AS), dagda.Element_Kind.Label)
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Unsupported_Action)
 }
 
 @(test)
@@ -317,4 +321,195 @@ test_save_to_a_missing_destination_is_owner_only :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.chmod(path, os.Permissions_Read_All + {.Write_User, .Write_Group}), nil)
 	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
 	testing.expect_value(t, mode_of(t, path), os.Permissions_Read_All + {.Write_User, .Write_Group})
+}
+
+// --- Save As ---
+
+// A chooser for tests: it counts being asked and remembers what it was
+// started from. The test gives the answer with window_save_as_chosen.
+asked: int
+asked_from: string
+
+ask :: proc(_: ^Window, current: string) -> bool {
+	asked += 1
+	asked_from = current
+	return true
+}
+
+cannot_ask :: proc(_: ^Window, _: string) -> bool {
+	return false
+}
+
+file_bytes :: proc(t: ^testing.T, path: string, loc := #caller_location) -> string {
+	bytes, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil, loc = loc)
+	return string(bytes)
+}
+
+// What a saved file holds: title 6's text, read back through the codec.
+title_6_in :: proc(t: ^testing.T, path: string, loc := #caller_location) -> string {
+	bytes, err := os.read_entire_file(path, context.allocator)
+	defer delete(bytes)
+	testing.expect_value(t, err, nil, loc = loc)
+	reopened: deck.Deck
+	if !testing.expect_value(t, deck.load(&reopened, bytes), deck.Codec_Error.None, loc = loc) {
+		return ""
+	}
+	defer deck.destroy(&reopened)
+	title, _ := deck.snapshot(&reopened, 6)
+	return strings.clone(title.text, context.temp_allocator)
+}
+
+@(test)
+test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	path := fmt.aprintf("%s/new — café.visideck", dir)
+	defer delete(path)
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	// Without a chooser there is no Save As; with one there is, though the deck has no file.
+	testing.expect(t, window_set_document(w, "", save_document))
+	testing.expect_value(t, control_kind(t, w, w.save_as_id, ROLE_SAVE_AS), dagda.Element_Kind.Label)
+	window_set_chooser(w, ask)
+	testing.expect_value(t, control_kind(t, w, w.save_as_id, ROLE_SAVE_AS), dagda.Element_Kind.Button)
+	testing.expect_value(t, control_kind(t, w, w.save_id, ROLE_SAVE), dagda.Element_Kind.Label)
+
+	asked = 0
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, asked, 1)
+	testing.expect_value(t, asked_from, "")
+	// One chooser at a time, and nothing has happened yet.
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Not_Handled)
+	testing.expect_value(t, asked, 1)
+	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, w.path, "")
+
+	revision, depth, selected := f.doc.revision, deck.history_len(&f.doc), w.selected
+	testing.expect_value(t, window_save_as_chosen(w, path, true), Save_Error.None)
+	testing.expect_value(t, w.path, path)
+	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+	testing.expect_value(t, w.selected, selected)
+	testing.expect_value(t, title_6_in(t, path), "Troisième — café")
+	only_entry(t, dir, "new — café.visideck")
+
+	// Now it has a file: edit, and the ordinary Save goes there.
+	testing.expect_value(t, control_kind(t, w, w.save_id, ROLE_SAVE), dagda.Element_Kind.Button)
+	testing.expect(t, window_commit(w, 6, "edited after Save As"))
+	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, title_6_in(t, path), "edited after Save As")
+	// The next Save As starts from it.
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, asked_from, path)
+	free_all(context.temp_allocator)
+}
+
+@(test)
+test_save_as_moves_the_document_and_leaves_the_old_file :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	a := fmt.aprintf("%s/a.visideck", dir)
+	defer delete(a)
+	b := fmt.aprintf("%s/b.visideck", dir)
+	defer delete(b)
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect_value(t, save_document(&f.doc, a), Save_Error.None)
+	before := strings.clone(file_bytes(t, a))
+	defer delete(before)
+	testing.expect(t, window_set_document(w, a, save_document))
+	window_set_chooser(w, ask)
+
+	testing.expect(t, window_commit(w, 6, "first edit"))
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, asked_from, a)
+	testing.expect_value(t, window_save_as_chosen(w, b, true), Save_Error.None)
+	testing.expect_value(t, w.path, b)
+	testing.expect_value(t, title_6_in(t, b), "first edit")
+
+	testing.expect(t, window_commit(w, 6, "later edit"))
+	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, title_6_in(t, b), "later edit")
+	testing.expect_value(t, file_bytes(t, a), before)
+	free_all(context.temp_allocator)
+}
+
+// Cancelling, a save that fails, and a chooser that cannot open: the
+// document Save writes to is the one it was, and the deck is untouched.
+@(test)
+test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	a := fmt.aprintf("%s/a.visideck", dir)
+	defer delete(a)
+	missing := fmt.aprintf("%s/not-here/b.visideck", dir)
+	defer delete(missing)
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect_value(t, save_document(&f.doc, a), Save_Error.None)
+	before := strings.clone(file_bytes(t, a))
+	defer delete(before)
+	testing.expect(t, window_set_document(w, a, save_document))
+	window_set_chooser(w, ask)
+	testing.expect(t, window_commit(w, 6, "unsaved"))
+	revision, depth := f.doc.revision, deck.history_len(&f.doc)
+
+	// Cancel: nothing at all.
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, window_save_as_chosen(w, "", false), Save_Error.None)
+	testing.expect_value(t, w.path, a)
+	testing.expect_value(t, save_status(w), "")
+	testing.expect(t, !w.choosing)
+	only_entry(t, dir, "a.visideck")
+
+	// A destination that cannot be written.
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, window_save_as_chosen(w, missing, true), Save_Error.Create_Failed)
+	testing.expect_value(t, w.path, a)
+	testing.expect_value(t, save_status(w), save_error_message(.Create_Failed))
+	testing.expect(t, !os.exists(missing))
+	testing.expect_value(t, file_bytes(t, a), before)
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+
+	// A chooser that cannot open says so and is not left open.
+	window_set_chooser(w, cannot_ask)
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect(t, !w.choosing)
+	testing.expect_value(t, save_status(w), save_error_message(.Chooser_Failed))
+	testing.expect_value(t, w.path, a)
+
+	// Save still goes to the document it had.
+	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, title_6_in(t, a), "unsaved")
+	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
+	only_entry(t, dir, "a.visideck")
+	free_all(context.temp_allocator)
 }

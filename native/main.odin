@@ -12,7 +12,7 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [--open <document>] [--test-add-slide <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 } else {
 	USAGE :: "usage: visideck [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 }
@@ -22,6 +22,7 @@ run :: proc() -> int {
 	// refuses what it does not know.
 	document := ""
 	add_file := ""
+	save_as_file := ""
 	host_args := make([dynamic]string, 0, len(os.args))
 	defer delete(host_args)
 	for i := 1; i < len(os.args); i += 1 {
@@ -32,6 +33,9 @@ run :: proc() -> int {
 		when TEST_ADD_SLIDE {
 			if os.args[i] == ADD_SLIDE_FLAG {
 				value = &add_file
+			}
+			if os.args[i] == SAVE_AS_FLAG {
+				value = &save_as_file
 			}
 		}
 		if value == nil {
@@ -77,10 +81,21 @@ run :: proc() -> int {
 		fmt.eprintln("could not describe the deck to the window")
 		return 1
 	}
-	if document != "" {
-		window_set_document(&window, document, save_document)
+	// An untitled deck has no path yet: Save As gives it one.
+	if !window_set_document(&window, document, save_document) {
+		fmt.eprintf("the path %q is too long\n", document)
+		return 1
 	}
 	app := window_app(&window)
+	choose: Choose_Proc = choose_with_dialog
+	when TEST_ADD_SLIDE {
+		if save_as_file != "" {
+			test_chooser_file = save_as_file
+			choose = choose_from_test_file
+		}
+	}
+	save_as_attach(&app, rawptr(&window), choose)
+	defer save_as_detach()
 	when TEST_ADD_SLIDE {
 		if add_file != "" {
 			return run_with_add_trigger(app, opts, &window, add_file)

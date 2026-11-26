@@ -44,13 +44,15 @@ FOCUS_BORDER = (108, 178, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
         opened = ["--open", str(document)] if document else []
         if add_file:
             opened += ["--test-add-slide", str(add_file)]
+        if save_as_file:
+            opened += ["--test-save-as", str(save_as_file)]
         self.add_file = add_file
         self.proc = subprocess.Popen(
             [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
@@ -1022,6 +1024,167 @@ class SaveDocument(MoveSlide):
         print("[save] an untitled deck: Save is a label with nothing to activate")
 
 
+SAVE_AS_ROLE = "deck.save_as"
+
+
+class SaveAs(SaveDocument):
+    """Save As, in the acceptance executable started with --test-save-as
+    <file>. There the chooser is not opened: each activation of Save As
+    reads <file>, whose contents are the chosen path; no file is a cancel.
+    Everything after the choice is the application's own path.
+
+    The window gets mouse clicks and text through --control-stdin and is
+    read by a separate dagda-client, in its pixels and in the files.
+    """
+
+    def __init__(self, window: Window, agent: Agent, metrics: Metrics, choice: Path) -> None:
+        super().__init__(window, agent, metrics)
+        self.choice = choice
+
+    def choose(self, path: Path | None) -> None:
+        """What the next Save As will be answered with."""
+        if path is None:
+            self.choice.unlink(missing_ok=True)
+        else:
+            self.choice.write_text(str(path), encoding="utf-8")
+
+    def click_save_as(self) -> None:
+        el = self.agent.one(SAVE_AS_ROLE)
+        assert (el["kind"], el["text"], el["actions"]) == ("button", "Save As", ["activate"]), el
+        self.click_middle(el)
+
+    def wait_line(self, want: str) -> str:
+        deadline = time.monotonic() + 5
+        while not self.save_line().startswith(want):
+            assert time.monotonic() < deadline, f"the line under the slide is {self.save_line()!r}, want {want!r}"
+            time.sleep(0.01)
+        return self.save_line()
+
+    def save_kind(self) -> str:
+        return self.agent.one(SAVE_ROLE)["kind"]
+
+    def deck(self) -> list[tuple[int, str, int]]:
+        return [(el["id"], el["text"], self.agent.revision(el["id"])) for el in self.agent.elements(TITLE_ROLE)]
+
+    def type_in_headline(self, after: str, text: str) -> None:
+        headline = self.agent.one(HEADLINE_ROLE)
+        self.window.click(self.metrics.boundary_x(headline, after), self.metrics.mid_y(headline))
+        self.window.text(text)
+
+    def untitled(self, dest: Path) -> None:
+        """Start untitled, cancel, Save As, edit again, Save."""
+        w, agent = self.window, self.agent
+        first = self.deck()
+        status = agent.status()
+        assert self.save_kind() == "label" and self.save_line() == "" and not dest.exists()
+
+        # Cancel: nothing happens, and Save As can be used again.
+        self.choose(None)
+        self.click_save_as()
+        time.sleep(0.3)
+        assert self.save_line() == "" and self.save_kind() == "label" and self.deck() == first and agent.status() == status
+        assert list(dest.parent.iterdir()) == [], "a cancelled Save As wrote something"
+
+        # Save As to a new file.
+        headline = agent.one(HEADLINE_ROLE)
+        self.choose(dest)
+        self.click_save_as()
+        self.wait_line("Saved")
+        image = w.screenshot("save-as-untitled-saved")
+        self.shown(image, "Saved")
+        assert self.deck() == first and agent.status() == status and agent.one(HEADLINE_ROLE) == headline, "Save As changed the deck or the selection"
+        assert [(t, text) for _, t, text in read_document(dest)] == [(t, text) for t, text, _ in first], read_document(dest)
+        assert self.save_kind() == "button", "Save is still unavailable after Save As gave the deck a file"
+
+        # Edit again, then the ordinary Save, which must go to the same file.
+        title, text, _ = first[0]
+        self.type_in_headline(text, " — café")
+        edited = text + " — café"
+        deadline = time.monotonic() + 5
+        while agent.title(title)["text"] != edited:
+            assert time.monotonic() < deadline, agent.title(title)
+            time.sleep(0.01)
+        assert self.save_line() == "" and read_document(dest)[0][2] == text
+        self.choose(None)  # Save must not ask anything
+        self.click_save()
+        self.wait_line("Saved")
+        assert read_document(dest)[0][1:] == (title, edited), read_document(dest)
+        assert sorted(p.name for p in dest.parent.iterdir()) == [dest.name]
+        self.saved = read_document(dest)
+        print(f"[save as] untitled deck: Save was a label; a cancelled Save As changed nothing; Save As to {dest.name!r} wrote the deck, kept selection, revisions and undo depth, and made Save a button; after typing in the headline, Save wrote {edited!r} to that same file")
+
+    def reopened_as(self, dest: Path, want: list[tuple[int, int, str]], label: str) -> None:
+        rows = [(el["id"], el["text"].encode()) for el in self.agent.elements(TITLE_ROLE)]
+        assert rows == [(t, text.encode()) for _, t, text in want], (rows, want)
+        assert read_document(dest) == want
+        print(f"[save as] {label}: a fresh process opened {dest.name!r} and shows titles {[t for _, t, _ in want]} reading {[text for _, _, text in want]}")
+
+    def from_a_to_b(self, a: Path, b: Path, missing: Path) -> None:
+        """Open A, Save As B, edit, Save; then a cancel and a failed Save As."""
+        w, agent = self.window, self.agent
+        a_bytes = a.read_bytes()
+        texts = {title: text for _, title, text in FOUR}
+        assert self.save_kind() == "button"
+        row = agent.title(8)
+        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.type_in_headline("Fourth", "!")
+        deadline = time.monotonic() + 5
+        while agent.title(8)["text"] != "Fourth! slide":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        before, status, headline = self.deck(), agent.status(), agent.one(HEADLINE_ROLE)
+
+        self.choose(b)
+        self.click_save_as()
+        self.wait_line("Saved")
+        assert self.deck() == before and agent.status() == status and agent.one(HEADLINE_ROLE) == headline
+        assert read_document(b)[3] == (7, 8, "Fourth! slide") and a.read_bytes() == a_bytes
+
+        # A later edit and an ordinary Save: B gets it, A does not.
+        self.type_in_headline("Fourth!", "!")
+        deadline = time.monotonic() + 5
+        while agent.title(8)["text"] != "Fourth!! slide":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        self.choose(None)
+        self.click_save()
+        self.wait_line("Saved")
+        assert read_document(b)[3] == (7, 8, "Fourth!! slide"), read_document(b)
+        assert a.read_bytes() == a_bytes, "Save after Save As wrote to the old file"
+        b_bytes = b.read_bytes()
+        print(f"[save as] opened {a.name!r}, typed, Save As {b.name!r}, typed again, Save: {b.name!r} holds 'Fourth!! slide' and {a.name!r} is byte-identical to how it was opened; selection, revisions and undo depth did not move at either save")
+
+        # A third edit that stays unsaved through a cancel and a failure.
+        self.type_in_headline("Fourth!!", "?")
+        deadline = time.monotonic() + 5
+        while agent.title(8)["text"] != "Fourth!!? slide":
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        before, status = self.deck(), agent.status()
+        self.choose(None)
+        self.click_save_as()
+        time.sleep(0.3)
+        assert self.save_line() == "" and self.deck() == before and agent.status() == status
+        assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
+
+        self.choose(missing)
+        self.click_save_as()
+        message = self.wait_line("Not saved")
+        image = w.screenshot("save-as-failed")
+        self.shown(image, message)
+        assert self.deck() == before and agent.status() == status, "a failed Save As changed the deck"
+        assert not missing.exists() and not missing.parent.exists()
+        assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
+        # The document is still B: Save writes the unsaved edit there.
+        self.choose(None)
+        self.click_save()
+        self.wait_line("Saved")
+        assert read_document(b)[3] == (7, 8, "Fourth!!? slide") and a.read_bytes() == a_bytes
+        assert sorted(p.name for p in b.parent.iterdir()) == sorted([a.name, b.name])
+        self.saved = read_document(b)
+        print(f"[save as] a cancelled Save As changed nothing; Save As to a path in a directory that does not exist showed {message!r}, wrote nothing and kept the unsaved edit; the next Save still went to {b.name!r}")
+
+
 # The highest ID there is, so the deck gives new slides the lowest IDs
 # not in use: slide 3 with title 4, where a view element would sit.
 GAPS = [(U64_MAX, 1, "Opening remarks"), (2, 5, "Next steps")]
@@ -1394,6 +1557,9 @@ def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path
     flag = b"--test-add-slide"
     assert flag in acceptance.read_bytes(), "the acceptance executable was built without the flag"
     assert flag not in normal.read_bytes(), "the normal executable contains the test flag"
+    assert b"--test-save-as" in acceptance.read_bytes() and b"--test-save-as" not in normal.read_bytes(), "--test-save-as is in the wrong executable"
+    refused = subprocess.run([str(normal), "--test-save-as", str(tmp / "chosen"), "--control-stdin"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert refused.returncode == 2 and refused.stderr.startswith("usage: visideck") and "test-save-as" not in refused.stderr, (refused.returncode, refused.stderr)
 
     request = tmp / "normal-add-slide"
     content = "A title the normal build must not take".encode()
@@ -1483,6 +1649,36 @@ def main() -> int:
         assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir)
         SaveDocument(window, Agent(client, sock), Metrics(measure)).untitled()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+        # Save As. The chooser's answer comes from a file; see SaveAs.
+        with tempfile.TemporaryDirectory() as answers, tempfile.TemporaryDirectory() as docs:
+            choice = Path(answers) / "chosen"
+            dest = Path(docs) / "new deck — café.visideck"
+            window = Window(binary, sock, capture_dir, save_as_file=choice)
+            saving = SaveAs(window, Agent(client, sock), Metrics(measure), choice)
+            saving.untitled(dest)
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+            window = Window(normal, sock, capture_dir, dest)
+            SaveAs(window, Agent(client, sock), Metrics(measure), choice).reopened_as(dest, saving.saved, "untitled")
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+        with tempfile.TemporaryDirectory() as answers, tempfile.TemporaryDirectory() as docs:
+            choice = Path(answers) / "chosen"
+            a, b = Path(docs) / "a.visideck", Path(docs) / "b — café.visideck"
+            shutil.copyfile(FOUR_SLIDES, a)
+            window = Window(binary, sock, capture_dir, a, save_as_file=choice)
+            saving = SaveAs(window, Agent(client, sock), Metrics(measure), choice)
+            saving.from_a_to_b(a, b, Path(docs) / "not-here" / "c.visideck")
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+            window = Window(normal, sock, capture_dir, b)
+            SaveAs(window, Agent(client, sock), Metrics(measure), choice).reopened_as(b, saving.saved, "A to B")
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
