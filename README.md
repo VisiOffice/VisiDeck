@@ -55,6 +55,14 @@ exactly as it was.
 
 `edit_bridge/` exposes each title’s `replace_text` action through Dagda. Preview checks the current title revision and text validity. Commit checks again before recording a change.
 
+`edit_bridge.open` opens a saved document over the bridge's live deck. It is
+`deck.load` followed by re-advertising the loaded titles, so discovery can
+resume at once on the same bridge. After a successful open, callers refresh
+title and slide IDs, take new targets (old ones answer `Stale_Revision` or
+`Unknown_Object`), and re-read anything shown from the deck; text borrowed from
+snapshots and events before the open has expired. A refused open changes
+nothing. The full list is on `open` in `edit_bridge/edit_bridge.odin`.
+
 ## Test
 
 The tests need an Odin compiler matching the one Dagda pins (`dagda.lock` in the
@@ -66,7 +74,8 @@ Dagda repository; `dev-2026-11a` for the revision used here).
 
 The script clones Dagda at the pinned commit into `.deps/dagda` and runs the
 native suites in `tests/deck` and `tests/edit_bridge`. It then builds the save
-and load acceptance (`tests/codec_scenario`) for `js_wasm32` and runs it under
+and load acceptance (`tests/codec_scenario`) and the open regression
+(`tests/open_scenario`) for `js_wasm32` and runs it under
 Node.js. These environment variables adjust it:
 
 | Variable | Meaning |
