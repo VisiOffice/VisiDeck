@@ -446,6 +446,43 @@ class Acceptance:
         assert restored.ink_right_edge(headline["bounds"]) == original.ink_right_edge(headline["bounds"])
         print(f"[5] one commit at revision {r + 1}; the agent's commit at {r} was stale; one undo restored the title at {r + 2}")
 
+    def conflicting_rename(self) -> None:
+        for view in (self.row, self.headline):
+            field = view()
+            self.click_boundary(field, "Next")
+            r = self.agent.revision(self.b)
+            rev, depth = self.agent.status()
+            self.window.preedit("sute")
+            assert self.agent.rename("commit", self.b, r - 1, "Agent plan") == (
+                1, {"ok": False, "error": "Stale_Revision", "revision": r}
+            )
+            assert self.agent.rename("commit", self.b, r, "Agent plan") == (
+                1, {"ok": False, "error": "Busy_Composing"}
+            )
+            assert self.agent.status() == (rev, depth)
+            other_revision = self.agent.revision(self.a)
+            other_text = "Other title via " + field["role"]
+            code, reply = self.agent.rename("commit", self.a, other_revision, other_text)
+            assert code == 0 and reply["ok"], reply
+            assert self.row(self.a)["text"] == other_text
+            assert self.agent.revision(self.a) == other_revision + 1
+            assert self.agent.status() == (rev + 1, depth + 1)
+            assert self.agent.revision(self.b) == r
+            assert self.row()["text"] == self.headline()["text"] == SLIDE_B
+            image = self.window.screenshot("conflict-" + field["role"])
+            assert image.count(field["bounds"], PREEDIT_BG) > 20
+            self.window.key("enter")
+            self.window.text("stages")
+            assert self.row()["text"] == self.headline()["text"] == "Nextstages steps"
+            assert self.agent.revision(self.b) == r + 1
+            assert self.agent.status() == (rev + 2, depth + 2)
+            self.window.key("ctrl+z")
+            assert self.row()["text"] == self.headline()["text"] == SLIDE_B
+            assert self.agent.revision(self.b) == r + 2
+            assert self.agent.status() == (rev + 3, depth + 1)
+            assert self.row(self.a)["text"] == other_text
+            print(f"{field['role']}: stale and conflicting renames refused, other title renamed, final text committed and undone once")
+
     # What a click does while a composition is open.
     def clicks_during_composition(self) -> None:
         revision, status = self.agent.revision(self.b), self.agent.status()
@@ -490,6 +527,8 @@ def main() -> int:
         run.graphemes()
         run.composition()
         run.clicks_during_composition()
+        window.key("ctrl+z")  # Restore "Next steps" for the original conflict reproduction.
+        run.conflicting_rename()
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())

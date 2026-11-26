@@ -46,6 +46,11 @@ The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.
 
+During composition, an external rename with an outdated revision returns
+`Stale_Revision`. A current rename of the composing title returns
+`Busy_Composing` from either field. Previews and edits to other titles remain
+available.
+
 ## Build and test
 
 Needs SDL3, FreeType and a sans-serif TrueType font, the same as Dagda's SDL
@@ -71,10 +76,6 @@ otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 
 ## Known gaps
 
-- The host does not tell the app when a composition is open, so an agent's
-  commit at the current revision can land in a title the person is composing
-  in. `tests/native_window/repro/agent_commit_during_composition.py` shows the
-  result.
 - The host lays out one canvas per window and paints every element itself. The
   outline therefore scales with the slide, both fields use one text size, and
   the selected slide's row is not marked unless it has the keyboard.

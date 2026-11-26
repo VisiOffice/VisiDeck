@@ -172,6 +172,19 @@ window_agent_edit :: proc(
 	arg: dagda.Edit_Argument,
 ) -> dagda.Edit_Result {
 	w := (^Window)(user_data)
+	revision, found := window_revision_of(w, target.id)
+	if !found {
+		return .Unknown_Object
+	}
+	if target.base_revision != revision {
+		return .Stale_Revision
+	}
+	comp := sdlhost.current_composition()
+	if comp.active {
+		if title, ok := title_of(w, comp.field_id); ok && title.object.id == target.id {
+			return .Busy_Composing
+		}
+	}
 	return bridge.commit(&w.bridge, target, edit, arg, AGENT).result
 }
 
