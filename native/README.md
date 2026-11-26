@@ -2,11 +2,14 @@
 
 A window over the headless deck in `../deck`: an outline row for every
 slide's title, beside a fixed-aspect slide showing the selected slide's
-headline. Dagda's SDL host (`sdlhost.run`) runs the window. VisiDeck describes
+headline and multiline body. Dagda's SDL host (`sdlhost.run`) runs the window. VisiDeck describes
 the deck to it and takes finished edits back.
 
 - Click an outline row to select that slide and edit its title there.
 - Click the headline on the slide to edit the same title there.
+- Click the body below the headline to edit its text. Enter splits a line,
+  Backspace at the beginning of a line joins it, and Ctrl+V pastes multiple
+  lines in one undo step. The body retains its document ID across moves.
 - Click Add Slide, over the slide, to append a slide titled "Untitled slide".
   It is selected, so its headline is on the slide to click and type in. A deck
   holds twelve slides; at twelve the control reads "Deck is full" and does
@@ -45,8 +48,9 @@ VisiDeck owns the rest, in `window.odin`:
 ## One title, two fields
 
 An outline row carries the deck's own title ID and the role `slide.title`. It
-is the document target: `replace_text` is advertised for it and for nothing
-else, so an agent that looks for `slide.title` finds each title once.
+advertises `replace_text`, so an agent can find each title once. The selected
+slide's body uses its document ID and role `slide.body` and advertises its
+own revision-checked `replace_text`.
 
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
@@ -65,8 +69,8 @@ tall as twelve rows and does not scroll, so every slide a deck can hold has a
 row on screen whichever slide is selected, and the controls sit in a row over
 the slide where a growing outline cannot reach them. A capacity above twelve
 needs an outline that scrolls. The window shows a row for each slide, in
-presentation order, and offers that many titles to an agent and twice that many
-fields to the host: a row and a headline per title. A slide added
+presentation order, and offers every title and the selected body to an agent. The host receives a row
+and a headline per title plus the selected body. Only the body is multiline. A slide added
 to the deck while the window is open is in the next frame: its row, its
 headline, and its title for an agent. A field the person is typing or composing
 in is not disturbed.

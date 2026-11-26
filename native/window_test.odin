@@ -53,6 +53,9 @@ expect_text :: proc(t: ^testing.T, f: ^Fixture, id: dagda.Object_Id, want: strin
 // and Dagda counts only the first declaration of an edit on an object.
 offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, count: int) {
 	each: for edit in app.edits.edits {
+		if edit.object_id == app.multiline_text_targets[0] {
+			continue
+		}
 		for seen in titles[:count] {
 			if seen == edit.object_id {
 				continue each
@@ -117,21 +120,25 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 	testing.expect_value(t, headline.text, FIRST)
 	testing.expect(t, headline.info.id != f.a.object.id)
 
-	// Edits are advertised for the titles and for nothing else.
+	// Both document roles can be edited. Only the body is multiline.
 	app := window_app(&f.window)
 	_, offered_count := offered(app)
 	testing.expect_value(t, offered_count, deck.SLIDE_COUNT)
+	body, _ := deck.find_body(&f.doc, f.window.selected)
+	testing.expect_value(t, app.multiline_text_targets[0], body.object.id)
+	testing.expect(t, sdlhost.text_edit_is_multiline(app.text_edit, app.editable_text_targets, app.multiline_text_targets, body.object.id))
+	testing.expect(t, !sdlhost.text_edit_is_multiline(app.text_edit, app.editable_text_targets, app.multiline_text_targets, f.a.object.id))
 	for edit in app.edits.edits {
-		testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id)
+		testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id || edit.object_id == app.multiline_text_targets[0])
 	}
 	_, title_known := window_revision_of(&f.window, f.b.object.id)
 	_, headline_known := window_revision_of(&f.window, headline_id(&f.window, f.b.object.id))
 	testing.expect(t, title_known)
 	testing.expect(t, !headline_known, "a headline is a view of a title, not a second document object")
 
-	// The host may edit every row and every headline, and nothing else.
+	// Every host-editable field maps back to a document field.
 	for id in app.editable_text_targets {
-		_, maps := title_of(&f.window, id)
+		_, maps := field_snapshot(&f.window, id)
 		testing.expect(t, maps)
 	}
 	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.status_id))
@@ -342,7 +349,7 @@ expect_fields_map_to_their_titles :: proc(t: ^testing.T, f: ^Fixture, loc := #ca
 		// Both fields are the host's to edit, and both reach this title.
 		for field in ([]dagda.Object_Id{id, headline}) {
 			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), loc = loc)
-			mapped, maps := title_of(&f.window, field)
+			mapped, maps := field_snapshot(&f.window, field)
 			testing.expect(t, maps, loc = loc)
 			testing.expect_value(t, mapped.object.id, id, loc = loc)
 		}
@@ -440,7 +447,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 	// Agent discovery and the host's editable fields follow the count.
 	titles_offered, offered_count := offered(app)
 	testing.expect_value(t, offered_count, count, loc = loc)
-	testing.expect_value(t, editable_count(app), 2 * count, loc = loc)
+	testing.expect_value(t, editable_count(app), 1 + 2 * count, loc = loc)
 	for title, i in want_titles {
 		testing.expect_value(t, titles_offered[i], title, loc = loc)
 	}
@@ -463,7 +470,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 		}
 	}
 	for id in app.editable_text_targets {
-		_, maps := title_of(&w, id)
+		_, maps := field_snapshot(&w, id)
 		testing.expect(t, maps, "an editable field shows no title", loc = loc)
 	}
 
@@ -508,7 +515,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 		// title is an edit target; its headline is not.
 		for field in ([]dagda.Object_Id{title, headline}) {
 			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), loc = loc)
-			mapped, maps := title_of(&w, field)
+			mapped, maps := field_snapshot(&w, field)
 			testing.expect(t, maps, loc = loc)
 			testing.expect_value(t, mapped.object.id, title, loc = loc)
 		}
@@ -650,7 +657,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	titles_offered, count := offered(app)
 	testing.expect_value(t, count, 3)
 	testing.expect_value(t, titles_offered, [deck.MAX_SLIDES]dagda.Object_Id{0 = a, 1 = b, 2 = c})
-	testing.expect_value(t, editable_count(app), 6)
+	testing.expect_value(t, editable_count(app), 1 + 6)
 	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, c))
 	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline))
 	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.slide_id))
@@ -687,7 +694,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	testing.expect_value(t, headline_id(&f.window, c), headline)
 	_, count = offered(app)
 	testing.expect_value(t, count, 4)
-	testing.expect_value(t, editable_count(app), 8)
+	testing.expect_value(t, editable_count(app), 1 + 8)
 	rows: [deck.MAX_SLIDES]dagda.Object_Id
 	rows[0], rows[1], rows[2], rows[3] = a, b, c, fourth.object.id
 	for n in 4 ..< deck.MAX_SLIDES {
@@ -697,7 +704,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 		expect_resolves(t, &f.window, rows[:n + 1])
 		_, count = offered(app)
 		testing.expect_value(t, count, n + 1)
-		testing.expect_value(t, editable_count(app), 2 * (n + 1))
+		testing.expect_value(t, editable_count(app), 1 + 2 * (n + 1))
 		testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, more.object.id))
 		testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline_id(&f.window, more.object.id)))
 	}
@@ -754,13 +761,13 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
 		for field in ([]dagda.Object_Id{title, headline_id(&f.window, title)}) {
 			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field))
-			mapped, maps := title_of(&f.window, field)
+			mapped, maps := field_snapshot(&f.window, field)
 			testing.expect(t, maps)
 			testing.expect_value(t, mapped.object.id, title)
 		}
 	}
 	// 6 and 8 are titles now, and only titles.
-	as_title, _ := title_of(&f.window, 6)
+	as_title, _ := field_snapshot(&f.window, 6)
 	testing.expect_value(t, as_title.slide, third.slide)
 }
 
@@ -811,7 +818,7 @@ test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
 	for title in ([]dagda.Object_Id{headline, status, sheet}) {
 		view := headline_id(&f.window, title)
 		testing.expect(t, view != 0 && view != headline && view != status && view != sheet)
-		mapped, maps := title_of(&f.window, view)
+		mapped, maps := field_snapshot(&f.window, view)
 		testing.expect(t, maps)
 		testing.expect_value(t, mapped.object.id, title)
 	}
@@ -1113,7 +1120,7 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 					rows += 1
 				}
 				for other in resolved.elements[:i] {
-					on_sheet := el.info.role == ROLE_HEADLINE && other.info.role == ROLE_SLIDE
+					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY) && other.info.role == ROLE_SLIDE
 					testing.expectf(t, on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
 			}

@@ -156,8 +156,9 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for the largest deck: a row per slide, the mark beside the
 // selected one, the status line, five controls, the save line, the
-// slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 10
+// slide sheet, headline and body.
+BODY_BOUNDS :: dagda.Rect{x = 408, y = 200, width = 708, height = 256}
+ELEMENT_COUNT :: deck.MAX_SLIDES + 11
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -204,15 +205,16 @@ Window :: struct {
 	save_tried: bool,
 	save_error: Save_Error,
 	saved_revision: dagda.Revision,
-	// Every field the host may edit: each slide's outline row, then each
-	// slide's headline. Only the selected slide's headline is on screen.
+	// Every field the host may edit: each outline row, each headline, and the selected
+	// slide's body. Only the selected slide's headline is on screen.
 	// The host holds the whole array, so the entries a smaller deck
 	// does not need repeat the first one, which changes nothing.
-	editable:   [2 * deck.MAX_SLIDES]dagda.Object_Id,
-	// What an agent may edit: replace_text for each title. The host
+	multiline: [1]dagda.Object_Id,
+	editable:   [2 * deck.MAX_SLIDES + 1]dagda.Object_Id,
+	// Agent targets include every title and the currently displayed body. The host
 	// holds the whole array here too, and the spare entries repeat the
 	// first: Dagda counts only the first declaration of an edit.
-	advertised: [deck.MAX_SLIDES]dagda.Advertised_Edit,
+	advertised: [deck.MAX_SLIDES + 1]dagda.Advertised_Edit,
 	elements:   [ELEMENT_COUNT]dagda.Canvas_Element,
 	status_buf: [64]u8,
 }
@@ -243,7 +245,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || field_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -254,11 +256,16 @@ view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	return true
 }
 
-// title_now_or_later reports whether a title has this ID, or the title
-// of a slide still to be added will.
-title_now_or_later :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if is_title(w, id) {
+// Reserve both existing and upcoming document fields when assigning view IDs.
+field_now_or_later :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if _, err := deck.snapshot(w.doc, id); err == .None {
 		return true
+	}
+	bodies, remaining := deck.upcoming_body_ids(w.doc)
+	for body in bodies[:remaining] {
+		if body == id {
+			return true
+		}
 	}
 	upcoming, n := deck.upcoming_title_ids(w.doc)
 	for later in upcoming[:n] {
@@ -303,35 +310,35 @@ window_sync :: proc(w: ^Window) {
 
 	// A view element whose ID a title has taken, or will, moves off it.
 	for &field in w.fields[:count] {
-		if field.headline != 0 && title_now_or_later(w, field.headline) {
+		if field.headline != 0 && field_now_or_later(w, field.headline) {
 			field.headline = 0
 		}
 	}
-	if title_now_or_later(w, w.slide_id) {
+	if field_now_or_later(w, w.slide_id) {
 		w.slide_id = 0
 	}
-	if title_now_or_later(w, w.status_id) {
+	if field_now_or_later(w, w.status_id) {
 		w.status_id = 0
 	}
-	if title_now_or_later(w, w.add_id) {
+	if field_now_or_later(w, w.add_id) {
 		w.add_id = 0
 	}
-	if title_now_or_later(w, w.up_id) {
+	if field_now_or_later(w, w.up_id) {
 		w.up_id = 0
 	}
-	if title_now_or_later(w, w.down_id) {
+	if field_now_or_later(w, w.down_id) {
 		w.down_id = 0
 	}
-	if title_now_or_later(w, w.save_id) {
+	if field_now_or_later(w, w.save_id) {
 		w.save_id = 0
 	}
-	if title_now_or_later(w, w.save_as_id) {
+	if field_now_or_later(w, w.save_as_id) {
 		w.save_as_id = 0
 	}
-	if title_now_or_later(w, w.save_status_id) {
+	if field_now_or_later(w, w.save_status_id) {
 		w.save_status_id = 0
 	}
-	if title_now_or_later(w, w.mark_id) {
+	if field_now_or_later(w, w.mark_id) {
 		w.mark_id = 0
 	}
 	for &field in w.fields[:count] {
@@ -379,14 +386,22 @@ window_sync :: proc(w: ^Window) {
 		w.editable[i] = field.title
 		w.editable[count + i] = field.headline
 	}
-	// The bridge advertises each slide's title and then its body. The
-	// window shows titles only, so it passes on the titles' edits.
+	// Every outline title is visible, along with the selected slide's body.
+	body, _ := deck.find_body(w.doc, w.selected)
+	w.multiline[0] = body.object.id
+	w.editable[2 * count] = body.object.id
 	edits := bridge.advertised_edits(&w.bridge)
 	if len(edits) == 0 {
 		return
 	}
 	for &edit, i in w.advertised {
 		edit = edits[i < count ? 2 * i : 0]
+	}
+	for i in 0 ..< count {
+		if order[i] == w.selected {
+			w.advertised[count] = edits[2 * i + 1]
+			break
+		}
 	}
 }
 
@@ -601,9 +616,13 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	return false
 }
 
-// title_of maps a visual field, outline row or headline, to the deck
-// title it edits.
-title_of :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
+// field_snapshot maps the body, outline row, or headline to the deck
+// field it edits.
+field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
+	if field == w.multiline[0] {
+		body, err := deck.snapshot(w.doc, field)
+		return body, err == .None
+	}
 	for known in w.fields[:w.count] {
 		if field == known.title || field == known.headline {
 			title, err := deck.snapshot(w.doc, known.title)
@@ -693,19 +712,22 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		n += 1
 	}
+	body, _ := deck.find_body(w.doc, w.selected)
+	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = BODY_BOUNDS}
+	n += 1
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 
 // window_commit takes the host's proposed replacement for a field and
-// commits it to the title that field shows, at the title's current
+// commits it to the document field it shows, at that field's current
 // revision, as the person at the desk.
 window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: string) -> bool {
 	w := (^Window)(user_data)
-	title, found := title_of(w, field)
+	snapshot, found := field_snapshot(w, field)
 	if !found {
 		return false
 	}
-	res := deck.commit(w.doc, deck.target_of(title), new_text, PERSON)
+	res := deck.commit(w.doc, deck.target_of(snapshot), new_text, PERSON)
 	return res.err == .None && res.changed
 }
 
@@ -748,7 +770,7 @@ window_agent_edit :: proc(
 	}
 	comp := sdlhost.current_composition()
 	if comp.active {
-		if title, ok := title_of(w, comp.field_id); ok && title.object.id == target.id {
+		if title, ok := field_snapshot(w, comp.field_id); ok && title.object.id == target.id {
 			return .Busy_Composing
 		}
 	}
@@ -781,5 +803,6 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		},
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
 		editable_text_targets = w.editable[:],
+		multiline_text_targets = w.multiline[:],
 	}
 }

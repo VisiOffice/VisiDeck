@@ -1794,6 +1794,99 @@ def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path
     print("[normal build] --test-add-slide refused with exit 2 and the usage line; the flag is not in the executable; the file was left as it was")
 
 
+def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Path, path: Path) -> None:
+    shutil.copyfile(FOUR_SLIDES, path)
+    expected = "Résumé\nSecond line: 日本語"
+    body_id = U64_MAX - 3  # fourth slide in the v1 fixture
+
+    def select_title(w, agent, title_id):
+        box = agent.title(title_id)["bounds"]
+        w.click(box["x"] + 8, box["y"] + box["height"] / 2)
+        w.control("window-info")
+
+    w = Window(normal, sock, capture, path)
+    try:
+        agent = Agent(client, sock)
+        select_title(w, agent, 8)
+        body = agent.one("slide.body")
+        assert (body["id"], body["text"]) == (body_id, "")
+        box = body["bounds"]
+        w.click(box["x"] + 8, box["y"] + 8)
+        # One control write: pending text must keep its bytes and land at the new caret.
+        commands = ["text ab", "key left", "key enter", "text X", "text Y"]
+        w.proc.stdin.write(("\n".join(commands) + "\n").encode())
+        w.proc.stdin.flush()
+        for _ in commands:
+            assert w.read_line("body input batch").startswith("CONTROL_OK")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "a\nXYb"
+        w.key("home")
+        w.key("backspace")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "aXYb"
+        w.key("ctrl+a")
+        w.control("clipboard Première\\r\\nZweite")
+        before = agent.status()
+        w.key("ctrl+v")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "Première\nZweite"
+        assert agent.status() == (before[0] + 1, before[1] + 1)
+        w.key("ctrl+z")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "aXYb"
+        assert agent.status() == (before[0] + 2, before[1])
+        w.key("ctrl+a")
+        w.key("ctrl+v")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "Première\nZweite"
+        w.key("ctrl+a")  # preedit replaces a selection spanning both lines
+        w.preedit("pre")
+        image = w.screenshot("body-preedit")
+        assert image.count(box, PREEDIT_BG) > 0
+        r = agent.revision(body_id)
+        code, preview = agent.rename("preview", body_id, r, expected)
+        assert code == 0 and preview["argument"]["text"] == expected
+        assert agent.rename("commit", body_id, r, expected) == (1, {"ok": False, "error": "Busy_Composing"})
+        w.key("enter")
+        w.text("é")
+        w.control("window-info")
+        assert agent.one("slide.body")["text"] == "é" and agent.revision(body_id) == r + 1
+        assert agent.rename("commit", body_id, r, expected)[1]["error"] == "Stale_Revision"
+        assert agent.rename("commit", body_id, r + 1, expected)[0] == 0
+        assert agent.revision(8) == 1
+        select_title(w, agent, 6)
+        assert agent.one("slide.body")["text"] == ""
+        select_title(w, agent, 8)
+        assert agent.one("slide.body")["text"] == expected
+        saved_body_revision = agent.revision(body_id)
+        heading = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(heading["x"] + 12, heading["y"] + heading["height"] / 2)
+        w.key("ctrl+a")
+        w.text("Quatrième")
+        w.key("enter")
+        w.control("window-info")
+        assert agent.title(8)["text"] == "Quatrième" and agent.revision(8) == 2
+        assert agent.revision(body_id) == saved_body_revision
+        for role in ("deck.move_up", "deck.save"):
+            assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
+        version, records = read_document_fields(path)
+        assert version == 2 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert records[2] == (7, 8, "Quatrième", body_id, expected)
+        assert w.quit() == 0
+    finally:
+        w.close()
+    w = Window(normal, sock, capture, path)
+    try:
+        agent = Agent(client, sock)
+        select_title(w, agent, 8)
+        body = agent.one("slide.body")
+        assert (body["id"], body["text"]) == (body_id, expected)
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[multiline body] queued input, join, normalized paste/undo, preedit and driver conflicts, reorder, Save and fresh reopen passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -1859,6 +1952,7 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
+        check_multiline_document(normal, client, sock, capture_dir, tmp / "multiline.vdeck")
         with tempfile.TemporaryDirectory() as six_dir:
             copy = Path(six_dir) / "project update.visideck"
             shutil.copyfile(SIX_SLIDES, copy)
