@@ -46,6 +46,14 @@ The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.
 
+A title ID can be any non-zero 64-bit number, so the window does not derive the
+headline's ID from the title's. When it starts it gives each headline, the
+slide sheet and the status line the lowest IDs that no title in the deck uses,
+and it finds the title behind a field by looking the field up.
+
+`build/visideck --open <file>` starts the window on a saved document instead of
+the built-in two slides. There is no file picker yet.
+
 During composition, an external rename with an outdated revision returns
 `Stale_Revision`. A current rename of the composing title returns
 `Busy_Composing` from either field. Previews and edits to other titles remain

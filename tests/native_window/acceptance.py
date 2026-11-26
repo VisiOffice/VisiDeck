@@ -43,12 +43,13 @@ FOCUS_BORDER = (108, 178, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
+        opened = ["--open", str(document)] if document else []
         self.proc = subprocess.Popen(
-            [str(binary), "--socket", str(sock), "--control-stdin"],
+            [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             bufsize=0,
@@ -126,8 +127,10 @@ class Agent:
     def __init__(self, binary: Path, sock: Path) -> None:
         self.binary = binary
         self.sock = sock
+        self.last_args: tuple[str, ...] = ()
 
     def call(self, *args: str) -> tuple[int, dict]:
+        self.last_args = args
         done = subprocess.run([str(self.binary), str(self.sock), *args], capture_output=True, text=True, timeout=10)
         line = done.stdout.strip()
         assert line, f"dagda-client {args} printed nothing: {done.stderr!r}"
@@ -504,6 +507,150 @@ class Acceptance:
         print("[6] clicks during composition: another field keeps it; the same field cancels it; neither commits")
 
 
+def write_document(path: Path, slides: list[tuple[int, int, str]]) -> None:
+    """A version 1 VisiDeck document, laid out as deck/codec.odin describes."""
+    body = b"VISIDECK" + struct.pack("<II", 1, len(slides))
+    for slide_id, title_id, text in slides:
+        raw = text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(raw)) + raw
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+U64_MAX = 2**64 - 1
+# Two title IDs exactly 2^32 apart, both above 2^53. Adding 2^32 to the
+# lower one, to name its headline, gives the other title's outline row.
+APART_LOW = 2**53 + 1
+APART = [(2**33 + 2, APART_LOW + 2**32, "Upper title"), (2**33 + 1, APART_LOW, "Lower title")]
+# The largest ID there is, again 2^32 above its neighbour.
+MAXIMUM = [(2**63, U64_MAX, "Last title"), (2**63 + 1, U64_MAX - 2**32, "Near the end")]
+
+
+class HighIds:
+    """A loaded document whose title IDs no fixed offset can keep apart.
+
+    slides[1]'s title is the one edited from the canvas; slides[0]'s is
+    the other title, and starts selected.
+    """
+
+    def __init__(self, name: str, window: Window, agent: Agent, metrics: Metrics, slides: list[tuple[int, int, str]]) -> None:
+        self.name = name
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+        (_, self.other, self.other_text), (_, self.edited, self.edited_text) = slides
+
+    def row(self, title_id: int) -> dict:
+        return self.agent.title(title_id)
+
+    def headline(self) -> dict:
+        return self.agent.one(HEADLINE_ROLE)
+
+    def click_boundary(self, el: dict, prefix: str) -> None:
+        self.window.click(self.metrics.boundary_x(el, prefix), self.metrics.mid_y(el))
+
+    def painted(self, image: Image, el: dict, text: str) -> None:
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def revision(self, title_id: int) -> int:
+        """The title's revision, asked for by its exact decimal ID."""
+        revision = self.agent.revision(title_id)
+        assert self.agent.last_args == ("edits", str(title_id)), self.agent.last_args
+        return revision
+
+    def rename(self, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
+        result = self.agent.rename("commit", title_id, base_revision, text)
+        assert self.agent.last_args == ("commit", str(title_id), EDIT, str(base_revision), "text", text), self.agent.last_args
+        return result
+
+    def expect(self, name: str, selected: int, texts: dict[int, str], revisions: dict[int, int]) -> Image:
+        """Each title is discoverable once under its exact ID; the outline rows,
+        the headline of the selected title and the client all agree."""
+        titles = self.agent.elements(TITLE_ROLE)
+        assert [el["id"] for el in titles] == [self.other, self.edited], f"titles are not the document's: {titles}"
+        headline = self.headline()
+        assert headline["id"] not in (self.other, self.edited), f"the headline shares a title's ID: {headline}"
+        assert headline["text"].encode() == texts[selected].encode(), (headline["text"], texts[selected])
+        image = self.window.screenshot(f"{self.name}-{name}")
+        self.painted(image, headline, texts[selected])
+        for title in titles:
+            assert title["text"].encode() == texts[title["id"]].encode(), (title, texts)
+            assert self.revision(title["id"]) == revisions[title["id"]], (title["id"], revisions)
+            self.painted(image, title, texts[title["id"]])
+        return image
+
+    def run(self) -> None:
+        other, edited = self.other, self.edited
+        texts = {other: self.other_text, edited: self.edited_text}
+        # A loaded deck starts every title at revision 1.
+        revisions = {other: 1, edited: 1}
+        self.expect("loaded", other, texts, revisions)
+        headline = self.headline()
+        code, reply = self.agent.call("edits", str(headline["id"]))
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+
+        # Select the second slide by its outline row.
+        self.click_boundary(self.row(edited), self.edited_text)
+        assert self.headline()["text"] == self.edited_text, (
+            f"pressing the row of title {edited} did not put its slide on the canvas: {self.headline()}"
+        )
+        self.expect("row-selected", edited, texts, revisions)
+
+        # Click in its canvas headline and type.
+        first_word = self.edited_text.split(" ")[0]
+        self.click_boundary(self.headline(), first_word)
+        self.window.text(" big")
+        texts[edited] = self.edited_text.replace(first_word, first_word + " big", 1)
+        revisions[edited] += 1
+        image = self.expect("typed-in-headline", edited, texts, revisions)
+        assert image.count(self.headline()["bounds"], FOCUS_BORDER) > 50, "the headline does not have the keyboard"
+        assert image.count(self.row(edited)["bounds"], FOCUS_BORDER) == 0
+
+        # Compose in that headline.
+        headline = self.headline()
+        self.click_boundary(headline, first_word)
+        self.window.preedit("sute")
+        r = self.revision(edited)
+        status = self.agent.status()
+        # The same title, at its current revision: the person is composing in it.
+        assert self.rename(edited, r, "Agent plan") == (1, {"ok": False, "error": "Busy_Composing"}), (
+            f"a rename of title {edited} was not held off while it is being composed in"
+        )
+        assert self.agent.status() == status
+        # The other title is free.
+        other_text = "Agent's title"
+        code, reply = self.rename(other, revisions[other], other_text)
+        assert code == 0 and reply["ok"] is True and reply.get("id", other) == other, reply
+        texts[other] = other_text
+        revisions[other] += 1
+        composing = self.window.screenshot(f"{self.name}-composing")
+        assert composing.count(headline["bounds"], PREEDIT_BG) > 20, "the composition did not survive the other rename"
+        assert self.headline()["text"] == texts[edited] and self.row(edited)["text"] == texts[edited]
+        assert self.row(other)["text"] == other_text
+        assert self.revision(edited) == r and self.revision(other) == revisions[other]
+        assert self.agent.status() == (status[0] + 1, status[1] + 1)
+
+        # Finish the composition: it lands in the title being composed in.
+        self.window.key("enter")
+        self.window.text("gest")
+        texts[edited] = texts[edited].replace(first_word, first_word + "gest", 1)
+        revisions[edited] += 1
+        self.expect("composition-committed", edited, texts, revisions)
+
+        # Back to the first slide, and type in its headline too.
+        self.click_boundary(self.row(other), other_text)
+        self.click_boundary(self.headline(), "Agent")
+        self.window.text("!")
+        texts[other] = "Agent!'s title"
+        revisions[other] += 1
+        self.expect("first-slide-typed", other, texts, revisions)
+        print(
+            f"[{self.name}] titles {other} and {edited}: row selected, headline typed in, "
+            f"Busy_Composing for {edited}, rename of {other} applied, both views and the client agree"
+        )
+
+
 def main() -> int:
     if len(sys.argv) < 4:
         print(__doc__, file=sys.stderr)
@@ -532,6 +679,16 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
+
+        # Documents loaded before the window starts.
+        for name, slides in (("ids-apart", APART), ("max-id", MAXIMUM)):
+            document = tmp / f"{name}.visideck"
+            write_document(document, slides)
+            window = Window(binary, sock, capture_dir, document)
+            HighIds(name, window, Agent(client, sock), Metrics(measure), slides).run()
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
         print("All window acceptance checks passed.")
         return 0
     finally:

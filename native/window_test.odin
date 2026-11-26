@@ -1,5 +1,6 @@
 package main
 
+import "core:hash"
 import "core:testing"
 import "dagda:dagda"
 import "dagda:dagda/driver"
@@ -71,7 +72,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 	testing.expect_value(t, found[1], f.b.object.id)
 
 	// The headline shows the selected title under a different ID and role.
-	headline, shown := dagda.find(resolved, headline_id(f.a.object.id))
+	headline, shown := dagda.find(resolved, headline_id(&f.window, f.a.object.id))
 	testing.expect(t, shown)
 	testing.expect_value(t, headline.info.role, ROLE_HEADLINE)
 	testing.expect_value(t, headline.text, FIRST)
@@ -84,7 +85,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id)
 	}
 	_, title_known := window_revision_of(&f.window, f.b.object.id)
-	_, headline_known := window_revision_of(&f.window, headline_id(f.b.object.id))
+	_, headline_known := window_revision_of(&f.window, headline_id(&f.window, f.b.object.id))
 	testing.expect(t, title_known)
 	testing.expect(t, !headline_known, "a headline is a view of a title, not a second document object")
 
@@ -93,8 +94,8 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		_, maps := title_of(&f.window, id)
 		testing.expect(t, maps)
 	}
-	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, STATUS_ELEMENT_ID))
-	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, SLIDE_ELEMENT_ID))
+	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.status_id))
+	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.slide_id))
 }
 
 @(test)
@@ -108,11 +109,11 @@ test_both_fields_commit_to_one_title :: proc(t: ^testing.T) {
 
 	testing.expect(t, window_commit(&f.window, f.b.object.id, "Next three steps"))
 	expect_text(t, &f, f.b.object.id, "Next three steps")
-	expect_text(t, &f, headline_id(f.b.object.id), "Next three steps")
+	expect_text(t, &f, headline_id(&f.window, f.b.object.id), "Next three steps")
 
-	testing.expect(t, window_commit(&f.window, headline_id(f.b.object.id), "Next three small steps"))
+	testing.expect(t, window_commit(&f.window, headline_id(&f.window, f.b.object.id), "Next three small steps"))
 	expect_text(t, &f, f.b.object.id, "Next three small steps")
-	expect_text(t, &f, headline_id(f.b.object.id), "Next three small steps")
+	expect_text(t, &f, headline_id(&f.window, f.b.object.id), "Next three small steps")
 
 	now, _ := deck.snapshot(&f.doc, f.b.object.id)
 	testing.expect_value(t, now.revision, dagda.Revision(2))
@@ -130,7 +131,7 @@ test_both_fields_commit_to_one_title :: proc(t: ^testing.T) {
 
 	// Nothing is recorded for the same text, or for a field that is not a title.
 	testing.expect(t, !window_commit(&f.window, f.b.object.id, "Next three small steps"))
-	testing.expect(t, !window_commit(&f.window, STATUS_ELEMENT_ID, "x"))
+	testing.expect(t, !window_commit(&f.window, f.window.status_id, "x"))
 	testing.expect(t, !window_commit(&f.window, f.b.object.id, "\xff"))
 	testing.expect_value(t, deck.history_len(&f.doc), 2)
 }
@@ -144,16 +145,16 @@ test_pressing_a_row_selects_its_slide :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 
 	testing.expect(t, !press(&f, f.a.object.id), "slide A is already selected")
-	testing.expect(t, !press(&f, headline_id(f.a.object.id)))
-	testing.expect(t, !press(&f, SLIDE_ELEMENT_ID))
+	testing.expect(t, !press(&f, headline_id(&f.window, f.a.object.id)))
+	testing.expect(t, !press(&f, f.window.slide_id))
 	testing.expect(t, !window_pointer(&f.window, {phase = .Press}))
 	testing.expect(t, !window_pointer(&f.window, {phase = .Release, has_target = true, target_id = f.b.object.id}))
 
 	testing.expect(t, press(&f, f.b.object.id))
 	resolved := frame(t, &f)
 	defer dagda.frame_destroy(&resolved)
-	_, old_shown := dagda.find(resolved, headline_id(f.a.object.id))
-	headline, shown := dagda.find(resolved, headline_id(f.b.object.id))
+	_, old_shown := dagda.find(resolved, headline_id(&f.window, f.a.object.id))
+	headline, shown := dagda.find(resolved, headline_id(&f.window, f.b.object.id))
 	testing.expect(t, !old_shown)
 	testing.expect(t, shown)
 	testing.expect_value(t, headline.text, SECOND)
@@ -169,10 +170,10 @@ test_undo_is_the_decks :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 
 	testing.expect(t, !window_undo(&f.window), "nothing to undo yet")
-	testing.expect(t, window_commit(&f.window, headline_id(f.a.object.id), "Results"))
+	testing.expect(t, window_commit(&f.window, headline_id(&f.window, f.a.object.id), "Results"))
 	testing.expect(t, window_field_undo(&f.window, f.a.object.id))
 	expect_text(t, &f, f.a.object.id, FIRST)
-	expect_text(t, &f, headline_id(f.a.object.id), FIRST)
+	expect_text(t, &f, headline_id(&f.window, f.a.object.id), FIRST)
 	now, _ := deck.snapshot(&f.doc, f.a.object.id)
 	testing.expect_value(t, now.revision, dagda.Revision(2))
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
@@ -200,7 +201,7 @@ test_agent_edits_are_revision_checked :: proc(t: ^testing.T) {
 	expect_text(t, &f, id, "Next steps, typed")
 
 	testing.expect_value(t, rename(&source, id, rev, "Agent plan"), dagda.Edit_Result.Applied)
-	testing.expect_value(t, rename(&source, headline_id(id), 2, "Other"), dagda.Edit_Result.Unknown_Object)
+	testing.expect_value(t, rename(&source, headline_id(&f.window, id), 2, "Other"), dagda.Edit_Result.Unknown_Object)
 	expect_text(t, &f, id, "Agent plan")
 	last, _ := deck.history_at(&f.doc, deck.history_len(&f.doc) - 1)
 	testing.expect_value(t, last.actor, AGENT)
@@ -208,4 +209,164 @@ test_agent_edits_are_revision_checked :: proc(t: ^testing.T) {
 	// The agent wrote for the desktop author, so the desk's undo takes it back.
 	testing.expect(t, window_undo(&f.window))
 	expect_text(t, &f, id, "Next steps, typed")
+}
+
+// --- Documents whose IDs use the whole u64 range ---
+
+Saved_Slide :: struct {
+	slide: u64,
+	title: u64,
+	text:  string,
+}
+
+// start_loaded opens a version 1 document, written here by hand, and
+// puts the window on it.
+start_loaded :: proc(t: ^testing.T, f: ^Fixture, slides: [deck.SLIDE_COUNT]Saved_Slide) -> bool {
+	buf: [256]u8
+	at := copy(buf[:], deck.FORMAT_MAGIC)
+	at = deck.put_u32(buf[:], at, deck.FORMAT_VERSION)
+	at = deck.put_u32(buf[:], at, deck.SLIDE_COUNT)
+	for s in slides {
+		at = deck.put_u64(buf[:], at, s.slide)
+		at = deck.put_u64(buf[:], at, s.title)
+		at = deck.put_u32(buf[:], at, u32(len(s.text)))
+		at += copy(buf[at:], s.text)
+	}
+	at = deck.put_u32(buf[:], at, hash.crc32(buf[:at]))
+	if !testing.expect_value(t, deck.load(&f.doc, buf[:at]), deck.Codec_Error.None) {
+		return false
+	}
+	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+		deck.destroy(&f.doc)
+		return false
+	}
+	order := deck.slide_order(&f.doc)
+	f.a, _ = deck.find_title(&f.doc, order[0], deck.ROLE_TITLE)
+	f.b, _ = deck.find_title(&f.doc, order[1], deck.ROLE_TITLE)
+	return true
+}
+
+// expect_fields_map_to_their_titles runs the window's whole contract
+// over a loaded document: every frame resolves, each title is one edit
+// target, and each title's row and headline edit that title and no
+// other.
+expect_fields_map_to_their_titles :: proc(t: ^testing.T, f: ^Fixture, loc := #caller_location) {
+	titles := [deck.SLIDE_COUNT]deck.Title_Snapshot{f.a, f.b}
+	app := window_app(&f.window)
+
+	// No element shares an ID with a title or with another element.
+	taken := [?]dagda.Object_Id {
+		f.a.object.id,
+		f.b.object.id,
+		headline_id(&f.window, f.a.object.id),
+		headline_id(&f.window, f.b.object.id),
+		f.window.slide_id,
+		f.window.status_id,
+	}
+	for id, i in taken {
+		testing.expect(t, id != 0, "an element has no ID", loc = loc)
+		for other in taken[:i] {
+			testing.expectf(t, id != other, "two elements share the ID %d", u64(id), loc = loc)
+		}
+	}
+
+	for title, i in titles {
+		other := titles[1 - i]
+		id := title.object.id
+		headline := headline_id(&f.window, id)
+
+		// Select the slide. The first is selected already.
+		if f.window.selected != title.slide {
+			testing.expectf(t, press(f, id), "pressing the row of title %d did not select its slide", u64(id), loc = loc)
+		}
+		testing.expect_value(t, f.window.selected, title.slide, loc = loc)
+
+		// The window resolves, with one slide.title element per title
+		// and this title's headline under its own ID.
+		resolved, ok := dagda.resolve_canvas(window_canvas(&f.window), WINDOW_SIZE)
+		if !testing.expectf(t, ok, "the window does not resolve with title %d selected: element IDs collide", u64(id), loc = loc) {
+			return
+		}
+		query := dagda.query_by_role(resolved, deck.ROLE_TITLE)
+		found := 0
+		for el in dagda.next_match(&query) {
+			testing.expect(t, el.info.id == f.a.object.id || el.info.id == f.b.object.id, loc = loc)
+			found += 1
+		}
+		testing.expect_value(t, found, deck.SLIDE_COUNT, loc = loc)
+		shown, has_headline := dagda.find(resolved, headline)
+		testing.expect(t, has_headline, loc = loc)
+		testing.expect_value(t, shown.info.role, ROLE_HEADLINE, loc = loc)
+		dagda.frame_destroy(&resolved)
+
+		// Both fields are the host's to edit, and both reach this title.
+		for field in ([]dagda.Object_Id{id, headline}) {
+			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), loc = loc)
+			mapped, maps := title_of(&f.window, field)
+			testing.expect(t, maps, loc = loc)
+			testing.expect_value(t, mapped.object.id, id, loc = loc)
+		}
+		before_other, _ := deck.snapshot(&f.doc, other.object.id)
+		testing.expect(t, window_commit(&f.window, id, "Typed in the outline"), loc = loc)
+		expect_text(t, f, id, "Typed in the outline", loc = loc)
+		expect_text(t, f, headline, "Typed in the outline", loc = loc)
+		testing.expect(t, window_commit(&f.window, headline, "Typed on the slide"), loc = loc)
+		expect_text(t, f, id, "Typed on the slide", loc = loc)
+		expect_text(t, f, headline, "Typed on the slide", loc = loc)
+		after_other, _ := deck.snapshot(&f.doc, other.object.id)
+		testing.expect_value(t, after_other.text, before_other.text, loc = loc)
+		testing.expect_value(t, after_other.revision, before_other.revision, loc = loc)
+
+		// The title is an edit target. Its headline is not.
+		_, title_known := window_revision_of(&f.window, id)
+		_, headline_known := window_revision_of(&f.window, headline)
+		testing.expect(t, title_known, loc = loc)
+		testing.expect(t, !headline_known, loc = loc)
+	}
+	testing.expect_value(t, len(app.edits.edits), deck.SLIDE_COUNT, loc = loc)
+	testing.expect_value(t, app.edits.edits[0].object_id, f.a.object.id, loc = loc)
+	testing.expect_value(t, app.edits.edits[1].object_id, f.b.object.id, loc = loc)
+}
+
+// Two title IDs exactly 2^32 apart. Adding 2^32 to the lower one to
+// name its headline gives the other title's outline row.
+@(test)
+test_title_ids_two_to_the_32_apart :: proc(t: ^testing.T) {
+	LOW :: u64(7)
+	f: Fixture
+	if !start_loaded(t, &f, {{20, LOW + 1 << 32, "Upper"}, {10, LOW, "Lower"}}) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	testing.expect_value(t, u64(f.a.object.id) - u64(f.b.object.id), u64(1 << 32))
+	expect_fields_map_to_their_titles(t, &f)
+}
+
+// The largest ID there is, 2^32 above its neighbour, with slide IDs to
+// match.
+@(test)
+test_title_id_max_u64 :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start_loaded(t, &f, {{max(u64) - 1, max(u64), "Last"}, {1 << 63, max(u64) - 1 << 32, "Before it"}}) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	testing.expect_value(t, u64(f.a.object.id), max(u64))
+	expect_fields_map_to_their_titles(t, &f)
+}
+
+// Titles that sit on the lowest IDs push the window's own elements up.
+@(test)
+test_view_ids_avoid_low_title_ids :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start_loaded(t, &f, {{9, 1, "One"}, {8, 3, "Three"}}) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	testing.expect_value(t, headline_id(&f.window, 1), dagda.Object_Id(2))
+	testing.expect_value(t, headline_id(&f.window, 3), dagda.Object_Id(4))
+	testing.expect_value(t, f.window.slide_id, dagda.Object_Id(5))
+	testing.expect_value(t, f.window.status_id, dagda.Object_Id(6))
+	testing.expect_value(t, headline_id(&f.window, 2), dagda.Object_Id(0))
+	expect_fields_map_to_their_titles(t, &f)
 }

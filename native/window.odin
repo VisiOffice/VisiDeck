@@ -33,20 +33,33 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
 // title ID and role, and it is the only element an agent can edit. The
 // headline shows the same title under an ID of its own, which no deck
 // object uses and no edit is advertised for.
+//
+// A title ID can be any non-zero u64, so no fixed ID or offset is safe
+// for the elements that are not document objects. window_init gives
+// them the lowest IDs no title in the deck uses, and the window finds a
+// field's title by looking it up, never by arithmetic on the ID.
 ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
 ROLE_STATUS :: "deck.status"
 
-HEADLINE_ID_BASE :: dagda.Object_Id(1 << 32)
-SLIDE_ELEMENT_ID :: dagda.Object_Id(2 << 32)
-STATUS_ELEMENT_ID :: dagda.Object_Id(3 << 32)
-
 ELEMENT_COUNT :: deck.SLIDE_COUNT + 3
+
+// Field pairs a deck title with the element that shows it on the slide.
+// The outline row for the title uses the title's own ID.
+Field :: struct {
+	title:    dagda.Object_Id,
+	headline: dagda.Object_Id,
+}
 
 Window :: struct {
 	doc:        ^deck.Deck,
 	bridge:     bridge.Bridge,
 	selected:   deck.Slide_Id,
+	// One entry per title, in the order the slides had at window_init.
+	fields:     [deck.SLIDE_COUNT]Field,
+	// The slide sheet and the status line.
+	slide_id:   dagda.Object_Id,
+	status_id:  dagda.Object_Id,
 	// Every field the host may edit: each slide's outline row, then each
 	// slide's headline. Only the selected slide's headline is on screen.
 	editable:   [2 * deck.SLIDE_COUNT]dagda.Object_Id,
@@ -54,8 +67,37 @@ Window :: struct {
 	status_buf: [64]u8,
 }
 
-headline_id :: proc(title: dagda.Object_Id) -> dagda.Object_Id {
-	return HEADLINE_ID_BASE + title
+// headline_id is the element that shows a title on the slide, or zero
+// when the deck has no such title.
+headline_id :: proc(w: ^Window, title: dagda.Object_Id) -> dagda.Object_Id {
+	for field in w.fields {
+		if field.title == title {
+			return field.headline
+		}
+	}
+	return 0
+}
+
+// is_title reports whether an element ID is an outline row, which is to
+// say a title of the deck.
+is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	for field in w.fields {
+		if field.title == id {
+			return true
+		}
+	}
+	return false
+}
+
+// next_view_id returns the lowest ID from next upward that no title
+// uses, and moves next past it. Zero is never given out.
+next_view_id :: proc(w: ^Window, next: ^dagda.Object_Id) -> dagda.Object_Id {
+	for is_title(w, next^) {
+		next^ += 1
+	}
+	id := next^
+	next^ += 1
+	return id
 }
 
 window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
@@ -71,21 +113,31 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 		if err != .None {
 			return false
 		}
-		w.editable[i] = title.object.id
-		w.editable[deck.SLIDE_COUNT + i] = headline_id(title.object.id)
+		w.fields[i].title = title.object.id
 	}
+	// There are fewer of these than there are IDs below 2^64 not taken
+	// by a title, so the search cannot run out.
+	next := dagda.Object_Id(1)
+	for &field, i in w.fields {
+		field.headline = next_view_id(w, &next)
+		w.editable[i] = field.title
+		w.editable[deck.SLIDE_COUNT + i] = field.headline
+	}
+	w.slide_id = next_view_id(w, &next)
+	w.status_id = next_view_id(w, &next)
 	return true
 }
 
 // title_of maps a visual field, outline row or headline, to the deck
 // title it edits.
 title_of :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
-	id := field
-	if id >= HEADLINE_ID_BASE {
-		id -= HEADLINE_ID_BASE
+	for known in w.fields {
+		if field == known.title || field == known.headline {
+			title, err := deck.snapshot(w.doc, known.title)
+			return title, err == .None
+		}
 	}
-	title, err := deck.snapshot(w.doc, id)
-	return title, err == .None
+	return {}, false
 }
 
 // window_canvas describes the window from the deck as it is now. The
@@ -109,17 +161,17 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		deck.history_len(w.doc),
 	)
 	w.elements[n] = {
-		info   = {id = STATUS_ELEMENT_ID, role = ROLE_STATUS},
+		info   = {id = w.status_id, role = ROLE_STATUS},
 		kind   = .Label,
 		text   = status,
 		bounds = STATUS_BOUNDS,
 	}
 	n += 1
-	w.elements[n] = {info = {id = SLIDE_ELEMENT_ID, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
+	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
 	n += 1
 	if title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE); err == .None {
 		w.elements[n] = {
-			info   = {id = headline_id(title.object.id), role = ROLE_HEADLINE},
+			info   = {id = headline_id(w, title.object.id), role = ROLE_HEADLINE},
 			kind   = .Label,
 			text   = title.text,
 			bounds = HEADLINE_BOUNDS,
@@ -154,7 +206,7 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // window_pointer selects a slide when its outline row is pressed.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
-	if ev.phase != .Press || !ev.has_target || ev.target_id >= HEADLINE_ID_BASE {
+	if ev.phase != .Press || !ev.has_target || !is_title(w, ev.target_id) {
 		return false
 	}
 	title, err := deck.snapshot(w.doc, ev.target_id)
