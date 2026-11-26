@@ -35,9 +35,22 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
 // object uses and no edit is advertised for.
 //
 // A title ID can be any non-zero u64, so no fixed ID or offset is safe
-// for the elements that are not document objects. window_init gives
-// them the lowest IDs no title in the deck uses, and the window finds a
-// field's title by looking it up, never by arithmetic on the ID.
+// for the elements that are not document objects. window_sync gives
+// them the lowest IDs that no title uses and that no slide added later
+// will give its title, and the window finds a field's title by looking
+// it up, never by arithmetic on the ID.
+//
+// The deck can grow while the window is open. The host is given its
+// lists once, when it starts, and reads them again whenever it needs
+// them; it keeps focus, the caret, the selection and a composition by
+// the ID of the field they are in. So:
+//
+//   - the lists the host holds are as long as the largest deck needs
+//     from the start, and window_sync rewrites what is in them;
+//   - a field's ID never changes while the field exists. A headline's ID
+//     is chosen clear of every title ID the deck will assign
+//     (deck.upcoming_title_ids), so a new slide's title cannot land on
+//     a field the person is typing in.
 ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
 ROLE_STATUS :: "deck.status"
@@ -57,18 +70,23 @@ Window :: struct {
 	doc:        ^deck.Deck,
 	bridge:     bridge.Bridge,
 	selected:   deck.Slide_Id,
-	// How many slides the deck had at window_init. The arrays below have
-	// room for the largest deck; only the first count entries of fields,
-	// and the first 2 * count of editable, are in use.
+	// How many slides the deck had at the last window_sync. Only the
+	// first count entries of fields are in use.
 	count:      int,
-	// One entry per title, in the order the slides had at window_init.
+	// One entry per title, in presentation order.
 	fields:     [deck.MAX_SLIDES]Field,
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
 	// Every field the host may edit: each slide's outline row, then each
 	// slide's headline. Only the selected slide's headline is on screen.
+	// The host holds the whole array, so the entries a smaller deck
+	// does not need repeat the first one, which changes nothing.
 	editable:   [2 * deck.MAX_SLIDES]dagda.Object_Id,
+	// What an agent may edit: replace_text for each title. The host
+	// holds the whole array here too, and the spare entries repeat the
+	// first: Dagda counts only the first declaration of an edit.
+	advertised: [deck.MAX_SLIDES]dagda.Advertised_Edit,
 	elements:   [ELEMENT_COUNT]dagda.Canvas_Element,
 	status_buf: [64]u8,
 }
@@ -95,15 +113,111 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	return false
 }
 
-// next_view_id returns the lowest ID from next upward that no title
-// uses, and moves next past it. Zero is never given out.
-next_view_id :: proc(w: ^Window, next: ^dagda.Object_Id) -> dagda.Object_Id {
-	for is_title(w, next^) {
-		next^ += 1
+// view_id_free reports whether a new view element may take this ID:
+// nothing the window draws uses it, and no title has it or will be
+// given it by a slide added later.
+view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if id == 0 || id == w.slide_id || id == w.status_id || title_now_or_later(w, id) {
+		return false
 	}
-	id := next^
-	next^ += 1
+	for field in w.fields[:w.count] {
+		if field.headline == id {
+			return false
+		}
+	}
+	return true
+}
+
+// title_now_or_later reports whether a title has this ID, or the title
+// of a slide still to be added will.
+title_now_or_later :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if is_title(w, id) {
+		return true
+	}
+	upcoming, n := deck.upcoming_title_ids(w.doc)
+	for later in upcoming[:n] {
+		if later == id {
+			return true
+		}
+	}
+	return false
+}
+
+// new_view_id is the lowest free ID. There are far fewer IDs in use or
+// spoken for than there are IDs, so the search cannot run out.
+new_view_id :: proc(w: ^Window) -> dagda.Object_Id {
+	id := dagda.Object_Id(1)
+	for !view_id_free(w, id) {
+		id += 1
+	}
 	return id
+}
+
+// window_sync brings the window's fields into line with the deck as it
+// is now: a field per title in presentation order, and the lists the
+// host and an agent read. It runs before every frame is described, so
+// a slide added since the last frame is on screen, editable and
+// discoverable in the next one.
+//
+// A title that was there before keeps its headline's ID, and with it
+// whatever the host holds for that field: focus, caret, selection,
+// composition. A new title gets a new headline ID. The one case in
+// which an existing view element is given a new ID is a document opened
+// over the deck whose titles use it; nothing of the old document's
+// editing state means anything then.
+window_sync :: proc(w: ^Window) {
+	order, count := deck.slide_order(w.doc)
+	fresh: [deck.MAX_SLIDES]Field
+	for slide, i in order[:count] {
+		title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
+		fresh[i] = {title = title.object.id, headline = headline_id(w, title.object.id)}
+	}
+	w.fields = fresh
+	w.count = count
+
+	// A view element whose ID a title has taken, or will, moves off it.
+	for &field in w.fields[:count] {
+		if field.headline != 0 && title_now_or_later(w, field.headline) {
+			field.headline = 0
+		}
+	}
+	if title_now_or_later(w, w.slide_id) {
+		w.slide_id = 0
+	}
+	if title_now_or_later(w, w.status_id) {
+		w.status_id = 0
+	}
+	for &field in w.fields[:count] {
+		if field.headline == 0 {
+			field.headline = new_view_id(w)
+		}
+	}
+	if w.slide_id == 0 {
+		w.slide_id = new_view_id(w)
+	}
+	if w.status_id == 0 {
+		w.status_id = new_view_id(w)
+	}
+
+	// The selected slide is still there unless a document was opened.
+	if _, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE); err != .None && count > 0 {
+		w.selected = order[0]
+	}
+
+	for &id in w.editable {
+		id = w.fields[0].title
+	}
+	for field, i in w.fields[:count] {
+		w.editable[i] = field.title
+		w.editable[count + i] = field.headline
+	}
+	edits := bridge.advertised_edits(&w.bridge)
+	if len(edits) == 0 {
+		return
+	}
+	for &edit, i in w.advertised {
+		edit = edits[i < len(edits) ? i : 0]
+	}
 }
 
 window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
@@ -116,26 +230,18 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 	if count == 0 {
 		return false
 	}
-	w.count = count
 	w.selected = order[0]
-	for slide, i in order[:count] {
-		title, err := deck.find_title(doc, slide, deck.ROLE_TITLE)
-		if err != .None {
-			return false
-		}
-		w.fields[i].title = title.object.id
-	}
-	// There are fewer of these than there are IDs below 2^64 not taken
-	// by a title, so the search cannot run out.
-	next := dagda.Object_Id(1)
-	for &field, i in w.fields[:count] {
-		field.headline = next_view_id(w, &next)
-		w.editable[i] = field.title
-		w.editable[count + i] = field.headline
-	}
-	w.slide_id = next_view_id(w, &next)
-	w.status_id = next_view_id(w, &next)
+	window_sync(w)
 	return true
+}
+
+// window_add_slide appends a slide to the deck as the person at the
+// desk. Which IDs it gets, what the add does to revisions and that it
+// is not part of undo are the deck's rules. The selection does not
+// move. The new row is in the next frame; the caller reports the change
+// to the host, or asks it to rebuild.
+window_add_slide :: proc(w: ^Window, title: string) -> (deck.Title_Snapshot, deck.Error) {
+	return bridge.add_slide(&w.bridge, title, PERSON)
 }
 
 // title_of maps a visual field, outline row or headline, to the deck
@@ -156,6 +262,7 @@ title_of :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bo
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
+	window_sync(w)
 	n := 0
 	// The order is a copy taken for this frame: a row for each slide the
 	// deck holds now, and none for the unused entries after count.
@@ -272,12 +379,12 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_pointer            = window_pointer,
 		on_undo               = window_undo,
 		edits                 = driver.Edit_Source {
-			edits = bridge.advertised_edits(&w.bridge),
+			edits = w.advertised[:],
 			handler = window_agent_edit,
 			user_data = w,
 			revision_of = window_revision_of,
 		},
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
-		editable_text_targets = w.editable[:2 * w.count],
+		editable_text_targets = w.editable[:],
 	}
 }

@@ -347,28 +347,74 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 	return false
 }
 
-// fresh_ids picks two IDs nothing in the deck uses, neither of them
-// zero. They are the two after the highest ID in use. A loaded deck can
-// hold IDs so high that there are not two after them; then they are the
-// two lowest IDs not in use, which fills gaps. There are at most
-// 2 * MAX_SLIDES IDs in use, so that search is short and cannot fail.
-fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64) {
+// ids_in_use writes every slide and title ID of the deck into ids and
+// returns how many there are.
+ids_in_use :: proc(deck: ^Deck, ids: ^[2 * MAX_SLIDES]u64) -> (n: int) {
+	for slide in deck.slides[:deck.count] {
+		ids[n] = u64(slide.id)
+		ids[n + 1] = u64(slide.title.info.id)
+		n += 2
+	}
+	return
+}
+
+// fresh_ids_among picks two IDs that are not among used, neither of
+// them zero. They are the two after the highest. A loaded deck can hold
+// IDs so high that there are not two after them; then they are the two
+// lowest IDs not in use, which fills gaps. used holds at most
+// 2 * MAX_SLIDES IDs, so that search is short and cannot fail.
+fresh_ids_among :: proc(used: []u64) -> (slide: u64, title: u64) {
 	highest: u64
-	for existing in deck.slides[:deck.count] {
-		highest = max(highest, u64(existing.id), u64(existing.title.info.id))
+	for id in used {
+		highest = max(highest, id)
 	}
 	if highest <= max(u64) - 2 {
 		return highest + 1, highest + 2
 	}
 	found: [2]u64
 	n := 0
-	for id := u64(1); n < 2; id += 1 {
-		if !id_in_use(deck, id) {
-			found[n] = id
-			n += 1
+	search: for id := u64(1); n < 2; id += 1 {
+		for other in used {
+			if other == id {
+				continue search
+			}
 		}
+		found[n] = id
+		n += 1
 	}
 	return found[0], found[1]
+}
+
+// fresh_ids is the slide ID and title ID the next add_slide gives out.
+fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64) {
+	used: [2 * MAX_SLIDES]u64
+	return fresh_ids_among(used[:ids_in_use(deck, &used)])
+}
+
+// upcoming_title_ids is the title ID each further add_slide will give
+// out, in order, until the deck is full: one entry per slide the deck
+// still has room for, none when it is full or was never opened. The
+// deck is not changed.
+//
+// A caller that draws its own elements beside the deck's titles, in one
+// ID space, uses this to keep clear of the IDs titles will take. The
+// list holds until the deck is loaded over: adding a slide removes the
+// first entry and leaves the rest as they were.
+upcoming_title_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id, count: int) {
+	if deck.count == 0 {
+		return
+	}
+	used: [2 * MAX_SLIDES]u64
+	n := ids_in_use(deck, &used)
+	for deck.count + count < MAX_SLIDES {
+		slide, title := fresh_ids_among(used[:n])
+		used[n] = slide
+		used[n + 1] = title
+		n += 2
+		titles[count] = dagda.Object_Id(title)
+		count += 1
+	}
+	return
 }
 
 // add_slide appends a slide after the last one, with one title holding

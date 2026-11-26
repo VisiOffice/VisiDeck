@@ -387,3 +387,47 @@ test_bad_documents_leave_a_grown_deck_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, events.count, 0)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 }
+
+// upcoming_title_ids says in advance which title IDs the adds will give
+// out, from two slides to four, in decks with ordinary IDs and in decks
+// that hold the highest IDs there are.
+@(test)
+test_upcoming_title_ids_are_the_ones_given_out :: proc(t: ^testing.T) {
+	MAX :: max(u64)
+	documents := [][2]Doc_Slide {
+		{{1, 2, "x"}, {3, 4, "y"}},
+		{{10, 20, "x"}, {30, 40, "y"}},
+		{{MAX, 1, "x"}, {2, 5, "y"}},
+		{{MAX - 1, 1, "x"}, {3, 4, "y"}},
+		{{MAX - 2, 1, "x"}, {2, 3, "y"}},
+		{{7, MAX, "x"}, {MAX - 1, 9, "y"}},
+	}
+	for slides in documents {
+		slides := slides
+		doc := build_doc(slides[:])
+		defer delete(doc)
+		d: deck.Deck
+		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
+		defer deck.destroy(&d)
+
+		before := shape_of(&d)
+		foreseen, count := deck.upcoming_title_ids(&d)
+		testing.expect_value(t, count, 2)
+		testing.expect(t, shape_of(&d) == before, "asking changed the deck")
+
+		first, _ := deck.add_slide(&d, "A", PERSON)
+		testing.expect_value(t, first.object.id, foreseen[0])
+		// One fewer, and the rest as they were.
+		after_one, left := deck.upcoming_title_ids(&d)
+		testing.expect_value(t, left, 1)
+		testing.expect_value(t, after_one[0], foreseen[1])
+
+		second, _ := deck.add_slide(&d, "B", PERSON)
+		testing.expect_value(t, second.object.id, foreseen[1])
+		_, none := deck.upcoming_title_ids(&d)
+		testing.expect_value(t, none, 0)
+	}
+	closed: deck.Deck
+	_, never := deck.upcoming_title_ids(&closed)
+	testing.expect_value(t, never, 0)
+}

@@ -43,11 +43,14 @@ FOCUS_BORDER = (108, 178, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
         opened = ["--open", str(document)] if document else []
+        if add_file:
+            opened += ["--test-add-slide", str(add_file)]
+        self.add_file = add_file
         self.proc = subprocess.Popen(
             [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
             stdin=subprocess.PIPE,
@@ -99,6 +102,17 @@ class Window:
         path = self.capture_dir / f"{self.shots:02d}-{name}.png"
         self.control(f"screenshot {path}")
         return Image(path)
+
+    def add_slide(self, title: str) -> None:
+        """Asks the window to add a slide, without sending it any input: the
+        title is put where --test-add-slide looks, and the window takes it."""
+        pending = self.add_file.with_suffix(".writing")
+        pending.write_text(title, encoding="utf-8")
+        pending.rename(self.add_file)
+        deadline = time.monotonic() + 5
+        while self.add_file.exists():
+            assert time.monotonic() < deadline, "the window did not take the request to add a slide"
+            time.sleep(0.005)
 
     def quit(self) -> int:
         self.control("quit")
@@ -736,6 +750,141 @@ class FourSlides:
         print("[four slides] one Ctrl+Z put back exactly 'Fourth slide' (title 8 at revision 3, nothing left to undo); titles 6, 4 and 2 kept their text and revision 1")
 
 
+# The highest ID there is, so the deck gives new slides the lowest IDs
+# not in use: slide 3 with title 4, where a view element would sit.
+GAPS = [(U64_MAX, 1, "Opening remarks"), (2, 5, "Next steps")]
+
+
+class LiveAdd:
+    """A slide is added to the deck while the window is open and the
+    person is in the middle of composing in a headline.
+
+    The slide is added by the engine, on the window's thread, when the
+    test asks through --test-add-slide. No input reaches the window for
+    it. Everything is read by a separate dagda-client and in the pixels.
+    """
+
+    ADDED = "Third slide — añadida"
+
+    def __init__(self, name: str, window: Window, agent: Agent, metrics: Metrics, expected_title: int) -> None:
+        self.name = name
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+        self.expected_title = expected_title
+
+    def painted(self, image: Image, el: dict, text: str) -> None:
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def shot(self, name: str) -> Image:
+        return self.window.screenshot(f"{self.name}-{name}")
+
+    def agree(self, name: str, title: int, text: str, revision: int) -> Image:
+        """The title's row, the headline on the slide and the client hold the same text at the same revision."""
+        row, headline = self.agent.title(title), self.agent.one(HEADLINE_ROLE)
+        assert row["text"].encode() == text.encode(), (row["text"], text)
+        assert headline["text"].encode() == text.encode(), (headline["text"], text)
+        assert self.agent.revision(title) == revision, (self.agent.revision(title), revision)
+        image = self.shot(name)
+        self.painted(image, row, text)
+        self.painted(image, headline, text)
+        return image
+
+    def run(self) -> None:
+        w, agent = self.window, self.agent
+        (a, b), (a_text, b_text) = [el["id"] for el in agent.elements(TITLE_ROLE)], [el["text"] for el in agent.elements(TITLE_ROLE)]
+        assert b_text == "Next steps", b_text
+        rev = {a: agent.revision(a), b: agent.revision(b)}
+        view_ids = {role: agent.one(role)["id"] for role in (STATUS_ROLE, "canvas.slide")}
+
+        # Select the second slide, select "steps" in its headline and compose over it.
+        row_b = agent.title(b)
+        w.click(self.metrics.boundary_x(row_b, b_text), self.metrics.mid_y(row_b))
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == b_text and headline["id"] not in (a, b), headline
+        w.click(self.metrics.boundary_x(headline, "Next "), self.metrics.mid_y(headline))
+        w.key("shift+right", 5)
+        selected = self.shot("selection")
+        assert selected.count(headline["bounds"], SELECTION_BG) > 50, f"the headline shows no selection ({selected.path})"
+        w.preedit("sute")
+        deck_revision, undo_depth = agent.status()
+        before = self.shot("composing")
+        assert before.count(headline["bounds"], PREEDIT_BG) > 50 and before.count(headline["bounds"], FOCUS_BORDER) > 50, f"not composing ({before.path})"
+        self.painted(before, headline, "Next sute")
+
+        # The engine adds a third slide. The window gets no input for it.
+        w.add_slide(self.ADDED)
+        deadline = time.monotonic() + 5
+        while len(agent.elements(TITLE_ROLE)) != 3:
+            assert time.monotonic() < deadline, "the new slide's row never appeared"
+            time.sleep(0.01)
+        after = self.shot("slide-added-while-composing")
+        rows = agent.elements(TITLE_ROLE)
+        assert [el["id"] for el in rows[:2]] == [a, b], rows
+        new = rows[2]["id"]
+        assert new == self.expected_title, f"the deck gave the new title ID {new}, the fixture expects {self.expected_title}"
+        assert rows[2]["text"].encode() == self.ADDED.encode(), rows[2]
+        assert rows[2]["bounds"]["y"] > rows[1]["bounds"]["y"], rows
+        self.painted(after, rows[2], self.ADDED)
+        # The deck: one structural change, nothing to undo, the new title at the new deck revision.
+        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        new_revision = agent.revision(new)
+        assert new_revision == deck_revision + 1, new_revision
+        assert (agent.revision(a), agent.revision(b)) == (rev[a], rev[b])
+        # Every element from before is the same element: same ID, same place.
+        assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
+        assert {role: agent.one(role)["id"] for role in view_ids} == view_ids
+        assert new not in (headline["id"], *view_ids.values())
+        # The field the person is in looks exactly as it did: focus border,
+        # preedit over the selection, caret, every pixel.
+        box = headline["bounds"]
+        assert list(after.pixels(box)) == list(before.pixels(box)), f"the composing headline changed when the slide was added ({before.path} -> {after.path})"
+        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50 and after.count(box, CARET) > 6
+        self.painted(after, headline, "Next sute")
+        for row in rows:
+            for colour in (PREEDIT_BG, FOCUS_BORDER, CARET, SELECTION_BG):
+                assert after.count(row["bounds"], colour) == 0, f"row {row['id']} shows editing state ({after.path})"
+        print(f"[{self.name}] slide added while composing: row for title {new} appeared; headline element {headline['id']} kept its ID, focus, preedit over the selection and every pixel; deck revision {deck_revision} -> {deck_revision + 1}, undo depth still {undo_depth}")
+
+        # Finish the composition, once.
+        w.key("enter")
+        w.text("stages")
+        self.agree("composition-finished", b, "Next stages", rev[b] + 1)
+        assert agent.status() == (deck_revision + 2, undo_depth + 1), agent.status()
+        assert (agent.revision(a), agent.revision(new)) == (rev[a], new_revision)
+        print(f"[{self.name}] composition finished once: title {b} 'Next stages' at revision {rev[b] + 1}, one undo entry; titles {a} and {new} untouched")
+
+        # Select the new row and type in its headline.
+        row_new = agent.title(new)
+        w.click(self.metrics.boundary_x(row_new, self.ADDED), self.metrics.mid_y(row_new))
+        new_headline = agent.one(HEADLINE_ROLE)
+        assert new_headline["text"].encode() == self.ADDED.encode(), new_headline
+        assert new_headline["id"] not in (a, b, new, headline["id"], *view_ids.values()), new_headline
+        code, reply = agent.call("edits", str(new_headline["id"]))
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+        w.click(self.metrics.boundary_x(new_headline, "Third"), self.metrics.mid_y(new_headline))
+        w.text("!")
+        typed = self.ADDED.replace("Third", "Third!")
+        image = self.agree("typed-in-new-headline", new, typed, new_revision + 1)
+        assert image.count(agent.one(HEADLINE_ROLE)["bounds"], FOCUS_BORDER) > 50, f"the new headline does not have the keyboard ({image.path})"
+
+        # A separate client discovers the new title and renames it.
+        assert new in [el["id"] for el in agent.elements(TITLE_ROLE)]
+        found = agent.revision(new)  # also: replace_text is advertised for it, once
+        assert found == new_revision + 1, found
+        code, stale = agent.rename("commit", new, new_revision, "Too late")
+        assert code == 1 and stale == {"ok": False, "error": "Stale_Revision", "revision": found}, stale
+        renamed = "Client rename — ça va"
+        code, reply = agent.rename("commit", new, found, renamed)
+        assert code == 0 and reply["ok"] is True, reply
+        self.agree("renamed-by-client", new, renamed, found + 1)
+        assert agent.title(b)["text"] == "Next stages" and agent.title(a)["text"] == a_text
+        assert (agent.revision(a), agent.revision(b)) == (rev[a], rev[b] + 1)
+        print(f"[{self.name}] new slide selected; typing in its headline made title {new} {typed!r} at revision {new_revision + 1}; a separate dagda-client discovered it and renamed it at that revision; row, headline and client agree on {renamed!r} at revision {found + 1}")
+
+
 def main() -> int:
     if len(sys.argv) < 4:
         print(__doc__, file=sys.stderr)
@@ -780,6 +929,19 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
+        # A slide added while the window is open. The built-in deck has
+        # slides 1 and 3 with titles 2 and 4, so the new title is 6, the
+        # ID the status line would have if it took the lowest ID no title
+        # uses now. The second document's new title comes from a gap.
+        add_file = tmp / "add-slide"
+        gaps = tmp / "gaps.visideck"
+        write_document(gaps, GAPS)
+        for name, document, expected in (("live-add", None, 6), ("live-add-gap", gaps, 4)):
+            window = Window(binary, sock, capture_dir, document, add_file)
+            LiveAdd(name, window, Agent(client, sock), Metrics(measure), expected).run()
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
         print("All window acceptance checks passed.")
         return 0
     finally:

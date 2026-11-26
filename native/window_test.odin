@@ -6,6 +6,7 @@ import "dagda:dagda"
 import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
+import bridge "../edit_bridge"
 
 FIRST :: "Quarterly results"
 SECOND :: "Next steps"
@@ -44,6 +45,42 @@ expect_text :: proc(t: ^testing.T, f: ^Fixture, id: dagda.Object_Id, want: strin
 	testing.expect_value(t, el.text, want, loc = loc)
 }
 
+// offered is the titles an agent is offered replace_text for, each
+// once, in order. The host holds a list as long as the largest deck
+// needs; the entries a smaller deck does not use repeat the first,
+// and Dagda counts only the first declaration of an edit on an object.
+offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, count: int) {
+	each: for edit in app.edits.edits {
+		for seen in titles[:count] {
+			if seen == edit.object_id {
+				continue each
+			}
+		}
+		out: [1]dagda.Advertised_Edit
+		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
+		if written != 1 || total != 1 || out[0].edit != bridge.EDIT_REPLACE_TEXT {
+			return {}, -1
+		}
+		titles[count] = edit.object_id
+		count += 1
+	}
+	return
+}
+
+// editable_count is how many different fields the host may edit.
+editable_count :: proc(app: sdlhost.App) -> (count: int) {
+	for id, i in app.editable_text_targets {
+		again := false
+		for other in app.editable_text_targets[:i] {
+			again ||= other == id
+		}
+		if !again {
+			count += 1
+		}
+	}
+	return
+}
+
 press :: proc(f: ^Fixture, id: dagda.Object_Id) -> bool {
 	return window_pointer(&f.window, {phase = .Press, has_target = true, target_id = id})
 }
@@ -80,7 +117,8 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 
 	// Edits are advertised for the titles and for nothing else.
 	app := window_app(&f.window)
-	testing.expect_value(t, len(app.edits.edits), deck.SLIDE_COUNT)
+	_, offered_count := offered(app)
+	testing.expect_value(t, offered_count, deck.SLIDE_COUNT)
 	for edit in app.edits.edits {
 		testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id)
 	}
@@ -323,9 +361,10 @@ expect_fields_map_to_their_titles :: proc(t: ^testing.T, f: ^Fixture, loc := #ca
 		testing.expect(t, title_known, loc = loc)
 		testing.expect(t, !headline_known, loc = loc)
 	}
-	testing.expect_value(t, len(app.edits.edits), deck.SLIDE_COUNT, loc = loc)
-	testing.expect_value(t, app.edits.edits[0].object_id, f.a.object.id, loc = loc)
-	testing.expect_value(t, app.edits.edits[1].object_id, f.b.object.id, loc = loc)
+	titles_offered, offered_count := offered(app)
+	testing.expect_value(t, offered_count, deck.SLIDE_COUNT, loc = loc)
+	testing.expect_value(t, titles_offered[0], f.a.object.id, loc = loc)
+	testing.expect_value(t, titles_offered[1], f.b.object.id, loc = loc)
 }
 
 // Two title IDs exactly 2^32 apart. Adding 2^32 to the lower one to
@@ -397,10 +436,11 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 	app := window_app(&w)
 
 	// Agent discovery and the host's editable fields follow the count.
-	testing.expect_value(t, len(app.edits.edits), count, loc = loc)
-	testing.expect_value(t, len(app.editable_text_targets), 2 * count, loc = loc)
-	for edit, i in app.edits.edits {
-		testing.expect_value(t, edit.object_id, want_titles[i], loc = loc)
+	titles_offered, offered_count := offered(app)
+	testing.expect_value(t, offered_count, count, loc = loc)
+	testing.expect_value(t, editable_count(app), 2 * count, loc = loc)
+	for title, i in want_titles {
+		testing.expect_value(t, titles_offered[i], title, loc = loc)
 	}
 
 	// No element shares an ID with a title or with another element.
@@ -534,4 +574,223 @@ test_four_slides_with_high_u64_ids :: proc(t: ^testing.T) {
 	buf: [256]u8
 	doc := document(buf[:], {{MAX - 1, MAX, "Last"}, {1 << 63, MAX - 1 << 32, "Before it"}, {20, 7 + 1 << 32, "Upper"}, {10, 1, "Lowest"}})
 	expect_every_slide(t, doc, {dagda.Object_Id(MAX), dagda.Object_Id(MAX - 1 << 32), 7 + 1 << 32, 1})
+}
+
+// --- A slide added while the window is open ---
+
+// Ids is every element ID the window uses, to compare before and after.
+Ids :: struct {
+	headlines: [deck.MAX_SLIDES]dagda.Object_Id,
+	slide:     dagda.Object_Id,
+	status:    dagda.Object_Id,
+}
+
+ids_of :: proc(w: ^Window, titles: []dagda.Object_Id) -> (ids: Ids) {
+	for title, i in titles {
+		ids.headlines[i] = headline_id(w, title)
+	}
+	ids.slide = w.slide_id
+	ids.status = w.status_id
+	return
+}
+
+// expect_resolves describes the window as the host would and checks
+// that no two elements share an ID and that the rows are these titles.
+expect_resolves :: proc(t: ^testing.T, w: ^Window, titles: []dagda.Object_Id, loc := #caller_location) {
+	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	if !testing.expect(t, ok, "two elements share an ID", loc = loc) {
+		return
+	}
+	defer dagda.frame_destroy(&resolved)
+	query := dagda.query_by_role(resolved, deck.ROLE_TITLE)
+	n := 0
+	for el in dagda.next_match(&query) {
+		if n < len(titles) {
+			testing.expect_value(t, el.info.id, titles[n], loc = loc)
+		}
+		n += 1
+	}
+	testing.expect_value(t, n, len(titles), loc = loc)
+}
+
+// The host is handed its lists once. A slide added afterwards must show
+// up through those same lists, and nothing the host already knows by ID
+// may move.
+@(test)
+test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	a, b := f.a.object.id, f.b.object.id
+	// What the host holds from now on.
+	app := window_app(&f.window)
+	expect_resolves(t, &f.window, {a, b})
+	before := ids_of(&f.window, {a, b})
+
+	added, err := window_add_slide(&f.window, "Third slide")
+	testing.expect_value(t, err, deck.Error.None)
+	c := added.object.id
+	// The selection did not move, and the add is not something to undo.
+	testing.expect_value(t, f.window.selected, f.a.slide)
+	testing.expect_value(t, deck.history_len(&f.doc), 0)
+
+	// The next frame has the row, and every ID from before is the same.
+	expect_resolves(t, &f.window, {a, b, c})
+	after := ids_of(&f.window, {a, b})
+	testing.expect(t, after == before, "an existing field changed its ID")
+	headline := headline_id(&f.window, c)
+	testing.expect(t, headline != 0 && headline != c)
+
+	// Through the lists the host was given before the add: the new row
+	// and headline are editable, and the new title is offered once.
+	titles_offered, count := offered(app)
+	testing.expect_value(t, count, 3)
+	testing.expect_value(t, titles_offered, [deck.MAX_SLIDES]dagda.Object_Id{a, b, c, 0})
+	testing.expect_value(t, editable_count(app), 6)
+	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, c))
+	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline))
+	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.slide_id))
+	revision, known := app.edits.revision_of(app.edits.user_data, c)
+	testing.expect(t, known)
+	testing.expect_value(t, revision, added.revision)
+	_, headline_known := app.edits.revision_of(app.edits.user_data, headline)
+	testing.expect(t, !headline_known)
+
+	// Select it, type in its headline, and let an agent rename it.
+	testing.expect(t, press(&f, c))
+	testing.expect_value(t, f.window.selected, added.slide)
+	testing.expect(t, app.text_edit.on_commit(&f.window, headline, "Typed on the new slide"))
+	expect_text(t, &f, c, "Typed on the new slide")
+	expect_text(t, &f, headline, "Typed on the new slide")
+	stale := app.edits.handler(&f.window, {id = c, base_revision = added.revision}, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Too late"))
+	testing.expect_value(t, stale, dagda.Edit_Result.Stale_Revision)
+	renamed := app.edits.handler(&f.window, {id = c, base_revision = added.revision + 1}, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Renamed by an agent"))
+	testing.expect_value(t, renamed, dagda.Edit_Result.Applied)
+	expect_text(t, &f, c, "Renamed by an agent")
+	expect_text(t, &f, headline, "Renamed by an agent")
+	now, _ := deck.snapshot(&f.doc, c)
+	testing.expect_value(t, now.revision, added.revision + 2)
+	// The first two titles were never touched.
+	expect_text(t, &f, a, FIRST)
+	expect_text(t, &f, b, SECOND)
+
+	// A fourth, and then the deck is full.
+	fourth, fourth_err := window_add_slide(&f.window, "Fourth slide")
+	testing.expect_value(t, fourth_err, deck.Error.None)
+	expect_resolves(t, &f.window, {a, b, c, fourth.object.id})
+	testing.expect(t, ids_of(&f.window, {a, b}) == before)
+	testing.expect_value(t, headline_id(&f.window, c), headline)
+	_, count = offered(app)
+	testing.expect_value(t, count, 4)
+	testing.expect_value(t, editable_count(app), 8)
+	_, full := window_add_slide(&f.window, "Fifth slide")
+	testing.expect_value(t, full, deck.Error.Deck_Full)
+	expect_resolves(t, &f.window, {a, b, c, fourth.object.id})
+}
+
+// Slides 1 and 3 with titles 2 and 4: the deck will give the next two
+// titles the IDs 6 and 8. The lowest IDs no title uses are 1, 3, 5 and
+// 6, which is where the two headlines, the slide sheet and the status
+// line used to go, so the third slide's title would arrive with the
+// status line's ID. The window keeps its own elements off 6 and 8 from
+// the start, and no field has to change its ID when the slides come.
+@(test)
+test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start_loaded(t, &f, {{1, 2, "First"}, {3, 4, "Second"}}) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	app := window_app(&f.window)
+	foreseen, n := deck.upcoming_title_ids(&f.doc)
+	testing.expect_value(t, n, 2)
+	testing.expect_value(t, foreseen[0], dagda.Object_Id(6))
+	testing.expect_value(t, foreseen[1], dagda.Object_Id(8))
+	before := ids_of(&f.window, {2, 4})
+	testing.expect_value(t, before, Ids{headlines = {1, 3, 0, 0}, slide = 5, status = 7})
+
+	third, _ := window_add_slide(&f.window, "Third")
+	testing.expect_value(t, third.object.id, dagda.Object_Id(6))
+	expect_resolves(t, &f.window, {2, 4, 6})
+	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
+	third_headline := headline_id(&f.window, 6)
+	testing.expect_value(t, third_headline, dagda.Object_Id(9))
+
+	fourth, _ := window_add_slide(&f.window, "Fourth")
+	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
+	expect_resolves(t, &f.window, {2, 4, 6, 8})
+	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
+	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(10))
+
+	// Each title's row and headline reach that title and no other.
+	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
+		for field in ([]dagda.Object_Id{title, headline_id(&f.window, title)}) {
+			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field))
+			mapped, maps := title_of(&f.window, field)
+			testing.expect(t, maps)
+			testing.expect_value(t, mapped.object.id, title)
+		}
+	}
+	// 6 and 8 are titles now, and only titles.
+	as_title, _ := title_of(&f.window, 6)
+	testing.expect_value(t, as_title.slide, third.slide)
+}
+
+// The same where the deck holds the highest ID there is, so the new
+// IDs come from the gaps at the bottom, where the window's own elements
+// would otherwise sit.
+@(test)
+test_new_title_id_from_a_gap_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start_loaded(t, &f, {{max(u64), 1, "First"}, {2, 5, "Second"}}) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	// Free IDs from the bottom are 3, 4, 6, 7: the adds take 3 and 4,
+	// then 6 and 7, so titles 4 and 7 are coming.
+	before := ids_of(&f.window, {1, 5})
+	testing.expect_value(t, before, Ids{headlines = {2, 3, 0, 0}, slide = 6, status = 8})
+	third, _ := window_add_slide(&f.window, "Third")
+	fourth, _ := window_add_slide(&f.window, "Fourth")
+	testing.expect_value(t, third.object.id, dagda.Object_Id(4))
+	testing.expect_value(t, fourth.object.id, dagda.Object_Id(7))
+	expect_resolves(t, &f.window, {1, 5, 4, 7})
+	testing.expect(t, ids_of(&f.window, {1, 5}) == before)
+}
+
+// A document opened over the deck can use any IDs at all, including
+// the ones the window's elements have. The window moves its elements
+// off them. Nothing of the old document's fields survives an open.
+@(test)
+test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	expect_resolves(t, &f.window, {f.a.object.id, f.b.object.id})
+	headline := headline_id(&f.window, f.a.object.id)
+	status := f.window.status_id
+	sheet := f.window.slide_id
+
+	// Three slides whose titles are the old first headline, the status
+	// line and the slide sheet.
+	buf: [256]u8
+	doc := document(buf[:], {{100, u64(headline), "Was a headline"}, {101, u64(status), "Was the status line"}, {102, u64(sheet), "Was the sheet"}})
+	testing.expect_value(t, bridge.open(&f.window.bridge, doc), deck.Codec_Error.None)
+	expect_resolves(t, &f.window, {headline, status, sheet})
+	testing.expect_value(t, f.window.selected, deck.Slide_Id(100))
+	for title in ([]dagda.Object_Id{headline, status, sheet}) {
+		view := headline_id(&f.window, title)
+		testing.expect(t, view != 0 && view != headline && view != status && view != sheet)
+		mapped, maps := title_of(&f.window, view)
+		testing.expect(t, maps)
+		testing.expect_value(t, mapped.object.id, title)
+	}
+	app := window_app(&f.window)
+	_, count := offered(app)
+	testing.expect_value(t, count, 3)
 }

@@ -56,8 +56,22 @@ the built-in two slides. There is no file picker yet.
 
 A document holds two to four slides. The window shows a row for each, in
 presentation order, and offers that many titles to an agent and twice that many
-fields to the host: a row and a headline per title. It takes the count when it
-starts. Nothing in the window adds a slide yet.
+fields to the host: a row and a headline per title. A slide added
+to the deck while the window is open is in the next frame: its row, its
+headline, and its title for an agent. A field the person is typing or composing
+in is not disturbed.
+
+There is no control for adding a slide yet. `--test-add-slide <file>` is for
+the tests: while the window is open, writing a title to that file adds a slide
+with that title, without any keyboard or mouse input.
+
+The host is handed two lists when it starts, the fields it may edit and the
+edits an agent is offered, and reads them again each time it needs them. Both
+are as long as a four-slide deck needs from the start, and the window rewrites
+their contents before each frame; spare entries repeat the first, which Dagda
+ignores. The host keeps focus, selection and a composition by a field's ID, so
+no field changes its ID while it exists: the window keeps its own elements off
+the title IDs the deck will assign next (`deck.upcoming_title_ids`).
 
 During composition, an external rename with an outdated revision returns
 `Stale_Revision`. A current rename of the composing title returns
