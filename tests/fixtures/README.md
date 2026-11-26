@@ -54,3 +54,30 @@ Second line: 日本語
 Line 1 is `Première ligne — café ✓`: precomposed è (U+00E8) and é
 (U+00E9), an em dash (U+2014) and a check mark (U+2713), 29 bytes. Line 2
 is `Second line: 日本語`, ending in U+65E5 U+672C U+8A9E, 22 bytes.
+
+## six-slides-v2.visideck
+
+Format version 2, 484 bytes. Like the two-slide body fixture, this one
+was not written by the engine: its bytes were laid out from the
+documented layout, and `tests/six_slide_scenario` requires the engine to
+save exactly these bytes. The scenario starts a new deck of two slides,
+adds four, writes every title and body through the edit bridge, and
+moves the last slide, Risks, to second place. The native acceptance run
+opens the same file in the window.
+
+It holds more slides than a reader built when a deck held four can
+open. Such a reader reports `Unsupported_Slide_Count`, or
+`Unsupported_Version` if it is from before bodies.
+
+| Position | Slide ID | Title ID | Title | Body ID | Body |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 2 | `Project update — November` | MAX | `Status: on track` / `Owner: Zoë` |
+| 2 | 11 | 12 | `Risks` | MAX-5 | `Vendor delay — 2 weeks` / `Mitigation: second source ✓` |
+| 3 | 3 | 4 | `Progress` | MAX-1 | `Shipped: outline, save, bodies` |
+| 4 | 5 | 6 | `Schedule` | MAX-2 | `Bêta: 12 déc.` / `Launch: janvier` |
+| 5 | 7 | 8 | `Budget` | MAX-3 | `Spent €48k of €60k` |
+| 6 | 9 | 10 | `Next steps` | MAX-4 | `1. Review` / `2. 日本語 localisation` / `3. Ship` |
+
+A `/` in the Body column is one line feed (0x0A); no body ends with one.
+The dashes are em dashes (U+2014). Titles are 27, 5, 8, 8, 6 and 10
+bytes of UTF-8 in file order, and bodies 28, 54, 30, 31, 22 and 43.

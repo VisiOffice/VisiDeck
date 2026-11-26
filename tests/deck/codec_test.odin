@@ -36,6 +36,16 @@ build_doc :: proc(slides: []Doc_Slide, version: u32 = deck.FORMAT_VERSION_1) -> 
 
 // build_doc_v2 writes a version 2 document by hand the same way. Each
 // slide also names its body and that body's text.
+// one_too_many is a version 1 document that is well formed in every way
+// but one: it holds MAX_SLIDES + 1 slides.
+one_too_many :: proc() -> []u8 {
+	slides: [deck.MAX_SLIDES + 1]Doc_Slide
+	for &s, i in slides {
+		s = {u64(2 * i + 1), u64(2 * i + 2), "S"}
+	}
+	return build_doc(slides[:])
+}
+
 Doc_Slide_V2 :: struct {
 	slide:     u64,
 	title:     u64,
@@ -455,9 +465,9 @@ test_other_bad_documents_are_refused :: proc(t: ^testing.T) {
 	one := build_doc({{1, 2, "Only"}})
 	defer delete(one)
 	expect_rejected(t, &f, one, .Unsupported_Slide_Count)
-	five := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}, {7, 8, "D"}, {9, 10, "E"}})
-	defer delete(five)
-	expect_rejected(t, &f, five, .Unsupported_Slide_Count)
+	too_many := one_too_many()
+	defer delete(too_many)
+	expect_rejected(t, &f, too_many, .Unsupported_Slide_Count)
 
 	bad_text := build_doc({{1, 2, "A"}, {3, 4, "\xff\xfe"}})
 	defer delete(bad_text)

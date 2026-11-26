@@ -33,7 +33,13 @@
 // bodies reports a version 2 document as Unsupported_Version.
 //
 // The slide count is between MIN_SLIDES and MAX_SLIDES, which is 2 to
-// 4.
+// 12. The upper bound belongs to the reader, not to the format: nothing
+// in the layout depends on it, and raising it did not change the
+// version. A document of up to four slides is the same bytes it always
+// was. A reader built when the limit was four still opens those, and
+// reports Unsupported_Slide_Count for a document that holds more, once
+// it has found the document whole and its checksum good. It is not
+// offered part of the deck.
 //
 // What a document keeps: slide order, slide IDs, title IDs, body IDs
 // and the exact bytes of every title and body.
@@ -81,7 +87,8 @@ Codec_Error :: enum {
 	Truncated,
 	// The checksum does not match, or bytes follow the checksum.
 	Corrupt,
-	// The document holds a number of slides this model cannot hold.
+	// The document holds a number of slides this model cannot hold:
+	// fewer than MIN_SLIDES or more than this build's MAX_SLIDES.
 	Unsupported_Slide_Count,
 	// An ID is zero.
 	Invalid_Id,

@@ -1038,6 +1038,112 @@ class SaveDocument(MoveSlide):
         print("[save] an untitled deck: Save is a label with nothing to activate")
 
 
+SIX_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "six-slides-v2.visideck"
+
+# What six-slides-v2.visideck holds, as tests/fixtures/README.md states it:
+# (slide ID, title ID, title, body ID, body) in presentation order.
+SIX = [
+    (1, 2, "Project update — November", U64_MAX, "Status: on track\nOwner: Zoë"),
+    (11, 12, "Risks", U64_MAX - 5, "Vendor delay — 2 weeks\nMitigation: second source ✓"),
+    (3, 4, "Progress", U64_MAX - 1, "Shipped: outline, save, bodies"),
+    (5, 6, "Schedule", U64_MAX - 2, "Bêta: 12 déc.\nLaunch: janvier"),
+    (7, 8, "Budget", U64_MAX - 3, "Spent €48k of €60k"),
+    (9, 10, "Next steps", U64_MAX - 4, "1. Review\n2. 日本語 localisation\n3. Ship"),
+]
+
+
+class SixSlides:
+    """The six-slide project update in the running window: pick the sixth
+    slide from its row, move it with the Move Up and Move Down buttons,
+    save, and reopen the file in a fresh process.
+
+    The window gets mouse clicks only, through --control-stdin. It is
+    read by a separate dagda-client, in its pixels, and in the bytes of
+    the file. The window does not show bodies, so those are read from
+    the file.
+    """
+
+    # Slide 9, the sixth, after three clicks on Move Up and one on Move Down.
+    MOVED = [SIX[0], SIX[1], SIX[2], SIX[5], SIX[3], SIX[4]]
+
+    def __init__(self, window: Window, agent: Agent, metrics: Metrics) -> None:
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+
+    def click_middle(self, el: dict) -> None:
+        box = el["bounds"]
+        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    def shows(self, name: str, slides: list[tuple[int, int, str, int, str]], selected: str | None) -> None:
+        """The outline is these slides' titles top to bottom, read by the
+        client and painted; every row and control is on screen."""
+        want = [(title, text.encode()) for _, title, text, _, _ in slides]
+        deadline = time.monotonic() + 5
+        while [(el["id"], el["text"].encode()) for el in self.agent.elements(TITLE_ROLE)] != want:
+            assert time.monotonic() < deadline, f"the outline is {[(el['id'], el['text']) for el in self.agent.elements(TITLE_ROLE)]}, want {want}"
+            time.sleep(0.01)
+        outline_fits(self.agent)
+        if selected is not None:
+            assert self.agent.one(HEADLINE_ROLE)["text"] == selected, self.agent.one(HEADLINE_ROLE)
+        image = self.window.screenshot(f"six-slides-{name}")
+        for el in self.agent.elements(TITLE_ROLE):
+            want_edge = self.metrics.text_x(el) + self.metrics.width(el, el["text"])
+            got = image.ink_right_edge(el["bounds"])
+            assert abs(got - want_edge) <= 4, f"row {el['id']} does not paint {el['text']!r}: ink ends at {got}, want {want_edge:.1f} ({image.path})"
+
+    def edit(self, path: Path) -> None:
+        w, agent = self.window, self.agent
+        assert read_document_fields(path) == (2, SIX), "the fixture is not what it is stated to hold"
+        self.shows("opened", SIX, SIX[0][2])
+        deck_revision, depth = agent.status()
+        revisions = {title: agent.revision(title) for _, title, _, _, _ in SIX}
+
+        # Select the sixth slide from its row.
+        row = agent.title(10)
+        assert row == agent.elements(TITLE_ROLE)[5], "title 10 is not the sixth row"
+        w.click(self.metrics.boundary_x(row, row["text"]), self.metrics.mid_y(row))
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == "Next steps", headline
+        up, down = agent.one(MOVE_UP_ROLE), agent.one(MOVE_DOWN_ROLE)
+        assert (up["kind"], down["kind"]) == ("button", "label"), (up, down)
+
+        # Three clicks on Move Up, then one on Move Down.
+        steps = [
+            [SIX[0], SIX[1], SIX[2], SIX[3], SIX[5], SIX[4]],
+            [SIX[0], SIX[1], SIX[2], SIX[5], SIX[3], SIX[4]],
+            [SIX[0], SIX[1], SIX[5], SIX[2], SIX[3], SIX[4]],
+        ]
+        for n, order in enumerate(steps):
+            self.click_middle(agent.one(MOVE_UP_ROLE))
+            self.shows(f"up-{n + 1}", order, "Next steps")
+        assert agent.one(MOVE_DOWN_ROLE)["kind"] == "button"
+        self.click_middle(agent.one(MOVE_DOWN_ROLE))
+        self.shows("moved", self.MOVED, "Next steps")
+        # The same slide is selected under the same headline, and a move is
+        # no edit: one deck revision each, no title revision, nothing to undo.
+        assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
+        assert agent.status() == (deck_revision + 4, depth), agent.status()
+        assert {title: agent.revision(title) for title in revisions} == revisions
+        assert (agent.one(MOVE_UP_ROLE), agent.one(MOVE_DOWN_ROLE)) == ({**up}, {**down, "kind": "button", "actions": ["activate"]}), "a move control changed place or ID"
+
+        self.click_middle(agent.one(SAVE_ROLE))
+        deadline = time.monotonic() + 5
+        while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
+            assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
+            time.sleep(0.01)
+        assert read_document_fields(path) == (2, self.MOVED), read_document_fields(path)
+        assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+        print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
+
+    def reopened(self, path: Path) -> None:
+        on_disk = path.read_bytes()
+        self.shows("reopened", self.MOVED, self.MOVED[0][2])
+        assert self.agent.status()[1] == 0
+        assert read_document_fields(path) == (2, self.MOVED) and path.read_bytes() == on_disk
+        print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
+
+
 SAVE_AS_ROLE = "deck.save_as"
 
 
@@ -1356,6 +1462,32 @@ class LiveAdd:
 
 ADD_ROLE = "deck.add_slide"
 UNTITLED = "Untitled slide"
+# How many slides a deck holds: deck.MAX_SLIDES.
+CAPACITY = 12
+CONTROL_ROLES = ("deck.add_slide", "deck.move_up", "deck.move_down", "deck.save", "deck.save_as")
+
+
+def outline_fits(agent: Agent) -> None:
+    """Every slide has a row that is wholly on screen, the rows run top to
+    bottom without touching, the last ends above the status line, and
+    every control is wholly on screen clear of the outline."""
+    rows = agent.elements(TITLE_ROLE)
+    status = agent.one(STATUS_ROLE)
+    for el in rows:
+        assert el["visible_canvas_bounds"] == el["canvas_bounds"], f"a row is partly off screen: {el}"
+    for above, below in zip(rows, rows[1:]):
+        assert above["bounds"]["y"] + above["bounds"]["height"] <= below["bounds"]["y"], (above, below)
+    assert rows[-1]["bounds"]["y"] + rows[-1]["bounds"]["height"] <= status["bounds"]["y"], "the outline runs into the status line"
+    # The mark in the margin is beside the row of the slide on the canvas.
+    mark = agent.one("outline.selected")
+    beside = [el for el in rows if el["bounds"]["y"] == mark["bounds"]["y"]]
+    assert len(beside) == 1 and beside[0]["text"] == agent.one(HEADLINE_ROLE)["text"], (mark, beside)
+    assert mark["bounds"]["x"] + mark["bounds"]["width"] <= beside[0]["bounds"]["x"], mark
+    right = max(el["bounds"]["x"] + el["bounds"]["width"] for el in rows)
+    for role in CONTROL_ROLES:
+        control = agent.one(role)
+        assert control["visible_canvas_bounds"] == control["canvas_bounds"], f"a control is partly off screen: {control}"
+        assert control["bounds"]["x"] >= right, f"a control overlaps the outline: {control}"
 
 
 class AddButton:
@@ -1462,6 +1594,52 @@ class AddButton:
         self.agree("driver-kept-caret", new, "abXcd", before_add[2][2] + 1)
         assert self.titles()[3] == rows[3]
         assert agent.status() == (before_revision + 2, before_depth + 1)
+        still = agent.one(ADD_ROLE)
+        assert still == button, (still, button)
+        print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), preserving the caret at ab|cd; the control is still a button in the same place")
+
+        # Click the visible control until the deck is full. Each click adds
+        # one row, selects it, and leaves every earlier row where it was.
+        for count in range(5, CAPACITY + 1):
+            earlier = agent.elements(TITLE_ROLE)
+            self.click_middle(agent.one(ADD_ROLE))
+            self.wait_rows(count)
+            rows = agent.elements(TITLE_ROLE)
+            assert rows[:-1] == earlier, "adding a slide moved or changed an earlier row"
+            assert rows[-1]["id"] == 2 * count and rows[-1]["text"] == UNTITLED, rows[-1]
+            assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
+            outline_fits(agent)
+        image = w.screenshot("add-button-twelve-rows")
+        for row in agent.elements(TITLE_ROLE):
+            self.painted(image, row, row["text"])
+
+        # The last of the twelve can be picked out and moved with the
+        # controls on screen, and the first can be reached again.
+        rows = agent.elements(TITLE_ROLE)
+        last = rows[-1]
+        w.click(self.metrics.boundary_x(rows[0], rows[0]["text"]), self.metrics.mid_y(rows[0]))
+        assert agent.one(HEADLINE_ROLE)["text"] == rows[0]["text"]
+        w.click(self.metrics.boundary_x(last, UNTITLED), self.metrics.mid_y(last))
+        w.key("ctrl+a")
+        w.text("Twelfth")
+        assert agent.title(last["id"])["text"] == "Twelfth" and agent.one(HEADLINE_ROLE)["text"] == "Twelfth"
+        up, down = agent.one(MOVE_UP_ROLE), agent.one(MOVE_DOWN_ROLE)
+        assert up["kind"] == "button" and down["kind"] == "label", (up, down)
+        order = [el["id"] for el in rows]
+        self.click_middle(up)
+        self.click_middle(up)
+        moved = order[:-3] + [order[-1]] + order[-3:-1]
+        deadline = time.monotonic() + 3
+        while [el["id"] for el in agent.elements(TITLE_ROLE)] != moved:
+            assert time.monotonic() < deadline, ([el["id"] for el in agent.elements(TITLE_ROLE)], moved)
+            time.sleep(0.02)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Twelfth"
+        assert agent.one(MOVE_DOWN_ROLE)["kind"] == "button"
+        outline_fits(agent)
+        image = w.screenshot("add-button-twelfth-moved")
+        self.painted(image, agent.title(last["id"]), "Twelfth")
+        print(f"[add button] ten clicks later the deck holds {CAPACITY} slides, every row inside the window above the status line; the twelfth row was selected, renamed 'Twelfth' and moved up twice with the Move Up button: titles {moved}")
+
         full = agent.one(ADD_ROLE)
         assert full["id"] == button["id"] and full["bounds"] == button["bounds"], full
         assert full["kind"] == "label" and full["text"] == "Deck is full" and full["actions"] == [], full
@@ -1474,10 +1652,10 @@ class AddButton:
         code, reply = agent.call("invoke", str(full["id"]), "activate")
         assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
         assert (self.titles(), agent.status(), agent.one(HEADLINE_ROLE)) == before, "activating the full deck's control changed something"
-        assert len(agent.elements(TITLE_ROLE)) == 4
+        assert len(agent.elements(TITLE_ROLE)) == CAPACITY
         image = w.screenshot("add-button-full")
         assert image.ink_right_edge(full["bounds"]) > full["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
-        print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), preserving the caret at ab|cd; at four slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed no title, revision, undo depth or selection")
+        print(f"[add button] at {CAPACITY} slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
 
 
 class ButtonWhileComposing(AddButton):
@@ -1681,6 +1859,15 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
+        with tempfile.TemporaryDirectory() as six_dir:
+            copy = Path(six_dir) / "project update.visideck"
+            shutil.copyfile(SIX_SLIDES, copy)
+            for step in ("edit", "reopened"):
+                window = Window(normal, sock, capture_dir, copy)
+                getattr(SixSlides(window, Agent(client, sock), Metrics(measure)), step)(copy)
+                code = window.quit()
+                window = None
+                assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir)
         SaveDocument(window, Agent(client, sock), Metrics(measure)).untitled()
         code = window.quit()

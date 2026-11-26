@@ -22,20 +22,31 @@ AGENT :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Agent}
 
 WINDOW_SIZE :: dagda.Size{width = 1180, height = 540}
 
-OUTLINE_ROW :: dagda.Rect{x = 16, y = 16, width = 328, height = 56}
-OUTLINE_ROW_STEP :: f32(64)
-STATUS_BOUNDS :: dagda.Rect{x = 16, y = 476, width = 328, height = 48}
-// Under the outline, which is at most MAX_SLIDES rows, and over the status line.
-ADD_SLIDE_BOUNDS :: dagda.Rect{x = 16, y = 412, width = 328, height = 48}
+// The window is two columns. The left one is the outline: a row for each
+// slide, with room for the largest deck, and the status line under it.
+// The right one is the slide, under a row of controls and over the line
+// that says what the last save came to.
+//
+// Nothing scrolls, so the outline is as tall as deck.MAX_SLIDES rows:
+// every slide a deck can hold has a row on screen, whichever slide is
+// selected, and the controls are in the same place at any size of deck.
+// A larger capacity than fits here needs an outline that scrolls.
+OUTLINE_ROW :: dagda.Rect{x = 16, y = 8, width = 328, height = 36}
+OUTLINE_ROW_STEP :: f32(40)
+// A bar in the margin beside the selected slide's row. Rows look alike,
+// and in a long outline several can read the same, so the row itself
+// cannot say which slide is on the canvas.
+SELECTED_MARK :: dagda.Rect{x = 4, y = 8, width = 8, height = 36}
+STATUS_BOUNDS :: dagda.Rect{x = 16, y = 496, width = 328, height = 36}
+// The controls, left to right over the slide.
+ADD_SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 4, width = 152, height = 36}
 ADD_SLIDE_LABEL :: "Add Slide"
-// Side by side between the outline and Add Slide.
-MOVE_UP_BOUNDS :: dagda.Rect{x = 16, y = 348, width = 160, height = 48}
-MOVE_DOWN_BOUNDS :: dagda.Rect{x = 184, y = 348, width = 160, height = 48}
+MOVE_UP_BOUNDS :: dagda.Rect{x = 520, y = 4, width = 152, height = 36}
+MOVE_DOWN_BOUNDS :: dagda.Rect{x = 680, y = 4, width = 152, height = 36}
 MOVE_UP_LABEL :: "Move Up"
-// Save sits between the outline and the move controls. What the last
-// save came to is written under the slide.
-SAVE_BOUNDS :: dagda.Rect{x = 16, y = 284, width = 160, height = 48}
-SAVE_AS_BOUNDS :: dagda.Rect{x = 184, y = 284, width = 160, height = 48}
+SAVE_BOUNDS :: dagda.Rect{x = 840, y = 4, width = 152, height = 36}
+SAVE_AS_BOUNDS :: dagda.Rect{x = 1000, y = 4, width = 164, height = 36}
+// What the last save came to is written under the slide.
 SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 500, width = 804, height = 36}
 SAVE_LABEL :: "Save"
 SAVE_AS_LABEL :: "Save As"
@@ -134,6 +145,7 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
 //     a field the person is typing in.
 ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
+ROLE_SELECTED :: "outline.selected"
 ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
 ROLE_MOVE_UP :: "deck.move_up"
@@ -142,9 +154,10 @@ ROLE_SAVE_AS :: "deck.save_as"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
-// Room for the largest deck: a row per slide, the status line, the
+// Room for the largest deck: a row per slide, the mark beside the
+// selected one, the status line, five controls, the save line, the
 // slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 9
+ELEMENT_COUNT :: deck.MAX_SLIDES + 10
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -174,6 +187,8 @@ Window :: struct {
 	save_id:    dagda.Object_Id,
 	save_status_id: dagda.Object_Id,
 	save_as_id: dagda.Object_Id,
+	// The mark beside the selected slide's row.
+	mark_id:    dagda.Object_Id,
 	// Where Save writes: the file the deck was opened from, or the one
 	// the last Save As that worked wrote. Empty for a deck that has
 	// neither, which Save cannot save. The window keeps its own copy,
@@ -228,7 +243,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || title_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -316,6 +331,9 @@ window_sync :: proc(w: ^Window) {
 	if title_now_or_later(w, w.save_status_id) {
 		w.save_status_id = 0
 	}
+	if title_now_or_later(w, w.mark_id) {
+		w.mark_id = 0
+	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
@@ -344,6 +362,9 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.save_status_id == 0 {
 		w.save_status_id = new_view_id(w)
+	}
+	if w.mark_id == 0 {
+		w.mark_id = new_view_id(w)
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -638,6 +659,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	// the last Move Down, is the same element as a label, with nothing
 	// to activate.
 	index, _, selected_found := selected_position(w)
+	if selected_found {
+		mark := SELECTED_MARK
+		mark.y += f32(index) * OUTLINE_ROW_STEP
+		w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
+		n += 1
+	}
 	up: dagda.Element_Kind = selected_found && index > 0 ? .Button : .Label
 	down: dagda.Element_Kind = selected_found && index < count - 1 ? .Button : .Label
 	// Save is a button for a deck that has a file and a label for one

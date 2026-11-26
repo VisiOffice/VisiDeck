@@ -5,12 +5,20 @@ import "core:testing"
 import "dagda:dagda"
 import deck "../../deck"
 import add_scenario "../add_slide_scenario"
+import six_scenario "../six_slide_scenario"
 
 // --- The acceptance run, also run as js_wasm32 by scripts/test.sh ---
 
 @(test)
 test_add_slide_acceptance :: proc(t: ^testing.T) {
 	testing.expect_value(t, add_scenario.run(), add_scenario.Outcome.Passed)
+}
+
+// Two slides, four added, six titles and bodies, the last slide moved to
+// second place, saved to the stated bytes and loaded again.
+@(test)
+test_six_slide_acceptance :: proc(t: ^testing.T) {
+	testing.expect_value(t, six_scenario.run(), six_scenario.Outcome.Passed)
 }
 
 // Shape is everything about a deck's slides: how many, their order, and
@@ -113,21 +121,36 @@ test_add_slide_stops_at_the_limit :: proc(t: ^testing.T) {
 	testing.expect_value(t, fourth_err, deck.Error.None)
 	testing.expect_value(t, fourth.slide, deck.Slide_Id(7))
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
+	// Every slide up to the limit is added the same way, with the next
+	// two IDs from the bottom.
+	last := fourth
+	for deck.slide_count(&f.d) < deck.MAX_SLIDES {
+		n := deck.slide_count(&f.d)
+		added, err := deck.add_slide(&f.d, "More", PERSON)
+		testing.expect_value(t, err, deck.Error.None)
+		testing.expect_value(t, added.slide, deck.Slide_Id(2 * n + 1))
+		testing.expect_value(t, added.object.id, dagda.Object_Id(2 * n + 2))
+		last = added
+	}
 	testing.expect_value(t, deck.slide_count(&f.d), deck.MAX_SLIDES)
 
 	before := shape_of(&f.d)
 	events := f.events.count
-	_, err := deck.add_slide(&f.d, "Five", PERSON)
+	_, err := deck.add_slide(&f.d, "One too many", PERSON)
 	testing.expect_value(t, err, deck.Error.Deck_Full)
 	testing.expect(t, shape_of(&f.d) == before)
 	testing.expect_value(t, f.events.count, events)
 
 	// The new slides take part in reordering like any other.
-	testing.expect_value(t, deck.move_slide(&f.d, fourth.slide, 0, PERSON), deck.Error.None)
+	testing.expect_value(t, deck.move_slide(&f.d, last.slide, 0, PERSON), deck.Error.None)
 	testing.expect_value(t, deck.move_slide(&f.d, third.slide, deck.MAX_SLIDES, PERSON), deck.Error.Invalid_Position)
 	order, count := deck.slide_order(&f.d)
-	testing.expect_value(t, count, 4)
-	testing.expect_value(t, order, [deck.MAX_SLIDES]deck.Slide_Id{fourth.slide, f.slides[0], f.slides[1], third.slide})
+	testing.expect_value(t, count, deck.MAX_SLIDES)
+	testing.expect_value(t, order[0], last.slide)
+	testing.expect_value(t, order[1], f.slides[0])
+	testing.expect_value(t, order[2], f.slides[1])
+	testing.expect_value(t, order[3], third.slide)
+	testing.expect_value(t, order[4], fourth.slide)
 
 	// A deck that was never opened has room for nothing.
 	closed: deck.Deck
@@ -320,7 +343,10 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2), .None})
 	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2), .None})
 	testing.expect_value(t, size_of_slides({4}), Size{0, .Unsupported_Slide_Count})
-	testing.expect_value(t, size_of_slides({1, 1, 1, 1, 1}), Size{0, .Unsupported_Slide_Count})
+	too_many: [deck.MAX_SLIDES + 1]int
+	testing.expect_value(t, size_of_slides(too_many[:]), Size{0, .Unsupported_Slide_Count})
+	full: [deck.MAX_SLIDES]int
+	testing.expect_value(t, size_of_slides(full[:]), Size{deck.FORMAT_HEADER_SIZE + deck.MAX_SLIDES * deck.FORMAT_SLIDE_FIXED_SIZE + deck.FORMAT_CHECKSUM_SIZE, .None})
 }
 
 @(test)
@@ -336,8 +362,9 @@ test_loading_changes_the_slide_count_both_ways :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&f.d, four), deck.Codec_Error.None)
 	testing.expect_value(t, deck.slide_count(&f.d), 4)
 	testing.expect_value(t, text_of(t, &f.d, 8), "D")
-	_, full := deck.add_slide(&f.d, "E", PERSON)
-	testing.expect_value(t, full, deck.Error.Deck_Full)
+	fifth, room := deck.add_slide(&f.d, "E", PERSON)
+	testing.expect_value(t, room, deck.Error.None)
+	testing.expect_value(t, fifth.slide, deck.Slide_Id(9))
 
 	testing.expect_value(t, deck.load(&f.d, two), deck.Codec_Error.None)
 	testing.expect_value(t, deck.slide_count(&f.d), 2)
@@ -386,9 +413,9 @@ test_bad_documents_leave_a_grown_deck_alone :: proc(t: ^testing.T) {
 	bad_text := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}, {7, 8, "\xff"}})
 	defer delete(bad_text)
 	refused(t, &d, before, bad_text, .Invalid_Text)
-	five := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}, {7, 8, "D"}, {9, 10, "E"}})
-	defer delete(five)
-	refused(t, &d, before, five, .Unsupported_Slide_Count)
+	too_many := one_too_many()
+	defer delete(too_many)
+	refused(t, &d, before, too_many, .Unsupported_Slide_Count)
 	damaged := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}, {7, 8, "D"}})
 	defer delete(damaged)
 	damaged[len(damaged) - 5] ~= 0x20
@@ -405,7 +432,7 @@ test_bad_documents_leave_a_grown_deck_alone :: proc(t: ^testing.T) {
 }
 
 // upcoming_title_ids says in advance which title IDs the adds will give
-// out, from two slides to four, in decks with ordinary IDs and in decks
+// out, from two slides to a full deck, in decks with ordinary IDs and in decks
 // that hold the highest IDs there are.
 @(test)
 test_upcoming_title_ids_are_the_ones_given_out :: proc(t: ^testing.T) {
@@ -428,20 +455,19 @@ test_upcoming_title_ids_are_the_ones_given_out :: proc(t: ^testing.T) {
 
 		before := shape_of(&d)
 		foreseen, count := deck.upcoming_title_ids(&d)
-		testing.expect_value(t, count, 2)
+		testing.expect_value(t, count, deck.MAX_SLIDES - 2)
 		testing.expect(t, shape_of(&d) == before, "asking changed the deck")
 
-		first, _ := deck.add_slide(&d, "A", PERSON)
-		testing.expect_value(t, first.object.id, foreseen[0])
-		// One fewer, and the rest as they were.
-		after_one, left := deck.upcoming_title_ids(&d)
-		testing.expect_value(t, left, 1)
-		testing.expect_value(t, after_one[0], foreseen[1])
-
-		second, _ := deck.add_slide(&d, "B", PERSON)
-		testing.expect_value(t, second.object.id, foreseen[1])
-		_, none := deck.upcoming_title_ids(&d)
-		testing.expect_value(t, none, 0)
+		for i in 0 ..< count {
+			added, _ := deck.add_slide(&d, "A", PERSON)
+			testing.expect_value(t, added.object.id, foreseen[i])
+			// One fewer, and the rest as they were.
+			rest, left := deck.upcoming_title_ids(&d)
+			testing.expect_value(t, left, count - i - 1)
+			for id, j in rest[:left] {
+				testing.expect_value(t, id, foreseen[i + 1 + j])
+			}
+		}
 	}
 	closed: deck.Deck
 	_, never := deck.upcoming_title_ids(&closed)

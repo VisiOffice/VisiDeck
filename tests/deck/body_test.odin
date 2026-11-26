@@ -203,20 +203,21 @@ test_version_1_bodies_keep_clear_of_high_ids :: proc(t: ^testing.T) {
 	// What add_slide will give out is what the upcoming lists said.
 	titles, title_count := deck.upcoming_title_ids(&d)
 	bodies, body_count := deck.upcoming_body_ids(&d)
-	testing.expect_value(t, title_count, 2)
-	testing.expect_value(t, body_count, 2)
-	for i in 0 ..< 2 {
+	testing.expect_value(t, title_count, deck.MAX_SLIDES - 2)
+	testing.expect_value(t, body_count, deck.MAX_SLIDES - 2)
+	for i in 0 ..< title_count {
 		added, err := deck.add_slide(&d, "more", PERSON)
 		testing.expect_value(t, err, deck.Error.None)
 		testing.expect_value(t, added.object.id, titles[i])
 		testing.expect_value(t, body_of(t, &d, added.slide).object.id, bodies[i])
 	}
-	// Twelve IDs, all different, none zero.
+	// A slide, a title and a body ID for each slide of a full deck, all
+	// different, none zero.
 	ids := deck.ids_in_use(&d)
 	all: [deck.MAX_IDS]u64
 	n := copy(all[:], ids.structural[:ids.n])
 	n += copy(all[n:], ids.bodies[:ids.body_count])
-	testing.expect_value(t, n, 12)
+	testing.expect_value(t, n, deck.MAX_IDS)
 	for id, i in all[:n] {
 		testing.expect(t, id != 0)
 		for j in 0 ..< i {

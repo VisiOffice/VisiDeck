@@ -7,9 +7,12 @@ the deck to it and takes finished edits back.
 
 - Click an outline row to select that slide and edit its title there.
 - Click the headline on the slide to edit the same title there.
-- Click Add Slide, under the outline, to append a slide titled "Untitled slide".
+- Click Add Slide, over the slide, to append a slide titled "Untitled slide".
   It is selected, so its headline is on the slide to click and type in. A deck
-  holds four slides; at four the control reads "Deck is full" and does nothing.
+  holds twelve slides; at twelve the control reads "Deck is full" and does
+  nothing.
+- Move Up and Move Down, beside it, move the selected slide one place.
+- A bar in the margin marks the row of the slide that is on the canvas.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
   Shift to select. Ctrl+A selects all. Backspace and Delete remove a character
@@ -57,7 +60,11 @@ and it finds the title behind a field by looking the field up.
 `build/visideck --open <file>` starts the window on a saved document instead of
 the built-in two slides. There is no file picker yet.
 
-A document holds two to four slides. The window shows a row for each, in
+A document holds two to twelve slides (`deck.MAX_SLIDES`). The outline is as
+tall as twelve rows and does not scroll, so every slide a deck can hold has a
+row on screen whichever slide is selected, and the controls sit in a row over
+the slide where a growing outline cannot reach them. A capacity above twelve
+needs an outline that scrolls. The window shows a row for each slide, in
 presentation order, and offers that many titles to an agent and twice that many
 fields to the host: a row and a headline per title. A slide added
 to the deck while the window is open is in the next frame: its row, its
@@ -71,7 +78,7 @@ dispatch. A local activation selects the appended slide. A driver activation
 keeps the current slide, editable field, caret, and any active composition.
 The same reading decides who the add is recorded as: a driver activation is
 the desktop author's agent, a local one is the person, under one author ID.
-At four slides the control becomes a label.
+At twelve slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
 path as a version 1 document. `save_document` in `save.odin` first looks at the destination by its metadata
@@ -127,7 +134,7 @@ refuses the flag like any unknown argument.
 
 The host is handed two lists when it starts, the fields it may edit and the
 edits an agent is offered, and reads them again each time it needs them. Both
-are as long as a four-slide deck needs from the start, and the window rewrites
+are as long as a full twelve-slide deck needs from the start, and the window rewrites
 their contents before each frame; spare entries repeat the first, which Dagda
 ignores. The host keeps focus, selection and a composition by a field's ID, so
 no field changes its ID while it exists: the window keeps its own elements off

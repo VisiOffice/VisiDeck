@@ -34,9 +34,10 @@ FIXTURE_V1 := #load("../fixtures/four-slides-v1.visideck")
 // What the fixture holds, in presentation order. Slides 3 and 1, with
 // titles 4 and 2, are the two-slide document's own. Slides 5 and 7 were
 // appended, and slide 5 was then moved to the front.
-EXPECTED_SLIDES :: [deck.MAX_SLIDES]deck.Slide_Id{5, 3, 1, 7}
-EXPECTED_TITLES :: [deck.MAX_SLIDES]dagda.Object_Id{6, 4, 2, 8}
-EXPECTED_TEXTS :: [deck.MAX_SLIDES]string{THIRD_RENAMED, PENDING_RENAME, codec_scenario.FIRST, FOURTH_ADDED}
+EXPECTED_COUNT :: 4
+EXPECTED_SLIDES :: [EXPECTED_COUNT]deck.Slide_Id{5, 3, 1, 7}
+EXPECTED_TITLES :: [EXPECTED_COUNT]dagda.Object_Id{6, 4, 2, 8}
+EXPECTED_TEXTS :: [EXPECTED_COUNT]string{THIRD_RENAMED, PENDING_RENAME, codec_scenario.FIRST, FOURTH_ADDED}
 
 MAX_DOCUMENT :: 512
 
@@ -46,7 +47,6 @@ Outcome :: enum i32 {
 	Bridge_Failed,
 	Third_Not_Added,
 	Fourth_Not_Added,
-	Fifth_Was_Added,
 	Existing_Slides_Changed,
 	New_Title_Not_Discovered,
 	Rename_By_Discovered_Id_Failed,
@@ -94,12 +94,8 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	if fourth_err != .None || fourth.slide != 7 || fourth.object.id != 8 || deck.slide_count(&d) != 4 {
 		return 0, .Fourth_Not_Added
 	}
-	if _, err := deck.add_slide(&d, "Fifth slide", PERSON); err != .Deck_Full || deck.slide_count(&d) != 4 {
-		return 0, .Fifth_Was_Added
-	}
 	order, count := deck.slide_order(&d)
-	appended := [deck.MAX_SLIDES]deck.Slide_Id{3, 1, 5, 7}
-	if count != 4 || order != appended {
+	if count != 4 || order[0] != 3 || order[1] != 1 || order[2] != 5 || order[3] != 7 {
 		return 0, .Existing_Slides_Changed
 	}
 	for was in ([2]deck.Title_Snapshot{before, untouched}) {
@@ -174,13 +170,16 @@ holds_expected :: proc(document: []u8) -> Outcome {
 		return .Load_Failed
 	}
 	defer deck.destroy(&fresh)
-	order, count := deck.slide_order(&fresh)
-	if count != 4 {
+	all, count := deck.slide_order(&fresh)
+	if count != EXPECTED_COUNT {
 		return .Slide_Count_Not_Preserved
 	}
+	order := all[:count]
 	expected := EXPECTED_SLIDES
-	if order != expected {
-		return .Order_Not_Preserved
+	for slide, i in order {
+		if slide != expected[i] {
+			return .Order_Not_Preserved
+		}
 	}
 	titles := EXPECTED_TITLES
 	texts := EXPECTED_TEXTS

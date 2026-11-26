@@ -443,10 +443,16 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	late := bridge.commit(&b, pending, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Second, late"), PERSON)
 	testing.expect_value(t, late.result, dagda.Edit_Result.Applied)
 
+	// Every slide up to the limit is advertised, title then body.
+	for deck.slide_count(&d) < deck.MAX_SLIDES {
+		_, more := bridge.add_slide(&b, "More", PERSON)
+		testing.expect_value(t, more, deck.Error.None)
+	}
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 	// A full deck: nothing is added and discovery is unchanged.
-	_, full := bridge.add_slide(&b, "Fifth", PERSON)
+	_, full := bridge.add_slide(&b, "One too many", PERSON)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 8)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 
 	// Discovery follows a reorder too.
 	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)

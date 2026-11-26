@@ -54,9 +54,23 @@ import "dagda:dagda"
 
 // SLIDE_COUNT is how many slides init creates. MIN_SLIDES and MAX_SLIDES
 // bound how many a deck can hold, in memory and in a saved document.
+//
+// MAX_SLIDES is the deck's capacity, and one number for every front end.
+// Twelve is what the native window's outline shows at once without
+// scrolling, a row for each slide, and it covers a short working deck.
+// Nothing in this package is sized for twelve in particular: storage is
+// a fixed array per slide, the ID searches and the duplicate check on
+// load are quadratic in a few dozen IDs, and the format has no limit of
+// its own. Raising the number means recompiling every reader, and an
+// outline that scrolls. A reader built with a smaller MAX_SLIDES refuses
+// a larger document with Unsupported_Slide_Count; see codec.odin.
+//
+// Arrays this package returns by value (slide_order, the upcoming ID
+// lists, parse) are MAX_SLIDES long; only the first count entries mean
+// anything.
 SLIDE_COUNT :: 2
 MIN_SLIDES :: SLIDE_COUNT
-MAX_SLIDES :: 4
+MAX_SLIDES :: 12
 MAX_OBSERVERS :: 4
 
 // Semantic role of a slide's title, as reported in dagda.Object_Info.
