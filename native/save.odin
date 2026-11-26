@@ -2,6 +2,8 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
+import "core:sys/posix"
 import deck "../deck"
 
 // How many temporary names a save tries before giving up. Each is
@@ -43,19 +45,48 @@ save_create_temp :: proc(path: string) -> (file: ^os.File, name: string, ok: boo
 	return nil, "", false
 }
 
+// save_inspect looks at what is at path without opening it. It asks
+// the file system for the entry's metadata and nothing else, so it
+// returns at once whatever is there: opening a named pipe that has no
+// writer would wait for one, for ever.
+//
+// A destination that is not there is fine (exists = false). One that
+// is an ordinary file is fine, and its permission bits come back. A
+// link is followed to what it names. Anything else is refused:
+// Not_A_File for a pipe, a directory, a device or a socket, and
+// Inspect_Failed if the file system would not say.
+save_inspect :: proc(path: string) -> (exists: bool, perm: os.Permissions, err: Save_Error) {
+	cpath := strings.clone_to_cstring(path)
+	defer delete(cpath)
+	st: posix.stat_t
+	if posix.stat(cpath, &st) != .OK {
+		if posix.errno() == .ENOENT {
+			return false, {}, .None
+		}
+		return false, {}, .Inspect_Failed
+	}
+	if !posix.S_ISREG(st.st_mode) {
+		return true, {}, .Not_A_File
+	}
+	bits := u32(transmute(posix._mode_t)st.st_mode) & 0o777
+	return true, transmute(os.Permissions)bits, .None
+}
+
 // save_document writes the deck to path as a version 1 document.
 //
-//  1. The whole document is encoded in memory.
-//  2. A new temporary file is created beside path, exclusively and
+//  1. The destination is inspected, by metadata only (save_inspect).
+//     It must be an ordinary file or not be there. Anything else stops
+//     the save before a file is created.
+//  2. The whole document is encoded in memory.
+//  3. A new temporary file is created beside path, exclusively and
 //     readable by the owner alone (save_create_temp).
-//  3. The document is written in full.
-//  4. The destination is looked at. If it exists, its permission bits
-//     are applied to the open temporary file, so the result has them
-//     whatever the umask. If it does not exist, which means it was
-//     removed since it was opened, the new document stays private to
-//     the owner. Any other answer stops the save.
-//  5. The file is flushed to disk and closed, and both are checked.
-//  6. The temporary file is renamed over path, which replaces the
+//  4. The document is written in full.
+//  5. If the destination existed, its permission bits are applied to
+//     the open temporary file, so the result has them whatever the
+//     umask. If it did not, the new document stays private to the
+//     owner.
+//  6. The file is flushed to disk and closed, and both are checked.
+//  7. The temporary file is renamed over path, which replaces the
 //     destination in one step.
 //
 // A reader of path sees the old document or the new one, never part
@@ -66,6 +97,11 @@ save_create_temp :: proc(path: string) -> (file: ^os.File, name: string, ok: boo
 // The temporary file is in the destination's directory because a
 // rename is only atomic within one file system.
 save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
+	exists, perm, inspect_err := save_inspect(path)
+	if inspect_err != .None {
+		return inspect_err
+	}
+
 	data, encode_err := deck.save(doc)
 	if encode_err != .None {
 		return .Encode_Failed
@@ -88,19 +124,8 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 			failed = .Write_Failed
 		}
 	}
-	if failed == .None {
-		info, stat_err := os.stat(path, context.allocator)
-		switch {
-		case stat_err == nil:
-			if os.fchmod(file, info.mode) != nil {
-				failed = .Write_Failed
-			}
-			os.file_info_delete(info, context.allocator)
-		case stat_err == os.General_Error.Not_Exist:
-			// Nothing to copy: the file keeps SAVE_TEMP_PERMISSIONS.
-		case:
-			failed = .Inspect_Failed
-		}
+	if failed == .None && exists && os.fchmod(file, perm) != nil {
+		failed = .Write_Failed
 	}
 	if failed == .None && os.sync(file) != nil {
 		failed = .Write_Failed

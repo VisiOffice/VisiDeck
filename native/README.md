@@ -74,7 +74,9 @@ the desktop author's agent, a local one is the person, under one author ID.
 At four slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 1 document. `save_document` in `save.odin` encodes the whole
+path as a version 1 document. `save_document` in `save.odin` first looks at the destination by its metadata
+alone, without opening it, and refuses anything that is not an ordinary file
+(a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same
 directory and readable by its owner alone, then gives that file the
 destination's permission bits (a destination that has gone leaves the new file

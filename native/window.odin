@@ -53,9 +53,12 @@ Save_Error :: enum {
 	Create_Failed,
 	// The temporary file could not be written in full or flushed.
 	Write_Failed,
-	// The document is there but its permissions could not be read, so
-	// the new file could not be given them.
+	// The destination is there but could not be looked at, so the new
+	// file could not be given its permissions.
 	Inspect_Failed,
+	// The destination is something other than an ordinary file: a
+	// named pipe, a directory, a device. It is left alone.
+	Not_A_File,
 	// The temporary file could not be moved over the document.
 	Replace_Failed,
 	// Save As could not ask where to save: the chooser did not open.
@@ -88,6 +91,8 @@ save_error_message :: proc(err: Save_Error) -> string {
 		return "Not saved: could not write the new file."
 	case .Inspect_Failed:
 		return "Not saved: could not read the document's permissions."
+	case .Not_A_File:
+		return "Not saved: that is not an ordinary file."
 	case .Replace_Failed:
 		return "Not saved: could not replace the document."
 	case .Chooser_Failed:

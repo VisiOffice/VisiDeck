@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "core:time"
 import "dagda:dagda"
 import deck "../deck"
 
@@ -117,8 +118,8 @@ test_save_replaces_the_document_and_changes_nothing_else :: proc(t: ^testing.T) 
 	testing.expect_value(t, save_status(w), "")
 }
 
-// A save that cannot create its temporary file, and one that cannot
-// replace the destination: the file, the deck and the window's state
+// A save that cannot create its temporary file, and one whose
+// destination is not a file: the file, the deck and the window's state
 // are as they were, the error is on screen, and a later save works.
 @(test)
 test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
@@ -146,7 +147,7 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_status(w), save_error_message(.Create_Failed))
 	testing.expect(t, !os.exists(missing))
 
-	// The destination is a directory with something in it: the rename is refused.
+	// The destination is a directory: refused before anything is created.
 	blocked := fmt.aprintf("%s/blocked", dir)
 	defer delete(blocked)
 	inside := fmt.aprintf("%s/kept.txt", blocked)
@@ -155,8 +156,8 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(inside, "kept"), nil)
 	window_set_document(w, blocked, save_document)
 	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.save_error, Save_Error.Replace_Failed)
-	testing.expect_value(t, save_status(w), save_error_message(.Replace_Failed))
+	testing.expect_value(t, w.save_error, Save_Error.Not_A_File)
+	testing.expect_value(t, save_status(w), save_error_message(.Not_A_File))
 	kept, _ := os.read_entire_file(inside, context.allocator)
 	defer delete(kept)
 	testing.expect_value(t, string(kept), "kept")
@@ -172,7 +173,7 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	first, _ := deck.snapshot(&f.doc, 6)
 	testing.expect_value(t, first.text, "changed")
 	testing.expect(t, window_commit(&f.window, 6, "changed again"))
-	testing.expect_value(t, save_status(w), save_error_message(.Replace_Failed))
+	testing.expect_value(t, save_status(w), save_error_message(.Not_A_File))
 
 	// A save that works clears it.
 	good := fmt.aprintf("%s/deck.visideck", dir)
@@ -228,7 +229,7 @@ test_save_leaves_an_occupied_temporary_name_alone :: proc(t: ^testing.T) {
 		deck.destroy(&reopened)
 	}
 
-	// A save that fails after creating its own file removes that one only.
+	// A save that is refused beside an occupied name leaves it alone too.
 	blocked := fmt.aprintf("%s/blocked", dir)
 	defer delete(blocked)
 	inside := fmt.aprintf("%s/kept.txt", blocked)
@@ -238,7 +239,7 @@ test_save_leaves_an_occupied_temporary_name_alone :: proc(t: ^testing.T) {
 	taken := save_temp_name(blocked, 0)
 	defer delete(taken)
 	testing.expect_value(t, os.write_entire_file(taken, "someone else's"), nil)
-	testing.expect_value(t, save_document(&f.doc, blocked), Save_Error.Replace_Failed)
+	testing.expect_value(t, save_document(&f.doc, blocked), Save_Error.Not_A_File)
 	still_theirs(t, taken)
 	still_theirs(t, neighbour)
 	testing.expect_value(t, count(dir), 4)
@@ -511,5 +512,77 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	testing.expect_value(t, title_6_in(t, a), "unsaved")
 	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
 	only_entry(t, dir, "a.visideck")
+	free_all(context.temp_allocator)
+}
+
+// Save As is pointed at a named pipe nobody is writing to. Opening it
+// would wait for a writer that never comes; the save must not open it.
+// It is refused at once, the pipe is still a pipe, nothing is left
+// beside it, and the document is the one it was.
+@(test)
+test_save_as_refuses_a_named_pipe_without_waiting :: proc(t: ^testing.T) {
+	// If the save does wait, fail instead of hanging the run.
+	testing.set_fail_timeout(t, 10 * time.Second)
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	a := fmt.aprintf("%s/a.visideck", dir)
+	defer delete(a)
+	pipe := fmt.aprintf("%s/pipe.visideck", dir)
+	defer delete(pipe)
+	cpipe := strings.clone_to_cstring(pipe)
+	defer delete(cpipe)
+	testing.expect_value(t, posix.mkfifo(cpipe, {.IRUSR, .IWUSR}), posix.result.OK)
+
+	is_pipe :: proc(cpath: cstring) -> bool {
+		st: posix.stat_t
+		return posix.stat(cpath, &st) == .OK && posix.S_ISFIFO(st.st_mode)
+	}
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect_value(t, save_document(&f.doc, a), Save_Error.None)
+	testing.expect(t, window_set_document(w, a, save_document))
+	window_set_chooser(w, ask)
+	testing.expect(t, window_commit(w, 6, "unsaved"))
+	revision, depth := f.doc.revision, deck.history_len(&f.doc)
+
+	started := time.tick_now()
+	exists, _, inspect_err := save_inspect(pipe)
+	testing.expect(t, exists)
+	testing.expect_value(t, inspect_err, Save_Error.Not_A_File)
+	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, window_save_as_chosen(w, pipe, true), Save_Error.Not_A_File)
+	testing.expect(t, time.tick_since(started) < 2 * time.Second, "the save waited on the pipe")
+
+	testing.expect_value(t, save_status(w), save_error_message(.Not_A_File))
+	testing.expect(t, is_pipe(cpipe), "the pipe was replaced or removed")
+	entries, _ := os.read_directory_by_path(dir, 0, context.allocator)
+	testing.expect_value(t, len(entries), 2) // a.visideck and the pipe: no temporary file
+	os.file_info_slice_delete(entries, context.allocator)
+	testing.expect_value(t, w.path, a)
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+
+	// The ordinary Save still goes to the document it had.
+	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
+	testing.expect_value(t, title_6_in(t, a), "unsaved")
+	testing.expect(t, is_pipe(cpipe))
+
+	// A directory is refused the same way, and a missing destination is still fine.
+	_, _, dir_err := save_inspect(dir)
+	testing.expect_value(t, dir_err, Save_Error.Not_A_File)
+	gone := fmt.aprintf("%s/gone.visideck", dir)
+	defer delete(gone)
+	there, _, gone_err := save_inspect(gone)
+	testing.expect(t, !there)
+	testing.expect_value(t, gone_err, Save_Error.None)
 	free_all(context.temp_allocator)
 }

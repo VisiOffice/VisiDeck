@@ -1175,12 +1175,32 @@ class SaveAs(SaveDocument):
         assert self.deck() == before and agent.status() == status, "a failed Save As changed the deck"
         assert not missing.exists() and not missing.parent.exists()
         assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
+        # A named pipe with nobody writing to it. Opening it would wait for
+        # ever; the window must refuse it at once and stay responsive.
+        pipe = b.parent / "pipe.visideck"
+        os.mkfifo(pipe, 0o600)
+        self.choose(pipe)
+        started = time.monotonic()
+        self.click_save_as()
+        while not self.save_line().endswith("not an ordinary file."):
+            assert time.monotonic() - started < 5, f"no refusal of the pipe within 5 s: {self.save_line()!r}"
+            time.sleep(0.01)
+        took = time.monotonic() - started
+        pipe_message = self.save_line()
+        self.shown(w.screenshot("save-as-pipe"), pipe_message)
+        assert stat.S_ISFIFO(pipe.stat().st_mode), "the pipe was replaced"
+        assert sorted(p.name for p in b.parent.iterdir()) == sorted([a.name, b.name, pipe.name]), "a temporary file was left"
+        assert self.deck() == before and agent.status() == status
+        assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
         # The document is still B: Save writes the unsaved edit there.
         self.choose(None)
         self.click_save()
         self.wait_line("Saved")
         assert read_document(b)[3] == (7, 8, "Fourth!!? slide") and a.read_bytes() == a_bytes
+        assert stat.S_ISFIFO(pipe.stat().st_mode)
+        pipe.unlink()
         assert sorted(p.name for p in b.parent.iterdir()) == sorted([a.name, b.name])
+        print(f"[save as] Save As to a named pipe with no writer was refused in {took * 1000:.0f} ms with {pipe_message!r}; the pipe is still a pipe, nothing was left beside it, and the window kept answering")
         self.saved = read_document(b)
         print(f"[save as] a cancelled Save As changed nothing; Save As to a path in a directory that does not exist showed {message!r}, wrote nothing and kept the unsaved edit; the next Save still went to {b.name!r}")
 
