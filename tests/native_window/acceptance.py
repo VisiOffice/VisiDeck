@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""Process acceptance for the VisiDeck window.
+
+Starts the real window, drives it with SDL events pushed through the
+host's --control-stdin channel, and checks every result three ways: the
+pixels of the outline row, the pixels of the canvas headline, and what a
+separate dagda-client process sees over the window's socket.
+
+    acceptance.py <visideck> <dagda-client> <measure> [capture-dir]
+
+SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
+"""
+
+import json
+import math
+import os
+import select
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+TITLE_ROLE = "slide.title"
+HEADLINE_ROLE = "canvas.headline"
+STATUS_ROLE = "deck.status"
+EDIT = "replace_text"
+
+SLIDE_A = "Quarterly results"
+SLIDE_B = "Next steps"
+# "Cafe" followed by U+0301, a combining acute accent: one grapheme, two code points.
+E_ACUTE = "é"
+CAFE = "Caf" + E_ACUTE + " menu"
+
+# Colours the host paints an editable field with.
+CARET = (255, 206, 84)
+PREEDIT_BG = (62, 78, 118)
+SELECTION_BG = (58, 108, 190)
+FOCUS_BORDER = (108, 178, 255)
+
+
+class Window:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None) -> None:
+        self.sock = sock
+        self.capture_dir = capture_dir
+        self.shots = 0
+        opened = ["--open", str(document)] if document else []
+        self.proc = subprocess.Popen(
+            [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        )
+        self.buf = bytearray()
+        ready = self.read_line("startup")
+        assert ready == f"Listening {sock}", f"unexpected startup line: {ready!r}"
+
+    def read_line(self, stage: str, timeout: float = 10.0) -> str:
+        deadline = time.monotonic() + timeout
+        fd = self.proc.stdout.fileno()
+        while True:
+            nl = self.buf.find(b"\n")
+            if nl >= 0:
+                line = bytes(self.buf[:nl])
+                del self.buf[: nl + 1]
+                return line.decode("utf-8").rstrip("\r")
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, f"timed out waiting for the window during {stage}"
+            if select.select([fd], [], [], remaining)[0]:
+                chunk = os.read(fd, 4096)
+                assert chunk, f"the window exited during {stage}"
+                self.buf.extend(chunk)
+
+    def control(self, command: str) -> str:
+        self.proc.stdin.write((command + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+        reply = self.read_line(f"control {command!r}")
+        assert reply.startswith("CONTROL_OK"), f"control {command!r} failed: {reply!r}"
+        return reply
+
+    def click(self, x: float, y: float) -> None:
+        self.control(f"click {x:.2f} {y:.2f}")
+
+    def key(self, name: str, times: int = 1) -> None:
+        for _ in range(times):
+            self.control(f"key {name}")
+
+    def text(self, text: str) -> None:
+        self.control(f"text {text}")
+
+    def preedit(self, text: str) -> None:
+        self.control(f"preedit {text}")
+
+    def screenshot(self, name: str) -> "Image":
+        self.shots += 1
+        path = self.capture_dir / f"{self.shots:02d}-{name}.png"
+        self.control(f"screenshot {path}")
+        return Image(path)
+
+    def quit(self) -> int:
+        self.control("quit")
+        code = self.proc.wait(timeout=5)
+        self.close()
+        return code
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=3)
+        for stream in (self.proc.stdin, self.proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+class Agent:
+    """Each call is a new dagda-client process talking to the window's socket."""
+
+    def __init__(self, binary: Path, sock: Path) -> None:
+        self.binary = binary
+        self.sock = sock
+        self.last_args: tuple[str, ...] = ()
+
+    def call(self, *args: str) -> tuple[int, dict]:
+        self.last_args = args
+        done = subprocess.run([str(self.binary), str(self.sock), *args], capture_output=True, text=True, timeout=10)
+        line = done.stdout.strip()
+        assert line, f"dagda-client {args} printed nothing: {done.stderr!r}"
+        return done.returncode, json.loads(line)
+
+    def elements(self, role: str) -> list[dict]:
+        code, reply = self.call("inspect", role)
+        assert code == 0 and reply["ok"] is True, (role, code, reply)
+        return reply["elements"]
+
+    def one(self, role: str) -> dict:
+        found = self.elements(role)
+        assert len(found) == 1, (role, found)
+        return found[0]
+
+    def title(self, title_id: int) -> dict:
+        matches = [el for el in self.elements(TITLE_ROLE) if el["id"] == title_id]
+        assert len(matches) == 1, f"title {title_id} must be discoverable exactly once: {matches}"
+        return matches[0]
+
+    def revision(self, title_id: int) -> int:
+        code, reply = self.call("edits", str(title_id))
+        assert code == 0 and reply["id"] == title_id, (code, reply)
+        assert reply["edits"] == [{"name": EDIT, "argument": "text"}], reply
+        return reply["revision"]
+
+    def rename(self, op: str, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
+        return self.call(op, str(title_id), EDIT, str(base_revision), "text", text)
+
+    def status(self) -> tuple[int, int]:
+        """The deck's own revision and how many changes can still be undone."""
+        text = self.one(STATUS_ROLE)["text"]
+        words = text.replace(",", "").split()
+        assert words[0] == "revision" and words[2:4] == ["undo", "depth"], text
+        return int(words[1]), int(words[4])
+
+
+class Image:
+    def __init__(self, path: Path) -> None:
+        data = path.read_bytes()
+        assert data[:8] == b"\x89PNG\r\n\x1a\n", path
+        pos, idat = 8, bytearray()
+        while pos < len(data):
+            (length,) = struct.unpack(">I", data[pos : pos + 4])
+            kind = data[pos + 4 : pos + 8]
+            chunk = data[pos + 8 : pos + 8 + length]
+            pos += 12 + length
+            if kind == b"IHDR":
+                self.width, self.height, depth, colour = struct.unpack(">IIBB", chunk[:10])
+                assert depth == 8 and colour in (2, 6), (depth, colour)
+                self.bpp = 3 if colour == 2 else 4
+            elif kind == b"IDAT":
+                idat.extend(chunk)
+        raw = zlib.decompress(bytes(idat))
+        stride = self.width * self.bpp
+        self.rows = []
+        for y in range(self.height):
+            start = y * (stride + 1)
+            assert raw[start] == 0, f"{path}: PNG row filter {raw[start]} is not supported"
+            self.rows.append(raw[start + 1 : start + 1 + stride])
+        self.path = path
+
+    def pixels(self, bounds: dict, inset: int = 0):
+        x0 = max(0, math.floor(bounds["x"]) + inset)
+        y0 = max(0, math.floor(bounds["y"]) + inset)
+        x1 = min(self.width, math.ceil(bounds["x"] + bounds["width"]) - inset)
+        y1 = min(self.height, math.ceil(bounds["y"] + bounds["height"]) - inset)
+        for y in range(y0, y1):
+            row = self.rows[y]
+            for x in range(x0, x1):
+                i = x * self.bpp
+                yield x, y, (row[i], row[i + 1], row[i + 2])
+
+    def count(self, bounds: dict, colour: tuple[int, int, int]) -> int:
+        return sum(1 for _, _, p in self.pixels(bounds) if close(p, colour))
+
+    def ink_right_edge(self, bounds: dict) -> float:
+        """x of the rightmost near-white glyph pixel inside the field, or -1."""
+        edge = -1
+        for x, _, p in self.pixels(bounds, inset=4):
+            if min(p) >= 160 and x > edge:
+                edge = x
+        return edge
+
+
+def close(p, target, tolerance: int = 8) -> bool:
+    return all(abs(a - b) <= tolerance for a, b in zip(p, target))
+
+
+class Metrics:
+    """Where the host paints a field's text, from its inspected bounds.
+
+    Insertion points come from the painter's prefix widths, measured by a
+    separate helper process. Nothing here asks the hit test.
+    """
+
+    def __init__(self, measure: Path) -> None:
+        self.measure = measure
+        self.cache: dict[tuple[int, str], float] = {}
+
+    @staticmethod
+    def scale(el: dict) -> float:
+        return el["bounds"]["width"] / el["canvas_bounds"]["width"]
+
+    def px(self, el: dict) -> float:
+        return max(24 * min(max(self.scale(el), 0.4), 2.0), 12)
+
+    def text_x(self, el: dict) -> float:
+        return el["bounds"]["x"] + max(16 * min(max(self.scale(el), 0.4), 2.0), 10)
+
+    def mid_y(self, el: dict) -> float:
+        return el["bounds"]["y"] + el["bounds"]["height"] * 0.5
+
+    def width(self, el: dict, text: str) -> float:
+        if not text:
+            return 0.0
+        px = self.px(el)
+        key = (round(px), text)
+        if key not in self.cache:
+            out = subprocess.run([str(self.measure), f"{px:.4f}", text], capture_output=True, text=True, check=True)
+            self.cache[key] = float(out.stdout.strip())
+        return self.cache[key]
+
+    def boundary_x(self, el: dict, prefix: str) -> float:
+        assert el["text"].startswith(prefix), (el["text"], prefix)
+        return self.text_x(el) + self.width(el, prefix)
+
+
+class Acceptance:
+    def __init__(self, window: Window, agent: Agent, metrics: Metrics) -> None:
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+        titles = agent.elements(TITLE_ROLE)
+        assert [el["text"] for el in titles] == [SLIDE_A, SLIDE_B], titles
+        self.a, self.b = titles[0]["id"], titles[1]["id"]
+        assert self.a != self.b
+
+    def row(self, title_id: int | None = None) -> dict:
+        return self.agent.title(self.b if title_id is None else title_id)
+
+    def headline(self) -> dict:
+        return self.agent.one(HEADLINE_ROLE)
+
+    def click_boundary(self, el: dict, prefix: str) -> None:
+        self.window.click(self.metrics.boundary_x(el, prefix), self.metrics.mid_y(el))
+
+    def expect_painted(self, image: Image, el: dict, text: str) -> None:
+        """The field's glyphs end where the painter would end this exact text."""
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def expect_title(self, name: str, text: str, revision: int) -> Image:
+        """Outline row, headline and agent inspection all hold exactly `text`; slide A is as it began."""
+        row, headline = self.row(), self.headline()
+        assert row["text"].encode() == text.encode(), (row["text"], text)
+        assert headline["text"].encode() == text.encode(), (headline["text"], text)
+        assert headline["id"] != row["id"], "the two fields must be distinct elements"
+        assert self.agent.revision(self.b) == revision, (self.agent.revision(self.b), revision)
+        image = self.window.screenshot(name)
+        self.expect_painted(image, row, text)
+        self.expect_painted(image, headline, text)
+        other = self.row(self.a)
+        assert other["text"] == SLIDE_A and self.agent.revision(self.a) == 0, other
+        self.expect_painted(image, other, SLIDE_A)
+        return image
+
+    # 0. One document target per title.
+    def discovery(self) -> None:
+        headline = self.headline()
+        assert headline["text"] == SLIDE_A, "the canvas starts on slide A"
+        assert headline["id"] not in (self.a, self.b)
+        assert self.agent.revision(self.b) == 0
+        code, reply = self.agent.call("edits", str(headline["id"]))
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+        code, reply = self.agent.rename("preview", headline["id"], 0, "x")
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+        print(f"[0] discovery: titles {self.a} and {self.b}; headline element {headline['id']} offers no edits")
+
+    # 1. Click a known insertion point in slide B's outline row and type, twice.
+    def outline_clicks(self) -> None:
+        self.click_boundary(self.row(), "Next")
+        self.window.text(" two")
+        self.expect_title("outline-first-click", "Next two steps", 1)
+        self.click_boundary(self.row(), "Next two")
+        self.window.text(" big")
+        self.expect_title("outline-second-click", "Next two big steps", 2)
+        print("[1] outline: two clicks in slide B's row inserted at the clicked boundaries")
+
+    # 1, continued: the same on the resized, scaled canvas.
+    def canvas_clicks(self) -> None:
+        before = self.headline()
+        self.window.control("resize 940x700")
+        after = self.headline()
+        scale = self.metrics.scale(after)
+        assert abs(scale - 1.0) > 0.05, f"the canvas is not scaled: {after}"
+        if os.environ.get("SDL_VIDEODRIVER") in ("dummy", "offscreen"):
+            assert abs(scale - 940 / 1180) < 1e-3, scale
+            assert after["bounds"]["y"] > before["bounds"]["y"] * scale + 100, "the canvas is not letterboxed"
+        self.click_boundary(after, "Next ")
+        self.window.text("ten ")
+        self.expect_title("canvas-first-click", "Next ten two big steps", 3)
+        self.click_boundary(self.headline(), "Next ten")
+        self.window.text(",")
+        self.expect_title("canvas-second-click", "Next ten, two big steps", 4)
+        print(f"[1] canvas: two clicks in the headline at scale {scale:.4f}, origin x {after['bounds']['x']:.2f}")
+
+    # Placing or moving the caret is not an edit.
+    def caret_only(self) -> None:
+        status, revision = self.agent.status(), self.agent.revision(self.b)
+        row, headline = self.row(), self.headline()
+        for el, prefix in ((row, "Next"), (headline, "Next ten"), (headline, ""), (row, row["text"]), (row, "Ne")):
+            self.click_boundary(el, prefix)
+            self.window.key("left")
+            self.window.key("shift+right", 2)
+            self.window.key("home")
+        assert self.agent.status() == status and self.agent.revision(self.b) == revision
+        assert self.agent.revision(self.a) == 0
+        print("[2] caret: five clicks with caret and selection movement changed no revision and no history")
+
+    # A click can never land inside a combining sequence.
+    def graphemes(self) -> None:
+        revision = self.agent.revision(self.b)
+        code, reply = self.agent.rename("commit", self.b, revision, CAFE)
+        assert code == 0 and reply == {"ok": True, "id": self.b, "edit": EDIT, "revision": revision + 1}, reply
+        revision += 1
+        self.expect_title("agent-rename", CAFE, revision)
+        before, after = "Caf|" + E_ACUTE + " menu", "Caf" + E_ACUTE + "| menu"
+        for view in (self.row, self.headline):
+            el = view()
+            start, end = self.metrics.boundary_x(el, "Caf"), self.metrics.boundary_x(el, "Caf" + E_ACUTE)
+            assert end - start >= 6, "the accented letter has no width to sweep across"
+            seen = []
+            x = start
+            while x <= end:
+                self.window.click(x, self.metrics.mid_y(el))
+                self.window.text("|")
+                got = view()["text"]
+                assert got in (before, after), f"a click at x={x:.1f} split the grapheme: {got!r}"
+                seen.append(got)
+                self.window.key("ctrl+z")
+                assert view()["text"].encode() == CAFE.encode()
+                x += 1.0
+            revision += 2 * len(seen)
+            assert seen[0] == before and seen[-1] == after and seen == sorted(seen, reverse=True), seen
+            # Backspace after the accented letter removes the whole grapheme.
+            self.click_boundary(el, "Caf" + E_ACUTE)
+            self.window.key("backspace")
+            assert view()["text"] == "Caf menu", view()["text"]
+            self.window.key("ctrl+z")
+            revision += 2
+            print(f"[3] graphemes: {len(seen)} clicks across the accented letter in {el['role']} never split it")
+        self.expect_title("graphemes-restored", CAFE, revision)
+
+    # 2 and 3. Composition against an agent's proposal.
+    def composition(self) -> None:
+        revision = self.agent.revision(self.b)
+        code, _ = self.agent.rename("commit", self.b, revision, SLIDE_B)
+        assert code == 0
+        r = revision + 1
+        original = self.expect_title("before-composition", SLIDE_B, r)
+        deck_revision, undo_depth = self.agent.status()
+        row, headline = self.row(), self.headline()
+        original_bytes = row["text"].encode()
+
+        # Select "steps" in the headline and start composing over it.
+        self.click_boundary(headline, "Next ")
+        self.window.key("shift+right", 5)
+        selected = self.window.screenshot("selection")
+        assert selected.count(headline["bounds"], SELECTION_BG) > 50, "the headline shows no selection"
+        assert selected.count(row["bounds"], SELECTION_BG) == 0
+        self.window.preedit("sute")
+
+        def expect_composing(name: str) -> None:
+            image = self.window.screenshot(name)
+            assert image.count(headline["bounds"], PREEDIT_BG) > 50, f"no preedit in the headline ({image.path})"
+            assert image.count(headline["bounds"], FOCUS_BORDER) > 50, "the headline lost focus"
+            assert image.count(headline["bounds"], CARET) > 6, "no caret or preedit underline in the headline"
+            for colour in (PREEDIT_BG, FOCUS_BORDER, CARET, SELECTION_BG):
+                assert image.count(row["bounds"], colour) == 0, "the outline row shows editing state"
+            # The headline paints "Next " + preedit; the row still paints the committed title.
+            self.expect_painted(image, headline, "Next sute")
+            self.expect_painted(image, row, SLIDE_B)
+            assert self.row()["text"].encode() == original_bytes
+            assert self.headline()["text"].encode() == original_bytes
+            assert self.agent.revision(self.b) == r
+            assert self.agent.status() == (deck_revision, undo_depth)
+
+        expect_composing("preedit")
+        code, proposal = self.agent.rename("preview", self.b, r, "Agent plan")
+        assert code == 0 and proposal == {
+            "ok": True,
+            "id": self.b,
+            "edit": EDIT,
+            "revision": r,
+            "argument": {"kind": "text", "text": "Agent plan"},
+        }, proposal
+        expect_composing("preedit-after-agent-preview")
+        print(f"[4] preview at revision {r} returned during composition; focus, selection and preedit stayed in the headline")
+
+        # Finish with text that differs from the preedit. Enter is the IME's, not an edit.
+        self.window.key("enter")
+        self.window.text("stages")
+        self.expect_title("composition-committed", "Next stages", r + 1)
+        assert self.agent.status() == (deck_revision + 1, undo_depth + 1), "expected exactly one edit and one undo entry"
+
+        code, stale = self.agent.rename("commit", self.b, r, "Agent plan")
+        assert code == 1 and stale == {"ok": False, "error": "Stale_Revision", "revision": r + 1}, stale
+        assert self.row()["text"] == "Next stages" and self.agent.status() == (deck_revision + 1, undo_depth + 1)
+
+        self.window.key("ctrl+z")
+        restored = self.expect_title("composition-undone", SLIDE_B, r + 2)
+        assert self.row()["text"].encode() == original_bytes and self.headline()["text"].encode() == original_bytes
+        assert self.agent.status() == (deck_revision + 2, undo_depth)
+        assert restored.ink_right_edge(headline["bounds"]) == original.ink_right_edge(headline["bounds"])
+        print(f"[5] one commit at revision {r + 1}; the agent's commit at {r} was stale; one undo restored the title at {r + 2}")
+
+    def conflicting_rename(self) -> None:
+        for view in (self.row, self.headline):
+            field = view()
+            self.click_boundary(field, "Next")
+            r = self.agent.revision(self.b)
+            rev, depth = self.agent.status()
+            self.window.preedit("sute")
+            assert self.agent.rename("commit", self.b, r - 1, "Agent plan") == (
+                1, {"ok": False, "error": "Stale_Revision", "revision": r}
+            )
+            assert self.agent.rename("commit", self.b, r, "Agent plan") == (
+                1, {"ok": False, "error": "Busy_Composing"}
+            )
+            assert self.agent.status() == (rev, depth)
+            other_revision = self.agent.revision(self.a)
+            other_text = "Other title via " + field["role"]
+            code, reply = self.agent.rename("commit", self.a, other_revision, other_text)
+            assert code == 0 and reply["ok"], reply
+            assert self.row(self.a)["text"] == other_text
+            assert self.agent.revision(self.a) == other_revision + 1
+            assert self.agent.status() == (rev + 1, depth + 1)
+            assert self.agent.revision(self.b) == r
+            assert self.row()["text"] == self.headline()["text"] == SLIDE_B
+            image = self.window.screenshot("conflict-" + field["role"])
+            assert image.count(field["bounds"], PREEDIT_BG) > 20
+            self.window.key("enter")
+            self.window.text("stages")
+            assert self.row()["text"] == self.headline()["text"] == "Nextstages steps"
+            assert self.agent.revision(self.b) == r + 1
+            assert self.agent.status() == (rev + 2, depth + 2)
+            self.window.key("ctrl+z")
+            assert self.row()["text"] == self.headline()["text"] == SLIDE_B
+            assert self.agent.revision(self.b) == r + 2
+            assert self.agent.status() == (rev + 3, depth + 1)
+            assert self.row(self.a)["text"] == other_text
+            print(f"{field['role']}: stale and conflicting renames refused, other title renamed, final text committed and undone once")
+
+    # What a click does while a composition is open.
+    def clicks_during_composition(self) -> None:
+        revision, status = self.agent.revision(self.b), self.agent.status()
+        row, headline = self.row(), self.headline()
+        self.click_boundary(headline, "Next")
+        self.window.preedit("ab")
+        # A click in the other field for the same title leaves the composition where it is.
+        self.click_boundary(row, "Ne")
+        image = self.window.screenshot("click-other-field-while-composing")
+        assert image.count(headline["bounds"], PREEDIT_BG) > 20 and image.count(row["bounds"], FOCUS_BORDER) == 0
+        # A click in the composing field cancels the preedit and places the caret.
+        self.click_boundary(headline, "Next ")
+        image = self.window.screenshot("click-same-field-while-composing")
+        assert image.count(headline["bounds"], PREEDIT_BG) == 0 and image.count(headline["bounds"], FOCUS_BORDER) > 50
+        self.expect_painted(image, headline, SLIDE_B)
+        assert self.agent.revision(self.b) == revision and self.agent.status() == status
+        self.window.text("small ")
+        self.expect_title("typed-after-cancelled-composition", "Next small steps", revision + 1)
+        print("[6] clicks during composition: another field keeps it; the same field cancels it; neither commits")
+
+
+def write_document(path: Path, slides: list[tuple[int, int, str]]) -> None:
+    """A version 1 VisiDeck document, laid out as deck/codec.odin describes."""
+    body = b"VISIDECK" + struct.pack("<II", 1, len(slides))
+    for slide_id, title_id, text in slides:
+        raw = text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(raw)) + raw
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+U64_MAX = 2**64 - 1
+# Two title IDs exactly 2^32 apart, both above 2^53. Adding 2^32 to the
+# lower one, to name its headline, gives the other title's outline row.
+APART_LOW = 2**53 + 1
+APART = [(2**33 + 2, APART_LOW + 2**32, "Upper title"), (2**33 + 1, APART_LOW, "Lower title")]
+# The largest ID there is, again 2^32 above its neighbour.
+MAXIMUM = [(2**63, U64_MAX, "Last title"), (2**63 + 1, U64_MAX - 2**32, "Near the end")]
+
+
+class HighIds:
+    """A loaded document whose title IDs no fixed offset can keep apart.
+
+    slides[1]'s title is the one edited from the canvas; slides[0]'s is
+    the other title, and starts selected.
+    """
+
+    def __init__(self, name: str, window: Window, agent: Agent, metrics: Metrics, slides: list[tuple[int, int, str]]) -> None:
+        self.name = name
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+        (_, self.other, self.other_text), (_, self.edited, self.edited_text) = slides
+
+    def row(self, title_id: int) -> dict:
+        return self.agent.title(title_id)
+
+    def headline(self) -> dict:
+        return self.agent.one(HEADLINE_ROLE)
+
+    def click_boundary(self, el: dict, prefix: str) -> None:
+        self.window.click(self.metrics.boundary_x(el, prefix), self.metrics.mid_y(el))
+
+    def painted(self, image: Image, el: dict, text: str) -> None:
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def revision(self, title_id: int) -> int:
+        """The title's revision, asked for by its exact decimal ID."""
+        revision = self.agent.revision(title_id)
+        assert self.agent.last_args == ("edits", str(title_id)), self.agent.last_args
+        return revision
+
+    def rename(self, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
+        result = self.agent.rename("commit", title_id, base_revision, text)
+        assert self.agent.last_args == ("commit", str(title_id), EDIT, str(base_revision), "text", text), self.agent.last_args
+        return result
+
+    def expect(self, name: str, selected: int, texts: dict[int, str], revisions: dict[int, int]) -> Image:
+        """Each title is discoverable once under its exact ID; the outline rows,
+        the headline of the selected title and the client all agree."""
+        titles = self.agent.elements(TITLE_ROLE)
+        assert [el["id"] for el in titles] == [self.other, self.edited], f"titles are not the document's: {titles}"
+        headline = self.headline()
+        assert headline["id"] not in (self.other, self.edited), f"the headline shares a title's ID: {headline}"
+        assert headline["text"].encode() == texts[selected].encode(), (headline["text"], texts[selected])
+        image = self.window.screenshot(f"{self.name}-{name}")
+        self.painted(image, headline, texts[selected])
+        for title in titles:
+            assert title["text"].encode() == texts[title["id"]].encode(), (title, texts)
+            assert self.revision(title["id"]) == revisions[title["id"]], (title["id"], revisions)
+            self.painted(image, title, texts[title["id"]])
+        return image
+
+    def run(self) -> None:
+        other, edited = self.other, self.edited
+        texts = {other: self.other_text, edited: self.edited_text}
+        # A loaded deck starts every title at revision 1.
+        revisions = {other: 1, edited: 1}
+        self.expect("loaded", other, texts, revisions)
+        headline = self.headline()
+        code, reply = self.agent.call("edits", str(headline["id"]))
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+
+        # Select the second slide by its outline row.
+        self.click_boundary(self.row(edited), self.edited_text)
+        assert self.headline()["text"] == self.edited_text, (
+            f"pressing the row of title {edited} did not put its slide on the canvas: {self.headline()}"
+        )
+        self.expect("row-selected", edited, texts, revisions)
+
+        # Click in its canvas headline and type.
+        first_word = self.edited_text.split(" ")[0]
+        self.click_boundary(self.headline(), first_word)
+        self.window.text(" big")
+        texts[edited] = self.edited_text.replace(first_word, first_word + " big", 1)
+        revisions[edited] += 1
+        image = self.expect("typed-in-headline", edited, texts, revisions)
+        assert image.count(self.headline()["bounds"], FOCUS_BORDER) > 50, "the headline does not have the keyboard"
+        assert image.count(self.row(edited)["bounds"], FOCUS_BORDER) == 0
+
+        # Compose in that headline.
+        headline = self.headline()
+        self.click_boundary(headline, first_word)
+        self.window.preedit("sute")
+        r = self.revision(edited)
+        status = self.agent.status()
+        # The same title, at its current revision: the person is composing in it.
+        assert self.rename(edited, r, "Agent plan") == (1, {"ok": False, "error": "Busy_Composing"}), (
+            f"a rename of title {edited} was not held off while it is being composed in"
+        )
+        assert self.agent.status() == status
+        # The other title is free.
+        other_text = "Agent's title"
+        code, reply = self.rename(other, revisions[other], other_text)
+        assert code == 0 and reply["ok"] is True and reply.get("id", other) == other, reply
+        texts[other] = other_text
+        revisions[other] += 1
+        composing = self.window.screenshot(f"{self.name}-composing")
+        assert composing.count(headline["bounds"], PREEDIT_BG) > 20, "the composition did not survive the other rename"
+        assert self.headline()["text"] == texts[edited] and self.row(edited)["text"] == texts[edited]
+        assert self.row(other)["text"] == other_text
+        assert self.revision(edited) == r and self.revision(other) == revisions[other]
+        assert self.agent.status() == (status[0] + 1, status[1] + 1)
+
+        # Finish the composition: it lands in the title being composed in.
+        self.window.key("enter")
+        self.window.text("gest")
+        texts[edited] = texts[edited].replace(first_word, first_word + "gest", 1)
+        revisions[edited] += 1
+        self.expect("composition-committed", edited, texts, revisions)
+
+        # Back to the first slide, and type in its headline too.
+        self.click_boundary(self.row(other), other_text)
+        self.click_boundary(self.headline(), "Agent")
+        self.window.text("!")
+        texts[other] = "Agent!'s title"
+        revisions[other] += 1
+        self.expect("first-slide-typed", other, texts, revisions)
+        print(
+            f"[{self.name}] titles {other} and {edited}: row selected, headline typed in, "
+            f"Busy_Composing for {edited}, rename of {other} applied, both views and the client agree"
+        )
+
+
+FOUR_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "four-slides-v1.visideck"
+# What that document holds, in presentation order: (slide ID, title ID, text).
+FOUR = [
+    (5, 6, "Troisième — café"),
+    (3, 4, "Renamed with a target from before the adds"),
+    (1, 2, "Quarterly results"),
+    (7, 8, "Fourth slide"),
+]
+
+
+class FourSlides:
+    """The window opened on a deck that has grown to four slides.
+
+    Everything is read by a separate dagda-client process. The window is
+    driven with clicks, text and Ctrl+Z through its control channel.
+    """
+
+    def __init__(self, window: Window, agent: Agent, metrics: Metrics) -> None:
+        self.window = window
+        self.agent = agent
+        self.metrics = metrics
+        self.titles = [title for _, title, _ in FOUR]
+
+    def painted(self, image: Image, el: dict, text: str) -> None:
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        if want > el["bounds"]["x"] + el["bounds"]["width"]:
+            return  # wider than its field; the host does not clip, so there is no edge to find inside it
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def expect(self, name: str, selected: int, texts: dict[int, str], revisions: dict[int, int], depth: int) -> Image:
+        """Four rows in presentation order, each title discoverable once under
+        its own ID with one advertised edit; the headline shows the selected
+        title under an ID no title uses; client, rows and pixels agree."""
+        rows = self.agent.elements(TITLE_ROLE)
+        assert [el["id"] for el in rows] == self.titles, f"rows are not the document's four, in order: {rows}"
+        tops = [el["bounds"]["y"] for el in rows]
+        assert tops == sorted(tops) and len(set(tops)) == 4, f"rows are not laid out top to bottom: {tops}"
+        status = self.agent.one(STATUS_ROLE)
+        assert all(el["bounds"]["y"] + el["bounds"]["height"] <= status["bounds"]["y"] for el in rows), "the outline runs into the status line"
+        headline = self.agent.one(HEADLINE_ROLE)
+        assert headline["id"] not in self.titles, f"the headline shares a title's ID: {headline}"
+        assert headline["text"].encode() == texts[selected].encode(), (headline["text"], texts[selected])
+        code, reply = self.agent.call("edits", str(headline["id"]))
+        assert code == 1 and reply == {"ok": False, "error": "Unknown_Object"}, reply
+        assert self.agent.status()[1] == depth, self.agent.status()
+        image = self.window.screenshot(f"four-slides-{name}")
+        self.painted(image, headline, texts[selected])
+        for row in rows:
+            assert row["text"].encode() == texts[row["id"]].encode(), (row, texts)
+            # agent.revision also checks that replace_text is advertised for the title.
+            assert self.agent.revision(row["id"]) == revisions[row["id"]], (row["id"], self.agent.revision(row["id"]), revisions)
+            self.painted(image, row, texts[row["id"]])
+        return image
+
+    def run(self) -> None:
+        texts = {title: text for _, title, text in FOUR}
+        # A loaded deck starts every title at revision 1.
+        revisions = {title: 1 for title in self.titles}
+        self.expect("opened", 6, texts, revisions, 0)
+        print(f"[four slides] --open shows four rows in presentation order: titles {self.titles}")
+
+        # Select slide 7 by its outline row, the fourth.
+        row = self.agent.title(8)
+        self.window.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.expect("slide-7-selected", 8, texts, revisions, 0)
+
+        # Edit title 8 from the canvas headline.
+        headline = self.agent.one(HEADLINE_ROLE)
+        self.window.click(self.metrics.boundary_x(headline, "Fourth"), self.metrics.mid_y(headline))
+        self.window.text("!")
+        edited = dict(texts)
+        edited[8] = "Fourth! slide"
+        image = self.expect("title-8-edited", 8, edited, {**revisions, 8: 2}, 1)
+        assert image.count(self.agent.one(HEADLINE_ROLE)["bounds"], FOCUS_BORDER) > 50, f"the headline lost the keyboard ({image.path})"
+        print(f"[four slides] slide 7 selected from its row; typing in the canvas headline made title 8 {edited[8]!r} at revision 2, as a separate dagda-client reads it; titles 6, 4 and 2 still at revision 1")
+
+        # Undo once.
+        self.window.key("ctrl+z")
+        self.expect("undone", 8, texts, {**revisions, 8: 3}, 0)
+        got = self.agent.title(8)["text"]
+        assert got.encode() == b"Fourth slide", got.encode()
+        print("[four slides] one Ctrl+Z put back exactly 'Fourth slide' (title 8 at revision 3, nothing left to undo); titles 6, 4 and 2 kept their text and revision 1")
+
+
+def main() -> int:
+    if len(sys.argv) < 4:
+        print(__doc__, file=sys.stderr)
+        return 2
+    binary, client, measure = (Path(p).resolve() for p in sys.argv[1:4])
+    tmp = Path(tempfile.mkdtemp(prefix="visideck-window."))
+    capture_dir = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else tmp / "capture"
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    sock_dir = tmp / "sock"
+    sock_dir.mkdir(mode=0o700)
+    sock = sock_dir / "visideck.sock"
+    window = None
+    try:
+        window = Window(binary, sock, capture_dir)
+        print(f"window listening; SDL_VIDEODRIVER={os.environ.get('SDL_VIDEODRIVER', '(default)')}")
+        run = Acceptance(window, Agent(client, sock), Metrics(measure))
+        run.discovery()
+        run.outline_clicks()
+        run.canvas_clicks()
+        run.caret_only()
+        run.graphemes()
+        run.composition()
+        run.clicks_during_composition()
+        window.key("ctrl+z")  # Restore "Next steps" for the original conflict reproduction.
+        run.conflicting_rename()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+
+        # Documents loaded before the window starts.
+        for name, slides in (("ids-apart", APART), ("max-id", MAXIMUM)):
+            document = tmp / f"{name}.visideck"
+            write_document(document, slides)
+            window = Window(binary, sock, capture_dir, document)
+            HighIds(name, window, Agent(client, sock), Metrics(measure), slides).run()
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+        # A deck that has grown to four slides.
+        window = Window(binary, sock, capture_dir, FOUR_SLIDES)
+        FourSlides(window, Agent(client, sock), Metrics(measure)).run()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+        print("All window acceptance checks passed.")
+        return 0
+    finally:
+        if window is not None:
+            window.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

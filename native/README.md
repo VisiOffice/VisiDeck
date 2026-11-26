@@ -1,56 +1,99 @@
 # VisiDeck native window (Linux)
 
-An SDL3 window over the headless deck in `../deck`: an outline listing every
-slide's title, beside a fixed-aspect canvas showing the selected slide's
-headline.
+A window over the headless deck in `../deck`: an outline row for every
+slide's title, beside a fixed-aspect slide showing the selected slide's
+headline. Dagda's SDL host (`sdlhost.run`) runs the window. VisiDeck describes
+the deck to it and takes finished edits back.
 
 - Click an outline row to select that slide and edit its title there.
-- Click the headline on the canvas to edit the same title there.
-- The caret goes to the character boundary nearest the click, in either view.
-  A click during an input-method composition leaves the composition in place.
+- Click the headline on the slide to edit the same title there.
+- The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
   Shift to select. Ctrl+A selects all. Backspace and Delete remove a character
   or the selection.
-- Ctrl+Z undoes the desktop author's most recent change.
-- Escape cancels a composition, then clears the selection, then leaves the
-  title.
+- Ctrl+Z undoes the desktop author's most recent change, whether a person or a
+  local agent made it.
+- Escape cancels a composition.
+- A click in the field being composed cancels the composition and places the
+  caret. A click in another field leaves the composition where it is.
 
 ## Who owns what
 
-The deck owns each title's committed text, its revision and the undo history.
-The window keeps no copy. Each layout borrows the text from the deck, and the
-deck's observer triggers a new layout after every change, including changes the
-window did not make.
+The deck owns each title's committed text, its revision, the author of every
+change and the undo history. The window keeps no copy: each frame borrows the
+text from the deck.
 
-The window owns view state only: the selected slide, which view has the
-keyboard, and one `dagda.Text_Session` with the caret, the selection and any
-input-method composition. A composition is shown in the focused view and is not
-sent to the deck until it is committed.
+Dagda's host owns editing: keyboard focus, the caret, the selection,
+input-method composition and its preedit, click-to-caret, and painting. There
+is no editing code in this directory.
 
-An outline row and the canvas headline for the same slide carry the deck's own
-title ID and role, so both views resolve to one title.
+VisiDeck owns the rest, in `window.odin`:
+
+- the selected slide;
+- the window's layout, as one Dagda canvas that scales to fit the window;
+- which deck title a field edits;
+- committing a finished edit at the title's current revision as the desktop
+  author, and asking the deck to undo;
+- what a local agent may edit.
+
+## One title, two fields
+
+An outline row carries the deck's own title ID and the role `slide.title`. It
+is the document target: `replace_text` is advertised for it and for nothing
+else, so an agent that looks for `slide.title` finds each title once.
+
+The headline shows the same title under an element ID of its own, with the role
+`canvas.headline`. It is a second place to type, not a second object. Asking for
+its edits answers `Unknown_Object`.
+
+A title ID can be any non-zero 64-bit number, so the window does not derive the
+headline's ID from the title's. When it starts it gives each headline, the
+slide sheet and the status line the lowest IDs that no title in the deck uses,
+and it finds the title behind a field by looking the field up.
+
+`build/visideck --open <file>` starts the window on a saved document instead of
+the built-in two slides. There is no file picker yet.
+
+A document holds two to four slides. The window shows a row for each, in
+presentation order, and offers that many titles to an agent and twice that many
+fields to the host: a row and a headline per title. It takes the count when it
+starts. Nothing in the window adds a slide yet.
+
+During composition, an external rename with an outdated revision returns
+`Stale_Revision`. A current rename of the composing title returns
+`Busy_Composing` from either field. Previews and edits to other titles remain
+available.
 
 ## Build and test
 
 Needs SDL3, FreeType and a sans-serif TrueType font, the same as Dagda's SDL
-host, and an Odin compiler matching the one Dagda pins.
+host, an Odin compiler matching the one Dagda pins, and `python3` for the
+acceptance run.
 
 ```sh
-./scripts/native.sh test     # drive a real SDL window through its event queue
+./scripts/native.sh test     # deck wiring, then the running window
 ./scripts/native.sh build    # build/visideck
 ```
 
-The tests push mouse, key and text events with `SDL_PushEvent` and let the
-window's own loop body take them off the queue. They use SDL's `offscreen`
-video driver unless `SDL_VIDEODRIVER` says otherwise, so they run without a
-display. Set `VISIDECK_CAPTURE_DIR` to save PNGs of the window at each step.
+`test` first runs `window_test.odin`, which needs no window. It then starts
+`build/visideck` and drives it from `tests/native_window/acceptance.py`:
+mouse, key, text and preedit events are pushed onto SDL's queue through the
+host's `--control-stdin` channel, and a separate `dagda-client` process reads
+and edits the deck over the window's socket. Each result is checked in the
+pixels of both fields and in what the client sees.
 
+The run uses SDL's `dummy` video driver unless `SDL_VIDEODRIVER` says
+otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 `DAGDA_DIR` points the build at a Dagda checkout other than the one
 `scripts/dagda.sh` fetches.
 
-## Not here yet
+## Known gaps
 
+- The host lays out one canvas per window and paints every element itself. The
+  outline therefore scales with the slide, both fields use one text size, and
+  the selected slide's row is not marked unless it has the keyboard.
+- Titles are edited as a single line, and text wider than its field is not
+  clipped.
 - Dragging does not select text.
-- Titles are edited as a single line.
 - Slides cannot be reordered from the window, though the outline follows a
   reorder made through the deck.
