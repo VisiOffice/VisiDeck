@@ -250,13 +250,23 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 	return true
 }
 
-// window_add_slide appends a slide to the deck as the person at the
-// desk. Which IDs it gets, what the add does to revisions and that it
-// is not part of undo are the deck's rules. The selection does not
-// move. The new row is in the next frame; the caller reports the change
-// to the host, or asks it to rebuild.
-window_add_slide :: proc(w: ^Window, title: string) -> (deck.Title_Snapshot, deck.Error) {
-	return bridge.add_slide(&w.bridge, title, PERSON)
+// window_add_slide appends a slide to the deck as the given actor, the
+// person at the desk unless the caller says otherwise. Which IDs it
+// gets, what the add does to revisions and that it is not part of undo
+// are the deck's rules. The selection does not move. The new row is in
+// the next frame; the caller reports the change to the host, or asks it
+// to rebuild.
+window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Title_Snapshot, deck.Error) {
+	return bridge.add_slide(&w.bridge, title, actor)
+}
+
+// add_slide_actor is who an Add Slide activation is recorded as. Dagda
+// says where the activation came from; what that means for authorship
+// is decided here. An activation a driver sent over the socket is the
+// desktop author's agent, as an agent's rename is. Anything else, the
+// person's click or key, is the person. Both are the same author.
+add_slide_actor :: proc(origin: sdlhost.Action_Origin) -> deck.Actor {
+	return origin == .Driver ? AGENT : PERSON
 }
 
 // A local Add Slide activation selects the new slide. Driver activation
@@ -267,7 +277,7 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return false
 	}
 	origin := sdlhost.current_action_origin()
-	added, err := window_add_slide(w, NEW_SLIDE_TITLE)
+	added, err := window_add_slide(w, NEW_SLIDE_TITLE, add_slide_actor(origin))
 	if err != .None {
 		return false
 	}

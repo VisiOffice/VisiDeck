@@ -69,6 +69,8 @@ Enter or Space with the keyboard on it, and an agent's `invoke` all reach
 `window_action`. The handler reads `sdlhost.current_action_origin()` during
 dispatch. A local activation selects the appended slide. A driver activation
 keeps the current slide, editable field, caret, and any active composition.
+The same reading decides who the add is recorded as: a driver activation is
+the desktop author's agent, a local one is the person, under one author ID.
 At four slides the control becomes a label. A person who clicks the button
 while composing gives up the
 composition: the host cancels the preedit when the press lands outside the

@@ -876,3 +876,48 @@ test_add_slide_button_appends_and_stops_at_four :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.doc.revision, full)
 	testing.expect_value(t, f.window.selected, selected)
 }
+
+// --- Who an added slide is recorded as ---
+
+last_add: deck.Event
+adds_seen: int
+
+note_add :: proc(_: rawptr, event: deck.Event) {
+	if event.kind == .Add_Slide {
+		last_add = event
+		adds_seen += 1
+	}
+}
+
+// A driver's activation is the desktop author's agent, a local one is
+// the person, and both are the same author. The deck's event says so.
+@(test)
+test_add_slide_is_recorded_as_person_or_agent_of_the_desktop_author :: proc(t: ^testing.T) {
+	testing.expect_value(t, add_slide_actor(.Local), PERSON)
+	testing.expect_value(t, add_slide_actor(.Driver), AGENT)
+	testing.expect_value(t, add_slide_actor(.None), PERSON)
+	testing.expect_value(t, PERSON.author, DESKTOP_AUTHOR)
+	testing.expect_value(t, AGENT.author, DESKTOP_AUTHOR)
+	testing.expect_value(t, PERSON.origin, deck.Origin.Human)
+	testing.expect_value(t, AGENT.origin, deck.Origin.Agent)
+
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	adds_seen = 0
+	testing.expect(t, deck.add_observer(&f.doc, note_add))
+
+	third, _ := window_add_slide(&f.window, "As the agent", add_slide_actor(.Driver))
+	testing.expect_value(t, adds_seen, 1)
+	testing.expect_value(t, last_add.actor, AGENT)
+	testing.expect_value(t, last_add.title.object.id, third.object.id)
+
+	fourth, _ := window_add_slide(&f.window, "As the person", add_slide_actor(.Local))
+	testing.expect_value(t, adds_seen, 2)
+	testing.expect_value(t, last_add.actor, PERSON)
+	testing.expect_value(t, last_add.title.object.id, fourth.object.id)
+	// Neither is something to undo.
+	testing.expect_value(t, deck.history_len(&f.doc), 0)
+}
