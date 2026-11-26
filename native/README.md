@@ -68,7 +68,15 @@ The Add Slide button is a Dagda button (role `deck.add_slide`), so a click,
 Enter or Space with the keyboard on it, and an agent's `invoke` all reach
 `window_action`. That handler adds the slide and selects it; nothing else
 moves the selection when a slide appears. At four slides the same element is a
-label, which Dagda offers no action for. An add is not in the undo history:
+label, which Dagda offers no action for. One activation is treated differently: an agent's `invoke` that arrives while
+the person is composing adds the slide and leaves the selection, so the person
+keeps their slide, focus, selection and preedit
+(`sdlhost.current_composition`). Dagda does not otherwise say who activated an
+element, so an agent's `invoke` at any other time selects the new slide as a
+click does. A person who clicks the button while composing gives up the
+composition: the host cancels the preedit when the press lands outside the
+field, and text the input method commits afterwards has no field to land in.
+An add is not in the undo history:
 Ctrl+Z undoes a rename of the new title and leaves the slide.
 
 The tests also add a slide the way another participant would, without input,

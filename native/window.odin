@@ -271,6 +271,18 @@ window_add_slide :: proc(w: ^Window, title: string) -> (deck.Title_Snapshot, dec
 // or a test's trigger, is drawn by window_sync and leaves the selection
 // and whatever is being typed alone.
 //
+// One case is not the person's own doing: an agent's invoke that
+// arrives while the person is composing in a field. The slide is added
+// and the selection stays, so the person keeps their slide, the
+// keyboard, the selection and the preedit. Dagda says so through
+// sdlhost.current_composition, which is active only while the host is
+// dispatching a request from its socket with a composition open; a
+// person's click or key is never dispatched that way.
+//
+// Dagda does not say who activated an element otherwise, so an agent's
+// invoke while nobody is composing selects the new slide, as a click
+// does.
+//
 // When the deck is full the button is not offered (see window_canvas),
 // and an activation that arrives anyway changes nothing.
 window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
@@ -278,11 +290,14 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	if id != w.add_id || action != .Activate {
 		return false
 	}
+	person_is_composing := sdlhost.current_composition().active
 	added, err := window_add_slide(w, NEW_SLIDE_TITLE)
 	if err != .None {
 		return false
 	}
-	w.selected = added.slide
+	if !person_is_composing {
+		w.selected = added.slide
+	}
 	return true
 }
 

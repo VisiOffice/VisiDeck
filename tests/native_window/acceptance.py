@@ -999,6 +999,110 @@ class AddButton:
         print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), selected; at four slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed no title, revision, undo depth or selection")
 
 
+class ButtonWhileComposing(AddButton):
+    """Add Slide is activated while the person is composing over a
+    selection in the second slide's headline.
+
+    The preedit is an SDL text-editing event pushed through
+    --control-stdin; no input method is running.
+    """
+
+    def compose(self, name: str) -> tuple[dict, Image, tuple[int, int]]:
+        """Select the second slide, select "steps" in its headline, compose "sute" over it."""
+        w, agent = self.window, self.agent
+        row = agent.title(4)
+        assert row["text"] == "Next steps"
+        w.click(self.metrics.boundary_x(row, "Next steps"), self.metrics.mid_y(row))
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == "Next steps", headline
+        w.click(self.metrics.boundary_x(headline, "Next "), self.metrics.mid_y(headline))
+        w.key("shift+right", 5)
+        selected = w.screenshot(f"{name}-selection")
+        assert selected.count(headline["bounds"], SELECTION_BG) > 50, f"no selection ({selected.path})"
+        w.preedit("sute")
+        before = w.screenshot(f"{name}-composing")
+        box = headline["bounds"]
+        assert before.count(box, PREEDIT_BG) > 50 and before.count(box, FOCUS_BORDER) > 50, f"not composing ({before.path})"
+        self.painted(before, headline, "Next sute")
+        return headline, before, agent.status()
+
+    def agent_invokes(self) -> None:
+        w, agent = self.window, self.agent
+        headline, before, (deck_revision, undo_depth) = self.compose("agent-add")
+        button = agent.one(ADD_ROLE)
+        code, reply = agent.call("invoke", str(button["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        self.wait_rows(3)
+        after = w.screenshot("agent-add-slide-added")
+        rows = self.titles()
+        assert rows == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], rows
+        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        # The person is where they were: same slide, same element, same pixels.
+        assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
+        box = headline["bounds"]
+        assert list(after.pixels(box)) == list(before.pixels(box)), f"the composing headline changed ({before.path} -> {after.path})"
+        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50 and after.count(box, CARET) > 6
+        self.painted(after, agent.title(6), UNTITLED)
+        # Finish. Enter is the input method's; the text is what it commits.
+        w.key("enter")
+        w.text("stages")
+        self.agree("agent-add-composition-finished", 4, "Next stages", 1)
+        time.sleep(0.2)
+        assert self.titles() == [(2, "Quarterly results", 0), (4, "Next stages", 1), (6, UNTITLED, deck_revision + 1)], self.titles()
+        assert agent.status() == (deck_revision + 2, undo_depth + 1), agent.status()
+        print(f"[composing, agent adds] a separate dagda-client invoked Add Slide: one slide (title 6 {UNTITLED!r}); the person stayed on their slide, headline element {headline['id']} pixel-identical with focus and preedit over the selection; the composition then landed once on title 4 ('Next stages', revision 1, one undo entry) and title 6 still reads {UNTITLED!r}")
+
+    def person_clicks(self) -> None:
+        w, agent = self.window, self.agent
+        headline, _, (deck_revision, undo_depth) = self.compose("person-add")
+        button = agent.one(ADD_ROLE)
+        self.click_middle(button)
+        self.wait_rows(3)
+        want = [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)]
+        assert self.titles() == want, self.titles()
+        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        # The creator is on the new slide. The old headline is gone from the canvas.
+        new_headline = agent.one(HEADLINE_ROLE)
+        assert new_headline["text"] == UNTITLED and new_headline["id"] != headline["id"], new_headline
+        image = w.screenshot("person-add-slide-added")
+        box = new_headline["bounds"]
+        self.painted(image, new_headline, UNTITLED)
+        for colour in (PREEDIT_BG, SELECTION_BG, FOCUS_BORDER, CARET):
+            assert image.count(box, colour) == 0, f"the new headline shows editing state ({image.path})"
+        # The input method's commit arrives after the click. It has nowhere to land.
+        w.text("stages")
+        time.sleep(0.3)
+        assert self.titles() == want, f"the old composition's text landed somewhere: {self.titles()}"
+        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
+        # Back on the original slide: the committed title, no preedit, nothing to undo.
+        row = agent.title(4)
+        w.click(self.metrics.boundary_x(row, "Next steps"), self.metrics.mid_y(row))
+        back = agent.one(HEADLINE_ROLE)
+        assert back["id"] == headline["id"] and back["text"] == "Next steps", back
+        image = w.screenshot("person-add-back-on-original")
+        self.painted(image, back, "Next steps")
+        assert image.count(back["bounds"], PREEDIT_BG) == 0, f"the old preedit is still painted ({image.path})"
+        print(f"[composing, person clicks] one click on Add Slide: one slide (title 6 {UNTITLED!r}), selected, its headline without focus or preedit; the host dropped the old preedit when the press landed outside the field; a late commit of 'stages' changed no title, revision or undo depth; title 4 still reads 'Next steps' at revision 0")
+
+    def keyboard(self) -> None:
+        w, agent = self.window, self.agent
+        deck_revision, undo_depth = agent.status()
+        # Tab goes through the two rows, then the button.
+        w.key("tab", 3)
+        w.key("enter")
+        self.wait_rows(3)
+        assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
+        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
+        # Clicking a row still selects its slide.
+        row = agent.title(2)
+        w.click(self.metrics.boundary_x(row, "Quarterly"), self.metrics.mid_y(row))
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+        assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth)
+        print(f"[keyboard] Tab to the button and one Enter: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
+
+
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
     """--test-add-slide exists only in the acceptance executable. The
     normal one refuses it as it refuses any unknown argument, without
@@ -1083,6 +1187,12 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
+        for case in ("agent_invokes", "person_clicks", "keyboard"):
+            window = Window(normal, sock, capture_dir)
+            getattr(ButtonWhileComposing(window, Agent(client, sock), Metrics(measure)), case)()
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
         gaps = tmp / "gaps.visideck"
         write_document(gaps, GAPS)
         for name, document, expected in (("live-add", None, 6), ("live-add-gap", gaps, 4)):
