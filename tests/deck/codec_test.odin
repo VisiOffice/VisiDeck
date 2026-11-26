@@ -71,7 +71,9 @@ test_save_writes_the_documented_bytes :: proc(t: ^testing.T) {
 	data, err := deck.save(&d)
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
-	testing.expect_value(t, len(data), deck.saved_size(&d))
+	size, size_err := deck.saved_size(&d)
+	testing.expect_value(t, size_err, deck.Codec_Error.None)
+	testing.expect_value(t, len(data), size)
 	testing.expect_value(t, len(data), len(scenario.GOLDEN))
 	for b, i in data {
 		if b != scenario.GOLDEN[i] {
@@ -107,7 +109,7 @@ test_save_into_needs_room :: proc(t: ^testing.T) {
 	f: Fixture
 	open_deck(t, &f)
 	defer deck.destroy(&f.d)
-	size := deck.saved_size(&f.d)
+	size, _ := deck.saved_size(&f.d)
 	buf := make([]u8, size + 8)
 	defer delete(buf)
 
@@ -145,6 +147,82 @@ test_empty_and_multibyte_titles_round_trip :: proc(t: ^testing.T) {
 	again, _ := deck.save(&fresh)
 	defer delete(again)
 	testing.expect_value(t, string(again), string(data))
+}
+
+// The size of a document is worked out from lengths alone, so these
+// limits are tested without allocating anything large. The 32-bit
+// limit is passed in here; the js_wasm32 run meets it as its default.
+@(test)
+test_document_size_limits :: proc(t: ^testing.T) {
+	Size :: struct {
+		size: int,
+		err:  deck.Codec_Error,
+	}
+	size_of_doc :: proc(lengths: [deck.SLIDE_COUNT]int, limit := max(int)) -> Size {
+		size, err := deck.document_size(lengths, limit)
+		return {size, err}
+	}
+	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4) + 4
+	WASM_LIMIT :: int(max(i32))
+
+	testing.expect_value(t, size_of_doc({0, 0}), Size{OVERHEAD, .None})
+	testing.expect_value(t, size_of_doc({21, 17}), Size{len(scenario.GOLDEN), .None})
+
+	// One title: the format's length field is 32 bits.
+	longest := int(max(u32))
+	testing.expect_value(t, size_of_doc({longest, 0}), Size{OVERHEAD + longest, .None})
+	testing.expect_value(t, size_of_doc({longest + 1, 0}), Size{0, .Text_Too_Long})
+	testing.expect_value(t, size_of_doc({0, longest + 1}), Size{0, .Text_Too_Long})
+	testing.expect_value(t, size_of_doc({max(int), max(int)}), Size{0, .Text_Too_Long})
+	testing.expect_value(t, size_of_doc({-1, 0}), Size{0, .Text_Too_Long})
+
+	// The total, at the limit of a 32-bit target. Every title here fits
+	// the format on its own.
+	fits := WASM_LIMIT - OVERHEAD
+	testing.expect_value(t, size_of_doc({fits, 0}, WASM_LIMIT), Size{WASM_LIMIT, .None})
+	testing.expect_value(t, size_of_doc({fits - 5, 5}, WASM_LIMIT), Size{WASM_LIMIT, .None})
+	testing.expect_value(t, size_of_doc({fits + 1, 0}, WASM_LIMIT), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({fits, 1}, WASM_LIMIT), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({1 << 30, 1 << 30}, WASM_LIMIT), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({WASM_LIMIT, WASM_LIMIT}, WASM_LIMIT), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({longest, longest}, WASM_LIMIT), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({0, 0}, OVERHEAD - 1), Size{0, .Document_Too_Large})
+}
+
+// save and save_into must refuse before they allocate or write. The
+// titles here only claim their lengths: nothing reads them.
+@(test)
+test_oversized_deck_is_refused_before_allocating_or_writing :: proc(t: ^testing.T) {
+	state := Fail_State{backing = context.allocator, allowed = -1}
+	allocator := mem.Allocator{procedure = fail_allocator_proc, data = &state}
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}, allocator), deck.Error.None)
+	real := d.slides[1].title.text
+	d.slides[1].title.text = mem.byte_slice(raw_data(real), int(max(u32)) + 1)
+
+	_, size_err := deck.saved_size(&d)
+	testing.expect_value(t, size_err, deck.Codec_Error.Text_Too_Long)
+
+	// Any allocation attempt would be reported as Alloc_Failed instead.
+	state.allowed = 0
+	data, save_err := deck.save(&d, allocator)
+	state.allowed = -1
+	testing.expect_value(t, save_err, deck.Codec_Error.Text_Too_Long)
+	testing.expect(t, data == nil)
+
+	buf: [128]u8
+	written, into_err := deck.save_into(&d, buf[:])
+	testing.expect_value(t, into_err, deck.Codec_Error.Text_Too_Long)
+	testing.expect_value(t, written, 0)
+	for b in buf {
+		if b != 0 {
+			testing.expect(t, false, "save_into wrote before checking the sizes")
+			break
+		}
+	}
+
+	d.slides[1].title.text = real
+	deck.destroy(&d)
 }
 
 // --- Revisions and history on reopen ---

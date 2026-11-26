@@ -70,6 +70,9 @@ Codec_Error :: enum {
 	Invalid_Text,
 	// A title is too long for the format's 32-bit length.
 	Text_Too_Long,
+	// The whole document would be larger than a buffer can be on this
+	// target, although every title fits the format.
+	Document_Too_Large,
 	// save_into was given too small a buffer.
 	Buffer_Too_Small,
 	Alloc_Failed,
@@ -105,25 +108,43 @@ get_u64 :: proc(src: []u8, at: int) -> u64 {
 	return value
 }
 
-// saved_size is the exact number of bytes save and save_into write
-// for the deck as it is now.
-saved_size :: proc(deck: ^Deck) -> int {
-	size := FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE
-	for &slide in deck.slides {
-		size += FORMAT_SLIDE_FIXED_SIZE + len(slide.title.text)
+// document_size is the exact size of a version 1 document whose
+// titles have the given lengths in bytes. It reports Text_Too_Long when
+// a length does not fit the format's 32-bit field, and
+// Document_Too_Large when the total is more than limit. The default
+// limit is the largest buffer the target can describe, which on
+// js_wasm32 is smaller than two titles the format itself allows.
+document_size :: proc(lengths: [SLIDE_COUNT]int, limit := max(int)) -> (size: int, err: Codec_Error) {
+	// Each length is checked first, so the 64-bit sum cannot wrap.
+	total := u64(FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE)
+	for length in lengths {
+		if length < 0 || u64(length) > u64(max(u32)) {
+			return 0, .Text_Too_Long
+		}
+		total += u64(FORMAT_SLIDE_FIXED_SIZE) + u64(length)
 	}
-	return size
+	if limit < 0 || total > u64(limit) {
+		return 0, .Document_Too_Large
+	}
+	return int(total), .None
+}
+
+// saved_size is the exact number of bytes save and save_into write for
+// the deck as it is now, or the reason the deck cannot be saved.
+saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
+	lengths: [SLIDE_COUNT]int
+	for &slide, i in deck.slides {
+		lengths[i] = len(slide.title.text)
+	}
+	return document_size(lengths)
 }
 
 // save_into writes the deck's document into dst and returns the number
-// of bytes written, which is saved_size. The deck is not changed.
+// of bytes written, which is saved_size. The deck is not changed. The
+// sizes are checked before anything is written: on an error dst is
+// untouched.
 save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
-	for &slide in deck.slides {
-		if u64(len(slide.title.text)) > u64(max(u32)) {
-			return 0, .Text_Too_Long
-		}
-	}
-	size := saved_size(deck)
+	size := saved_size(deck) or_return
 	if len(dst) < size {
 		return 0, .Buffer_Too_Small
 	}
@@ -143,9 +164,11 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 
 // save returns the deck's document in a new buffer the caller owns and
 // releases with delete(data, allocator). The deck is not changed, and
-// saving does not advance any revision.
+// saving does not advance any revision. The sizes are checked before
+// anything is allocated.
 save :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: Codec_Error) {
-	storage, alloc_err := make([]u8, saved_size(deck), allocator)
+	size := saved_size(deck) or_return
+	storage, alloc_err := make([]u8, size, allocator)
 	if alloc_err != nil {
 		return nil, .Alloc_Failed
 	}

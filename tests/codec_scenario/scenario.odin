@@ -59,6 +59,7 @@ Outcome :: enum i32 {
 	Duplicate_Id_Accepted,
 	Unsupported_Version_Accepted,
 	Rejected_Load_Changed_Deck,
+	Size_Limit_Not_Enforced,
 }
 
 // reseal recomputes a document's checksum after a test has altered it,
@@ -92,7 +93,49 @@ state_of :: proc(d: ^deck.Deck) -> (s: State) {
 	return
 }
 
+// sizes_are_limited checks the size limits of the target it runs on,
+// from lengths alone. Where int is 32 bits the total runs out before a
+// single title does; where it is 64 bits only the title limit can be
+// reached.
+sizes_are_limited :: proc() -> bool {
+	OVERHEAD :: deck.FORMAT_HEADER_SIZE + deck.FORMAT_CHECKSUM_SIZE + deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE
+	when size_of(int) == 4 {
+		largest := max(int) - OVERHEAD
+		if size, err := deck.document_size({largest, 0}); err != .None || size != max(int) {
+			return false
+		}
+		if _, err := deck.document_size({largest + 1, 0}); err != .Document_Too_Large {
+			return false
+		}
+		if _, err := deck.document_size({largest, 1}); err != .Document_Too_Large {
+			return false
+		}
+		// Two titles the format allows, and no buffer here can hold.
+		if _, err := deck.document_size({1 << 30, 1 << 30}); err != .Document_Too_Large {
+			return false
+		}
+		if _, err := deck.document_size({max(int), max(int)}); err != .Document_Too_Large {
+			return false
+		}
+	} else {
+		longest := int(max(u32))
+		if size, err := deck.document_size({longest, longest}); err != .None || size != OVERHEAD + 2 * longest {
+			return false
+		}
+		if _, err := deck.document_size({longest + 1, 0}); err != .Text_Too_Long {
+			return false
+		}
+		if _, err := deck.document_size({0, max(int)}); err != .Text_Too_Long {
+			return false
+		}
+	}
+	return true
+}
+
 run :: proc() -> Outcome {
+	if !sizes_are_limited() {
+		return .Size_Limit_Not_Enforced
+	}
 	// Edit a title, reorder the slides and save.
 	original: deck.Deck
 	if deck.init(&original, {FIRST, SECOND}) != .None {
