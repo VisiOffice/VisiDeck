@@ -328,12 +328,10 @@ test_save_to_a_missing_destination_is_owner_only :: proc(t: ^testing.T) {
 
 // A chooser for tests: it counts being asked and remembers what it was
 // started from. The test gives the answer with window_save_as_chosen.
-asked: int
-asked_from: string
-
-ask :: proc(_: ^Window, current: string) -> bool {
-	asked += 1
-	asked_from = current
+ask :: proc(w: ^Window, current: string) -> bool {
+	f := container_of(w, Fixture, "window")
+	f.chooser_calls += 1
+	f.chooser_start_path = current
 	return true
 }
 
@@ -384,13 +382,12 @@ test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, control_kind(t, w, w.save_as_id, ROLE_SAVE_AS), dagda.Element_Kind.Button)
 	testing.expect_value(t, control_kind(t, w, w.save_id, ROLE_SAVE), dagda.Element_Kind.Label)
 
-	asked = 0
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, asked, 1)
-	testing.expect_value(t, asked_from, "")
+	testing.expect_value(t, f.chooser_calls, 1)
+	testing.expect_value(t, f.chooser_start_path, "")
 	// One chooser at a time, and nothing has happened yet.
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Not_Handled)
-	testing.expect_value(t, asked, 1)
+	testing.expect_value(t, f.chooser_calls, 1)
 	testing.expect_value(t, save_status(w), "")
 	testing.expect_value(t, w.path, "")
 
@@ -412,7 +409,7 @@ test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, title_6_in(t, path), "edited after Save As")
 	// The next Save As starts from it.
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, asked_from, path)
+	testing.expect_value(t, f.chooser_start_path, path)
 	free_all(context.temp_allocator)
 }
 
@@ -442,7 +439,7 @@ test_save_as_moves_the_document_and_leaves_the_old_file :: proc(t: ^testing.T) {
 
 	testing.expect(t, window_commit(w, 6, "first edit"))
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, asked_from, a)
+	testing.expect_value(t, f.chooser_start_path, a)
 	testing.expect_value(t, window_save_as_chosen(w, b, true), Save_Error.None)
 	testing.expect_value(t, w.path, b)
 	testing.expect_value(t, title_6_in(t, b), "first edit")

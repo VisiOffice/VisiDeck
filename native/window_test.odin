@@ -15,6 +15,8 @@ Fixture :: struct {
 	doc:    deck.Deck,
 	window: Window,
 	a, b:   deck.Title_Snapshot,
+	chooser_calls: int,
+	chooser_start_path: string,
 }
 
 start :: proc(t: ^testing.T, f: ^Fixture) -> bool {
