@@ -745,16 +745,18 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	third_headline := headline_id(&f.window, 6)
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 	// The window's own elements have the odd IDs: two headlines, the
-	// sheet, the status line, six controls, the mark beside the selected
-	// row, and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(23))
+	// sheet, the status line, seven controls, the mark beside the
+	// selected row, and now this headline.
+	testing.expect_value(t, third_headline, dagda.Object_Id(25))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(25))
+	// 26 was the last title ID the deck had in store until the adds; it
+	// has moved on, so the lowest free ID is no longer odd.
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(26))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
@@ -1088,11 +1090,11 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	Placed :: struct {
-		add, up, down, save, save_as, status: dagda.Rect,
+		add, duplicate, up, down, save, save_as, status: dagda.Rect,
 	}
 	placed :: proc(t: ^testing.T, w: ^Window, resolved: dagda.Frame) -> (p: Placed) {
-		ids := [6]dagda.Object_Id{w.add_id, w.up_id, w.down_id, w.save_id, w.save_as_id, w.status_id}
-		out := [6]^dagda.Rect{&p.add, &p.up, &p.down, &p.save, &p.save_as, &p.status}
+		ids := [7]dagda.Object_Id{w.add_id, w.dup_id, w.up_id, w.down_id, w.save_id, w.save_as_id, w.status_id}
+		out := [7]^dagda.Rect{&p.add, &p.duplicate, &p.up, &p.down, &p.save, &p.save_as, &p.status}
 		for id, i in ids {
 			el, found := dagda.find(resolved, id)
 			testing.expect(t, found)
@@ -1159,4 +1161,192 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 		testing.expect_value(t, w.selected, last)
 	}
 	testing.expect(t, !window_move_selected(w, -1))
+}
+
+// --- Duplicate ---
+
+BODY_TWO_LINES :: "Revenue — up 12 %\nCosts: flat\n\n次の四半期"
+
+// Duplicates is what one test's observer saw. Each test has its own:
+// the runner runs tests side by side.
+Duplicates :: struct {
+	last: deck.Event,
+	seen: int,
+}
+
+note_duplicate :: proc(user_data: rawptr, event: deck.Event) {
+	if event.kind == .Duplicate_Slide {
+		d := (^Duplicates)(user_data)
+		d.last = event
+		d.seen += 1
+	}
+}
+
+// field_text is a deck field's committed text.
+field_text :: proc(t: ^testing.T, doc: ^deck.Deck, id: dagda.Object_Id, loc := #caller_location) -> string {
+	snap, err := deck.snapshot(doc, id)
+	testing.expect_value(t, err, deck.Error.None, loc)
+	return snap.text
+}
+
+// The person's activation: the copy is right after the selected slide,
+// holds its title and body, and is selected. One deck revision, nothing
+// to undo, and the slide that was selected is untouched.
+@(test)
+test_duplicate_copies_the_selected_slide_and_selects_the_copy :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	a, b := f.a.object.id, f.b.object.id
+	dups: Duplicates
+	testing.expect(t, deck.add_observer(&f.doc, note_duplicate, &dups))
+	// Type a body into the first slide the way the host would: through
+	// the multiline field that shows it.
+	window_canvas(w)
+	source_body := w.multiline[0]
+	testing.expect(t, window_commit(w, source_body, BODY_TWO_LINES))
+	testing.expect(t, window_commit(w, headline_id(w, a), "Quarterly — résultats"))
+	source := w.selected
+	revision := f.doc.revision
+	depth := deck.history_len(&f.doc)
+	before := ids_of(w, {a, b})
+	testing.expect_value(t, control_kind(t, w, w.dup_id, ROLE_DUPLICATE), dagda.Element_Kind.Button)
+
+	testing.expect(t, window_duplicate_selected(w, .Local))
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+	testing.expect_value(t, dups.seen, 1)
+	testing.expect_value(t, dups.last.actor, PERSON)
+	order, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 3)
+	testing.expect_value(t, order[0], source)
+	testing.expect_value(t, order[2], f.b.slide)
+	copy := order[1]
+	testing.expect_value(t, w.selected, copy)
+	testing.expect_value(t, dups.last.slide, copy)
+	copy_title, _ := deck.find_title(&f.doc, copy, deck.ROLE_TITLE)
+	copy_body, _ := deck.find_body(&f.doc, copy)
+	testing.expect_value(t, copy_title.text, "Quarterly — résultats")
+	testing.expect_value(t, copy_body.text, BODY_TWO_LINES)
+	testing.expect(t, copy_title.object.id != a && copy_body.object.id != source_body)
+
+	// The window shows the copy: a row after the source's, its headline
+	// and its body on the slide, the body the host's multiline field.
+	expect_resolves(t, w, {a, copy_title.object.id, b})
+	testing.expect(t, ids_of(w, {a, b}) == before)
+	testing.expect_value(t, w.multiline[0], copy_body.object.id)
+	expect_text(t, &f, copy_title.object.id, "Quarterly — résultats")
+	expect_text(t, &f, headline_id(w, copy_title.object.id), "Quarterly — résultats")
+	expect_text(t, &f, copy_body.object.id, BODY_TWO_LINES)
+	index, _, _ := selected_position(w)
+	testing.expect_value(t, index, 1)
+
+	// Typing in the copy's fields changes the copy and not the source.
+	testing.expect(t, window_commit(w, headline_id(w, copy_title.object.id), "The copy"))
+	testing.expect(t, window_commit(w, copy_body.object.id, BODY_TWO_LINES + "\nand one more line"))
+	testing.expect_value(t, field_text(t, &f.doc, a), "Quarterly — résultats")
+	testing.expect_value(t, field_text(t, &f.doc, source_body), BODY_TWO_LINES)
+	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "The copy")
+	// Undo takes the copy's edits back to what was copied, then the
+	// source's own, and never the copy itself.
+	testing.expect(t, window_undo(w))
+	testing.expect(t, window_undo(w))
+	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "Quarterly — résultats")
+	testing.expect_value(t, field_text(t, &f.doc, copy_body.object.id), BODY_TWO_LINES)
+	testing.expect(t, window_undo(w))
+	testing.expect(t, window_undo(w))
+	testing.expect(t, !window_undo(w))
+	testing.expect_value(t, field_text(t, &f.doc, a), FIRST)
+	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "Quarterly — résultats")
+	testing.expect_value(t, deck.slide_count(&f.doc), 3)
+}
+
+// A driver's activation, and one with no hosted origin: the copy is
+// made, as the desktop author's agent for a driver, and the person's
+// selection and the fields they are editing are the same elements.
+@(test)
+test_a_drivers_duplicate_leaves_the_selection_and_its_fields_alone :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	a, b := f.a.object.id, f.b.object.id
+	dups: Duplicates
+	testing.expect(t, deck.add_observer(&f.doc, note_duplicate, &dups))
+	// The person is on the second slide.
+	testing.expect(t, press(&f, b))
+	window_canvas(w)
+	selected := w.selected
+	headline := headline_id(w, b)
+	body := w.multiline[0]
+	testing.expect(t, window_commit(w, body, BODY_TWO_LINES))
+	before := ids_of(w, {a, b})
+	revision := f.doc.revision
+
+	testing.expect(t, window_duplicate_selected(w, .Driver))
+	testing.expect_value(t, dups.last.actor, AGENT)
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	window_canvas(w)
+	testing.expect_value(t, w.selected, selected)
+	testing.expect_value(t, headline_id(w, b), headline)
+	testing.expect_value(t, w.multiline[0], body)
+	testing.expect(t, ids_of(w, {a, b}) == before)
+	order, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 3)
+	testing.expect_value(t, order[1], selected)
+	copy_body, _ := deck.find_body(&f.doc, order[2])
+	testing.expect_value(t, copy_body.text, BODY_TWO_LINES)
+	// What the person types next still goes to the slide they are on.
+	testing.expect(t, window_commit(w, body, "Typed after the agent's copy"))
+	testing.expect_value(t, field_text(t, &f.doc, copy_body.object.id), BODY_TWO_LINES)
+	index, _, _ := selected_position(w)
+	testing.expect_value(t, index, 1)
+
+	// Dispatched through the resolved frame, with no hosted origin: it
+	// duplicates the selected slide and does not select the copy.
+	testing.expect_value(t, activate(w, w.dup_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, dups.seen, 2)
+	testing.expect_value(t, dups.last.actor, PERSON)
+	testing.expect_value(t, w.selected, selected)
+	testing.expect_value(t, deck.slide_count(&f.doc), 4)
+}
+
+// The control is the same element in the same place for every size of
+// deck. In a full deck it is a label, and nothing duplicates.
+@(test)
+test_duplicate_stops_when_the_deck_is_full :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	window_canvas(w)
+	control := w.dup_id
+	source := w.selected
+	for deck.slide_count(&f.doc) < deck.MAX_SLIDES {
+		testing.expect_value(t, control_kind(t, w, control, ROLE_DUPLICATE), dagda.Element_Kind.Button)
+		testing.expect_value(t, activate(w, control), dagda.Invoke_Result.Applied)
+		testing.expect_value(t, w.dup_id, control)
+	}
+	testing.expect_value(t, control_kind(t, w, control, ROLE_DUPLICATE), dagda.Element_Kind.Label)
+	revision := f.doc.revision
+	order, _ := deck.slide_order(&f.doc)
+	testing.expect_value(t, activate(w, control), dagda.Invoke_Result.Unsupported_Action)
+	// Even an activation that reached the handler directly, from either
+	// kind of origin.
+	testing.expect(t, !window_action(w, control, .Activate))
+	testing.expect(t, !window_duplicate_selected(w, .Local))
+	testing.expect(t, !window_duplicate_selected(w, .Driver))
+	now, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, deck.MAX_SLIDES)
+	testing.expect(t, now == order)
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, w.selected, source)
+	testing.expect_value(t, deck.history_len(&f.doc), 0)
 }

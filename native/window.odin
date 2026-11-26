@@ -38,14 +38,17 @@ OUTLINE_ROW_STEP :: f32(40)
 // cannot say which slide is on the canvas.
 SELECTED_MARK :: dagda.Rect{x = 4, y = 8, width = 8, height = 36}
 STATUS_BOUNDS :: dagda.Rect{x = 16, y = 496, width = 328, height = 36}
-// The controls, left to right over the slide.
-ADD_SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 4, width = 152, height = 36}
+// The controls, left to right over the slide: six of them, 127 wide and
+// 8 apart.
+ADD_SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 4, width = 127, height = 36}
 ADD_SLIDE_LABEL :: "Add Slide"
-MOVE_UP_BOUNDS :: dagda.Rect{x = 520, y = 4, width = 152, height = 36}
-MOVE_DOWN_BOUNDS :: dagda.Rect{x = 680, y = 4, width = 152, height = 36}
+DUPLICATE_BOUNDS :: dagda.Rect{x = 495, y = 4, width = 127, height = 36}
+DUPLICATE_LABEL :: "Duplicate"
+MOVE_UP_BOUNDS :: dagda.Rect{x = 630, y = 4, width = 127, height = 36}
+MOVE_DOWN_BOUNDS :: dagda.Rect{x = 765, y = 4, width = 127, height = 36}
 MOVE_UP_LABEL :: "Move Up"
-SAVE_BOUNDS :: dagda.Rect{x = 840, y = 4, width = 152, height = 36}
-SAVE_AS_BOUNDS :: dagda.Rect{x = 1000, y = 4, width = 164, height = 36}
+SAVE_BOUNDS :: dagda.Rect{x = 900, y = 4, width = 127, height = 36}
+SAVE_AS_BOUNDS :: dagda.Rect{x = 1035, y = 4, width = 127, height = 36}
 // What the last save came to is written under the slide.
 SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 500, width = 804, height = 36}
 SAVE_LABEL :: "Save"
@@ -148,6 +151,7 @@ ROLE_SLIDE :: "canvas.slide"
 ROLE_SELECTED :: "outline.selected"
 ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
+ROLE_DUPLICATE :: "deck.duplicate_slide"
 ROLE_MOVE_UP :: "deck.move_up"
 ROLE_SAVE :: "deck.save"
 ROLE_SAVE_AS :: "deck.save_as"
@@ -155,10 +159,10 @@ ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for the largest deck: a row per slide, the mark beside the
-// selected one, the status line, five controls, the save line, the
+// selected one, the status line, six controls, the save line, the
 // slide sheet, headline and body.
 BODY_BOUNDS :: dagda.Rect{x = 408, y = 200, width = 708, height = 256}
-ELEMENT_COUNT :: deck.MAX_SLIDES + 11
+ELEMENT_COUNT :: deck.MAX_SLIDES + 12
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -190,6 +194,8 @@ Window :: struct {
 	save_as_id: dagda.Object_Id,
 	// The mark beside the selected slide's row.
 	mark_id:    dagda.Object_Id,
+	// The Duplicate control, for the selected slide.
+	dup_id:     dagda.Object_Id,
 	// Where Save writes: the file the deck was opened from, or the one
 	// the last Save As that worked wrote. Empty for a deck that has
 	// neither, which Save cannot save. The window keeps its own copy,
@@ -245,7 +251,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || field_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || id == w.dup_id || field_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -341,6 +347,9 @@ window_sync :: proc(w: ^Window) {
 	if field_now_or_later(w, w.mark_id) {
 		w.mark_id = 0
 	}
+	if field_now_or_later(w, w.dup_id) {
+		w.dup_id = 0
+	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
@@ -372,6 +381,9 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.mark_id == 0 {
 		w.mark_id = new_view_id(w)
+	}
+	if w.dup_id == 0 {
+		w.dup_id = new_view_id(w)
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -428,6 +440,29 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 // to rebuild.
 window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Title_Snapshot, deck.Error) {
 	return bridge.add_slide(&w.bridge, title, actor)
+}
+
+// window_duplicate_selected inserts a copy of the selected slide right
+// after it with deck.duplicate_slide, for an activation that came from
+// origin, and reports whether it did. What is copied, which IDs the copy
+// gets, what that does to revisions and that it is not part of undo are
+// the deck's rules. The copy holds the committed title and body: a
+// composition still open in a field is not text yet and is not copied.
+//
+// Selection follows Add Slide. The person's own activation selects the
+// copy, so its headline and body are on the slide to edit. A driver's
+// leaves the selection where it is: the selected slide keeps its row,
+// its headline and body keep their IDs, and whatever the person is
+// typing or composing there stays. A full deck is left as it was.
+window_duplicate_selected :: proc(w: ^Window, origin: sdlhost.Action_Origin) -> bool {
+	copy, err := bridge.duplicate_slide(&w.bridge, w.selected, action_actor(origin))
+	if err != .None {
+		return false
+	}
+	if origin == .Local {
+		w.selected = copy.slide
+	}
+	return true
 }
 
 // action_actor is who an activation is recorded as. Dagda says where
@@ -577,11 +612,13 @@ save_status :: proc(w: ^Window) -> string {
 
 // window_action is what the host calls when an element is activated: a
 // click on it, Enter or Space with the keyboard on it, or a driver's
-// invoke. The buttons are Save, Save As, Add Slide, Move Up and Move Down.
+// invoke. The buttons are Save, Save As, Add Slide, Duplicate, Move Up
+// and Move Down.
 //
-// A local Add Slide activation selects the new slide. Driver activation
-// preserves the person's selection and the identity of their editable
-// field. A move never changes which slide is selected, whoever asks.
+// A local Add Slide or Duplicate activation selects the new slide.
+// Driver activation preserves the person's selection and the identity
+// of their editable field. A move never changes which slide is
+// selected, whoever asks.
 window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
 	if action != .Activate {
@@ -603,6 +640,8 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return window_move_selected(w, -1, action_actor(origin))
 	case w.down_id:
 		return window_move_selected(w, +1, action_actor(origin))
+	case w.dup_id:
+		return window_duplicate_selected(w, origin)
 	case w.add_id:
 		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
 		if err != .None {
@@ -672,6 +711,11 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	} else {
 		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Label, text = DECK_FULL_LABEL, bounds = ADD_SLIDE_BOUNDS}
 	}
+	n += 1
+	// Duplicate is a button while there is room for the copy. In a full
+	// deck it is the same element as a label, with nothing to activate.
+	duplicate: dagda.Element_Kind = count < deck.MAX_SLIDES ? .Button : .Label
+	w.elements[n] = {info = {id = w.dup_id, role = ROLE_DUPLICATE}, kind = duplicate, text = DUPLICATE_LABEL, bounds = DUPLICATE_BOUNDS}
 	n += 1
 	// Move Up and Move Down are buttons while the selected slide has
 	// somewhere to go that way. At the first position Move Up, and at
