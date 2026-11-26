@@ -81,7 +81,7 @@ State :: struct {
 }
 
 state_of :: proc(d: ^deck.Deck) -> (s: State) {
-	s.order = deck.slide_order(d)
+	s.order = first_two(d)
 	for slide, i in s.order {
 		snap, _ := deck.find_title(d, slide, deck.ROLE_TITLE)
 		s.titles[i] = snap.object.id
@@ -142,7 +142,7 @@ run :: proc() -> Outcome {
 		return .Setup_Failed
 	}
 	defer deck.destroy(&original)
-	slides := deck.slide_order(&original)
+	slides := first_two(&original)
 	a, _ := deck.find_title(&original, slides[0], deck.ROLE_TITLE)
 	b, _ := deck.find_title(&original, slides[1], deck.ROLE_TITLE)
 	a_id, b_id := a.object.id, b.object.id
@@ -168,7 +168,7 @@ run :: proc() -> Outcome {
 	}
 	defer deck.destroy(&reopened)
 	expected_order := [deck.SLIDE_COUNT]deck.Slide_Id{slides[1], slides[0]}
-	if deck.slide_order(&reopened) != expected_order {
+	if first_two(&reopened) != expected_order {
 		return .Order_Not_Preserved
 	}
 	b2, b2_err := deck.find_title(&reopened, slides[1], deck.ROLE_TITLE)
@@ -245,4 +245,11 @@ run :: proc() -> Outcome {
 		return .Rejected_Load_Changed_Deck
 	}
 	return .Passed
+}
+
+// first_two is the order of a two-slide deck as a value that can be
+// kept and compared.
+first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
+	order, _ := deck.slide_order(d)
+	return {order[0], order[1]}
 }

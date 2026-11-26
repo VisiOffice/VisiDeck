@@ -63,7 +63,7 @@ test_save_writes_the_documented_bytes :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}), deck.Error.None)
 	defer deck.destroy(&d)
-	order := deck.slide_order(&d)
+	order := first_two(&d)
 	second, _ := deck.find_title(&d, order[1], deck.ROLE_TITLE)
 	edit(t, &d, second.object.id, scenario.EDITED, PERSON)
 	testing.expect_value(t, deck.move_slide(&d, order[1], 0, PERSON), deck.Error.None)
@@ -138,7 +138,7 @@ test_empty_and_multibyte_titles_round_trip :: proc(t: ^testing.T) {
 	fresh: deck.Deck
 	testing.expect_value(t, deck.load(&fresh, data), deck.Codec_Error.None)
 	defer deck.destroy(&fresh)
-	order := deck.slide_order(&fresh)
+	order := first_two(&fresh)
 	a, _ := deck.find_title(&fresh, order[0], deck.ROLE_TITLE)
 	b, _ := deck.find_title(&fresh, order[1], deck.ROLE_TITLE)
 	testing.expect_value(t, a.text, "")
@@ -159,7 +159,8 @@ test_document_size_limits :: proc(t: ^testing.T) {
 		err:  deck.Codec_Error,
 	}
 	size_of_doc :: proc(lengths: [deck.SLIDE_COUNT]int, limit := max(int)) -> Size {
-		size, err := deck.document_size(lengths, limit)
+		lengths := lengths
+		size, err := deck.document_size(lengths[:], limit)
 		return {size, err}
 	}
 	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4) + 4
@@ -269,7 +270,7 @@ test_load_over_open_deck_replaces_it_and_stales_old_targets :: proc(t: ^testing.
 
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 
-	testing.expect_value(t, deck.slide_order(&f.d), f.slides)
+	testing.expect_value(t, first_two(&f.d), f.slides)
 	testing.expect_value(t, text_of(t, &f.d, f.first), FIRST)
 	testing.expect_value(t, text_of(t, &f.d, f.second), SECOND)
 	testing.expect_value(t, f.d.revision, deck_revision + 1)
@@ -303,7 +304,7 @@ test_load_keeps_ids_the_model_would_not_assign :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
 	defer deck.destroy(&d)
 
-	testing.expect_value(t, deck.slide_order(&d), [deck.SLIDE_COUNT]deck.Slide_Id{900, 12})
+	testing.expect_value(t, first_two(&d), [deck.SLIDE_COUNT]deck.Slide_Id{900, 12})
 	first, _ := deck.find_title(&d, 900, deck.ROLE_TITLE)
 	second, _ := deck.find_title(&d, 12, deck.ROLE_TITLE)
 	testing.expect_value(t, first.object.id, dagda.Object_Id(7))
@@ -410,9 +411,9 @@ test_other_bad_documents_are_refused :: proc(t: ^testing.T) {
 	one := build_doc({{1, 2, "Only"}})
 	defer delete(one)
 	expect_rejected(t, &f, one, .Unsupported_Slide_Count)
-	three := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}})
-	defer delete(three)
-	expect_rejected(t, &f, three, .Unsupported_Slide_Count)
+	five := build_doc({{1, 2, "A"}, {3, 4, "B"}, {5, 6, "C"}, {7, 8, "D"}, {9, 10, "E"}})
+	defer delete(five)
+	expect_rejected(t, &f, five, .Unsupported_Slide_Count)
 
 	bad_text := build_doc({{1, 2, "A"}, {3, 4, "\xff\xfe"}})
 	defer delete(bad_text)
@@ -447,7 +448,7 @@ test_load_alloc_failure_leaves_open_deck_intact :: proc(t: ^testing.T) {
 		allocator := mem.Allocator{procedure = fail_allocator_proc, data = &state}
 		d: deck.Deck
 		testing.expect_value(t, deck.init(&d, {FIRST, SECOND}, allocator), deck.Error.None)
-		order := deck.slide_order(&d)
+		order := first_two(&d)
 		found, _ := deck.find_title(&d, order[0], deck.ROLE_TITLE)
 		edit(t, &d, found.object.id, "Committed", PERSON)
 		before := scenario.state_of(&d)

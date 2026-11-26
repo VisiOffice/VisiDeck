@@ -6,6 +6,7 @@ package codec_wasm
 import "base:runtime"
 import scenario "../codec_scenario"
 import open_scenario "../open_scenario"
+import add_slide_scenario "../add_slide_scenario"
 
 // codec_scenario returns 0 when every check passed, otherwise the
 // scenario.Outcome that failed.
@@ -28,4 +29,12 @@ open_replaces_live_document :: proc "c" () -> i32 {
 corrupt_open_leaves_live_deck_alone :: proc "c" () -> i32 {
 	context = runtime.default_context()
 	return i32(open_scenario.corrupt_open_leaves_live_deck_alone())
+}
+
+// add_slide_acceptance returns 0 when every check passed, otherwise the
+// add_slide_scenario.Outcome that failed.
+@(export)
+add_slide_acceptance :: proc "c" () -> i32 {
+	context = runtime.default_context()
+	return i32(add_slide_scenario.run())
 }

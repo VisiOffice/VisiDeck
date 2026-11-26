@@ -88,7 +88,7 @@ live_init :: proc(l: ^Live) -> bool {
 	if bridge.init(&l.b, &l.d) != .None {
 		return false
 	}
-	if deck.slide_order(&l.d) != A_SLIDES {
+	if first_two(&l.d) != A_SLIDES {
 		return false
 	}
 	first, first_err := deck.snapshot(&l.d, A_FIRST_TITLE)
@@ -120,7 +120,7 @@ State :: struct {
 }
 
 state_of :: proc(l: ^Live) -> (s: State) {
-	s.order = deck.slide_order(&l.d)
+	s.order = first_two(&l.d)
 	for slide, i in s.order {
 		snap, _ := deck.find_title(&l.d, slide, deck.ROLE_TITLE)
 		s.titles[i] = snap.object.id
@@ -194,7 +194,7 @@ open_replaces_live_document :: proc() -> Outcome {
 	if held[0].object_id != B_REUSED_TITLE || held[1].object_id != B_NEW_TITLE {
 		return .Discovery_Does_Not_Advertise_Loaded_Titles
 	}
-	if deck.slide_order(&live.d) != B_SLIDES {
+	if first_two(&live.d) != B_SLIDES {
 		return .Deck_Does_Not_Hold_Loaded_Document
 	}
 	b_slides := B_SLIDES
@@ -309,4 +309,11 @@ corrupt_open_leaves_live_deck_alone :: proc() -> Outcome {
 		return .Deck_Unusable_After_Corrupt_Open
 	}
 	return .Passed
+}
+
+// first_two is the order of a two-slide deck as a value that can be
+// kept and compared.
+first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
+	order, _ := deck.slide_order(d)
+	return {order[0], order[1]}
 }

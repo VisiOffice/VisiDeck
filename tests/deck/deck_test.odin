@@ -64,7 +64,7 @@ Fixture :: struct {
 setup :: proc(t: ^testing.T, f: ^Fixture) {
 	testing.expect_value(t, deck.init(&f.d, {FIRST, SECOND}), deck.Error.None)
 	testing.expect(t, deck.add_observer(&f.d, record, &f.events))
-	f.slides = deck.slide_order(&f.d)
+	f.slides = first_two(&f.d)
 	a, a_err := deck.find_title(&f.d, f.slides[0], deck.ROLE_TITLE)
 	b, b_err := deck.find_title(&f.d, f.slides[1], deck.ROLE_TITLE)
 	testing.expect_value(t, a_err, deck.Error.None)
@@ -134,7 +134,7 @@ test_target_survives_reorder :: proc(t: ^testing.T) {
 	target := deck.target_of(found)
 
 	testing.expect_value(t, deck.move_slide(&f.d, f.slides[1], 0, PERSON), deck.Error.None)
-	testing.expect_value(t, deck.slide_order(&f.d), [deck.SLIDE_COUNT]deck.Slide_Id{f.slides[1], f.slides[0]})
+	testing.expect_value(t, first_two(&f.d), [deck.SLIDE_COUNT]deck.Slide_Id{f.slides[1], f.slides[0]})
 
 	// The same slide and role still lead to the same object.
 	again, err := deck.find_title(&f.d, f.slides[1], deck.ROLE_TITLE)
@@ -517,7 +517,7 @@ test_alloc_failure_leaves_state_untouched :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}, allocator), deck.Error.None)
 	defer deck.destroy(&d)
 	deck.add_observer(&d, record, &events)
-	order := deck.slide_order(&d)
+	order := first_two(&d)
 	found, _ := deck.find_title(&d, order[0], deck.ROLE_TITLE)
 	first := found.object.id
 	edit(t, &d, first, "Committed", PERSON)
@@ -548,7 +548,7 @@ test_history_growth_failure_leaves_state_untouched :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}, allocator), deck.Error.None)
 	defer deck.destroy(&d)
-	order := deck.slide_order(&d)
+	order := first_two(&d)
 	found, _ := deck.find_title(&d, order[0], deck.ROLE_TITLE)
 	first := found.object.id
 
@@ -608,7 +608,7 @@ test_observers_register_in_order_and_detach :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}), deck.Error.None)
 	defer deck.destroy(&d)
-	order := deck.slide_order(&d)
+	order := first_two(&d)
 	found, _ := deck.find_title(&d, order[0], deck.ROLE_TITLE)
 	first := found.object.id
 
@@ -638,4 +638,11 @@ test_observers_register_in_order_and_detach :: proc(t: ^testing.T) {
 	edit(t, &d, first, "Three", PERSON)
 	testing.expect_value(t, recorders[deck.MAX_OBSERVERS].count, 1)
 	testing.expect_value(t, recorders[deck.MAX_OBSERVERS].seen[0].revision, dagda.Revision(3))
+}
+
+// first_two is the order of a two-slide deck as a value that can be
+// kept and compared.
+first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
+	order, _ := deck.slide_order(d)
+	return {order[0], order[1]}
 }

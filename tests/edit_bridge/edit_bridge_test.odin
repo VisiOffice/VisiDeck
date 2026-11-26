@@ -87,7 +87,7 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 
 	// 1. Discover slide B's title through VisiDeck, then discover its
 	// advertised replace_text edit through Dagda using its discovered ID.
-	slides := deck.slide_order(&d)
+	slides := first_two(&d)
 	slide_b := slides[1]
 	snap_b0, find_err := deck.find_title(&d, slide_b, deck.ROLE_TITLE)
 	testing.expect_value(t, find_err, deck.Error.None)
@@ -223,7 +223,7 @@ test_preview_rejects_stale_target_with_current_revision :: proc(t: ^testing.T) {
 	b: bridge.Bridge
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
-	slides := deck.slide_order(&d)
+	slides := first_two(&d)
 	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
 	testing.expect_value(t, find_err, deck.Error.None)
 	stale_target := deck.target_of(snap_b0)
@@ -264,7 +264,7 @@ test_preview_rejects_invalid_utf8_and_exposes_deck_error :: proc(t: ^testing.T) 
 	b: bridge.Bridge
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
-	slides := deck.slide_order(&d)
+	slides := first_two(&d)
 	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
 	testing.expect_value(t, find_err, deck.Error.None)
 	target_b0 := deck.target_of(snap_b0)
@@ -295,7 +295,7 @@ test_preview_alloc_failure_cleans_up :: proc(t: ^testing.T) {
 	b: bridge.Bridge
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
-	slides := deck.slide_order(&d)
+	slides := first_two(&d)
 	snap_b0, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
 	testing.expect_value(t, find_err, deck.Error.None)
 	target_b0 := deck.target_of(snap_b0)
@@ -325,7 +325,7 @@ test_wrong_argument_kind_never_reaches_handler :: proc(t: ^testing.T) {
 	b: bridge.Bridge
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
-	slides := deck.slide_order(&d)
+	slides := first_two(&d)
 	snap_b, find_err := deck.find_title(&d, slides[1], deck.ROLE_TITLE)
 	testing.expect_value(t, find_err, deck.Error.None)
 	target_b := deck.target_of(snap_b)
@@ -376,4 +376,71 @@ test_open_replaces_live_document_and_resumes_discovery :: proc(t: ^testing.T) {
 @(test)
 test_corrupt_open_leaves_live_deck_and_targets_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, open_scenario.corrupt_open_leaves_live_deck_alone(), open_scenario.Outcome.Passed)
+}
+
+// first_two is the order of a two-slide deck as a value that can be
+// kept and compared.
+first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
+	order, _ := deck.slide_order(d)
+	return {order[0], order[1]}
+}
+
+// A slide added to the deck is discoverable and editable through the
+// bridge that was already attached, whichever way it was added.
+@(test)
+test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	earlier := bridge.advertised_edits(&b)
+	testing.expect_value(t, len(earlier), 2)
+	first, second := earlier[0].object_id, earlier[1].object_id
+	// A proposal for the second title from before the adds.
+	held, _ := deck.snapshot(&d, second)
+	pending := deck.target_of(held)
+
+	third, third_err := bridge.add_slide(&b, "Third", PERSON)
+	testing.expect_value(t, third_err, deck.Error.None)
+	// Straight to the deck, behind the bridge's back.
+	fourth, fourth_err := deck.add_slide(&d, "Fourth", AGENT)
+	testing.expect_value(t, fourth_err, deck.Error.None)
+
+	now := bridge.advertised_edits(&b)
+	testing.expect_value(t, len(now), 4)
+	testing.expect_value(t, len(earlier), 2)
+	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
+	for edit, i in now {
+		testing.expect_value(t, edit.object_id, want[i])
+		testing.expect_value(t, edit.edit, bridge.EDIT_REPLACE_TEXT)
+		testing.expect_value(t, edit.argument, dagda.Edit_Argument_Kind.Text)
+	}
+
+	// Preview and commit reach both new titles, by the IDs discovery gave.
+	for id, i in ([2]dagda.Object_Id{now[2].object_id, now[3].object_id}) {
+		snap, _ := deck.snapshot(&d, id)
+		text := i == 0 ? "Third, renamed" : "Fourth, renamed"
+		prev, shown := bridge.preview(&b, deck.target_of(snap), bridge.EDIT_REPLACE_TEXT, dagda.argument_text(text))
+		testing.expect_value(t, shown.result, dagda.Edit_Result.Applied)
+		dagda.preview_destroy(&prev)
+		done := bridge.commit(&b, deck.target_of(snap), bridge.EDIT_REPLACE_TEXT, dagda.argument_text(text), AGENT)
+		testing.expect_value(t, done.result, dagda.Edit_Result.Applied)
+		testing.expect(t, done.dispatched && done.changed)
+		after, _ := deck.snapshot(&d, id)
+		testing.expect_value(t, after.text, text)
+	}
+
+	// The earlier proposal is as good as it was.
+	late := bridge.commit(&b, pending, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("Second, late"), PERSON)
+	testing.expect_value(t, late.result, dagda.Edit_Result.Applied)
+
+	// A full deck: nothing is added and discovery is unchanged.
+	_, full := bridge.add_slide(&b, "Fifth", PERSON)
+	testing.expect_value(t, full, deck.Error.Deck_Full)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 4)
+
+	// Discovery follows a reorder too.
+	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)
+	testing.expect_value(t, bridge.advertised_edits(&b)[0].object_id, fourth.object.id)
 }

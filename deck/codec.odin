@@ -21,6 +21,13 @@
 // A slide record holds exactly one title, whose role is ROLE_TITLE.
 // Nothing else is stored.
 //
+// The slide count is between MIN_SLIDES and MAX_SLIDES, which is 2 to
+// 4. A two-slide document is byte for byte what it always was. A
+// reader from before decks could grow accepts a count of 2 only, and
+// reports a document of three or four slides as
+// Unsupported_Slide_Count; the layout is the same, so the format
+// version is too.
+//
 // What a document keeps: slide order, slide IDs, title IDs and the
 // exact bytes of every title.
 //
@@ -32,7 +39,7 @@
 //   - Observers. They belong to the open deck, not to the document.
 //
 // A reader accepts a document only if all of this holds: the magic and
-// version match, the slide count is SLIDE_COUNT, the checksum matches,
+// version match, the slide count is in range, the checksum matches,
 // the document ends exactly where its records say it does, every ID is
 // non-zero and appears once (slide IDs and title IDs share one space,
 // as they do in init), and every title is valid UTF-8.
@@ -108,13 +115,18 @@ get_u64 :: proc(src: []u8, at: int) -> u64 {
 	return value
 }
 
-// document_size is the exact size of a version 1 document whose
-// titles have the given lengths in bytes. It reports Text_Too_Long when
+// document_size is the exact size of a version 1 document with one
+// slide per given length, each the length of that slide's title in
+// bytes. It reports Unsupported_Slide_Count when there are fewer than
+// MIN_SLIDES lengths or more than MAX_SLIDES, Text_Too_Long when
 // a length does not fit the format's 32-bit field, and
 // Document_Too_Large when the total is more than limit. The default
 // limit is the largest buffer the target can describe, which on
 // js_wasm32 is smaller than two titles the format itself allows.
-document_size :: proc(lengths: [SLIDE_COUNT]int, limit := max(int)) -> (size: int, err: Codec_Error) {
+document_size :: proc(lengths: []int, limit := max(int)) -> (size: int, err: Codec_Error) {
+	if len(lengths) < MIN_SLIDES || len(lengths) > MAX_SLIDES {
+		return 0, .Unsupported_Slide_Count
+	}
 	// Each length is checked first, so the 64-bit sum cannot wrap.
 	total := u64(FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE)
 	for length in lengths {
@@ -132,11 +144,11 @@ document_size :: proc(lengths: [SLIDE_COUNT]int, limit := max(int)) -> (size: in
 // saved_size is the exact number of bytes save and save_into write for
 // the deck as it is now, or the reason the deck cannot be saved.
 saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
-	lengths: [SLIDE_COUNT]int
-	for &slide, i in deck.slides {
+	lengths: [MAX_SLIDES]int
+	for &slide, i in deck.slides[:deck.count] {
 		lengths[i] = len(slide.title.text)
 	}
-	return document_size(lengths)
+	return document_size(lengths[:deck.count])
 }
 
 // save_into writes the deck's document into dst and returns the number
@@ -150,8 +162,8 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 	}
 	at := copy(dst, FORMAT_MAGIC)
 	at = put_u32(dst, at, FORMAT_VERSION)
-	at = put_u32(dst, at, SLIDE_COUNT)
-	for id in deck.order {
+	at = put_u32(dst, at, u32(deck.count))
+	for id in deck.order[:deck.count] {
 		slide := slide_by_id(deck, id)
 		at = put_u64(dst, at, u64(slide.id))
 		at = put_u64(dst, at, u64(slide.title.info.id))
@@ -187,52 +199,54 @@ Saved_Slide :: struct {
 }
 
 // parse checks a whole document and returns its slides in presentation
-// order. The texts point into data. Nothing is allocated.
-parse :: proc(data: []u8) -> (slides: [SLIDE_COUNT]Saved_Slide, err: Codec_Error) {
+// order: the first count entries of slides. The texts point into data.
+// Nothing is allocated.
+parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
 	magic := FORMAT_MAGIC
 	magic_len := min(len(data), len(magic))
 	if string(data[:magic_len]) != magic[:magic_len] {
-		return {}, .Not_A_Deck
+		return {}, 0, .Not_A_Deck
 	}
 	if len(data) < len(FORMAT_MAGIC) + 4 {
-		return {}, .Truncated
+		return {}, 0, .Truncated
 	}
 	// The version is checked before anything else is read, because a
 	// later version may lay out the rest differently.
 	if get_u32(data, len(FORMAT_MAGIC)) != FORMAT_VERSION {
-		return {}, .Unsupported_Version
+		return {}, 0, .Unsupported_Version
 	}
 	if len(data) < FORMAT_HEADER_SIZE {
-		return {}, .Truncated
+		return {}, 0, .Truncated
 	}
-	count := get_u32(data, len(FORMAT_MAGIC) + 4)
+	declared := get_u32(data, len(FORMAT_MAGIC) + 4)
 
 	// Walk the records to find where the document should end, for any
 	// slide count, so that damage is reported as damage.
 	at := FORMAT_HEADER_SIZE
-	for _ in 0 ..< count {
+	for _ in 0 ..< declared {
 		if len(data) - at < FORMAT_SLIDE_FIXED_SIZE {
-			return {}, .Truncated
+			return {}, 0, .Truncated
 		}
 		text_len := u64(get_u32(data, at + 16))
 		at += FORMAT_SLIDE_FIXED_SIZE
 		if u64(len(data) - at) < text_len {
-			return {}, .Truncated
+			return {}, 0, .Truncated
 		}
 		at += int(text_len)
 	}
 	if len(data) - at < FORMAT_CHECKSUM_SIZE {
-		return {}, .Truncated
+		return {}, 0, .Truncated
 	}
 	if len(data) - at > FORMAT_CHECKSUM_SIZE || get_u32(data, at) != hash.crc32(data[:at]) {
-		return {}, .Corrupt
+		return {}, 0, .Corrupt
 	}
-	if count != SLIDE_COUNT {
-		return {}, .Unsupported_Slide_Count
+	if declared < MIN_SLIDES || declared > MAX_SLIDES {
+		return {}, 0, .Unsupported_Slide_Count
 	}
+	count = int(declared)
 
 	at = FORMAT_HEADER_SIZE
-	for &saved in slides {
+	for &saved in slides[:count] {
 		saved.slide = Slide_Id(get_u64(data, at))
 		saved.title = dagda.Object_Id(get_u64(data, at + 8))
 		text_len := int(get_u32(data, at + 16))
@@ -240,27 +254,27 @@ parse :: proc(data: []u8) -> (slides: [SLIDE_COUNT]Saved_Slide, err: Codec_Error
 		saved.text = data[at:][:text_len]
 		at += text_len
 	}
-	ids: [2 * SLIDE_COUNT]u64
-	for saved, i in slides {
+	ids: [2 * MAX_SLIDES]u64
+	for saved, i in slides[:count] {
 		ids[2 * i] = u64(saved.slide)
 		ids[2 * i + 1] = u64(saved.title)
 	}
-	for id, i in ids {
+	for id, i in ids[:2 * count] {
 		if id == 0 {
-			return {}, .Invalid_Id
+			return {}, 0, .Invalid_Id
 		}
 		for j in 0 ..< i {
 			if ids[j] == id {
-				return {}, .Duplicate_Id
+				return {}, 0, .Duplicate_Id
 			}
 		}
 	}
-	for saved in slides {
+	for saved in slides[:count] {
 		if !utf8.valid_string(string(saved.text)) {
-			return {}, .Invalid_Text
+			return {}, 0, .Invalid_Text
 		}
 	}
-	return slides, .None
+	return slides, count, .None
 }
 
 // load replaces the deck's document with the one in data. The deck may
@@ -272,8 +286,8 @@ parse :: proc(data: []u8) -> (slides: [SLIDE_COUNT]Saved_Slide, err: Codec_Error
 //
 // On success:
 //
-//   - Slides, their order, their IDs, their title IDs and their text
-//     are the document's.
+//   - Slides, how many there are, their order, their IDs, their title
+//     IDs and their text are the document's.
 //   - Revisions restart. Loading counts as one change to the deck: the
 //     deck revision advances by one, and every title starts at that new
 //     revision. A zeroed deck therefore loads with every revision at 1.
@@ -289,15 +303,15 @@ parse :: proc(data: []u8) -> (slides: [SLIDE_COUNT]Saved_Slide, err: Codec_Error
 //
 // A zeroed deck takes the given allocator. An open deck keeps its own.
 load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_Error {
-	saved, err := parse(data)
+	saved, count, err := parse(data)
 	if err != .None {
 		return err
 	}
 	is_open := deck.allocator.procedure != nil
 	alloc := is_open ? deck.allocator : allocator
 
-	texts: [SLIDE_COUNT][]u8
-	for slide, i in saved {
+	texts: [MAX_SLIDES][]u8
+	for slide, i in saved[:count] {
 		storage, alloc_err := make([]u8, len(slide.text), alloc)
 		if alloc_err != nil {
 			for j in 0 ..< i {
@@ -311,7 +325,7 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 
 	// Nothing below can fail.
 	if is_open {
-		for &slide in deck.slides {
+		for &slide in deck.slides[:deck.count] {
 			delete(slide.title.text, alloc)
 		}
 		for change in deck.history {
@@ -323,7 +337,10 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 		deck.history = make([dynamic]Change, 0, 0, alloc)
 	}
 	deck.revision += 1
-	for slide, i in saved {
+	deck.slides = {}
+	deck.order = {}
+	deck.count = count
+	for slide, i in saved[:count] {
 		deck.slides[i] = {
 			id = slide.slide,
 			title = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, text = texts[i]},

@@ -3,9 +3,13 @@
 // front ends are meant to call this one model; none of them lives
 // here, and the package depends only on Dagda's core identity types.
 //
-// Identity. Every slide and every title gets an ID when the deck is
-// created and keeps it for the deck's lifetime. Reordering slides
-// changes their order and nothing else.
+// Size. A deck holds between MIN_SLIDES and MAX_SLIDES slides. init
+// makes one of SLIDE_COUNT slides, add_slide appends one at a time, and
+// nothing removes a slide.
+//
+// Identity. Every slide and every title gets an ID when it is created
+// and keeps it for the deck's lifetime. Reordering slides changes their
+// order and nothing else, and adding a slide changes no existing ID.
 //
 // Revisions. Each title carries its own revision, advanced by every
 // real change to that title (commit or undo). A dagda.Action_Target
@@ -20,6 +24,10 @@
 // an author passes that author's ID with Origin.Agent, so it shares
 // the author's undo history while staying distinguishable.
 //
+// Structural changes, which are reordering slides and adding one, are
+// not part of any author's undo history. Undo reverts renames only: it
+// never moves a slide back and never removes one. See add_slide.
+//
 // Text ownership. The deck owns all committed text and all history
 // text. Input strings are copied before a call returns and may be
 // reused or freed immediately. Returned text is borrowed unless the
@@ -32,7 +40,11 @@ import "core:mem"
 import "core:unicode/utf8"
 import "dagda:dagda"
 
+// SLIDE_COUNT is how many slides init creates. MIN_SLIDES and MAX_SLIDES
+// bound how many a deck can hold, in memory and in a saved document.
 SLIDE_COUNT :: 2
+MIN_SLIDES :: SLIDE_COUNT
+MAX_SLIDES :: 4
 MAX_OBSERVERS :: 4
 
 // Semantic role of a slide's title, as reported in dagda.Object_Info.
@@ -68,6 +80,8 @@ Error :: enum {
 	Nothing_To_Undo,
 	Undo_Conflict,
 	Alloc_Failed,
+	// The deck already holds MAX_SLIDES slides.
+	Deck_Full,
 }
 
 Title :: struct {
@@ -104,12 +118,13 @@ Change_Kind :: enum {
 	Commit,
 	Undo,
 	Reorder,
+	Add_Slide,
 }
 
 // Borrowed view of one committed title. text points into the deck:
 // it stays valid until the next successful commit or undo of that
-// title, or destroy. Copy it to keep it longer. Reordering slides
-// and changes to other titles do not invalidate it.
+// title, or destroy. Copy it to keep it longer. Reordering slides,
+// adding a slide and changes to other titles do not invalidate it.
 Title_Snapshot :: struct {
 	slide:    Slide_Id,
 	object:   dagda.Object_Info,
@@ -121,7 +136,8 @@ Title_Snapshot :: struct {
 // actor is who made the change (for an undo, who asked for it).
 // title is the changed title after the change, with the same
 // borrowing rule as Title_Snapshot; it is zero for a reorder, which
-// reports the moved slide in slide instead.
+// reports the moved slide in slide instead. For an added slide, slide
+// is the new slide and title is its title.
 Event :: struct {
 	kind:          Change_Kind,
 	deck_revision: dagda.Revision,
@@ -132,7 +148,7 @@ Event :: struct {
 
 // Observers are called synchronously, in registration order, exactly
 // once per applied change. An observer must not call back into the
-// deck to change it (commit, undo, move_slide, add_observer,
+// deck to change it (commit, undo, move_slide, add_slide, add_observer,
 // remove_observer, destroy).
 Observer :: #type proc(user_data: rawptr, event: Event)
 
@@ -141,12 +157,16 @@ Observer_Slot :: struct {
 	user_data: rawptr,
 }
 
-// Storage is owned by the deck from init until destroy.
+// Storage is owned by the deck from init until destroy. The first
+// count entries of slides and of order are in use; a slide keeps its
+// place in slides for the deck's lifetime, so a pointer to it stays
+// good when another slide is added.
 Deck :: struct {
 	allocator: mem.Allocator,
 	revision:  dagda.Revision,
-	slides:    [SLIDE_COUNT]Slide,
-	order:     [SLIDE_COUNT]Slide_Id,
+	count:     int,
+	slides:    [MAX_SLIDES]Slide,
+	order:     [MAX_SLIDES]Slide_Id,
 	history:   [dynamic]Change,
 	observers: [MAX_OBSERVERS]Observer_Slot,
 }
@@ -221,6 +241,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		deck.order[i] = slide.id
 		next_id += 2
 	}
+	deck.count = SLIDE_COUNT
 	return .None
 }
 
@@ -236,7 +257,7 @@ destroy :: proc(deck: ^Deck) {
 }
 
 slide_by_id :: proc(deck: ^Deck, id: Slide_Id) -> ^Slide {
-	for &slide in deck.slides {
+	for &slide in deck.slides[:deck.count] {
 		if slide.id == id {
 			return &slide
 		}
@@ -245,7 +266,7 @@ slide_by_id :: proc(deck: ^Deck, id: Slide_Id) -> ^Slide {
 }
 
 slide_by_title :: proc(deck: ^Deck, id: dagda.Object_Id) -> ^Slide {
-	for &slide in deck.slides {
+	for &slide in deck.slides[:deck.count] {
 		if slide.title.info.id == id {
 			return &slide
 		}
@@ -302,9 +323,101 @@ remove_observer :: proc(deck: ^Deck, callback: Observer, user_data: rawptr = nil
 	return false
 }
 
-// slide_order returns the slide IDs in presentation order, by value.
-slide_order :: proc(deck: ^Deck) -> [SLIDE_COUNT]Slide_Id {
-	return deck.order
+// slide_count is how many slides the deck holds.
+slide_count :: proc(deck: ^Deck) -> int {
+	return deck.count
+}
+
+// slide_order returns the slide IDs in presentation order, by value:
+// the first count entries of order are the deck's slides and the rest
+// are zero. Being a copy, it is the order as it was when taken, whatever
+// is moved or added afterwards.
+slide_order :: proc(deck: ^Deck) -> (order: [MAX_SLIDES]Slide_Id, count: int) {
+	return deck.order, deck.count
+}
+
+// id_in_use reports whether a slide or a title has this ID. Slide IDs
+// and title IDs share one space.
+id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
+	for slide in deck.slides[:deck.count] {
+		if u64(slide.id) == id || u64(slide.title.info.id) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// fresh_ids picks two IDs nothing in the deck uses, neither of them
+// zero. They are the two after the highest ID in use. A loaded deck can
+// hold IDs so high that there are not two after them; then they are the
+// two lowest IDs not in use, which fills gaps. There are at most
+// 2 * MAX_SLIDES IDs in use, so that search is short and cannot fail.
+fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64) {
+	highest: u64
+	for existing in deck.slides[:deck.count] {
+		highest = max(highest, u64(existing.id), u64(existing.title.info.id))
+	}
+	if highest <= max(u64) - 2 {
+		return highest + 1, highest + 2
+	}
+	found: [2]u64
+	n := 0
+	for id := u64(1); n < 2; id += 1 {
+		if !id_in_use(deck, id) {
+			found[n] = id
+			n += 1
+		}
+	}
+	return found[0], found[1]
+}
+
+// add_slide appends a slide after the last one, with one title holding
+// a copy of the given text, and returns a snapshot of that title. The
+// snapshot's slide and object.id are the new slide's and title's IDs,
+// which they keep for the deck's lifetime, and target_of(snapshot) is
+// ready to rename the title.
+//
+// Nothing that existed before is touched: every slide and title keeps
+// its ID, every title keeps its text and revision, the order of the
+// existing slides is the same, and the undo history is as it was. A
+// target, snapshot or preview taken before the add is exactly as valid
+// afterwards.
+//
+// Like a reorder, an add is a structural change. It advances the deck
+// revision by one and emits one Add_Slide event. The new title starts
+// at that new deck revision, which is higher than any revision this
+// deck has reported, so a target left over from an earlier document
+// that happens to name the new title's ID is stale, never accepted.
+//
+// Undo. An add is not part of any author's undo history, so
+// history_len does not change and undo never removes the slide: an
+// author's undo goes on reverting that author's renames, of old titles
+// and of the new one. A rename of the new title can be undone back to
+// the text it was added with, and no further.
+//
+// The new IDs are ones no slide or title of the deck uses; see
+// fresh_ids. On an error (Deck_Full at MAX_SLIDES or for a deck that is
+// not open, Invalid_Text, Alloc_Failed) nothing has changed and no
+// event is emitted.
+add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Snapshot, err: Error) {
+	// A zeroed deck has no allocator and room for nothing.
+	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
+		return {}, .Deck_Full
+	}
+	text := clone_text(title, deck.allocator) or_return
+	// Nothing below can fail.
+	slide_id, title_id := fresh_ids(deck)
+	deck.revision += 1
+	slide := &deck.slides[deck.count]
+	slide^ = {
+		id = Slide_Id(slide_id),
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text},
+	}
+	deck.order[deck.count] = slide.id
+	deck.count += 1
+	added = snapshot_of(slide)
+	notify(deck, Event{kind = .Add_Slide, deck_revision = deck.revision, actor = actor, slide = slide.id, title = added})
+	return added, .None
 }
 
 // move_slide puts a slide at a zero-based position, shifting the
@@ -314,7 +427,7 @@ slide_order :: proc(deck: ^Deck) -> [SLIDE_COUNT]Slide_Id {
 // A reorder is not part of any author's undo history.
 move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor) -> Error {
 	from := -1
-	for id, i in deck.order {
+	for id, i in deck.order[:deck.count] {
 		if id == slide {
 			from = i
 			break
@@ -323,7 +436,7 @@ move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor) -> Er
 	if from < 0 {
 		return .Unknown_Slide
 	}
-	if index < 0 || index >= SLIDE_COUNT {
+	if index < 0 || index >= deck.count {
 		return .Invalid_Position
 	}
 	if from == index {

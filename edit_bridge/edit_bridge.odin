@@ -11,9 +11,16 @@ EDIT_REPLACE_TEXT :: "replace_text"
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
 // against and delegates directly to deck.
+//
+// The table follows the deck. advertised_edits, preview and commit each
+// rebuild it from the deck's slides as they are at that moment, so a
+// slide added to the deck, through add_slide here or deck.add_slide
+// directly, is discoverable and editable through the same bridge with
+// nothing else to call.
 Bridge :: struct {
 	d:     ^deck.Deck,
-	edits: [deck.SLIDE_COUNT]dagda.Advertised_Edit,
+	count: int,
+	edits: [deck.MAX_SLIDES]dagda.Advertised_Edit,
 }
 
 // Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
@@ -53,7 +60,7 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 		return .Stale_Revision
 	case .Alloc_Failed:
 		return .Alloc_Failed
-	case .Invalid_Text, .Unknown_Slide, .Unknown_Role, .Invalid_Position, .Nothing_To_Undo, .Undo_Conflict:
+	case .Invalid_Text, .Unknown_Slide, .Unknown_Role, .Invalid_Position, .Nothing_To_Undo, .Undo_Conflict, .Deck_Full:
 		return .Not_Handled
 	}
 	return .Not_Handled
@@ -62,9 +69,9 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 // advertise discovers every slide's title through VisiDeck, in
 // presentation order, and builds the replace_text (.Text) entry for
 // each discovered title ID.
-advertise :: proc(d: ^deck.Deck) -> (edits: [deck.SLIDE_COUNT]dagda.Advertised_Edit, err: deck.Error) {
-	order := deck.slide_order(d)
-	for slide_id, i in order {
+advertise :: proc(d: ^deck.Deck) -> (edits: [deck.MAX_SLIDES]dagda.Advertised_Edit, count: int, err: deck.Error) {
+	order, n := deck.slide_order(d)
+	for slide_id, i in order[:n] {
 		snap := deck.find_title(d, slide_id, deck.ROLE_TITLE) or_return
 		edits[i] = {
 			object_id = snap.object.id,
@@ -72,18 +79,37 @@ advertise :: proc(d: ^deck.Deck) -> (edits: [deck.SLIDE_COUNT]dagda.Advertised_E
 			argument  = .Text,
 		}
 	}
-	return edits, .None
+	return edits, n, .None
+}
+
+// refresh rebuilds the advertised table from the deck. It cannot fail
+// for an open deck: every slide has one title with the role ROLE_TITLE.
+refresh :: proc(b: ^Bridge) {
+	b.edits, b.count, _ = advertise(b.d)
+}
+
+// add_slide appends a slide to the bridge's deck with deck.add_slide,
+// whose rules these are, and returns the new title's snapshot. The new
+// title is advertised from this call on: a slice taken from
+// advertised_edits earlier does not grow, so read advertised_edits
+// again. Everything advertised before is still advertised, and every
+// target taken before is as valid as it was.
+add_slide :: proc(b: ^Bridge, title: string, actor: deck.Actor) -> (deck.Title_Snapshot, deck.Error) {
+	added, err := deck.add_slide(b.d, title, actor)
+	refresh(b)
+	return added, err
 }
 
 // init discovers every slide's title through VisiDeck and advertises
 // replace_text (.Text) for each discovered title ID.
 init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
 	b^ = {}
-	edits, err := advertise(d)
+	edits, count, err := advertise(d)
 	if err != .None {
 		return err
 	}
 	b.edits = edits
+	b.count = count
 	b.d = d
 	return .None
 }
@@ -116,23 +142,26 @@ init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
 //
 //   - Text in a deck.Title_Snapshot or deck.Event received before the
 //     open. It pointed at storage the open released.
-//   - Object IDs copied out of advertised_edits before the open. A
-//     slice returned by advertised_edits stays usable and shows the
-//     loaded titles, because it views the bridge's own table.
+//   - Object IDs copied out of advertised_edits before the open, and
+//     slices it returned. A slice views the bridge's own table but
+//     keeps the length it was taken with, and the loaded document may
+//     hold more slides or fewer. Call advertised_edits again.
 //
 // These do not: a dagda.Edit_Preview or deck.Preview already returned
 // owns its text and is released as before, though its target is now
 // out of date; data is only read and can be freed when open returns.
 open :: proc(b: ^Bridge, data: []u8) -> deck.Codec_Error {
 	deck.load(b.d, data) or_return
-	// This cannot fail: every slide of a loaded deck has one title
-	// with the role ROLE_TITLE.
-	b.edits, _ = advertise(b.d)
+	refresh(b)
 	return .None
 }
 
+// advertised_edits is one replace_text entry per title, in presentation
+// order as it is now. The slice views the bridge's own table and is as
+// long as the deck had slides when it was taken.
 advertised_edits :: proc(b: ^Bridge) -> []dagda.Advertised_Edit {
-	return b.edits[:]
+	refresh(b)
+	return b.edits[:b.count]
 }
 
 // preview enforces both Dagda's advertised capability checks and
@@ -153,7 +182,7 @@ preview :: proc(
 	arg: dagda.Edit_Argument,
 	allocator := context.allocator,
 ) -> (dagda.Edit_Preview, Preview_Outcome) {
-	_, validation := dagda.validate_edit(b.edits[:], target.id, edit, arg)
+	_, validation := dagda.validate_edit(advertised_edits(b), target.id, edit, arg)
 	if validation != .Applied {
 		return {}, {result = validation}
 	}
@@ -175,7 +204,7 @@ preview :: proc(
 	defer deck.preview_destroy(&deck_prev)
 
 	dagda_prev, res := dagda.preview_edit(
-		b.edits[:],
+		b.edits[:b.count],
 		target,
 		edit,
 		dagda.argument_text(deck_prev.text),
@@ -232,7 +261,7 @@ commit :: proc(
 		bridge = b,
 		actor  = actor,
 	}
-	result := dagda.commit_edit(b.edits[:], target, edit, arg, handle_edit, &ctx)
+	result := dagda.commit_edit(advertised_edits(b), target, edit, arg, handle_edit, &ctx)
 	return {
 		result           = result,
 		current_revision = ctx.commit_res.revision,
