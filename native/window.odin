@@ -25,6 +25,12 @@ WINDOW_SIZE :: dagda.Size{width = 1180, height = 540}
 OUTLINE_ROW :: dagda.Rect{x = 16, y = 16, width = 328, height = 56}
 OUTLINE_ROW_STEP :: f32(64)
 STATUS_BOUNDS :: dagda.Rect{x = 16, y = 476, width = 328, height = 48}
+// Under the outline, which is at most MAX_SLIDES rows, and over the status line.
+ADD_SLIDE_BOUNDS :: dagda.Rect{x = 16, y = 412, width = 328, height = 48}
+ADD_SLIDE_LABEL :: "Add Slide"
+DECK_FULL_LABEL :: "Deck is full"
+// The title a slide added from the window starts with.
+NEW_SLIDE_TITLE :: "Untitled slide"
 // The slide is a 16:9 sheet beside the outline.
 SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 44, width = 804, height = 452.25}
 HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
@@ -54,10 +60,11 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
 ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
 ROLE_STATUS :: "deck.status"
+ROLE_ADD_SLIDE :: "deck.add_slide"
 
 // Room for the largest deck: a row per slide, the status line, the
 // slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 3
+ELEMENT_COUNT :: deck.MAX_SLIDES + 4
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -78,6 +85,8 @@ Window :: struct {
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
+	// The Add Slide control.
+	add_id:     dagda.Object_Id,
 	// Every field the host may edit: each slide's outline row, then each
 	// slide's headline. Only the selected slide's headline is on screen.
 	// The host holds the whole array, so the entries a smaller deck
@@ -117,7 +126,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || title_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -187,6 +196,9 @@ window_sync :: proc(w: ^Window) {
 	if title_now_or_later(w, w.status_id) {
 		w.status_id = 0
 	}
+	if title_now_or_later(w, w.add_id) {
+		w.add_id = 0
+	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
@@ -197,6 +209,9 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.status_id == 0 {
 		w.status_id = new_view_id(w)
+	}
+	if w.add_id == 0 {
+		w.add_id = new_view_id(w)
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -244,6 +259,33 @@ window_add_slide :: proc(w: ^Window, title: string) -> (deck.Title_Snapshot, dec
 	return bridge.add_slide(&w.bridge, title, PERSON)
 }
 
+// window_action is what the host calls when an element is activated: a
+// click on it, Enter or Space with the keyboard on it, or an agent's
+// invoke. The only element that can be activated is the Add Slide
+// button.
+//
+// Activating it appends one slide titled NEW_SLIDE_TITLE and selects
+// that slide, the one the deck returned, so its headline is on the
+// canvas for whoever asked for it. Selecting belongs here and nowhere
+// else: a slide that arrives any other way, from another participant
+// or a test's trigger, is drawn by window_sync and leaves the selection
+// and whatever is being typed alone.
+//
+// When the deck is full the button is not offered (see window_canvas),
+// and an activation that arrives anyway changes nothing.
+window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
+	w := (^Window)(user_data)
+	if id != w.add_id || action != .Activate {
+		return false
+	}
+	added, err := window_add_slide(w, NEW_SLIDE_TITLE)
+	if err != .None {
+		return false
+	}
+	w.selected = added.slide
+	return true
+}
+
 // title_of maps a visual field, outline row or headline, to the deck
 // title it edits.
 title_of :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
@@ -285,6 +327,16 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		kind   = .Label,
 		text   = status,
 		bounds = STATUS_BOUNDS,
+	}
+	n += 1
+	// While there is room the control is a button. When the deck is
+	// full it is the same element as a label: Dagda offers Activate for
+	// buttons only, so a click, the keyboard and an agent's invoke all
+	// find nothing to activate.
+	if count < deck.MAX_SLIDES {
+		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Button, text = ADD_SLIDE_LABEL, bounds = ADD_SLIDE_BOUNDS}
+	} else {
+		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Label, text = DECK_FULL_LABEL, bounds = ADD_SLIDE_BOUNDS}
 	}
 	n += 1
 	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
@@ -376,6 +428,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		height                = i32(WINDOW_SIZE.height),
 		user_data             = w,
 		canvas                = window_canvas,
+		handle                = window_action,
 		on_pointer            = window_pointer,
 		on_undo               = window_undo,
 		edits                 = driver.Edit_Source {

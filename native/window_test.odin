@@ -716,14 +716,16 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	expect_resolves(t, &f.window, {2, 4, 6})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	third_headline := headline_id(&f.window, 6)
-	testing.expect_value(t, third_headline, dagda.Object_Id(9))
+	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
+	testing.expect_value(t, third_headline, dagda.Object_Id(10))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(10))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(11))
+	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
 	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
@@ -793,4 +795,83 @@ test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
 	app := window_app(&f.window)
 	_, count := offered(app)
 	testing.expect_value(t, count, 3)
+}
+
+// --- The Add Slide button ---
+
+// add_control is the Add Slide element as the host would resolve it.
+add_control :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (kind: dagda.Element_Kind, text: string, actions: dagda.Action_Set) {
+	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	testing.expect(t, ok, "two elements share an ID", loc = loc)
+	defer dagda.frame_destroy(&resolved)
+	el, found := dagda.find(resolved, w.add_id)
+	testing.expect(t, found, "no Add Slide element", loc = loc)
+	testing.expect_value(t, el.info.role, ROLE_ADD_SLIDE, loc = loc)
+	return el.kind, el.text, el.actions
+}
+
+// activate does what the host does for a click or an agent's invoke:
+// it dispatches through the resolved frame to the app's handler.
+activate :: proc(w: ^Window, id: dagda.Object_Id) -> dagda.Invoke_Result {
+	app := window_app(w)
+	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	defer dagda.frame_destroy(&resolved)
+	return dagda.invoke(resolved, id, .Activate, app.handle, app.user_data)
+}
+
+@(test)
+test_add_slide_button_appends_selects_and_stops_at_four :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	a, b := f.a.object.id, f.b.object.id
+	kind, text, actions := add_control(t, &f.window)
+	testing.expect_value(t, kind, dagda.Element_Kind.Button)
+	testing.expect_value(t, text, ADD_SLIDE_LABEL)
+	testing.expect(t, .Activate in actions)
+	before := ids_of(&f.window, {a, b})
+	button := f.window.add_id
+	revision := f.doc.revision
+
+	// Nothing else in the window can be activated.
+	for id in ([]dagda.Object_Id{a, b, headline_id(&f.window, a), f.window.status_id, f.window.slide_id}) {
+		testing.expect_value(t, activate(&f.window, id), dagda.Invoke_Result.Unsupported_Action)
+	}
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+
+	// One activation: one slide, selected, and nothing to undo.
+	testing.expect_value(t, activate(&f.window, button), dagda.Invoke_Result.Applied)
+	order, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 3)
+	testing.expect_value(t, f.window.selected, order[2])
+	third, _ := deck.find_title(&f.doc, order[2], deck.ROLE_TITLE)
+	testing.expect_value(t, third.text, NEW_SLIDE_TITLE)
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	expect_resolves(t, &f.window, {a, b, third.object.id})
+	expect_text(t, &f, headline_id(&f.window, third.object.id), NEW_SLIDE_TITLE)
+	testing.expect(t, ids_of(&f.window, {a, b}) == before)
+	testing.expect_value(t, f.window.add_id, button)
+
+	// A slide that arrives any other way leaves the selection alone.
+	fourth, err := window_add_slide(&f.window, "From someone else")
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, f.window.selected, order[2])
+	expect_resolves(t, &f.window, {a, b, third.object.id, fourth.object.id})
+
+	// Full: the same element, no longer a button, and nothing changes.
+	kind, text, actions = add_control(t, &f.window)
+	testing.expect_value(t, kind, dagda.Element_Kind.Label)
+	testing.expect_value(t, text, DECK_FULL_LABEL)
+	testing.expect(t, .Activate not_in actions)
+	testing.expect_value(t, f.window.add_id, button)
+	full := f.doc.revision
+	testing.expect_value(t, activate(&f.window, button), dagda.Invoke_Result.Unsupported_Action)
+	// Even an activation that reached the handler directly.
+	testing.expect(t, !window_action(&f.window, button, .Activate))
+	testing.expect_value(t, deck.slide_count(&f.doc), 4)
+	testing.expect_value(t, f.doc.revision, full)
+	testing.expect_value(t, f.window.selected, order[2])
 }

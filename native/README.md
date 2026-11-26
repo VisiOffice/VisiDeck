@@ -7,6 +7,9 @@ the deck to it and takes finished edits back.
 
 - Click an outline row to select that slide and edit its title there.
 - Click the headline on the slide to edit the same title there.
+- Click Add Slide, under the outline, to append a slide titled "Untitled slide".
+  It is selected, so its headline is on the slide to click and type in. A deck
+  holds four slides; at four the control reads "Deck is full" and does nothing.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
   Shift to select. Ctrl+A selects all. Backspace and Delete remove a character
@@ -61,8 +64,15 @@ to the deck while the window is open is in the next frame: its row, its
 headline, and its title for an agent. A field the person is typing or composing
 in is not disturbed.
 
-There is no control for adding a slide yet. The tests add one through
-`--test-add-slide <file>`: while the window is open, writing a title to that
+The Add Slide button is a Dagda button (role `deck.add_slide`), so a click,
+Enter or Space with the keyboard on it, and an agent's `invoke` all reach
+`window_action`. That handler adds the slide and selects it; nothing else
+moves the selection when a slide appears. At four slides the same element is a
+label, which Dagda offers no action for. An add is not in the undo history:
+Ctrl+Z undoes a rename of the new title and leaves the slide.
+
+The tests also add a slide the way another participant would, without input,
+through `--test-add-slide <file>`: while the window is open, writing a title to that
 file adds a slide with that title, without any keyboard or mouse input. The
 flag and its file watcher (`test_add_slide.odin`) are compiled only with
 `-define:VISIDECK_TEST_ADD_SLIDE=true`. `build/visideck` has neither and

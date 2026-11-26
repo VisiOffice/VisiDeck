@@ -885,6 +885,120 @@ class LiveAdd:
         print(f"[{self.name}] new slide selected; typing in its headline made title {new} {typed!r} at revision {new_revision + 1}; a separate dagda-client discovered it and renamed it at that revision; row, headline and client agree on {renamed!r} at revision {found + 1}")
 
 
+ADD_ROLE = "deck.add_slide"
+UNTITLED = "Untitled slide"
+
+
+class AddButton:
+    """The Add Slide button, in the normal executable, from two slides to four.
+
+    The window gets mouse clicks, Ctrl+A, text and Ctrl+Z through
+    --control-stdin. Everything is read by a separate dagda-client and
+    in the pixels.
+    """
+
+    def __init__(self, window: Window, agent: Agent, metrics: Metrics) -> None:
+        self.window, self.agent, self.metrics = window, agent, metrics
+
+    def painted(self, image: Image, el: dict, text: str) -> None:
+        want = self.metrics.text_x(el) + self.metrics.width(el, text)
+        got = image.ink_right_edge(el["bounds"])
+        assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def click_middle(self, el: dict) -> None:
+        box = el["bounds"]
+        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    def titles(self) -> list[tuple[int, str, int]]:
+        return [(el["id"], el["text"], self.agent.revision(el["id"])) for el in self.agent.elements(TITLE_ROLE)]
+
+    def wait_rows(self, count: int) -> None:
+        deadline = time.monotonic() + 5
+        while len(self.agent.elements(TITLE_ROLE)) != count:
+            assert time.monotonic() < deadline, f"expected {count} rows, the window shows {len(self.agent.elements(TITLE_ROLE))}"
+            time.sleep(0.01)
+        time.sleep(0.15)  # a second slide from the same click would show by now
+        assert len(self.agent.elements(TITLE_ROLE)) == count, "one activation added more than one slide"
+
+    def agree(self, name: str, title: int, text: str, revision: int) -> Image:
+        row, headline = self.agent.title(title), self.agent.one(HEADLINE_ROLE)
+        assert row["text"].encode() == text.encode() and headline["text"].encode() == text.encode(), (row["text"], headline["text"], text)
+        assert headline["id"] != row["id"]
+        assert self.agent.revision(title) == revision, (self.agent.revision(title), revision)
+        image = self.window.screenshot(f"add-button-{name}")
+        self.painted(image, row, text)
+        self.painted(image, headline, text)
+        return image
+
+    def run(self) -> None:
+        w, agent = self.window, self.agent
+        start = self.titles()
+        assert [(i, r) for i, _, r in start] == [(2, 0), (4, 0)], start
+        deck_revision, undo_depth = agent.status()
+        assert (deck_revision, undo_depth) == (0, 0)
+        button = agent.one(ADD_ROLE)
+        assert button["kind"] == "button" and button["text"] == "Add Slide" and button["actions"] == ["activate"], button
+        assert agent.one(HEADLINE_ROLE)["text"] == start[0][1]
+
+        # One click: a third slide, selected, with its headline on the canvas.
+        self.click_middle(button)
+        self.wait_rows(3)
+        rows = self.titles()
+        assert rows[:2] == start, rows
+        new, text, revision = rows[2]
+        assert new == 6 and text == UNTITLED and revision == deck_revision + 1, rows[2]
+        assert agent.status() == (deck_revision + 1, 0), agent.status()
+        image = self.agree("third-slide", new, UNTITLED, revision)
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["id"] not in (2, 4, 6, button["id"]), headline
+        assert agent.one(ADD_ROLE) == button, (agent.one(ADD_ROLE), button)
+        for row in agent.elements(TITLE_ROLE):
+            self.painted(image, row, row["text"])
+        print(f"[add button] one click: third row for title {new} {UNTITLED!r} at revision {revision}; its slide is selected and its headline (element {headline['id']}) is on the canvas; deck revision {deck_revision + 1}, nothing to undo")
+
+        # Rename it in its headline, then undo once.
+        w.click(self.metrics.boundary_x(headline, UNTITLED), self.metrics.mid_y(headline))
+        w.key("ctrl+a")
+        w.text("Roadmap")
+        self.agree("renamed", new, "Roadmap", revision + 1)
+        assert agent.status() == (deck_revision + 2, 1), agent.status()
+        w.key("ctrl+z")
+        self.agree("rename-undone", new, UNTITLED, revision + 2)
+        assert agent.status() == (deck_revision + 3, 0), agent.status()
+        assert [(i, t) for i, t, _ in self.titles()] == [(2, start[0][1]), (4, start[1][1]), (new, UNTITLED)]
+        # There is nothing more to undo: the add is not in the history.
+        w.key("ctrl+z")
+        time.sleep(0.2)
+        assert agent.status() == (deck_revision + 3, 0) and len(agent.elements(TITLE_ROLE)) == 3
+        assert (agent.revision(2), agent.revision(4)) == (0, 0)
+        print(f"[add button] typed 'Roadmap' over the new title (revision {revision + 1}, one undo entry); one Ctrl+Z put back {UNTITLED!r} at revision {revision + 2} and the slide stayed; a second Ctrl+Z changed nothing")
+
+        # A separate client can activate it too. That makes four.
+        code, reply = agent.call("invoke", str(button["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        self.wait_rows(4)
+        rows = self.titles()
+        fourth = rows[3][0]
+        assert fourth == 8 and rows[3][1] == UNTITLED, rows
+        self.agree("fourth-slide", fourth, UNTITLED, rows[3][2])
+        full = agent.one(ADD_ROLE)
+        assert full["id"] == button["id"] and full["bounds"] == button["bounds"], full
+        assert full["kind"] == "label" and full["text"] == "Deck is full" and full["actions"] == [], full
+
+        # Full: neither a click nor an invoke changes anything.
+        before = (self.titles(), agent.status(), agent.one(HEADLINE_ROLE))
+        self.click_middle(full)
+        self.click_middle(full)
+        time.sleep(0.3)
+        code, reply = agent.call("invoke", str(full["id"]), "activate")
+        assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        assert (self.titles(), agent.status(), agent.one(HEADLINE_ROLE)) == before, "activating the full deck's control changed something"
+        assert len(agent.elements(TITLE_ROLE)) == 4
+        image = w.screenshot("add-button-full")
+        assert image.ink_right_edge(full["bounds"]) > full["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
+        print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), selected; at four slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed no title, revision, undo depth or selection")
+
+
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
     """--test-add-slide exists only in the acceptance executable. The
     normal one refuses it as it refuses any unknown argument, without
@@ -964,6 +1078,11 @@ def main() -> int:
         # uses now. The second document's new title comes from a gap.
         add_file = tmp / "add-slide"
         normal_build_has_no_add_slide_flag(normal, binary, tmp)
+        window = Window(normal, sock, capture_dir)
+        AddButton(window, Agent(client, sock), Metrics(measure)).run()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
         gaps = tmp / "gaps.visideck"
         write_document(gaps, GAPS)
         for name, document, expected in (("live-add", None, 6), ("live-add-gap", gaps, 4)):
