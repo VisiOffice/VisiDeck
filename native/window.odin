@@ -259,43 +259,19 @@ window_add_slide :: proc(w: ^Window, title: string) -> (deck.Title_Snapshot, dec
 	return bridge.add_slide(&w.bridge, title, PERSON)
 }
 
-// window_action is what the host calls when an element is activated: a
-// click on it, Enter or Space with the keyboard on it, or an agent's
-// invoke. The only element that can be activated is the Add Slide
-// button.
-//
-// Activating it appends one slide titled NEW_SLIDE_TITLE and selects
-// that slide, the one the deck returned, so its headline is on the
-// canvas for whoever asked for it. Selecting belongs here and nowhere
-// else: a slide that arrives any other way, from another participant
-// or a test's trigger, is drawn by window_sync and leaves the selection
-// and whatever is being typed alone.
-//
-// One case is not the person's own doing: an agent's invoke that
-// arrives while the person is composing in a field. The slide is added
-// and the selection stays, so the person keeps their slide, the
-// keyboard, the selection and the preedit. Dagda says so through
-// sdlhost.current_composition, which is active only while the host is
-// dispatching a request from its socket with a composition open; a
-// person's click or key is never dispatched that way.
-//
-// Dagda does not say who activated an element otherwise, so an agent's
-// invoke while nobody is composing selects the new slide, as a click
-// does.
-//
-// When the deck is full the button is not offered (see window_canvas),
-// and an activation that arrives anyway changes nothing.
+// A local Add Slide activation selects the new slide. Driver activation
+// preserves the person's selection and the identity of their editable field.
 window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
 	if id != w.add_id || action != .Activate {
 		return false
 	}
-	person_is_composing := sdlhost.current_composition().active
+	origin := sdlhost.current_action_origin()
 	added, err := window_add_slide(w, NEW_SLIDE_TITLE)
 	if err != .None {
 		return false
 	}
-	if !person_is_composing {
+	if origin == .Local {
 		w.selected = added.slide
 	}
 	return true

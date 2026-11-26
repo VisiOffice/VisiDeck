@@ -973,14 +973,26 @@ class AddButton:
         assert (agent.revision(2), agent.revision(4)) == (0, 0)
         print(f"[add button] typed 'Roadmap' over the new title (revision {revision + 1}, one undo entry); one Ctrl+Z put back {UNTITLED!r} at revision {revision + 2} and the slide stayed; a second Ctrl+Z changed nothing")
 
-        # A separate client can activate it too. That makes four.
+        # Leave an ordinary caret at ab|cd, then invoke from a separate client.
+        w.key("ctrl+a")
+        w.text("abcd")
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, "ab"), self.metrics.mid_y(headline))
+        before_add = self.titles()
+        before_revision, before_depth = agent.status()
         code, reply = agent.call("invoke", str(button["id"]), "activate")
         assert code == 0 and reply["ok"] is True, reply
         self.wait_rows(4)
         rows = self.titles()
         fourth = rows[3][0]
         assert fourth == 8 and rows[3][1] == UNTITLED, rows
-        self.agree("fourth-slide", fourth, UNTITLED, rows[3][2])
+        assert rows[:3] == before_add
+        assert agent.status() == (before_revision + 1, before_depth)
+        assert agent.one(HEADLINE_ROLE) == headline
+        w.text("X")
+        self.agree("driver-kept-caret", new, "abXcd", before_add[2][2] + 1)
+        assert self.titles()[3] == rows[3]
+        assert agent.status() == (before_revision + 2, before_depth + 1)
         full = agent.one(ADD_ROLE)
         assert full["id"] == button["id"] and full["bounds"] == button["bounds"], full
         assert full["kind"] == "label" and full["text"] == "Deck is full" and full["actions"] == [], full
@@ -996,7 +1008,7 @@ class AddButton:
         assert len(agent.elements(TITLE_ROLE)) == 4
         image = w.screenshot("add-button-full")
         assert image.ink_right_edge(full["bounds"]) > full["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
-        print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), selected; at four slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed no title, revision, undo depth or selection")
+        print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), preserving the caret at ab|cd; at four slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed no title, revision, undo depth or selection")
 
 
 class ButtonWhileComposing(AddButton):
@@ -1085,12 +1097,12 @@ class ButtonWhileComposing(AddButton):
         assert image.count(back["bounds"], PREEDIT_BG) == 0, f"the old preedit is still painted ({image.path})"
         print(f"[composing, person clicks] one click on Add Slide: one slide (title 6 {UNTITLED!r}), selected, its headline without focus or preedit; the host dropped the old preedit when the press landed outside the field; a late commit of 'stages' changed no title, revision or undo depth; title 4 still reads 'Next steps' at revision 0")
 
-    def keyboard(self) -> None:
+    def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
         # Tab goes through the two rows, then the button.
         w.key("tab", 3)
-        w.key("enter")
+        w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
         assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
@@ -1100,7 +1112,7 @@ class ButtonWhileComposing(AddButton):
         w.click(self.metrics.boundary_x(row, "Quarterly"), self.metrics.mid_y(row))
         assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
         assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth)
-        print(f"[keyboard] Tab to the button and one Enter: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
+        print(f"[keyboard] Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
 
 
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
@@ -1187,9 +1199,13 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
-        for case in ("agent_invokes", "person_clicks", "keyboard"):
+        for case in ("agent_invokes", "person_clicks", "enter", "space"):
             window = Window(normal, sock, capture_dir)
-            getattr(ButtonWhileComposing(window, Agent(client, sock), Metrics(measure)), case)()
+            scenario = ButtonWhileComposing(window, Agent(client, sock), Metrics(measure))
+            if case in ("enter", "space"):
+                scenario.keyboard(case)
+            else:
+                getattr(scenario, case)()
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())

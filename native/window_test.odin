@@ -820,7 +820,7 @@ activate :: proc(w: ^Window, id: dagda.Object_Id) -> dagda.Invoke_Result {
 }
 
 @(test)
-test_add_slide_button_appends_selects_and_stops_at_four :: proc(t: ^testing.T) {
+test_add_slide_button_appends_and_stops_at_four :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) {
 		return
@@ -841,24 +841,25 @@ test_add_slide_button_appends_selects_and_stops_at_four :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, deck.slide_count(&f.doc), 2)
 
-	// One activation: one slide, selected, and nothing to undo.
+	// Direct invocation has no hosted origin. It appends without selecting.
+	selected := f.window.selected
 	testing.expect_value(t, activate(&f.window, button), dagda.Invoke_Result.Applied)
 	order, count := deck.slide_order(&f.doc)
 	testing.expect_value(t, count, 3)
-	testing.expect_value(t, f.window.selected, order[2])
+	testing.expect_value(t, f.window.selected, selected)
 	third, _ := deck.find_title(&f.doc, order[2], deck.ROLE_TITLE)
 	testing.expect_value(t, third.text, NEW_SLIDE_TITLE)
 	testing.expect_value(t, f.doc.revision, revision + 1)
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
 	expect_resolves(t, &f.window, {a, b, third.object.id})
-	expect_text(t, &f, headline_id(&f.window, third.object.id), NEW_SLIDE_TITLE)
+	expect_text(t, &f, third.object.id, NEW_SLIDE_TITLE)
 	testing.expect(t, ids_of(&f.window, {a, b}) == before)
 	testing.expect_value(t, f.window.add_id, button)
 
 	// A slide that arrives any other way leaves the selection alone.
 	fourth, err := window_add_slide(&f.window, "From someone else")
 	testing.expect_value(t, err, deck.Error.None)
-	testing.expect_value(t, f.window.selected, order[2])
+	testing.expect_value(t, f.window.selected, selected)
 	expect_resolves(t, &f.window, {a, b, third.object.id, fourth.object.id})
 
 	// Full: the same element, no longer a button, and nothing changes.
@@ -873,5 +874,5 @@ test_add_slide_button_appends_selects_and_stops_at_four :: proc(t: ^testing.T) {
 	testing.expect(t, !window_action(&f.window, button, .Activate))
 	testing.expect_value(t, deck.slide_count(&f.doc), 4)
 	testing.expect_value(t, f.doc.revision, full)
-	testing.expect_value(t, f.window.selected, order[2])
+	testing.expect_value(t, f.window.selected, selected)
 }
