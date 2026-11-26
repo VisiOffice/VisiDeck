@@ -5,6 +5,7 @@ import "core:testing"
 import "dagda:dagda"
 import deck "../../deck"
 import bridge "../../edit_bridge"
+import open_scenario "../open_scenario"
 
 DESKTOP :: deck.Author_Id(1)
 PERSON :: deck.Actor{author = DESKTOP, origin = .Human}
@@ -360,4 +361,19 @@ test_wrong_argument_kind_never_reaches_handler :: proc(t: ^testing.T) {
 	testing.expect_value(t, after.revision, dagda.Revision(0))
 	testing.expect_value(t, deck.history_len(&d), 0)
 	testing.expect_value(t, rec.count, 0)
+}
+
+// --- Opening a document over a live deck ---
+//
+// The checks live in tests/open_scenario so that scripts/test.sh can
+// run the same code as js_wasm32. A failure names the check.
+
+@(test)
+test_open_replaces_live_document_and_resumes_discovery :: proc(t: ^testing.T) {
+	testing.expect_value(t, open_scenario.open_replaces_live_document(), open_scenario.Outcome.Passed)
+}
+
+@(test)
+test_corrupt_open_leaves_live_deck_and_targets_alone :: proc(t: ^testing.T) {
+	testing.expect_value(t, open_scenario.corrupt_open_leaves_live_deck_alone(), open_scenario.Outcome.Passed)
 }

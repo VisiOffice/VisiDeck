@@ -59,24 +59,75 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 	return .Not_Handled
 }
 
-// init discovers every slide's title through VisiDeck and advertises
-// replace_text (.Text) for each discovered title ID.
-init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
-	b^ = {}
+// advertise discovers every slide's title through VisiDeck, in
+// presentation order, and builds the replace_text (.Text) entry for
+// each discovered title ID.
+advertise :: proc(d: ^deck.Deck) -> (edits: [deck.SLIDE_COUNT]dagda.Advertised_Edit, err: deck.Error) {
 	order := deck.slide_order(d)
 	for slide_id, i in order {
-		snap, err := deck.find_title(d, slide_id, deck.ROLE_TITLE)
-		if err != .None {
-			b^ = {}
-			return err
-		}
-		b.edits[i] = {
+		snap := deck.find_title(d, slide_id, deck.ROLE_TITLE) or_return
+		edits[i] = {
 			object_id = snap.object.id,
 			edit      = EDIT_REPLACE_TEXT,
 			argument  = .Text,
 		}
 	}
+	return edits, .None
+}
+
+// init discovers every slide's title through VisiDeck and advertises
+// replace_text (.Text) for each discovered title ID.
+init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
+	b^ = {}
+	edits, err := advertise(d)
+	if err != .None {
+		return err
+	}
+	b.edits = edits
 	b.d = d
+	return .None
+}
+
+// open replaces the document of the bridge's live deck with the
+// version 1 document in data, and re-advertises the loaded titles. The
+// bridge must have been initialised with init. The deck, the bridge and
+// every observer stay where they are: only the document changes.
+//
+// Validation, replacement, revisions and history are deck.load's. On
+// any error nothing has changed: the deck's text, order, IDs,
+// revisions and history, and the edits the bridge advertises, are
+// exactly as before, and every target and borrowed value stays valid.
+//
+// On success the caller can discover again at once, through
+// advertised_edits and the deck's own discovery. After a successful
+// open the caller must refresh:
+//
+//   - Title and slide IDs. Read advertised_edits and deck.slide_order
+//     again. An ID the document does not hold is no longer advertised,
+//     and preview and commit answer Unknown_Object for it.
+//   - Targets. Every dagda.Action_Target taken before the open is out
+//     of date, including one whose title ID the loaded document reuses:
+//     preview and commit answer Stale_Revision with the title's current
+//     revision. Take a new target from a new snapshot.
+//   - Anything shown from the deck: titles, order, revisions and the
+//     undo depth, which is zero. Observers get no event for an open.
+//
+// These borrowed values expire:
+//
+//   - Text in a deck.Title_Snapshot or deck.Event received before the
+//     open. It pointed at storage the open released.
+//   - Object IDs copied out of advertised_edits before the open. A
+//     slice returned by advertised_edits stays usable and shows the
+//     loaded titles, because it views the bridge's own table.
+//
+// These do not: a dagda.Edit_Preview or deck.Preview already returned
+// owns its text and is released as before, though its target is now
+// out of date; data is only read and can be freed when open returns.
+open :: proc(b: ^Bridge, data: []u8) -> deck.Codec_Error {
+	deck.load(b.d, data) or_return
+	// This cannot fail: every slide of a loaded deck has one title
+	// with the role ROLE_TITLE.
+	b.edits, _ = advertise(b.d)
 	return .None
 }
 
