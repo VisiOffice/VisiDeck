@@ -1464,7 +1464,7 @@ ADD_ROLE = "deck.add_slide"
 UNTITLED = "Untitled slide"
 # How many slides a deck holds: deck.MAX_SLIDES.
 CAPACITY = 12
-CONTROL_ROLES = ("deck.add_slide", "deck.move_up", "deck.move_down", "deck.save", "deck.save_as")
+CONTROL_ROLES = ("deck.add_slide", "deck.duplicate_slide", "deck.move_up", "deck.move_down", "deck.save", "deck.save_as")
 
 
 def outline_fits(agent: Agent) -> None:
@@ -1762,6 +1762,211 @@ class ButtonWhileComposing(AddButton):
         print(f"[keyboard] Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
 
 
+DUPLICATE_ROLE = "deck.duplicate_slide"
+BODY_ROLE = "slide.body"
+
+
+class Duplicate(AddButton):
+    """The Duplicate button on a copy of the six-slide project update, in
+    the normal executable.
+
+    The window gets mouse clicks, keys, text and one preedit through
+    --control-stdin. One activation is a separate dagda-client's invoke.
+    Everything is read by that client, in the pixels, and in the bytes
+    of the saved file.
+    """
+
+    COPY_TITLE = "Risks — révisé"
+    COPY_BODY = "Copy only: 佐藤\nsecond line"
+    # The slide the person's click copies: Risks, second in the fixture,
+    # with a body of two lines. Its copy gets the next IDs the deck has.
+    SOURCE = SIX[1]
+    COPY = (13, 14, SIX[1][2], U64_MAX - 6, SIX[1][4])
+    # The slide a driver copies while the person is composing in it.
+    DRIVER_SOURCE = SIX[2]
+    DRIVER_COPY = (15, 16, SIX[2][2], U64_MAX - 7, SIX[2][4])
+    COMPOSED = "Progression"
+
+    def saved(self) -> list[tuple[int, int, str, int, str]]:
+        copy = (13, 14, self.COPY_TITLE, U64_MAX - 6, self.COPY_BODY)
+        composed = (3, 4, self.COMPOSED, SIX[2][3], SIX[2][4])
+        return [SIX[0], SIX[1], copy, composed, self.DRIVER_COPY, SIX[3], SIX[4], SIX[5]]
+
+    def select(self, title: int) -> None:
+        row = self.agent.title(title)
+        box = row["bounds"]
+        self.window.click(box["x"] + 8, box["y"] + box["height"] / 2)
+        self.window.control("window-info")
+
+    def on_slide(self) -> tuple[str, int, bytes]:
+        """The headline's text, and the ID and bytes of the body, of the slide on the canvas."""
+        body = self.agent.one(BODY_ROLE)
+        return self.agent.one(HEADLINE_ROLE)["text"], body["id"], body["text"].encode()
+
+    def rows(self) -> list[tuple[int, bytes]]:
+        return [(el["id"], el["text"].encode()) for el in self.agent.elements(TITLE_ROLE)]
+
+    def field_revision(self, field: int) -> int:
+        """A title's or a body's revision. A body that is not on the
+        canvas has a revision and no edit on offer."""
+        code, reply = self.agent.call("edits", str(field))
+        assert code == 0 and reply["id"] == field, (code, reply)
+        return reply["revision"]
+
+    def marked_row(self) -> int:
+        """Which row the mark in the margin is beside, counting from zero."""
+        mark = self.agent.one("outline.selected")
+        ys = [el["bounds"]["y"] for el in self.agent.elements(TITLE_ROLE)]
+        assert mark["bounds"]["y"] in ys, (mark, ys)
+        return ys.index(mark["bounds"]["y"])
+
+    def edit(self, path: Path) -> None:
+        w, agent = self.window, self.agent
+        assert read_document_fields(path) == (2, SIX), "the fixture is not what it is stated to hold"
+        source_slide, source_title, title_text, source_body, body_text = self.SOURCE
+        self.select(source_title)
+        assert self.on_slide() == (title_text, source_body, body_text.encode()), self.on_slide()
+        source_headline = agent.one(HEADLINE_ROLE)
+        button = agent.one(DUPLICATE_ROLE)
+        assert button["kind"] == "button" and button["text"] == "Duplicate" and button["actions"] == ["activate"], button
+        deck_revision, depth = agent.status()
+        revisions = {field: self.field_revision(field) for _, title, _, body, _ in SIX for field in (title, body)}
+
+        # One click: one slide, right after its source, selected.
+        self.click_middle(button)
+        self.wait_rows(7)
+        _, copy_title, _, copy_body, _ = self.COPY
+        want = [(t, text.encode()) for _, t, text, _, _ in (SIX[0], SIX[1], self.COPY, *SIX[2:])]
+        assert self.rows() == want, self.rows()
+        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        assert {field: self.field_revision(field) for field in revisions} == revisions, "the duplicate changed a field that was there before"
+        assert agent.revision(copy_title) == deck_revision + 1 and agent.revision(copy_body) == deck_revision + 1
+        assert self.on_slide() == (title_text, copy_body, body_text.encode()), self.on_slide()
+        copy_headline = agent.one(HEADLINE_ROLE)
+        assert copy_headline["id"] != source_headline["id"], "the headline on the canvas is still the source's"
+        assert self.marked_row() == 2
+        assert agent.one(DUPLICATE_ROLE) == button, "the Duplicate control changed"
+        outline_fits(agent)
+        image = w.screenshot("duplicate-clicked")
+        for el in agent.elements(TITLE_ROLE):
+            self.painted(image, el, el["text"])
+        self.painted(image, copy_headline, title_text)
+        print(f"[duplicate] one click on Duplicate with slide {source_slide} selected: seven rows, the copy (title {copy_title}, body {copy_body}) third, right after its source, selected, its title {title_text!r} and its two-line body byte for byte the source's; deck revision {deck_revision} -> {deck_revision + 1}, undo depth {depth}, no other field's revision moved")
+
+        # Edit the copy's title and body. The source is as it was.
+        w.click(self.metrics.boundary_x(copy_headline, title_text), self.metrics.mid_y(copy_headline))
+        w.key("ctrl+a")
+        w.text(self.COPY_TITLE)
+        box = agent.one(BODY_ROLE)["bounds"]
+        w.click(box["x"] + 8, box["y"] + 8)
+        w.key("ctrl+a")
+        first, second = self.COPY_BODY.split("\n")
+        w.text(first)
+        w.key("enter")
+        w.text(second)
+        w.control("window-info")
+        assert self.on_slide() == (self.COPY_TITLE, copy_body, self.COPY_BODY.encode()), self.on_slide()
+        assert self.field_revision(source_title) == revisions[source_title] and self.field_revision(source_body) == revisions[source_body]
+        self.select(source_title)
+        assert self.on_slide() == (title_text, source_body, body_text.encode()), f"editing the copy changed its source: {self.on_slide()}"
+        assert agent.one(HEADLINE_ROLE)["id"] == source_headline["id"] and self.marked_row() == 1
+        self.select(copy_title)
+        assert self.on_slide() == (self.COPY_TITLE, copy_body, self.COPY_BODY.encode()), self.on_slide()
+        # Ctrl+Z takes the copy's edits back, never the copy.
+        edited = agent.status()
+        w.key("ctrl+z")
+        w.control("window-info")
+        assert len(self.rows()) == 7 and agent.status() == (edited[0] + 1, edited[1] - 1), agent.status()
+        box = agent.one(BODY_ROLE)["bounds"]
+        w.click(box["x"] + 8, box["y"] + 8)
+        w.key("ctrl+a")
+        w.text(first)
+        w.key("enter")
+        w.text(second)
+        w.control("window-info")
+        assert self.on_slide() == (self.COPY_TITLE, copy_body, self.COPY_BODY.encode()), self.on_slide()
+        print(f"[duplicate] the copy's title typed over as {self.COPY_TITLE!r} and its body as two new lines; the source still reads {title_text!r} with its own body at its old revisions; Ctrl+Z took back an edit of the copy and left seven slides")
+
+        # A driver duplicates while the person is composing in another
+        # slide's headline.
+        slide, title, text, body, body_text = self.DRIVER_SOURCE
+        self.select(title)
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, text), self.metrics.mid_y(headline))
+        w.preedit("ion")
+        before = w.screenshot("duplicate-composing")
+        hbox = headline["bounds"]
+        assert before.count(hbox, PREEDIT_BG) > 50 and before.count(hbox, FOCUS_BORDER) > 50, f"not composing ({before.path})"
+        on_slide = self.on_slide()
+        deck_revision, depth = agent.status()
+        code, reply = agent.call("invoke", str(button["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        self.wait_rows(8)
+        after = w.screenshot("duplicate-by-driver")
+        _, driver_title, _, driver_body, _ = self.DRIVER_COPY
+        rows = self.rows()
+        assert [r[0] for r in rows] == [2, 12, 14, 4, driver_title, 6, 8, 10], rows
+        # The copy holds the committed title: the preedit is not text yet.
+        assert rows[3] == (title, text.encode()) and rows[4] == (driver_title, text.encode()), rows
+        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        # The person is where they were: same slide, same elements, same pixels.
+        assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
+        assert self.on_slide() == on_slide and on_slide[1] == body, self.on_slide()
+        assert self.marked_row() == 3
+        assert list(after.pixels(hbox)) == list(before.pixels(hbox)), f"the composing headline changed ({before.path} -> {after.path})"
+        w.key("enter")
+        w.text("ion")
+        w.control("window-info")
+        assert agent.title(title)["text"] == self.COMPOSED and agent.one(HEADLINE_ROLE)["text"] == self.COMPOSED
+        assert agent.title(driver_title)["text"] == text, "the composition landed in the copy"
+        assert agent.status() == (deck_revision + 2, depth + 1), agent.status()
+        outline_fits(agent)
+        print(f"[duplicate] a separate dagda-client invoked Duplicate while the person was composing in slide {slide}'s headline: the copy (title {driver_title}) is right after it with the committed title {text!r}; the person stayed on slide {slide}, headline element {headline['id']} pixel-identical with focus and preedit, body element unchanged; the composition then finished once as {self.COMPOSED!r} in the original only")
+
+        self.click_middle(agent.one("deck.save"))
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Saved":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        assert read_document_fields(path) == (2, self.saved()), read_document_fields(path)
+        print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
+
+    def reopened(self, path: Path) -> None:
+        w, agent = self.window, self.agent
+        saved = self.saved()
+        assert self.rows() == [(title, text.encode()) for _, title, text, _, _ in saved], self.rows()
+        for _, title, text, body, body_text in saved:
+            self.select(title)
+            assert self.on_slide() == (text, body, body_text.encode()), (title, self.on_slide())
+        assert agent.status()[1] == 0
+        print("[duplicate] a fresh process opened the saved file: eight rows in the saved order, and each slide selected in turn shows its own title and body, the edited copy and its untouched source next to each other")
+
+        # Duplicate up to the capacity with the visible control, then once more.
+        self.select(saved[2][1])
+        for count in range(len(saved) + 1, CAPACITY + 1):
+            self.click_middle(agent.one(DUPLICATE_ROLE))
+            self.wait_rows(count)
+            assert self.marked_row() == count - 6, self.marked_row()
+            outline_fits(agent)
+        rows = self.rows()
+        assert [r[1] for r in rows[2:7]] == [self.COPY_TITLE.encode()] * 5, rows
+        assert sorted(r[0] for r in rows[3:7]) == [18, 20, 22, 24], rows
+        full = agent.one(DUPLICATE_ROLE)
+        assert full["kind"] == "label" and full["text"] == "Duplicate" and full["actions"] == [], full
+        before = (self.titles(), agent.status(), agent.one(HEADLINE_ROLE), self.on_slide())
+        on_disk = path.read_bytes()
+        self.click_middle(full)
+        self.click_middle(full)
+        time.sleep(0.3)
+        code, reply = agent.call("invoke", str(full["id"]), "activate")
+        assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        assert (self.titles(), agent.status(), agent.one(HEADLINE_ROLE), self.on_slide()) == before, "activating Duplicate in a full deck changed something"
+        assert path.read_bytes() == on_disk
+        image = w.screenshot("duplicate-full")
+        assert image.ink_right_edge(full["bounds"]) > full["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
+        print(f"[duplicate] four more clicks filled the deck to {CAPACITY}, each copy after the selected slide and selected; at {CAPACITY} the control is a label with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
+
+
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
     """--test-add-slide exists only in the acceptance executable. The
     normal one refuses it as it refuses any unknown argument, without
@@ -1959,6 +2164,15 @@ def main() -> int:
             for step in ("edit", "reopened"):
                 window = Window(normal, sock, capture_dir, copy)
                 getattr(SixSlides(window, Agent(client, sock), Metrics(measure)), step)(copy)
+                code = window.quit()
+                window = None
+                assert code == 0 and not sock.exists(), (code, sock.exists())
+        with tempfile.TemporaryDirectory() as dup_dir:
+            copy = Path(dup_dir) / "project update.visideck"
+            shutil.copyfile(SIX_SLIDES, copy)
+            for step in ("edit", "reopened"):
+                window = Window(normal, sock, capture_dir, copy)
+                getattr(Duplicate(window, Agent(client, sock), Metrics(measure)), step)(copy)
                 code = window.quit()
                 window = None
                 assert code == 0 and not sock.exists(), (code, sock.exists())

@@ -6,7 +6,8 @@ The headless document model for VisiDeck, written in Odin on top of
 ## What is here
 
 `deck/` is an in-memory deck of two to twelve slides, each owning one title
-and one body. A new deck has two; `add_slide` appends up to `MAX_SLIDES`,
+and one body. A new deck has two; `add_slide` appends one and
+`duplicate_slide` inserts a copy of one after it, up to `MAX_SLIDES`,
 which `deck/deck.odin` explains. It is the
 model a canvas, an outline and a local driver are meant to share; none of those
 front ends is in this repository yet.

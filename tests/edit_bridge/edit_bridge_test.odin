@@ -458,3 +458,54 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)
 	testing.expect_value(t, bridge.advertised_edits(&b)[0].object_id, fourth.object.id)
 }
+
+// A duplicated slide's title and body are advertised right after its
+// source's, through the bridge that was already attached, and a full
+// deck is refused with the table as it was.
+@(test)
+test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	slides := first_two(&d)
+	earlier := bridge.advertised_edits(&b)
+	first_title, first_body, second_title := earlier[0].object_id, earlier[1].object_id, earlier[2].object_id
+	body, _ := deck.snapshot(&d, first_body)
+	done := bridge.commit(&b, deck.target_of(body), bridge.EDIT_REPLACE_TEXT, dagda.argument_text("one\ntwo"), PERSON)
+	testing.expect_value(t, done.result, dagda.Edit_Result.Applied)
+	revision := d.revision
+
+	copy, err := bridge.duplicate_slide(&b, slides[0], AGENT)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, d.revision, revision + 1)
+	now := bridge.advertised_edits(&b)
+	testing.expect_value(t, len(now), 6)
+	testing.expect_value(t, now[0].object_id, first_title)
+	testing.expect_value(t, now[1].object_id, first_body)
+	testing.expect_value(t, now[2].object_id, copy.object.id)
+	testing.expect_value(t, now[4].object_id, second_title)
+	copied, _ := deck.snapshot(&d, now[3].object_id)
+	testing.expect_value(t, copied.slide, copy.slide)
+	testing.expect_value(t, copied.object.role, deck.ROLE_BODY)
+	testing.expect_value(t, copied.text, "one\ntwo")
+
+	// The copy's body is edited through the bridge by the ID discovery
+	// gave; the source's is untouched.
+	edited := bridge.commit(&b, deck.target_of(copied), bridge.EDIT_REPLACE_TEXT, dagda.argument_text("one\ntwo\nthree"), AGENT)
+	testing.expect_value(t, edited.result, dagda.Edit_Result.Applied)
+	source, _ := deck.snapshot(&d, first_body)
+	testing.expect_value(t, source.text, "one\ntwo")
+
+	_, unknown := bridge.duplicate_slide(&b, 9999, AGENT)
+	testing.expect_value(t, unknown, deck.Error.Unknown_Slide)
+	for deck.slide_count(&d) < deck.MAX_SLIDES {
+		_, fill_err := bridge.duplicate_slide(&b, copy.slide, AGENT)
+		testing.expect_value(t, fill_err, deck.Error.None)
+	}
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+	_, full := bridge.duplicate_slide(&b, slides[0], AGENT)
+	testing.expect_value(t, full, deck.Error.Deck_Full)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+}

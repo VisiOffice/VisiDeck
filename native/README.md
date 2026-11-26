@@ -14,7 +14,11 @@ the deck to it and takes finished edits back.
   It is selected, so its headline is on the slide to click and type in. A deck
   holds twelve slides; at twelve the control reads "Deck is full" and does
   nothing.
-- Move Up and Move Down, beside it, move the selected slide one place.
+- Click Duplicate, beside it, to insert a copy of the selected slide right
+  after it, with the same title and body. The copy is selected. It is a slide
+  of its own: editing either one leaves the other alone. In a full deck the
+  control does nothing.
+- Move Up and Move Down, after those, move the selected slide one place.
 - A bar in the margin marks the row of the slide that is on the canvas.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
@@ -113,6 +117,16 @@ the next frame; one chooser is open at a time.
 The acceptance executable has `--test-save-as <file>`, which the tests use in
 place of the chooser: each Save As reads the chosen path from `<file>`, and no
 file is a cancel. The normal build has no such flag.
+
+Duplicate (role `deck.duplicate_slide`) is a button in the same way and calls
+`deck.duplicate_slide` on the selected slide. The copy takes the committed
+title and body; a composition still open in a field is not text yet and is not
+copied. Selection follows Add Slide: a local activation selects the copy, and
+a driver activation keeps the current slide, its headline and body elements,
+the caret and any active composition, and is recorded as the desktop author's
+agent. One activation advances the deck revision once and adds nothing to
+undo: Ctrl+Z goes on reverting text, in the copy back to what was copied, and
+never removes the copy. At twelve slides the control becomes a label.
 
 Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
 selected slide one place with `deck.move_slide`. The selection is a slide ID,
