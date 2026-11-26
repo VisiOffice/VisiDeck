@@ -750,6 +750,110 @@ class FourSlides:
         print("[four slides] one Ctrl+Z put back exactly 'Fourth slide' (title 8 at revision 3, nothing left to undo); titles 6, 4 and 2 kept their text and revision 1")
 
 
+MOVE_UP_ROLE, MOVE_DOWN_ROLE = "deck.move_up", "deck.move_down"
+
+
+class MoveSlide(FourSlides):
+    """Move Up and Move Down on the four-slide fixture, whose slides 5, 3,
+    1, 7 have titles 6, 4, 2, 8.
+
+    The window gets mouse clicks and one text event through
+    --control-stdin. One move is a separate dagda-client's invoke.
+    Everything is read by that client and in the pixels.
+    """
+
+    def controls(self) -> tuple[dict, dict]:
+        return self.agent.one(MOVE_UP_ROLE), self.agent.one(MOVE_DOWN_ROLE)
+
+    def click_middle(self, el: dict) -> None:
+        box = el["bounds"]
+        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    def available(self, up: bool, down: bool) -> None:
+        """A direction that is available is a button offering activate; one that is not is a label offering nothing."""
+        for el, on in zip(self.controls(), (up, down)):
+            want = ("button", ["activate"]) if on else ("label", [])
+            assert (el["kind"], el["actions"]) == want, (el, on)
+
+    def state(self, name: str, order: list[int], deck_revision: int, texts: dict[int, str], revisions: dict[int, int], depth: int) -> Image:
+        """The outline is these titles top to bottom; slide 7 is selected, its headline on the canvas; no title's revision moved."""
+        deadline = time.monotonic() + 5
+        while [el["id"] for el in self.agent.elements(TITLE_ROLE)] != order:
+            assert time.monotonic() < deadline, f"the outline is {[el['id'] for el in self.agent.elements(TITLE_ROLE)]}, want {order}"
+            time.sleep(0.01)
+        self.titles = order
+        image = self.expect(name, 8, texts, revisions, depth)
+        assert self.agent.status() == (deck_revision, depth), (self.agent.status(), deck_revision, depth)
+        assert self.agent.one(HEADLINE_ROLE)["id"] == self.headline_id, "the selected headline is a different element"
+        return image
+
+    def run(self) -> None:
+        w, agent = self.window, self.agent
+        texts = {title: text for _, title, text in FOUR}
+        ones = {title: 1 for title in texts}
+        deck_revision, depth = agent.status()
+        assert depth == 0
+        up, down = self.controls()
+        assert (up["text"], down["text"]) == ("Move Up", "Move Down")
+        # The window opens on the first slide: it cannot go up.
+        self.available(up=False, down=True)
+
+        # Select slide 7, the last: it cannot go down.
+        row = agent.title(8)
+        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.headline_id = agent.one(HEADLINE_ROLE)["id"]
+        self.state("move-selected-last", [6, 4, 2, 8], deck_revision, texts, ones, 0)
+        self.available(up=True, down=False)
+        # A boundary activation: a click and a client's invoke on Move Down change nothing.
+        self.click_middle(down)
+        time.sleep(0.2)
+        code, reply = agent.call("invoke", str(down["id"]), "activate")
+        assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        self.state("move-down-at-the-end", [6, 4, 2, 8], deck_revision, texts, ones, 0)
+
+        # Up twice: slides [5, 7, 3, 1].
+        self.click_middle(up)
+        self.state("move-up-once", [6, 4, 8, 2], deck_revision + 1, texts, ones, 0)
+        self.available(up=True, down=True)
+        self.click_middle(up)
+        self.state("move-up-twice", [6, 8, 4, 2], deck_revision + 2, texts, ones, 0)
+        self.available(up=True, down=True)
+        assert [(el["id"], el["bounds"]) for el in self.controls()] == [(up["id"], up["bounds"]), (down["id"], down["bounds"])], "a control changed its ID or place"
+        print(f"[move] slide 7 selected and moved up twice: titles top to bottom [6, 8, 4, 2] (slides [5, 7, 3, 1]); its headline is the same element {self.headline_id}; every title keeps its ID and revision 1; undo depth 0; deck revision {deck_revision} -> {deck_revision + 2}, one per move; Move Down at the last position was a label and a click and an invoke on it changed nothing")
+
+        # Down once.
+        self.click_middle(down)
+        self.state("move-down", [6, 4, 8, 2], deck_revision + 3, texts, ones, 0)
+
+        # An ordinary caret in the selected headline, then a move from a separate client.
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, "Fourth"), self.metrics.mid_y(headline))
+        before = w.screenshot("four-slides-move-caret")
+        box = headline["bounds"]
+        assert before.count(box, FOCUS_BORDER) > 50 and before.count(box, CARET) > 6 and before.count(box, PREEDIT_BG) == 0, f"no plain caret in the headline ({before.path})"
+        code, reply = agent.call("invoke", str(up["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        after = self.state("move-by-client", [6, 8, 4, 2], deck_revision + 4, texts, ones, 0)
+        assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
+        assert list(after.pixels(box)) == list(before.pixels(box)), f"the focused headline changed when the slide moved ({before.path} -> {after.path})"
+        w.text("!")
+        edited = {**texts, 8: "Fourth! slide"}
+        image = self.state("move-then-typed", [6, 8, 4, 2], deck_revision + 5, edited, {**ones, 8: 2}, 1)
+        assert image.count(box, FOCUS_BORDER) > 50, f"the headline lost the keyboard ({image.path})"
+        print(f"[move] Move Down once, then with a caret after 'Fourth' in the headline a separate dagda-client invoked Move Up: order [6, 8, 4, 2], the headline pixel-identical with its caret; the next character typed landed there on title 8 ({edited[8]!r}, revision 2, one undo entry); titles 6, 4 and 2 still at revision 1")
+
+        # To the top, where Move Up stops being a button.
+        self.click_middle(up)
+        self.state("move-to-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 1)
+        self.available(up=False, down=True)
+        self.click_middle(up)
+        time.sleep(0.2)
+        code, reply = agent.call("invoke", str(up["id"]), "activate")
+        assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        self.state("move-up-at-the-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 1)
+        print(f"[move] at the first position Move Up is a label: a click and an invoke changed nothing (deck revision still {deck_revision + 6})")
+
+
 # The highest ID there is, so the deck gives new slides the lowest IDs
 # not in use: slide 3 with title 4, where a view element would sit.
 GAPS = [(U64_MAX, 1, "Opening remarks"), (2, 5, "Next steps")]
@@ -1185,6 +1289,11 @@ def main() -> int:
         # A deck that has grown to four slides.
         window = Window(binary, sock, capture_dir, FOUR_SLIDES)
         FourSlides(window, Agent(client, sock), Metrics(measure)).run()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+        window = Window(normal, sock, capture_dir, FOUR_SLIDES)
+        MoveSlide(window, Agent(client, sock), Metrics(measure)).run()
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())

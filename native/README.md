@@ -71,7 +71,17 @@ dispatch. A local activation selects the appended slide. A driver activation
 keeps the current slide, editable field, caret, and any active composition.
 The same reading decides who the add is recorded as: a driver activation is
 the desktop author's agent, a local one is the person, under one author ID.
-At four slides the control becomes a label. A person who clicks the button
+At four slides the control becomes a label.
+
+Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
+selected slide one place with `deck.move_slide`. The selection is a slide ID,
+so it goes with the slide: the same headline stays on the canvas under the same
+element ID, with its caret. A direction with nowhere to go, up at the first
+position or down at the last, is the same element as a label and offers no
+action. A move is one deck revision, changes no title revision and is not in
+the undo history. A driver's move is recorded as the desktop author's agent,
+a local one as the person.
+ A person who clicks the button
 while composing gives up the
 composition: the host cancels the preedit when the press lands outside the
 field, and text the input method commits afterwards has no field to land in.

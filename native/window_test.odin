@@ -717,14 +717,14 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	third_headline := headline_id(&f.window, 6)
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
-	testing.expect_value(t, third_headline, dagda.Object_Id(10))
+	testing.expect_value(t, third_headline, dagda.Object_Id(12))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(11))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(13))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
@@ -893,9 +893,9 @@ note_add :: proc(_: rawptr, event: deck.Event) {
 // the person, and both are the same author. The deck's event says so.
 @(test)
 test_add_slide_is_recorded_as_person_or_agent_of_the_desktop_author :: proc(t: ^testing.T) {
-	testing.expect_value(t, add_slide_actor(.Local), PERSON)
-	testing.expect_value(t, add_slide_actor(.Driver), AGENT)
-	testing.expect_value(t, add_slide_actor(.None), PERSON)
+	testing.expect_value(t, action_actor(.Local), PERSON)
+	testing.expect_value(t, action_actor(.Driver), AGENT)
+	testing.expect_value(t, action_actor(.None), PERSON)
 	testing.expect_value(t, PERSON.author, DESKTOP_AUTHOR)
 	testing.expect_value(t, AGENT.author, DESKTOP_AUTHOR)
 	testing.expect_value(t, PERSON.origin, deck.Origin.Human)
@@ -909,15 +909,117 @@ test_add_slide_is_recorded_as_person_or_agent_of_the_desktop_author :: proc(t: ^
 	adds_seen = 0
 	testing.expect(t, deck.add_observer(&f.doc, note_add))
 
-	third, _ := window_add_slide(&f.window, "As the agent", add_slide_actor(.Driver))
+	third, _ := window_add_slide(&f.window, "As the agent", action_actor(.Driver))
 	testing.expect_value(t, adds_seen, 1)
 	testing.expect_value(t, last_add.actor, AGENT)
 	testing.expect_value(t, last_add.title.object.id, third.object.id)
 
-	fourth, _ := window_add_slide(&f.window, "As the person", add_slide_actor(.Local))
+	fourth, _ := window_add_slide(&f.window, "As the person", action_actor(.Local))
 	testing.expect_value(t, adds_seen, 2)
 	testing.expect_value(t, last_add.actor, PERSON)
 	testing.expect_value(t, last_add.title.object.id, fourth.object.id)
 	// Neither is something to undo.
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
+}
+
+// --- Move Up and Move Down ---
+
+// control_kind is what one of the window's controls resolves to: a
+// button that can be activated, or a label that cannot.
+control_kind :: proc(t: ^testing.T, w: ^Window, id: dagda.Object_Id, role: string, loc := #caller_location) -> dagda.Element_Kind {
+	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	testing.expect(t, ok, "two elements share an ID", loc = loc)
+	defer dagda.frame_destroy(&resolved)
+	el, found := dagda.find(resolved, id)
+	testing.expect(t, found, loc = loc)
+	testing.expect_value(t, el.info.role, role, loc = loc)
+	testing.expect_value(t, .Activate in el.actions, el.kind == .Button, loc = loc)
+	return el.kind
+}
+
+moves_seen: int
+last_move: deck.Event
+
+note_move :: proc(_: rawptr, event: deck.Event) {
+	if event.kind == .Reorder {
+		last_move = event
+		moves_seen += 1
+	}
+}
+
+@(test)
+test_move_up_and_down_follow_the_selected_slide :: proc(t: ^testing.T) {
+	f: Fixture
+	buf: [256]u8
+	doc := document(buf[:], {{5, 6, "a"}, {3, 4, "b"}, {1, 2, "c"}, {7, 8, "d"}})
+	if !testing.expect_value(t, deck.load(&f.doc, doc), deck.Codec_Error.None) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+		return
+	}
+	w := &f.window
+	moves_seen = 0
+	testing.expect(t, deck.add_observer(&f.doc, note_move))
+	up, down := w.up_id, w.down_id
+	ids := ids_of(w, {6, 4, 2, 8})
+	revision := f.doc.revision
+
+	// The window opens on the first slide: nowhere to go up.
+	testing.expect_value(t, w.selected, deck.Slide_Id(5))
+	testing.expect_value(t, control_kind(t, w, up, ROLE_MOVE_UP), dagda.Element_Kind.Label)
+	testing.expect_value(t, control_kind(t, w, down, ROLE_MOVE_DOWN), dagda.Element_Kind.Button)
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect(t, !window_action(w, up, .Activate))
+	testing.expect_value(t, f.doc.revision, revision)
+
+	// Select the last slide: nowhere to go down.
+	testing.expect(t, press(&f, 8))
+	testing.expect_value(t, w.selected, deck.Slide_Id(7))
+	testing.expect_value(t, control_kind(t, w, up, ROLE_MOVE_UP), dagda.Element_Kind.Button)
+	testing.expect_value(t, control_kind(t, w, down, ROLE_MOVE_DOWN), dagda.Element_Kind.Label)
+	testing.expect_value(t, activate(w, down), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect(t, !window_action(w, down, .Activate))
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, moves_seen, 0)
+
+	// Up twice: one deck revision and one event each, the same slide
+	// selected, every ID where it was.
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {6, 4, 8, 2})
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	testing.expect_value(t, control_kind(t, w, down, ROLE_MOVE_DOWN), dagda.Element_Kind.Button)
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {6, 8, 4, 2})
+	testing.expect_value(t, f.doc.revision, revision + 2)
+	testing.expect_value(t, moves_seen, 2)
+	testing.expect_value(t, last_move.slide, deck.Slide_Id(7))
+	testing.expect_value(t, w.selected, deck.Slide_Id(7))
+	testing.expect(t, ids_of(w, {6, 4, 2, 8}) == ids)
+	testing.expect_value(t, w.up_id, up)
+	testing.expect_value(t, w.down_id, down)
+	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	for title in ([]dagda.Object_Id{6, 4, 2, 8}) {
+		snap, _ := deck.snapshot(&f.doc, title)
+		testing.expect_value(t, snap.revision, revision)
+	}
+	expect_text(t, &f, headline_id(w, 8), "d")
+
+	// Down once, then up to the top, where Move Up stops being a button.
+	testing.expect_value(t, activate(w, down), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {6, 4, 8, 2})
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {8, 6, 4, 2})
+	testing.expect_value(t, control_kind(t, w, up, ROLE_MOVE_UP), dagda.Element_Kind.Label)
+	testing.expect_value(t, activate(w, up), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect_value(t, f.doc.revision, revision + 5)
+	testing.expect_value(t, moves_seen, 5)
+
+	// Who a move is recorded as follows where the activation came from.
+	testing.expect(t, window_move_selected(w, +1, action_actor(.Driver)))
+	testing.expect_value(t, last_move.actor, AGENT)
+	testing.expect(t, window_move_selected(w, -1, action_actor(.Local)))
+	testing.expect_value(t, last_move.actor, PERSON)
 }

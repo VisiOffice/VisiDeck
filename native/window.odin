@@ -28,6 +28,11 @@ STATUS_BOUNDS :: dagda.Rect{x = 16, y = 476, width = 328, height = 48}
 // Under the outline, which is at most MAX_SLIDES rows, and over the status line.
 ADD_SLIDE_BOUNDS :: dagda.Rect{x = 16, y = 412, width = 328, height = 48}
 ADD_SLIDE_LABEL :: "Add Slide"
+// Side by side between the outline and Add Slide.
+MOVE_UP_BOUNDS :: dagda.Rect{x = 16, y = 348, width = 160, height = 48}
+MOVE_DOWN_BOUNDS :: dagda.Rect{x = 184, y = 348, width = 160, height = 48}
+MOVE_UP_LABEL :: "Move Up"
+MOVE_DOWN_LABEL :: "Move Down"
 DECK_FULL_LABEL :: "Deck is full"
 // The title a slide added from the window starts with.
 NEW_SLIDE_TITLE :: "Untitled slide"
@@ -61,10 +66,12 @@ ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
 ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
+ROLE_MOVE_UP :: "deck.move_up"
+ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for the largest deck: a row per slide, the status line, the
 // slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 4
+ELEMENT_COUNT :: deck.MAX_SLIDES + 6
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -87,6 +94,9 @@ Window :: struct {
 	status_id:  dagda.Object_Id,
 	// The Add Slide control.
 	add_id:     dagda.Object_Id,
+	// Move Up and Move Down, for the selected slide.
+	up_id:      dagda.Object_Id,
+	down_id:    dagda.Object_Id,
 	// Every field the host may edit: each slide's outline row, then each
 	// slide's headline. Only the selected slide's headline is on screen.
 	// The host holds the whole array, so the entries a smaller deck
@@ -126,7 +136,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || title_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -199,6 +209,12 @@ window_sync :: proc(w: ^Window) {
 	if title_now_or_later(w, w.add_id) {
 		w.add_id = 0
 	}
+	if title_now_or_later(w, w.up_id) {
+		w.up_id = 0
+	}
+	if title_now_or_later(w, w.down_id) {
+		w.down_id = 0
+	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
@@ -212,6 +228,12 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.add_id == 0 {
 		w.add_id = new_view_id(w)
+	}
+	if w.up_id == 0 {
+		w.up_id = new_view_id(w)
+	}
+	if w.down_id == 0 {
+		w.down_id = new_view_id(w)
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -260,31 +282,73 @@ window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Ti
 	return bridge.add_slide(&w.bridge, title, actor)
 }
 
-// add_slide_actor is who an Add Slide activation is recorded as. Dagda
-// says where the activation came from; what that means for authorship
-// is decided here. An activation a driver sent over the socket is the
-// desktop author's agent, as an agent's rename is. Anything else, the
-// person's click or key, is the person. Both are the same author.
-add_slide_actor :: proc(origin: sdlhost.Action_Origin) -> deck.Actor {
+// action_actor is who an activation is recorded as. Dagda says where
+// the activation came from; what that means for authorship is decided
+// here. An activation a driver sent over the socket is the desktop
+// author's agent, as an agent's rename is. Anything else, the person's
+// click or key, is the person. Both are the same author.
+action_actor :: proc(origin: sdlhost.Action_Origin) -> deck.Actor {
 	return origin == .Driver ? AGENT : PERSON
 }
 
+// selected_position is where the selected slide is in the presentation
+// order, and how many slides there are.
+selected_position :: proc(w: ^Window) -> (index: int, count: int, found: bool) {
+	order, n := deck.slide_order(w.doc)
+	for slide, i in order[:n] {
+		if slide == w.selected {
+			return i, n, true
+		}
+	}
+	return 0, n, false
+}
+
+// window_move_selected moves the selected slide one place up (step -1)
+// or down (step +1) with deck.move_slide, and reports whether it moved.
+// What a move does to revisions and that it is not part of undo are
+// the deck's rules. The selection is a slide ID, so it goes with the
+// slide: the same slide is selected afterwards, the same headline is on
+// the canvas under the same ID, and whatever is being typed there
+// stays. At the first position there is no up and at the last no down;
+// such a move changes nothing.
+window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
+	index, count, found := selected_position(w)
+	to := index + step
+	if !found || to < 0 || to >= count {
+		return false
+	}
+	return deck.move_slide(w.doc, w.selected, to, actor) == .None
+}
+
+// window_action is what the host calls when an element is activated: a
+// click on it, Enter or Space with the keyboard on it, or a driver's
+// invoke. The buttons are Add Slide, Move Up and Move Down.
+//
 // A local Add Slide activation selects the new slide. Driver activation
-// preserves the person's selection and the identity of their editable field.
+// preserves the person's selection and the identity of their editable
+// field. A move never changes which slide is selected, whoever asks.
 window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
-	if id != w.add_id || action != .Activate {
+	if action != .Activate {
 		return false
 	}
 	origin := sdlhost.current_action_origin()
-	added, err := window_add_slide(w, NEW_SLIDE_TITLE, add_slide_actor(origin))
-	if err != .None {
-		return false
+	switch id {
+	case w.up_id:
+		return window_move_selected(w, -1, action_actor(origin))
+	case w.down_id:
+		return window_move_selected(w, +1, action_actor(origin))
+	case w.add_id:
+		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
+		if err != .None {
+			return false
+		}
+		if origin == .Local {
+			w.selected = added.slide
+		}
+		return true
 	}
-	if origin == .Local {
-		w.selected = added.slide
-	}
-	return true
+	return false
 }
 
 // title_of maps a visual field, outline row or headline, to the deck
@@ -339,6 +403,17 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	} else {
 		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Label, text = DECK_FULL_LABEL, bounds = ADD_SLIDE_BOUNDS}
 	}
+	n += 1
+	// Move Up and Move Down are buttons while the selected slide has
+	// somewhere to go that way. At the first position Move Up, and at
+	// the last Move Down, is the same element as a label, with nothing
+	// to activate.
+	index, _, selected_found := selected_position(w)
+	up: dagda.Element_Kind = selected_found && index > 0 ? .Button : .Label
+	down: dagda.Element_Kind = selected_found && index < count - 1 ? .Button : .Label
+	w.elements[n] = {info = {id = w.up_id, role = ROLE_MOVE_UP}, kind = up, text = MOVE_UP_LABEL, bounds = MOVE_UP_BOUNDS}
+	n += 1
+	w.elements[n] = {info = {id = w.down_id, role = ROLE_MOVE_DOWN}, kind = down, text = MOVE_DOWN_LABEL, bounds = MOVE_DOWN_BOUNDS}
 	n += 1
 	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
 	n += 1
