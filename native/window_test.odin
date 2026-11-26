@@ -717,14 +717,14 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	third_headline := headline_id(&f.window, 6)
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
-	testing.expect_value(t, third_headline, dagda.Object_Id(12))
+	testing.expect_value(t, third_headline, dagda.Object_Id(14))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(13))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(15))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.

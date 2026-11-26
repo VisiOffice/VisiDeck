@@ -73,6 +73,17 @@ The same reading decides who the add is recorded as: a driver activation is
 the desktop author's agent, a local one is the person, under one author ID.
 At four slides the control becomes a label.
 
+Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
+path as a version 1 document. `save_document` in `save.odin` encodes the whole
+deck, writes it to a temporary file in the same directory, flushes it, and
+renames it over the destination, so the file is always the old document or the
+new one. If any step fails the temporary file is removed, the file and the deck
+are as they were, and the line under the slide (role `deck.save_status`) says
+why; it reads "Saved" after a save until the deck next changes. Saving is not an
+edit: selection, revisions and the undo history do not move. A deck that was not
+opened from a file has nowhere to be saved to until there is Save As, and its
+Save control is a label with no action.
+
 Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
 selected slide one place with `deck.move_slide`. The selection is a slide ID,
 so it goes with the slide: the same headline stays on the canvas under the same

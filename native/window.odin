@@ -32,6 +32,46 @@ ADD_SLIDE_LABEL :: "Add Slide"
 MOVE_UP_BOUNDS :: dagda.Rect{x = 16, y = 348, width = 160, height = 48}
 MOVE_DOWN_BOUNDS :: dagda.Rect{x = 184, y = 348, width = 160, height = 48}
 MOVE_UP_LABEL :: "Move Up"
+// Save sits between the outline and the move controls. What the last
+// save came to is written under the slide.
+SAVE_BOUNDS :: dagda.Rect{x = 16, y = 284, width = 328, height = 48}
+SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 500, width = 804, height = 36}
+SAVE_LABEL :: "Save"
+SAVED_MESSAGE :: "Saved"
+
+// Save_Error is why a save did not happen. After any of them the
+// document on disk is what it was and the deck is untouched.
+Save_Error :: enum {
+	None,
+	// The deck could not be encoded.
+	Encode_Failed,
+	// The temporary file beside the document could not be created.
+	Create_Failed,
+	// The temporary file could not be written in full or flushed.
+	Write_Failed,
+	// The temporary file could not be moved over the document.
+	Replace_Failed,
+}
+
+// Save_Proc writes the whole deck to path. It must leave the file at
+// path either as it was or complete, and must not change the deck.
+Save_Proc :: #type proc(doc: ^deck.Deck, path: string) -> Save_Error
+
+save_error_message :: proc(err: Save_Error) -> string {
+	switch err {
+	case .None:
+		return SAVED_MESSAGE
+	case .Encode_Failed:
+		return "Not saved: the deck could not be encoded."
+	case .Create_Failed:
+		return "Not saved: could not create a file beside the document."
+	case .Write_Failed:
+		return "Not saved: could not write the new file."
+	case .Replace_Failed:
+		return "Not saved: could not replace the document."
+	}
+	return ""
+}
 MOVE_DOWN_LABEL :: "Move Down"
 DECK_FULL_LABEL :: "Deck is full"
 // The title a slide added from the window starts with.
@@ -67,11 +107,13 @@ ROLE_SLIDE :: "canvas.slide"
 ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
 ROLE_MOVE_UP :: "deck.move_up"
+ROLE_SAVE :: "deck.save"
+ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for the largest deck: a row per slide, the status line, the
 // slide sheet and one headline.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 6
+ELEMENT_COUNT :: deck.MAX_SLIDES + 8
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -97,6 +139,18 @@ Window :: struct {
 	// Move Up and Move Down, for the selected slide.
 	up_id:      dagda.Object_Id,
 	down_id:    dagda.Object_Id,
+	// Save and the line that says what the last save came to.
+	save_id:    dagda.Object_Id,
+	save_status_id: dagda.Object_Id,
+	// Where the deck was opened from and what writes it back. Both are
+	// empty for a deck that was not opened from a file: there is
+	// nowhere to save it, and Save is not available.
+	path:       string,
+	save:       Save_Proc,
+	// What the last Save came to, and the deck revision it wrote.
+	save_tried: bool,
+	save_error: Save_Error,
+	saved_revision: dagda.Revision,
 	// Every field the host may edit: each slide's outline row, then each
 	// slide's headline. Only the selected slide's headline is on screen.
 	// The host holds the whole array, so the entries a smaller deck
@@ -136,7 +190,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || title_now_or_later(w, id) {
+	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_status_id || title_now_or_later(w, id) {
 		return false
 	}
 	for field in w.fields[:w.count] {
@@ -215,6 +269,12 @@ window_sync :: proc(w: ^Window) {
 	if title_now_or_later(w, w.down_id) {
 		w.down_id = 0
 	}
+	if title_now_or_later(w, w.save_id) {
+		w.save_id = 0
+	}
+	if title_now_or_later(w, w.save_status_id) {
+		w.save_status_id = 0
+	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
@@ -234,6 +294,12 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.down_id == 0 {
 		w.down_id = new_view_id(w)
+	}
+	if w.save_id == 0 {
+		w.save_id = new_view_id(w)
+	}
+	if w.save_status_id == 0 {
+		w.save_status_id = new_view_id(w)
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -320,9 +386,49 @@ window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
 	return deck.move_slide(w.doc, w.selected, to, actor) == .None
 }
 
+// window_set_document tells the window where its deck was opened from
+// and how to write it back, which makes Save available. The window
+// borrows path. A window that is never told has an untitled deck, and
+// its Save control is a label.
+window_set_document :: proc(w: ^Window, path: string, save: Save_Proc) {
+	w.path = path
+	w.save = save
+}
+
+window_can_save :: proc(w: ^Window) -> bool {
+	return w.path != "" && w.save != nil
+}
+
+// window_save writes the deck to the file it was opened from and
+// remembers how that went for the line under the slide. Saving is not
+// an edit: selection, revisions and the undo history are as they were,
+// whether it worked or not.
+window_save :: proc(w: ^Window) -> Save_Error {
+	if !window_can_save(w) {
+		return .None
+	}
+	w.save_error = w.save(w.doc, w.path)
+	w.save_tried = true
+	w.saved_revision = w.doc.revision
+	return w.save_error
+}
+
+// save_status is the line under the slide: nothing until Save is used,
+// then "Saved" until the deck next changes, or why the save failed
+// until a later save works.
+save_status :: proc(w: ^Window) -> string {
+	if !w.save_tried {
+		return ""
+	}
+	if w.save_error == .None && w.doc.revision != w.saved_revision {
+		return ""
+	}
+	return save_error_message(w.save_error)
+}
+
 // window_action is what the host calls when an element is activated: a
 // click on it, Enter or Space with the keyboard on it, or a driver's
-// invoke. The buttons are Add Slide, Move Up and Move Down.
+// invoke. The buttons are Save, Add Slide, Move Up and Move Down.
 //
 // A local Add Slide activation selects the new slide. Driver activation
 // preserves the person's selection and the identity of their editable
@@ -334,6 +440,14 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	}
 	origin := sdlhost.current_action_origin()
 	switch id {
+	case w.save_id:
+		// Handled whether or not the file was written: a failure is
+		// something to show, in the line under the slide.
+		if !window_can_save(w) {
+			return false
+		}
+		window_save(w)
+		return true
 	case w.up_id:
 		return window_move_selected(w, -1, action_actor(origin))
 	case w.down_id:
@@ -411,6 +525,13 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	index, _, selected_found := selected_position(w)
 	up: dagda.Element_Kind = selected_found && index > 0 ? .Button : .Label
 	down: dagda.Element_Kind = selected_found && index < count - 1 ? .Button : .Label
+	// Save is a button for a deck opened from a file and a label for an
+	// untitled one, which has nowhere to be saved to yet.
+	save_kind: dagda.Element_Kind = window_can_save(w) ? .Button : .Label
+	w.elements[n] = {info = {id = w.save_id, role = ROLE_SAVE}, kind = save_kind, text = SAVE_LABEL, bounds = SAVE_BOUNDS}
+	n += 1
+	w.elements[n] = {info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label, text = save_status(w), bounds = SAVE_STATUS_BOUNDS}
+	n += 1
 	w.elements[n] = {info = {id = w.up_id, role = ROLE_MOVE_UP}, kind = up, text = MOVE_UP_LABEL, bounds = MOVE_UP_BOUNDS}
 	n += 1
 	w.elements[n] = {info = {id = w.down_id, role = ROLE_MOVE_DOWN}, kind = down, text = MOVE_DOWN_LABEL, bounds = MOVE_DOWN_BOUNDS}

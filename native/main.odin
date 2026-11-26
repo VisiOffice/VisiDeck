@@ -77,6 +77,9 @@ run :: proc() -> int {
 		fmt.eprintln("could not describe the deck to the window")
 		return 1
 	}
+	if document != "" {
+		window_set_document(&window, document, save_document)
+	}
 	app := window_app(&window)
 	when TEST_ADD_SLIDE {
 		if add_file != "" {

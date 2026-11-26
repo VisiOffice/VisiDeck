@@ -854,6 +854,161 @@ class MoveSlide(FourSlides):
         print(f"[move] at the first position Move Up is a label: a click and an invoke changed nothing (deck revision still {deck_revision + 6})")
 
 
+SAVE_ROLE, SAVE_STATUS_ROLE = "deck.save", "deck.save_status"
+
+
+def read_document(path: Path) -> list[tuple[int, int, str]]:
+    """(slide ID, title ID, text) in file order from a version 1 document, checksum verified."""
+    raw = path.read_bytes()
+    assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
+    version, count = struct.unpack_from("<II", raw, 8)
+    assert version == 1
+    at, slides = 16, []
+    for _ in range(count):
+        slide, title, size = struct.unpack_from("<QQI", raw, at)
+        at += 20
+        slides.append((slide, title, raw[at:at + size].decode("utf-8")))
+        at += size
+    assert at == len(raw) - 4
+    return slides
+
+
+class SaveDocument(MoveSlide):
+    """Save on a temporary copy of the four-slide fixture: move slide 7,
+    rename title 8, save, and reopen the same path in a fresh process.
+    Then a save that cannot happen, because the document's directory
+    does not allow a file to be created in it.
+
+    The window gets mouse clicks, Ctrl+A and text through
+    --control-stdin. It is read by a separate dagda-client, in its
+    pixels, and in the bytes of the file.
+    """
+
+    RENAMED = "Quatrième — café"
+    AGAIN = "Not on disk — naïve"
+
+    def save_line(self) -> str:
+        return self.agent.one(SAVE_STATUS_ROLE)["text"]
+
+    def shown(self, image: Image, text: str) -> None:
+        """The line under the slide paints this text. A label's text is centred."""
+        el = self.agent.one(SAVE_STATUS_ROLE)
+        assert el["text"] == text, (el["text"], text)
+        box = el["bounds"]
+        width = self.metrics.width(el, text)
+        assert width < box["width"], f"{text!r} is wider than its line"
+        want = box["x"] + box["width"] / 2 + width / 2
+        got = image.ink_right_edge(box)
+        assert abs(got - want) <= 6, f"the save line does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
+
+    def click_save(self) -> None:
+        save = self.agent.one(SAVE_ROLE)
+        assert (save["kind"], save["text"], save["actions"]) == ("button", "Save", ["activate"]), save
+        self.click_middle(save)
+
+    def edit(self, path: Path) -> None:
+        w, agent = self.window, self.agent
+        texts = {title: text for _, title, text in FOUR}
+        ones = {title: 1 for title in texts}
+        original = path.read_bytes()
+        assert self.save_line() == ""
+
+        # Move slide 7 up once and rename its title in the headline.
+        row = agent.title(8)
+        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.headline_id = agent.one(HEADLINE_ROLE)["id"]
+        self.click_middle(agent.one(MOVE_UP_ROLE))
+        self.state("save-moved", [6, 4, 8, 2], 2, texts, ones, 0)
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, "Fourth"), self.metrics.mid_y(headline))
+        w.key("ctrl+a")
+        w.text(self.RENAMED)
+        texts[8] = self.RENAMED
+        revisions = {**ones, 8: 2}
+        self.state("save-renamed", [6, 4, 8, 2], 3, texts, revisions, 1)
+        assert path.read_bytes() == original, "the file changed before Save"
+
+        # Save.
+        self.click_save()
+        deadline = time.monotonic() + 5
+        while self.save_line() != "Saved":
+            assert time.monotonic() < deadline, f"the window never said it saved: {self.save_line()!r}"
+            time.sleep(0.01)
+        image = self.state("save-saved", [6, 4, 8, 2], 3, texts, revisions, 1)
+        self.shown(image, "Saved")
+        assert read_document(path) == [(5, 6, texts[6]), (3, 4, texts[4]), (7, 8, self.RENAMED), (1, 2, texts[2])], read_document(path)
+        assert sorted(p.name for p in path.parent.iterdir()) == [path.name], f"something was left beside the document: {list(path.parent.iterdir())}"
+        # Still an ordinary session: the rename can be undone, which takes "Saved" down.
+        w.key("ctrl+z")
+        self.state("save-undone-after", [6, 4, 8, 2], 4, {**texts, 8: "Fourth slide"}, {**ones, 8: 3}, 0)
+        assert self.save_line() == ""
+        print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 1 unchanged; nothing left beside the file. Ctrl+Z afterwards still undid the rename in the window, not in the file")
+
+    def reopened(self, path: Path) -> None:
+        agent = self.agent
+        texts = {title: text for _, title, text in FOUR}
+        texts[8] = self.RENAMED
+        rows = agent.elements(TITLE_ROLE)
+        assert [(el["id"], el["text"].encode()) for el in rows] == [(6, texts[6].encode()), (4, texts[4].encode()), (8, self.RENAMED.encode()), (2, texts[2].encode())], rows
+        assert read_document(path) == [(5, 6, texts[6]), (3, 4, texts[4]), (7, 8, self.RENAMED), (1, 2, texts[2])]
+        assert agent.status() == (1, 0) and all(agent.revision(t) == 1 for t in texts), "a reopened document starts fresh"
+        image = self.window.screenshot("save-reopened")
+        for el in rows:
+            self.painted(image, el, el["text"])
+        print(f"[save] a fresh process opened the same path: slides [5, 3, 7, 1] with titles [6, 4, 8, 2], title 8 reading {self.RENAMED!r} byte for byte and title 6 {texts[6]!r}")
+
+    def failure(self, path: Path) -> None:
+        """The directory refuses new files, so the temporary file cannot be created."""
+        w, agent = self.window, self.agent
+        assert os.geteuid() != 0, "a read-only directory does not stop root; run the tests as an ordinary user"
+        texts = {title: text for _, title, text in FOUR}
+        texts[8] = self.RENAMED
+        on_disk = path.read_bytes()
+        row = agent.title(8)
+        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.headline_id = agent.one(HEADLINE_ROLE)["id"]
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, "Quatr"), self.metrics.mid_y(headline))
+        w.key("ctrl+a")
+        w.text(self.AGAIN)
+        texts[8] = self.AGAIN
+        revisions = {6: 1, 4: 1, 8: 2, 2: 1}
+        self.state("save-fail-edited", [6, 4, 8, 2], 2, texts, revisions, 1)
+
+        path.parent.chmod(0o555)
+        try:
+            self.click_save()
+            deadline = time.monotonic() + 5
+            while not self.save_line().startswith("Not saved"):
+                assert time.monotonic() < deadline, f"the window showed no error: {self.save_line()!r}"
+                time.sleep(0.01)
+            message = self.save_line()
+            image = self.state("save-failed", [6, 4, 8, 2], 2, texts, revisions, 1)
+            self.shown(image, message)
+            assert path.read_bytes() == on_disk, "a failed save changed the file"
+            assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+        finally:
+            path.parent.chmod(0o755)
+        # The deck is alive and saves once the directory allows it.
+        self.click_save()
+        deadline = time.monotonic() + 5
+        while self.save_line() != "Saved":
+            assert time.monotonic() < deadline, f"the save after the failure did not work: {self.save_line()!r}"
+            time.sleep(0.01)
+        self.state("save-after-failure", [6, 4, 8, 2], 2, texts, revisions, 1)
+        assert read_document(path)[2] == (7, 8, self.AGAIN) and sorted(p.name for p in path.parent.iterdir()) == [path.name]
+        print(f"[save] with the document's directory read-only, Save showed {message!r} under the slide; the file was byte-identical, nothing was left beside it, and the deck kept the unsaved rename, its revisions and undo depth; with the directory writable again the same window saved it")
+
+    def untitled(self) -> None:
+        save = self.agent.one(SAVE_ROLE)
+        assert (save["kind"], save["text"], save["actions"]) == ("label", "Save", []), save
+        self.click_middle(save)
+        code, reply = self.agent.call("invoke", str(save["id"]), "activate")
+        assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        assert self.save_line() == ""
+        print("[save] an untitled deck: Save is a label with nothing to activate")
+
+
 # The highest ID there is, so the deck gives new slides the lowest IDs
 # not in use: slide 3 with title 4, where a view element would sit.
 GAPS = [(U64_MAX, 1, "Opening remarks"), (2, 5, "Next steps")]
@@ -1294,6 +1449,26 @@ def main() -> int:
         assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir, FOUR_SLIDES)
         MoveSlide(window, Agent(client, sock), Metrics(measure)).run()
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+        # Save, on a copy of the fixture in a directory of its own.
+        with tempfile.TemporaryDirectory() as save_dir:
+            copy = Path(save_dir) / "copy — café.visideck"
+            shutil.copyfile(FOUR_SLIDES, copy)
+            for step in ("edit", "reopened", "failure"):
+                window = Window(normal, sock, capture_dir, copy)
+                saving = SaveDocument(window, Agent(client, sock), Metrics(measure))
+                getattr(saving, step)(copy)
+                if step != "failure":
+                    code = window.quit()
+                    window = None
+                    assert code == 0 and not sock.exists(), (code, sock.exists())
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
+        window = Window(normal, sock, capture_dir)
+        SaveDocument(window, Agent(client, sock), Metrics(measure)).untitled()
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
