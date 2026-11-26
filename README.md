@@ -95,3 +95,7 @@ Node.js. These environment variables adjust it:
 | `NODE` | Node.js to run the `js_wasm32` build with. Defaults to `node` on `PATH`. Without one the build still runs and the run is reported as skipped. |
 
 The Dagda commit is pinned in `scripts/dagda.sh`.
+
+## License
+
+VisiDeck is available under the GNU Affero General Public License, version 3 or later, with a public plugin API exception. Commercial licensing is also available. See the [license notice](LICENSE) and [full license text](COPYING).
