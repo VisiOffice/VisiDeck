@@ -160,6 +160,14 @@ class Agent:
         assert code == 0 and reply["ok"] is True, (role, code, reply)
         return reply["elements"]
 
+    def any(self, role: str) -> list[dict]:
+        """The elements with a role, which the frame may have none of."""
+        code, reply = self.call("inspect", role)
+        if code == 1 and reply == {"ok": False, "error": "Unknown_Role"}:
+            return []
+        assert code == 0 and reply["ok"] is True, (role, code, reply)
+        return reply["elements"]
+
     def one(self, role: str) -> dict:
         found = self.elements(role)
         assert len(found) == 1, (role, found)
@@ -185,6 +193,71 @@ class Agent:
         words = text.replace(",", "").split()
         assert words[0] == "revision" and words[2:4] == ["undo", "depth"], text
         return int(words[1]), int(words[4])
+
+
+MENU_TITLE_ROLE = "menu.title"
+MENU_ITEM_ROLE = "menu.item"
+UNDO_ROLE = "deck.undo"
+TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
+# The menu each command is in.
+COMMAND_MENUS = {
+    "deck.save": "File",
+    "deck.save_as": "File",
+    "deck.undo": "Edit",
+    "view.toggle_toolbar": "View",
+    "deck.add_slide": "Slide",
+    "deck.duplicate_slide": "Slide",
+    "deck.move_up": "Slide",
+    "deck.move_down": "Slide",
+}
+TOOLBAR_ROLES = ("deck.save", "deck.undo", "deck.add_slide")
+
+
+def on_screen(el: dict) -> bool:
+    """An element with no visible area is one the window keeps beside
+    the canvas: a command that no toolbar or open menu is showing."""
+    return el["visible_canvas_bounds"] is not None
+
+
+def middle(el: dict) -> tuple[float, float]:
+    box = el["bounds"]
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def menu_title(agent: "Agent", text: str) -> dict:
+    found = [el for el in agent.elements(MENU_TITLE_ROLE) if el["text"] == text]
+    assert len(found) == 1 and found[0]["kind"] == "button" and on_screen(found[0]), (text, found)
+    return found[0]
+
+
+def open_menu(window: "Window", agent: "Agent", text: str) -> dict:
+    """One click on a menu's title. Returns the title."""
+    title = menu_title(agent, text)
+    window.click(*middle(title))
+    return title
+
+
+def click_command(window: "Window", agent: "Agent", el: dict) -> None:
+    """Click a command the way a person reaches it: where it is on the
+    toolbar, or else in its menu, opened from its title with a click.
+    An item that is not available does nothing and leaves its menu
+    open, so the title is clicked again to close it."""
+    if el["role"] in COMMAND_MENUS:
+        # A caller may hold the element from before the selection moved.
+        el = agent.one(el["role"])
+    if on_screen(el):
+        window.click(*middle(el))
+        return
+    title = open_menu(window, agent, COMMAND_MENUS[el["role"]])
+    item = agent.one(el["role"])
+    assert item["id"] == el["id"] and on_screen(item), f"opening {title['text']} did not show {el['role']}: {item}"
+    assert item["bounds"]["x"] == title["bounds"]["x"] and item["bounds"]["y"] >= title["bounds"]["y"] + title["bounds"]["height"], (title, item)
+    assert (item["kind"], item["actions"]) == (el["kind"], el["actions"]), "a command is available in its menu and not outside it, or the reverse"
+    window.click(*middle(item))
+    if on_screen(agent.one(el["role"])):
+        assert item["kind"] == "label", "the menu stayed open after a command"
+        window.click(*middle(title))
+        assert not on_screen(agent.one(el["role"])), "the menu did not close"
 
 
 class Image:
@@ -771,8 +844,7 @@ class MoveSlide(FourSlides):
         return self.agent.one(MOVE_UP_ROLE), self.agent.one(MOVE_DOWN_ROLE)
 
     def click_middle(self, el: dict) -> None:
-        box = el["bounds"]
-        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        click_command(self.window, self.agent, el)
 
     def available(self, up: bool, down: bool) -> None:
         """A direction that is available is a button offering activate; one that is not is a label offering nothing."""
@@ -1072,8 +1144,7 @@ class SixSlides:
         self.metrics = metrics
 
     def click_middle(self, el: dict) -> None:
-        box = el["bounds"]
-        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        click_command(self.window, self.agent, el)
 
     def shows(self, name: str, slides: list[tuple[int, int, str, int, str]], selected: str | None) -> None:
         """The outline is these slides' titles top to bottom, read by the
@@ -1464,13 +1535,13 @@ ADD_ROLE = "deck.add_slide"
 UNTITLED = "Untitled slide"
 # How many slides a deck holds: deck.MAX_SLIDES.
 CAPACITY = 12
-CONTROL_ROLES = ("deck.add_slide", "deck.duplicate_slide", "deck.move_up", "deck.move_down", "deck.save", "deck.save_as")
 
 
 def outline_fits(agent: Agent) -> None:
     """Every slide has a row that is wholly on screen, the rows run top to
     bottom without touching, the last ends above the status line, and
-    every control is wholly on screen clear of the outline."""
+    the menu bar and whatever the toolbar shows are wholly on screen
+    above the outline. Every command is in the frame exactly once."""
     rows = agent.elements(TITLE_ROLE)
     status = agent.one(STATUS_ROLE)
     for el in rows:
@@ -1483,11 +1554,13 @@ def outline_fits(agent: Agent) -> None:
     beside = [el for el in rows if el["bounds"]["y"] == mark["bounds"]["y"]]
     assert len(beside) == 1 and beside[0]["text"] == agent.one(HEADLINE_ROLE)["text"], (mark, beside)
     assert mark["bounds"]["x"] + mark["bounds"]["width"] <= beside[0]["bounds"]["x"], mark
-    right = max(el["bounds"]["x"] + el["bounds"]["width"] for el in rows)
-    for role in CONTROL_ROLES:
-        control = agent.one(role)
+    top = rows[0]["bounds"]["y"]
+    titles = agent.elements(MENU_TITLE_ROLE)
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide"], titles
+    shown = [agent.one(role) for role in COMMAND_MENUS if role != TOGGLE_TOOLBAR_ROLE]
+    for control in titles + [el for el in shown if on_screen(el) and el["role"] in TOOLBAR_ROLES]:
         assert control["visible_canvas_bounds"] == control["canvas_bounds"], f"a control is partly off screen: {control}"
-        assert control["bounds"]["x"] >= right, f"a control overlaps the outline: {control}"
+        assert control["bounds"]["y"] + control["bounds"]["height"] <= top, f"a control overlaps the outline: {control}"
 
 
 class AddButton:
@@ -1507,8 +1580,7 @@ class AddButton:
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def click_middle(self, el: dict) -> None:
-        box = el["bounds"]
-        self.window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        click_command(self.window, self.agent, el)
 
     def titles(self) -> list[tuple[int, str, int]]:
         return [(el["id"], el["text"], self.agent.revision(el["id"])) for el in self.agent.elements(TITLE_ROLE)]
@@ -1747,8 +1819,11 @@ class ButtonWhileComposing(AddButton):
     def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
-        # Tab goes through the two rows, then the button.
-        w.key("tab", 3)
+        # Tab goes through the two rows, the headline and the body, then
+        # the toolbar, where Add Slide is the only button: an untitled
+        # deck with nothing done has nothing to save or undo.
+        assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES] == ["label", "label", "button"]
+        w.key("tab", 5)
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
@@ -1962,9 +2037,236 @@ class Duplicate(AddButton):
         assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
         assert (self.titles(), agent.status(), agent.one(HEADLINE_ROLE), self.on_slide()) == before, "activating Duplicate in a full deck changed something"
         assert path.read_bytes() == on_disk
+        # It is painted where a person meets it: in the Slide menu.
+        title = open_menu(w, agent, "Slide")
+        item = agent.one(DUPLICATE_ROLE)
+        assert on_screen(item) and (item["id"], item["kind"]) == (full["id"], "label"), item
         image = w.screenshot("duplicate-full")
-        assert image.ink_right_edge(full["bounds"]) > full["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
+        assert image.ink_right_edge(item["bounds"]) > item["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
+        w.click(*middle(title))
+        assert not on_screen(agent.one(DUPLICATE_ROLE)), "the Slide menu did not close"
         print(f"[duplicate] four more clicks filled the deck to {CAPACITY}, each copy after the selected slide and selected; at {CAPACITY} the control is a label with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
+
+
+class CompactMenu(Duplicate):
+    """The Compact layout on a copy of the six-slide project update, in
+    the normal executable: the File, Edit, View and Slide menus by mouse,
+    the toolbar, Show and Hide Toolbar, and the keyboard as far as the
+    host has one for buttons (Tab, Enter).
+
+    The window gets mouse clicks, keys and text through --control-stdin.
+    Some activations are a separate dagda-client's invoke. Everything is
+    read by that client and in the pixels.
+    """
+
+    def painted_controls(self, name: str, controls: list[dict]) -> Image:
+        image = self.window.screenshot(name)
+        for el in controls:
+            assert on_screen(el), el
+            assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8, f"{el['role']} {el['text']!r} is not painted ({image.path})"
+        return image
+
+    def column(self, title: dict, items: list[dict]) -> None:
+        """The items hang from the title, one under another, on screen."""
+        below = title["bounds"]["y"] + title["bounds"]["height"]
+        for el in items:
+            assert on_screen(el) and el["visible_canvas_bounds"] == el["canvas_bounds"], el
+            assert el["bounds"]["x"] == title["bounds"]["x"] and el["bounds"]["y"] >= below, (title, el)
+            below = el["bounds"]["y"] + el["bounds"]["height"]
+
+    def menu_closed(self) -> bool:
+        parked = [self.agent.one(role) for role in ("deck.save_as", "deck.duplicate_slide", "deck.move_up", "deck.move_down")]
+        return not any(on_screen(el) for el in parked) and self.agent.any(MENU_ITEM_ROLE) == [] and self.agent.any(TOGGLE_TOOLBAR_ROLE) == []
+
+    def run(self, path: Path, slide_menu_shot: Path) -> None:
+        w, agent = self.window, self.agent
+        # Closed: a menu bar, a toolbar of three, and nothing else to click.
+        outline_fits(agent)
+        titles = agent.elements(MENU_TITLE_ROLE)
+        save, undo, add = (agent.one(role) for role in TOOLBAR_ROLES)
+        assert [(el["kind"], el["text"]) for el in (save, undo, add)] == [("button", "Save"), ("label", "Undo"), ("button", "Add Slide")], (save, undo, add)
+        assert save["bounds"]["x"] < undo["bounds"]["x"] < add["bounds"]["x"]
+        assert all(el["bounds"]["y"] >= titles[0]["bounds"]["y"] + titles[0]["bounds"]["height"] for el in (save, undo, add))
+        assert self.menu_closed()
+        self.painted_controls("compact-closed", titles + [save, undo, add])
+        print("[compact] a menu bar (File, Edit, View, Slide) over a toolbar of Save, Undo and Add Slide, all above the outline; Save As, Duplicate, Move Up and Move Down are in the frame with no visible area")
+
+        # The Slide menu, by mouse, with the second slide selected.
+        _, source_title, source_text, source_body, source_body_text = SIX[1]
+        self.select(source_title)
+        headline = agent.one(HEADLINE_ROLE)
+        deck_revision, depth = agent.status()
+        title = open_menu(w, agent, "Slide")
+        items = agent.elements(MENU_ITEM_ROLE) + [agent.one(role) for role in ("deck.duplicate_slide", "deck.move_up", "deck.move_down")]
+        assert [(el["text"], el["kind"]) for el in items] == [("Add Slide", "button"), ("Duplicate", "button"), ("Move Up", "button"), ("Move Down", "button")], items
+        self.column(title, items)
+        assert on_screen(agent.one(ADD_ROLE)) and agent.one(ADD_ROLE) == add, "the toolbar's Add Slide changed when the menu opened"
+        assert agent.status() == (deck_revision, depth) and agent.one(HEADLINE_ROLE) == headline
+        image = self.painted_controls("compact-slide-menu", items)
+        shutil.copyfile(image.path, slide_menu_shot)
+        # The menu lies over the toolbar and the outline: a click on an
+        # item reaches the item, not the row under it.
+        rows = agent.elements(TITLE_ROLE)
+        assert any(el["bounds"]["y"] < items[-1]["bounds"]["y"] + items[-1]["bounds"]["height"] for el in rows), "the menu does not reach the outline"
+        w.click(*middle(items[1]))
+        self.wait_rows(7)
+        assert self.menu_closed(), "the menu stayed open after Duplicate"
+        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        assert [r[0] for r in self.rows()] == [2, 12, 14, 4, 6, 8, 10], self.rows()
+        assert self.on_slide() == (source_text, U64_MAX - 6, source_body_text.encode()), self.on_slide()
+        assert agent.one(HEADLINE_ROLE)["id"] != headline["id"] and self.marked_row() == 2
+        print(f"[compact] one click on Slide opened Add Slide, Duplicate, Move Up and Move Down in a column under the title, over the toolbar and outline; one click on Duplicate: the copy (title 14) right after its source, selected, with its title and two-line body; the menu closed; deck revision {deck_revision} -> {deck_revision + 1}")
+
+        # A driver finds Duplicate by its role with the menu closed, and
+        # again while the person has the menu open. Neither moves the
+        # person's selection, and neither opens or closes a menu.
+        self.select(source_title)
+        headline, on_slide = agent.one(HEADLINE_ROLE), self.on_slide()
+        duplicate = agent.one(DUPLICATE_ROLE)
+        assert not on_screen(duplicate) and duplicate["actions"] == ["activate"], duplicate
+        code, reply = agent.call("invoke", str(duplicate["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        self.wait_rows(8)
+        assert self.menu_closed() and agent.one(HEADLINE_ROLE) == headline and self.on_slide() == on_slide and self.marked_row() == 1
+        title = open_menu(w, agent, "Slide")
+        shown = agent.one(DUPLICATE_ROLE)
+        assert on_screen(shown) and shown["id"] == duplicate["id"]
+        code, reply = agent.call("invoke", str(duplicate["id"]), "activate")
+        assert code == 0 and reply["ok"] is True, reply
+        self.wait_rows(9)
+        assert agent.one(DUPLICATE_ROLE) == shown, "a driver's activation closed or moved the person's menu"
+        assert agent.one(HEADLINE_ROLE) == headline and self.on_slide() == on_slide and self.marked_row() == 1
+        assert [r[0] for r in self.rows()] == [2, 12, 18, 16, 14, 4, 6, 8, 10], self.rows()
+        code, reply = agent.call("invoke", str(menu_title(agent, "File")["id"]), "activate")
+        assert code == 1 and agent.one(DUPLICATE_ROLE) == shown, "a driver changed which menu is open"
+        print("[compact] a separate dagda-client invoked Duplicate by its role twice, with the Slide menu closed and with it open: each copy is right after the selected slide; the person's selection, headline and body elements did not change, and their menu stayed as it was; the client could not open another menu")
+
+        # Another title replaces the open menu, its own title closes it,
+        # and so does a click anywhere else, which still selects a row.
+        open_menu(w, agent, "File")
+        assert not on_screen(agent.one(DUPLICATE_ROLE)) and on_screen(agent.one("deck.save_as"))
+        assert [el["text"] for el in agent.elements(MENU_ITEM_ROLE)] == ["Save"]
+        open_menu(w, agent, "File")
+        assert self.menu_closed()
+        open_menu(w, agent, "Slide")
+        self.select(SIX[5][1])
+        assert self.menu_closed() and agent.one(HEADLINE_ROLE)["text"] == SIX[5][2]
+
+        # Edit > Undo and the toolbar's Undo are one command.
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, SIX[5][2]), self.metrics.mid_y(headline))
+        w.text("!")
+        w.control("window-info")
+        assert agent.one(UNDO_ROLE)["kind"] == "button" and agent.title(SIX[5][1])["text"] == SIX[5][2] + "!"
+        open_menu(w, agent, "Edit")
+        (item,) = agent.elements(MENU_ITEM_ROLE)
+        assert (item["text"], item["kind"]) == ("Undo", "button"), item
+        w.click(*middle(item))
+        w.control("window-info")
+        assert self.menu_closed() and agent.title(SIX[5][1])["text"] == SIX[5][2]
+        assert agent.one(UNDO_ROLE)["kind"] == "label", "nothing is left to undo and Undo is still a button"
+        open_menu(w, agent, "Edit")
+        (item,) = agent.elements(MENU_ITEM_ROLE)
+        assert item["kind"] == "label", "Undo is available in the menu and not on the toolbar"
+        open_menu(w, agent, "Edit")
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(self.metrics.boundary_x(headline, SIX[5][2]), self.metrics.mid_y(headline))
+        w.text("?")
+        w.control("window-info")
+        w.click(*middle(agent.one(UNDO_ROLE)))
+        w.control("window-info")
+        assert agent.title(SIX[5][1])["text"] == SIX[5][2] and agent.status()[1] == 0
+        print("[compact] File replaced the open Slide menu and its own title closed it; a click on a row closed a menu and selected the row; an edit was undone from Edit > Undo and another from the toolbar's Undo, which are a label together when nothing is left to undo")
+
+        # View > Hide Toolbar, then Show Toolbar.
+        row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
+        open_menu(w, agent, "View")
+        toggle = agent.one(TOGGLE_TOOLBAR_ROLE)
+        assert (toggle["text"], toggle["kind"]) == ("Hide Toolbar", "button"), toggle
+        w.click(*middle(toggle))
+        w.control("window-info")
+        assert self.menu_closed() and not any(on_screen(agent.one(role)) for role in TOOLBAR_ROLES), "the toolbar is still there"
+        lifted = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
+        assert lifted < row_y, "the outline did not move up into the toolbar's room"
+        outline_fits(agent)
+        self.painted_controls("compact-toolbar-hidden", agent.elements(MENU_TITLE_ROLE))
+        # With no toolbar, Add Slide's own element is the menu's item.
+        title = open_menu(w, agent, "Slide")
+        add_item = agent.one(ADD_ROLE)
+        assert on_screen(add_item) and add_item["id"] == add["id"] and agent.any(MENU_ITEM_ROLE) == [], add_item
+        self.column(title, [add_item])
+        w.click(*middle(add_item))
+        self.wait_rows(10)
+        assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
+        open_menu(w, agent, "View")
+        toggle = agent.one(TOGGLE_TOOLBAR_ROLE)
+        assert toggle["text"] == "Show Toolbar", toggle
+        w.click(*middle(toggle))
+        w.control("window-info")
+        assert agent.one(ADD_ROLE) == add and agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"] == row_y
+        print(f"[compact] View > Hide Toolbar took the toolbar away and moved the outline and slide up {row_y - lifted:g}; Add Slide was then the Slide menu's own item, and one click on it added a slide; View > Show Toolbar put everything back where it was")
+
+        # The keyboard the host has for buttons: Tab to a title, Enter to
+        # open it, Tab into the menu, Enter on the item.
+        rows = agent.elements(TITLE_ROLE)
+        self.select(rows[0]["id"])
+        buttons = sum(1 for role in TOOLBAR_ROLES if agent.one(role)["kind"] == "button")
+        w.key("tab", (len(rows) - 1) + 2 + buttons + 4)
+        w.key("enter")
+        w.control("window-info")
+        assert on_screen(agent.one(DUPLICATE_ROLE)), "Tab to the Slide title and Enter did not open the Slide menu"
+        w.key("tab")
+        w.key("enter")
+        self.wait_rows(11)
+        assert self.menu_closed() and agent.one(HEADLINE_ROLE)["text"] == UNTITLED and self.marked_row() == 10
+        print("[compact] keyboard: Tab to the Slide title, Enter opened the menu, Tab moved into it and Enter on Add Slide added a slide, selected it and closed the menu")
+
+        # The twelve-slide limit, on the toolbar and in the menu together.
+        w.click(*middle(agent.one(ADD_ROLE)))
+        self.wait_rows(CAPACITY)
+        full = agent.one(ADD_ROLE)
+        assert (full["kind"], full["text"], full["actions"]) == ("label", "Deck is full", []), full
+        title = open_menu(w, agent, "Slide")
+        items = agent.elements(MENU_ITEM_ROLE) + [agent.one(DUPLICATE_ROLE)]
+        assert [(el["text"], el["kind"], el["actions"]) for el in items] == [("Add Slide", "label", []), ("Duplicate", "label", [])], items
+        before = (self.rows(), agent.status(), agent.one(HEADLINE_ROLE))
+        for el in items:
+            w.click(*middle(el))
+            code, reply = agent.call("invoke", str(el["id"]), "activate")
+            assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+        time.sleep(0.3)
+        assert (self.rows(), agent.status(), agent.one(HEADLINE_ROLE)) == before, "an unavailable menu item changed something"
+        assert on_screen(agent.one(DUPLICATE_ROLE)), "a click on an unavailable item closed the menu"
+        self.painted_controls("compact-full", items)
+        w.click(*middle(title))
+        assert self.menu_closed()
+        assert read_document_fields(path) == (2, SIX), "the file changed without a save"
+        print(f"[compact] at {CAPACITY} slides Add Slide is 'Deck is full' on the toolbar and a label in the Slide menu, and Duplicate is a label: clicks and invokes (Unsupported_Action) changed nothing")
+
+
+def menu_keyboard_gaps(window: Window, agent: Agent, metrics: Metrics) -> None:
+    """What the menus cannot do until the host can: Escape, the arrow
+    keys, and giving the keyboard back to the field it came from. This
+    asserts nothing. It prints what happens today, so the run says so
+    and the checks are here to turn on."""
+    row = agent.title(4)
+    window.click(metrics.boundary_x(row, row["text"]), metrics.mid_y(row))
+    headline = agent.one(HEADLINE_ROLE)
+    window.click(metrics.boundary_x(headline, headline["text"]), metrics.mid_y(headline))
+    window.key("ctrl+a")
+    window.text("abcd")
+    headline = agent.one(HEADLINE_ROLE)
+    window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
+    open_menu(window, agent, "File")
+    opened = on_screen(agent.one("deck.save_as"))
+    window.key("down")
+    window.key("escape")
+    window.control("window-info")
+    still_open = on_screen(agent.one("deck.save_as"))
+    window.text("X")
+    window.control("window-info")
+    text = agent.title(4)["text"]
+    print(f"[compact, needs Dagda] caret at ab|cd, a click on File (menu open: {opened}), Down, Escape (menu still open: {still_open}), then X typed: the field reads {text!r}, want 'abXcd'")
 
 
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
@@ -2176,6 +2478,19 @@ def main() -> int:
                 code = window.quit()
                 window = None
                 assert code == 0 and not sock.exists(), (code, sock.exists())
+        with tempfile.TemporaryDirectory() as menu_dir:
+            copy = Path(menu_dir) / "project update.visideck"
+            shutil.copyfile(SIX_SLIDES, copy)
+            window = Window(normal, sock, capture_dir, copy)
+            CompactMenu(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir / "slide-menu-open.png")
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+        window = Window(normal, sock, capture_dir)
+        menu_keyboard_gaps(window, Agent(client, sock), Metrics(measure))
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir)
         SaveDocument(window, Agent(client, sock), Metrics(measure)).untitled()
         code = window.quit()

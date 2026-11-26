@@ -20,37 +20,33 @@ PERSON :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Human}
 // share that author's undo history.
 AGENT :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Agent}
 
-WINDOW_SIZE :: dagda.Size{width = 1180, height = 540}
+WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
 
-// The window is two columns. The left one is the outline: a row for each
-// slide, with room for the largest deck, and the status line under it.
-// The right one is the slide, under a row of controls and over the line
-// that says what the last save came to.
+// Across the top are the menu bar and, under it, the toolbar; see
+// menu.odin. Below them the window is two columns. The left one is the
+// outline: a row for each slide, with room for the largest deck, and the
+// status line under it. The right one is the slide, over the line that
+// says what the last save came to.
 //
 // Nothing scrolls, so the outline is as tall as deck.MAX_SLIDES rows:
 // every slide a deck can hold has a row on screen, whichever slide is
-// selected, and the controls are in the same place at any size of deck.
-// A larger capacity than fits here needs an outline that scrolls.
-OUTLINE_ROW :: dagda.Rect{x = 16, y = 8, width = 328, height = 36}
+// selected. A larger capacity than fits here needs an outline that
+// scrolls.
+//
+// These are where things are with the toolbar showing. With it hidden
+// everything under it is TOOLBAR_STEP higher; see content_lift.
+OUTLINE_ROW :: dagda.Rect{x = 16, y = 80, width = 328, height = 36}
 OUTLINE_ROW_STEP :: f32(40)
 // A bar in the margin beside the selected slide's row. Rows look alike,
 // and in a long outline several can read the same, so the row itself
 // cannot say which slide is on the canvas.
-SELECTED_MARK :: dagda.Rect{x = 4, y = 8, width = 8, height = 36}
-STATUS_BOUNDS :: dagda.Rect{x = 16, y = 496, width = 328, height = 36}
-// The controls, left to right over the slide: six of them, 127 wide and
-// 8 apart.
-ADD_SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 4, width = 127, height = 36}
+SELECTED_MARK :: dagda.Rect{x = 4, y = 80, width = 8, height = 36}
+STATUS_BOUNDS :: dagda.Rect{x = 16, y = 568, width = 328, height = 36}
 ADD_SLIDE_LABEL :: "Add Slide"
-DUPLICATE_BOUNDS :: dagda.Rect{x = 495, y = 4, width = 127, height = 36}
 DUPLICATE_LABEL :: "Duplicate"
-MOVE_UP_BOUNDS :: dagda.Rect{x = 630, y = 4, width = 127, height = 36}
-MOVE_DOWN_BOUNDS :: dagda.Rect{x = 765, y = 4, width = 127, height = 36}
 MOVE_UP_LABEL :: "Move Up"
-SAVE_BOUNDS :: dagda.Rect{x = 900, y = 4, width = 127, height = 36}
-SAVE_AS_BOUNDS :: dagda.Rect{x = 1035, y = 4, width = 127, height = 36}
 // What the last save came to is written under the slide.
-SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 500, width = 804, height = 36}
+SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 568, width = 804, height = 36}
 SAVE_LABEL :: "Save"
 SAVE_AS_LABEL :: "Save As"
 // The longest path the window keeps for its document.
@@ -121,8 +117,8 @@ DECK_FULL_LABEL :: "Deck is full"
 // The title a slide added from the window starts with.
 NEW_SLIDE_TITLE :: "Untitled slide"
 // The slide is a 16:9 sheet beside the outline.
-SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 44, width = 804, height = 452.25}
-HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 104, width = 708, height = 80}
+SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 80, width = 804, height = 452.25}
+HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 140, width = 708, height = 80}
 
 // An outline row is the document's title: it carries the deck's own
 // title ID and role, and it is the only element an agent can edit. The
@@ -158,11 +154,12 @@ ROLE_SAVE_AS :: "deck.save_as"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
+BODY_BOUNDS :: dagda.Rect{x = 408, y = 236, width = 708, height = 256}
 // Room for the largest deck: a row per slide, the mark beside the
-// selected one, the status line, six controls, the save line, the
-// slide sheet, headline and body.
-BODY_BOUNDS :: dagda.Rect{x = 408, y = 200, width = 708, height = 256}
-ELEMENT_COUNT :: deck.MAX_SLIDES + 12
+// selected one, the status line, the save line, the slide sheet,
+// headline and body; then an element for each command, a menu item for
+// each command the toolbar also shows, and the four menu titles.
+ELEMENT_COUNT :: deck.MAX_SLIDES + 6 + len(Command) + len(TOOLBAR_COMMANDS) + 4
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -196,6 +193,18 @@ Window :: struct {
 	mark_id:    dagda.Object_Id,
 	// The Duplicate control, for the selected slide.
 	dup_id:     dagda.Object_Id,
+	// Undo, and the View menu's show and hide of the toolbar.
+	undo_id:    dagda.Object_Id,
+	toggle_toolbar_id: dagda.Object_Id,
+	// The menu titles. menu_ids[.None] is not used.
+	menu_ids:   [Menu]dagda.Object_Id,
+	// The menu item for a command whose own element is on the toolbar.
+	// Only the toolbar's commands have one.
+	item_ids:   [Command]dagda.Object_Id,
+	// Which menu is open, and whether the toolbar is put away.
+	open_menu:  Menu,
+	toolbar_hidden: bool,
+	layout:     Toolbar_Layout,
 	// Where Save writes: the file the deck was opened from, or the one
 	// the last Save As that worked wrote. Empty for a deck that has
 	// neither, which Save cannot save. The window keeps its own copy,
@@ -251,8 +260,14 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // nothing the window draws uses it, and no title has it or will be
 // given it by a slide added later.
 view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || id == w.slide_id || id == w.status_id || id == w.add_id || id == w.up_id || id == w.down_id || id == w.save_id || id == w.save_as_id || id == w.save_status_id || id == w.mark_id || id == w.dup_id || field_now_or_later(w, id) {
+	if id == 0 || field_now_or_later(w, id) {
 		return false
+	}
+	ids, n := view_ids(w)
+	for used in ids[:n] {
+		if used^ == id {
+			return false
+		}
 	}
 	for field in w.fields[:w.count] {
 		if field.headline == id {
@@ -260,6 +275,31 @@ view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		}
 	}
 	return true
+}
+
+// view_ids is where the window keeps the ID of each element of its own
+// that is not a headline, in the order they are given IDs. An element
+// added to the window goes at the end, so the ones before it keep the
+// IDs they would have had.
+// The sheet, the status line, the save line and the mark; a command's
+// element each; four menu titles; a menu item for each toolbar command.
+VIEW_ID_COUNT :: 4 + len(Command) + 4 + len(TOOLBAR_COMMANDS)
+
+view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
+	first := [?]^dagda.Object_Id {
+		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
+		&w.undo_id, &w.toggle_toolbar_id,
+		&w.menu_ids[.File], &w.menu_ids[.Edit], &w.menu_ids[.View], &w.menu_ids[.Slide],
+	}
+	for id in first {
+		ids[n] = id
+		n += 1
+	}
+	for command in TOOLBAR_COMMANDS {
+		ids[n] = &w.item_ids[command]
+		n += 1
+	}
+	return
 }
 
 // Reserve both existing and upcoming document fields when assigning view IDs.
@@ -320,70 +360,21 @@ window_sync :: proc(w: ^Window) {
 			field.headline = 0
 		}
 	}
-	if field_now_or_later(w, w.slide_id) {
-		w.slide_id = 0
-	}
-	if field_now_or_later(w, w.status_id) {
-		w.status_id = 0
-	}
-	if field_now_or_later(w, w.add_id) {
-		w.add_id = 0
-	}
-	if field_now_or_later(w, w.up_id) {
-		w.up_id = 0
-	}
-	if field_now_or_later(w, w.down_id) {
-		w.down_id = 0
-	}
-	if field_now_or_later(w, w.save_id) {
-		w.save_id = 0
-	}
-	if field_now_or_later(w, w.save_as_id) {
-		w.save_as_id = 0
-	}
-	if field_now_or_later(w, w.save_status_id) {
-		w.save_status_id = 0
-	}
-	if field_now_or_later(w, w.mark_id) {
-		w.mark_id = 0
-	}
-	if field_now_or_later(w, w.dup_id) {
-		w.dup_id = 0
+	ids, id_count := view_ids(w)
+	for id in ids[:id_count] {
+		if field_now_or_later(w, id^) {
+			id^ = 0
+		}
 	}
 	for &field in w.fields[:count] {
 		if field.headline == 0 {
 			field.headline = new_view_id(w)
 		}
 	}
-	if w.slide_id == 0 {
-		w.slide_id = new_view_id(w)
-	}
-	if w.status_id == 0 {
-		w.status_id = new_view_id(w)
-	}
-	if w.add_id == 0 {
-		w.add_id = new_view_id(w)
-	}
-	if w.up_id == 0 {
-		w.up_id = new_view_id(w)
-	}
-	if w.down_id == 0 {
-		w.down_id = new_view_id(w)
-	}
-	if w.save_id == 0 {
-		w.save_id = new_view_id(w)
-	}
-	if w.save_as_id == 0 {
-		w.save_as_id = new_view_id(w)
-	}
-	if w.save_status_id == 0 {
-		w.save_status_id = new_view_id(w)
-	}
-	if w.mark_id == 0 {
-		w.mark_id = new_view_id(w)
-	}
-	if w.dup_id == 0 {
-		w.dup_id = new_view_id(w)
+	for id in ids[:id_count] {
+		if id^ == 0 {
+			id^ = new_view_id(w)
+		}
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -612,8 +603,8 @@ save_status :: proc(w: ^Window) -> string {
 
 // window_action is what the host calls when an element is activated: a
 // click on it, Enter or Space with the keyboard on it, or a driver's
-// invoke. The buttons are Save, Save As, Add Slide, Duplicate, Move Up
-// and Move Down.
+// invoke. Everything that can be activated is a menu title or a
+// command's element; see menu.odin.
 //
 // A local Add Slide or Duplicate activation selects the new slide.
 // Driver activation preserves the person's selection and the identity
@@ -624,35 +615,14 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	if action != .Activate {
 		return false
 	}
-	origin := sdlhost.current_action_origin()
-	switch id {
-	case w.save_id:
-		// Handled whether or not the file was written: a failure is
-		// something to show, in the line under the slide.
-		if !window_can_save(w) {
-			return false
-		}
-		window_save(w)
-		return true
-	case w.save_as_id:
-		return window_save_as(w)
-	case w.up_id:
-		return window_move_selected(w, -1, action_actor(origin))
-	case w.down_id:
-		return window_move_selected(w, +1, action_actor(origin))
-	case w.dup_id:
-		return window_duplicate_selected(w, origin)
-	case w.add_id:
-		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
-		if err != .None {
-			return false
-		}
-		if origin == .Local {
-			w.selected = added.slide
-		}
-		return true
-	}
-	return false
+	changed, _ := menu_action(w, id, sdlhost.current_action_origin())
+	return changed
+}
+
+// content_lift is how far up everything under the toolbar is drawn:
+// nothing while the toolbar shows, its height when it is hidden.
+content_lift :: proc(w: ^Window) -> f32 {
+	return w.toolbar_hidden ? TOOLBAR_STEP : 0
 }
 
 // field_snapshot maps the body, outline row, or headline to the deck
@@ -702,47 +672,13 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		bounds = STATUS_BOUNDS,
 	}
 	n += 1
-	// While there is room the control is a button. When the deck is
-	// full it is the same element as a label: Dagda offers Activate for
-	// buttons only, so a click, the keyboard and an agent's invoke all
-	// find nothing to activate.
-	if count < deck.MAX_SLIDES {
-		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Button, text = ADD_SLIDE_LABEL, bounds = ADD_SLIDE_BOUNDS}
-	} else {
-		w.elements[n] = {info = {id = w.add_id, role = ROLE_ADD_SLIDE}, kind = .Label, text = DECK_FULL_LABEL, bounds = ADD_SLIDE_BOUNDS}
-	}
-	n += 1
-	// Duplicate is a button while there is room for the copy. In a full
-	// deck it is the same element as a label, with nothing to activate.
-	duplicate: dagda.Element_Kind = count < deck.MAX_SLIDES ? .Button : .Label
-	w.elements[n] = {info = {id = w.dup_id, role = ROLE_DUPLICATE}, kind = duplicate, text = DUPLICATE_LABEL, bounds = DUPLICATE_BOUNDS}
-	n += 1
-	// Move Up and Move Down are buttons while the selected slide has
-	// somewhere to go that way. At the first position Move Up, and at
-	// the last Move Down, is the same element as a label, with nothing
-	// to activate.
-	index, _, selected_found := selected_position(w)
-	if selected_found {
+	if index, _, selected_found := selected_position(w); selected_found {
 		mark := SELECTED_MARK
 		mark.y += f32(index) * OUTLINE_ROW_STEP
 		w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
 		n += 1
 	}
-	up: dagda.Element_Kind = selected_found && index > 0 ? .Button : .Label
-	down: dagda.Element_Kind = selected_found && index < count - 1 ? .Button : .Label
-	// Save is a button for a deck that has a file and a label for one
-	// that does not: an untitled deck is given a file with Save As.
-	save_as_kind: dagda.Element_Kind = window_can_save_as(w) ? .Button : .Label
-	w.elements[n] = {info = {id = w.save_as_id, role = ROLE_SAVE_AS}, kind = save_as_kind, text = SAVE_AS_LABEL, bounds = SAVE_AS_BOUNDS}
-	n += 1
-	save_kind: dagda.Element_Kind = window_can_save(w) ? .Button : .Label
-	w.elements[n] = {info = {id = w.save_id, role = ROLE_SAVE}, kind = save_kind, text = SAVE_LABEL, bounds = SAVE_BOUNDS}
-	n += 1
 	w.elements[n] = {info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label, text = save_status(w), bounds = SAVE_STATUS_BOUNDS}
-	n += 1
-	w.elements[n] = {info = {id = w.up_id, role = ROLE_MOVE_UP}, kind = up, text = MOVE_UP_LABEL, bounds = MOVE_UP_BOUNDS}
-	n += 1
-	w.elements[n] = {info = {id = w.down_id, role = ROLE_MOVE_DOWN}, kind = down, text = MOVE_DOWN_LABEL, bounds = MOVE_DOWN_BOUNDS}
 	n += 1
 	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
 	n += 1
@@ -759,6 +695,13 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	body, _ := deck.find_body(w.doc, w.selected)
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = BODY_BOUNDS}
 	n += 1
+	// Everything so far is under the toolbar and moves up when it is
+	// hidden. The menu and the toolbar go last, over all of it.
+	lift := content_lift(w)
+	for &el in w.elements[:n] {
+		el.bounds.y -= lift
+	}
+	n += menu_elements(w, w.elements[n:])
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 
@@ -784,15 +727,25 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 	return window_undo(user_data)
 }
 
-// window_pointer selects a slide when its outline row is pressed.
+// window_pointer selects a slide when its outline row is pressed, and
+// closes an open menu when the press is anywhere but on the menu. The
+// press still does whatever it does where it landed.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
-	if ev.phase != .Press || !ev.has_target || !is_title(w, ev.target_id) {
+	if ev.phase != .Press {
 		return false
+	}
+	closed := false
+	if w.open_menu != .None && !(ev.has_target && menu_element(w, ev.target_id)) {
+		w.open_menu = .None
+		closed = true
+	}
+	if !ev.has_target || !is_title(w, ev.target_id) {
+		return closed
 	}
 	title, err := deck.snapshot(w.doc, ev.target_id)
 	if err != .None || title.slide == w.selected {
-		return false
+		return closed
 	}
 	w.selected = title.slide
 	return true

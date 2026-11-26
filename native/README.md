@@ -10,15 +10,20 @@ the deck to it and takes finished edits back.
 - Click the body below the headline to edit its text. Enter splits a line,
   Backspace at the beginning of a line joins it, and Ctrl+V pastes multiple
   lines in one undo step. The body retains its document ID across moves.
-- Click Add Slide, over the slide, to append a slide titled "Untitled slide".
-  It is selected, so its headline is on the slide to click and type in. A deck
-  holds twelve slides; at twelve the control reads "Deck is full" and does
-  nothing.
-- Click Duplicate, beside it, to insert a copy of the selected slide right
-  after it, with the same title and body. The copy is selected. It is a slide
-  of its own: editing either one leaves the other alone. In a full deck the
-  control does nothing.
-- Move Up and Move Down, after those, move the selected slide one place.
+- The window has a menu bar (File, Edit, View, Slide) over a short toolbar
+  (Save, Undo, Add Slide). Click a menu's title to open it and an item to run
+  it. A click on the title again, or anywhere else, closes it.
+- Add Slide, on the toolbar and in the Slide menu, appends a slide titled
+  "Untitled slide". It is selected, so its headline is on the slide to click
+  and type in. A deck holds twelve slides; at twelve the toolbar's control
+  reads "Deck is full" and neither it nor the menu's item does anything.
+- Slide > Duplicate inserts a copy of the selected slide right after it, with
+  the same title and body. The copy is selected. It is a slide of its own:
+  editing either one leaves the other alone. In a full deck it does nothing.
+- Slide > Move Up and Move Down move the selected slide one place.
+- File holds Save and Save As, and Edit holds Undo.
+- View > Hide Toolbar takes the toolbar away and moves the outline and slide
+  up into its room. View > Show Toolbar puts it back.
 - A bar in the margin marks the row of the slide that is on the canvas.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
@@ -70,14 +75,63 @@ the built-in two slides. There is no file picker yet.
 
 A document holds two to twelve slides (`deck.MAX_SLIDES`). The outline is as
 tall as twelve rows and does not scroll, so every slide a deck can hold has a
-row on screen whichever slide is selected, and the controls sit in a row over
-the slide where a growing outline cannot reach them. A capacity above twelve
+row on screen whichever slide is selected, and the menu bar and toolbar sit
+above it where a growing outline cannot reach them. A capacity above twelve
 needs an outline that scrolls. The window shows a row for each slide, in
 presentation order, and offers every title and the selected body to an agent. The host receives a row
 and a headline per title plus the selected body. Only the body is multiline. A slide added
 to the deck while the window is open is in the next frame: its row, its
 headline, and its title for an agent. A field the person is typing or composing
 in is not disturbed.
+
+## The Compact layout
+
+This is the first of two layouts named as VisiGrid names its own: Compact, a
+classic menu bar over a short toolbar, and Ribbon, which is not built yet.
+`menu.odin` holds it.
+
+A command is one entry in `Command`. It has one role, one availability rule
+(`command_available`) and one place it runs (`command_run`). The toolbar and
+the menus only decide where a command is shown, so a toolbar button and a
+menu item cannot disagree about whether the deck is full or whether there is
+anything to undo.
+
+| Menu | Command | Role | Available |
+| --- | --- | --- | --- |
+| File | Save | `deck.save` | the deck has a file |
+| File | Save As | `deck.save_as` | the window can save and has a file chooser |
+| Edit | Undo | `deck.undo` | the history has an entry |
+| View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
+| Slide | Add Slide | `deck.add_slide` | under twelve slides |
+| Slide | Duplicate | `deck.duplicate_slide` | under twelve slides |
+| Slide | Move Up | `deck.move_up` | not the first slide |
+| Slide | Move Down | `deck.move_down` | not the last slide |
+
+Save, Undo and Add Slide are also on the toolbar. Native Open and Present
+are not built and have no entry.
+
+The host has no menus, so these are made of what it has. A title is a button
+(role `menu.title`). An open menu is a column of elements declared last in
+the frame, which puts them on top for painting and for clicks. An available
+item is a button and an unavailable one is a label, as the controls were
+before. `window_pointer` closes the open menu on a press anywhere but on a
+menu; the press still does what it does where it landed.
+
+Every command but the View toggle is in every frame exactly once under its
+own role, whether or not anything shows it. One that neither the toolbar nor
+the open menu shows is declared beside the canvas, where it is not painted
+and cannot be clicked, so an agent finds and invokes it by role as before
+with no menu open. `inspect` reports such an element with a null
+`visible_canvas_bounds`. When the toolbar already shows a command, the
+menu's item for it is a second element with role `menu.item`.
+
+A driver's activation runs the command and nothing else: it does not open or
+close the person's menu, and it cannot open a menu or hide the toolbar. Those
+are the person's view, not the deck.
+
+What the keyboard does today is what the host does for any button: Tab
+reaches a title, Enter or Space opens it, Tab moves into the open menu, and
+Enter runs the item. See Known gaps for the rest.
 
 The Add Slide button is a Dagda button (role `deck.add_slide`), so a click,
 Enter or Space with the keyboard on it, and an agent's `invoke` all reach
@@ -195,5 +249,15 @@ otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
 - Dragging does not select text.
-- Slides cannot be reordered from the window, though the outline follows a
-  reorder made through the deck.
+- The menus have no arrow keys and no Escape, no key opens them, and closing
+  one does not give the keyboard back to the field it came from: a click on a
+  title takes the keyboard from the field as a click on any button does. The
+  host exposes no key events, no focus to save and restore, and no overlay,
+  and this window does not work around that. The request to Dagda is the
+  vault note `Projects/Dagda/Menu Bar Request.md`. `menu_keyboard_gaps` in the
+  acceptance script prints what happens today.
+- An unavailable menu item is drawn as a label, larger and centred, because
+  the host has no disabled button.
+- The commands kept beside the canvas are still Tab stops, so Tab passes
+  through places with nothing drawn after the last menu title.
+- A click outside an open menu both closes it and acts where it landed.
