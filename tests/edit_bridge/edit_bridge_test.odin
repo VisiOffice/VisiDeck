@@ -394,9 +394,10 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	defer deck.destroy(&d)
 	b: bridge.Bridge
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 2)
-	first, second := earlier[0].object_id, earlier[1].object_id
+	testing.expect_value(t, len(earlier), 4)
+	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
 	pending := deck.target_of(held)
@@ -408,17 +409,24 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 4)
-	testing.expect_value(t, len(earlier), 2)
+	testing.expect_value(t, len(now), 8)
+	testing.expect_value(t, len(earlier), 4)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
 	for edit, i in now {
-		testing.expect_value(t, edit.object_id, want[i])
+		if i % 2 == 0 {
+			testing.expect_value(t, edit.object_id, want[i / 2])
+		} else {
+			body, _ := deck.snapshot(&d, edit.object_id)
+			title, _ := deck.snapshot(&d, want[i / 2])
+			testing.expect_value(t, body.object.role, deck.ROLE_BODY)
+			testing.expect_value(t, body.slide, title.slide)
+		}
 		testing.expect_value(t, edit.edit, bridge.EDIT_REPLACE_TEXT)
 		testing.expect_value(t, edit.argument, dagda.Edit_Argument_Kind.Text)
 	}
 
 	// Preview and commit reach both new titles, by the IDs discovery gave.
-	for id, i in ([2]dagda.Object_Id{now[2].object_id, now[3].object_id}) {
+	for id, i in ([2]dagda.Object_Id{now[4].object_id, now[6].object_id}) {
 		snap, _ := deck.snapshot(&d, id)
 		text := i == 0 ? "Third, renamed" : "Fourth, renamed"
 		prev, shown := bridge.preview(&b, deck.target_of(snap), bridge.EDIT_REPLACE_TEXT, dagda.argument_text(text))
@@ -438,7 +446,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	// A full deck: nothing is added and discovery is unchanged.
 	_, full := bridge.add_slide(&b, "Fifth", PERSON)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 4)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 8)
 
 	// Discovery follows a reorder too.
 	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)

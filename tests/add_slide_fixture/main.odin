@@ -2,7 +2,7 @@
 //
 //	add_slide_fixture <path>
 //
-// The result is checked in as tests/fixtures/four-slides-v1.visideck,
+// The result is checked in as tests/fixtures/four-slides-v2.visideck,
 // and tests/add_slide_scenario requires every target to produce it.
 package add_slide_fixture
 

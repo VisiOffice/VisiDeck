@@ -24,7 +24,12 @@ AGENT :: deck.Actor{author = deck.Author_Id(1), origin = .Agent}
 
 // The document this run saves, produced natively by
 // tests/add_slide_fixture. The same bytes must come out on every target.
-FIXTURE := #load("../fixtures/four-slides-v1.visideck")
+FIXTURE := #load("../fixtures/four-slides-v2.visideck")
+
+// The same deck as it was saved before slides had bodies, in format
+// version 1. It is never rewritten. It must open to the same slides,
+// titles and order, with an empty body on each slide.
+FIXTURE_V1 := #load("../fixtures/four-slides-v1.visideck")
 
 // What the fixture holds, in presentation order. Slides 3 and 1, with
 // titles 4 and 2, are the two-slide document's own. Slides 5 and 7 were
@@ -49,6 +54,9 @@ Outcome :: enum i32 {
 	Reorder_Failed,
 	Save_Failed,
 	Saved_Bytes_Differ,
+	Version_1_Not_Opened,
+	Body_Not_Empty,
+	Body_Id_In_Use,
 	Load_Failed,
 	Slide_Count_Not_Preserved,
 	Order_Not_Preserved,
@@ -68,7 +76,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	}
 	defer deck.destroy(&d)
 	b: bridge.Bridge
-	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 2 {
+	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 4 {
 		return 0, .Bridge_Failed
 	}
 	// A rename someone has in mind for an original title, not yet sent.
@@ -107,10 +115,11 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	// Discover the third title through the same bridge and rename it by
 	// the ID discovery gives.
 	advertised := bridge.advertised_edits(&b)
-	if len(advertised) != 4 || advertised[2].object_id != third.object.id || advertised[3].object_id != fourth.object.id {
+	// A title and a body are advertised for each slide, the title first.
+	if len(advertised) != 8 || advertised[4].object_id != third.object.id || advertised[6].object_id != fourth.object.id {
 		return 0, .New_Title_Not_Discovered
 	}
-	discovered, find_err := deck.snapshot(&d, advertised[2].object_id)
+	discovered, find_err := deck.snapshot(&d, advertised[4].object_id)
 	if find_err != .None || discovered.slide != third.slide {
 		return 0, .New_Title_Not_Discovered
 	}
@@ -146,9 +155,22 @@ run :: proc() -> Outcome {
 		return .Saved_Bytes_Differ
 	}
 
-	// Load into a fresh deck and check all four slides.
+	// What was just saved, and the version 1 fixture, hold the same deck.
+	if outcome := holds_expected(doc[:n]); outcome != .Passed {
+		return outcome
+	}
+	if outcome := holds_expected(FIXTURE_V1); outcome != .Passed {
+		return outcome == .Load_Failed ? .Version_1_Not_Opened : outcome
+	}
+	return .Passed
+}
+
+// holds_expected loads a document into a fresh deck and checks all four
+// slides: order, IDs, titles, and an empty body on each whose ID nothing
+// else in the deck has.
+holds_expected :: proc(document: []u8) -> Outcome {
 	fresh: deck.Deck
-	if deck.load(&fresh, doc[:n]) != .None {
+	if deck.load(&fresh, document) != .None {
 		return .Load_Failed
 	}
 	defer deck.destroy(&fresh)
@@ -169,6 +191,16 @@ run :: proc() -> Outcome {
 		}
 		if title.text != texts[i] {
 			return .Text_Not_Preserved
+		}
+		body, body_err := deck.find_body(&fresh, slide)
+		if body_err != .None || body.text != "" || body.object.role != deck.ROLE_BODY {
+			return .Body_Not_Empty
+		}
+		for other, j in order {
+			other_body, _ := deck.find_body(&fresh, other)
+			if body.object.id == titles[j] || u64(body.object.id) == u64(other) || (i != j && body.object.id == other_body.object.id) {
+				return .Body_Id_In_Use
+			}
 		}
 	}
 	if deck.history_len(&fresh) != 0 {

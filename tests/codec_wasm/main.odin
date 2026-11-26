@@ -7,6 +7,7 @@ import "base:runtime"
 import scenario "../codec_scenario"
 import open_scenario "../open_scenario"
 import add_slide_scenario "../add_slide_scenario"
+import body_scenario "../body_scenario"
 
 // codec_scenario returns 0 when every check passed, otherwise the
 // scenario.Outcome that failed.
@@ -37,4 +38,12 @@ corrupt_open_leaves_live_deck_alone :: proc "c" () -> i32 {
 add_slide_acceptance :: proc "c" () -> i32 {
 	context = runtime.default_context()
 	return i32(add_slide_scenario.run())
+}
+
+// body_acceptance returns 0 when every check passed, otherwise the
+// body_scenario.Outcome that failed.
+@(export)
+body_acceptance :: proc "c" () -> i32 {
+	context = runtime.default_context()
+	return i32(body_scenario.run())
 }

@@ -240,8 +240,9 @@ test_add_slide_ids_in_imported_decks :: proc(t: ^testing.T) {
 	// One ID is left above the highest, which is not enough for a slide
 	// and its title.
 	testing.expect_value(t, ids_after_adding(t, {{MAX - 1, 1, "x"}, {3, 4, "y"}}), [4]u64{2, 5, 6, 7})
-	// Exactly two are left above: use them, then go back to the gaps.
-	testing.expect_value(t, ids_after_adding(t, {{MAX - 2, 1, "x"}, {2, 3, "y"}}), [4]u64{MAX - 1, MAX, 4, 5})
+	// Two are left above, but that is where the bodies of the two loaded
+	// slides are: fill the gaps.
+	testing.expect_value(t, ids_after_adding(t, {{MAX - 2, 1, "x"}, {2, 3, "y"}}), [4]u64{4, 5, 6, 7})
 }
 
 // A title ID from a document that was open earlier can come round
@@ -267,15 +268,23 @@ test_add_slide_title_is_stale_for_an_older_document :: proc(t: ^testing.T) {
 }
 
 // --- Three and four slides in a version 1 document ---
+//
+// Slide MAX holds the highest ID there is, so the bodies the load adds
+// start one below it.
 
 @(test)
 test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	MAX :: max(u64)
 	three := build_doc({{9, 8, "Neuf"}, {MAX, 1, "Résumé — café"}, {2, 7, ""}})
 	four := build_doc({{9, 8, "Neuf"}, {MAX, 1, "Résumé — café"}, {2, 7, ""}, {100, 3, "Last"}})
+	three_v2 := build_doc_v2({{9, 8, "Neuf", MAX - 1, ""}, {MAX, 1, "Résumé — café", MAX - 2, ""}, {2, 7, "", MAX - 3, ""}})
+	four_v2 := build_doc_v2({{9, 8, "Neuf", MAX - 1, ""}, {MAX, 1, "Résumé — café", MAX - 2, ""}, {2, 7, "", MAX - 3, ""}, {100, 3, "Last", MAX - 4, ""}})
 	defer delete(three)
 	defer delete(four)
+	defer delete(three_v2)
+	defer delete(four_v2)
 	for doc, n in ([2][]u8{three, four}) {
+		want := n == 0 ? three_v2 : four_v2
 		d: deck.Deck
 		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
 		testing.expect_value(t, deck.slide_count(&d), 3 + n)
@@ -284,10 +293,17 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, text_of(t, &d, 1), "Résumé — café")
 		size, size_err := deck.saved_size(&d)
 		testing.expect_value(t, size_err, deck.Codec_Error.None)
-		testing.expect_value(t, size, len(doc))
+		testing.expect_value(t, size, len(want))
 		saved, save_err := deck.save(&d)
 		testing.expect_value(t, save_err, deck.Codec_Error.None)
-		testing.expect_value(t, string(saved), string(doc))
+		testing.expect_value(t, string(saved), string(want))
+		// The version 2 document opens to the same deck and saves to itself.
+		again: deck.Deck
+		testing.expect_value(t, deck.load(&again, saved), deck.Codec_Error.None)
+		resaved, _ := deck.save(&again)
+		testing.expect_value(t, string(resaved), string(want))
+		delete(resaved)
+		deck.destroy(&again)
 		delete(saved)
 		deck.destroy(&d)
 	}
@@ -301,8 +317,8 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths)
 		return {size, err}
 	}
-	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three), .None})
-	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four), .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2), .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2), .None})
 	testing.expect_value(t, size_of_slides({4}), Size{0, .Unsupported_Slide_Count})
 	testing.expect_value(t, size_of_slides({1, 1, 1, 1, 1}), Size{0, .Unsupported_Slide_Count})
 }

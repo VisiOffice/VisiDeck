@@ -358,12 +358,14 @@ window_sync :: proc(w: ^Window) {
 		w.editable[i] = field.title
 		w.editable[count + i] = field.headline
 	}
+	// The bridge advertises each slide's title and then its body. The
+	// window shows titles only, so it passes on the titles' edits.
 	edits := bridge.advertised_edits(&w.bridge)
 	if len(edits) == 0 {
 		return
 	}
 	for &edit, i in w.advertised {
-		edit = edits[i < len(edits) ? i : 0]
+		edit = edits[i < count ? 2 * i : 0]
 	}
 }
 

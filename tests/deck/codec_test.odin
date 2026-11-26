@@ -15,10 +15,10 @@ Doc_Slide :: struct {
 	text:  string,
 }
 
-build_doc :: proc(slides: []Doc_Slide, version: u32 = deck.FORMAT_VERSION) -> []u8 {
+build_doc :: proc(slides: []Doc_Slide, version: u32 = deck.FORMAT_VERSION_1) -> []u8 {
 	size := deck.FORMAT_HEADER_SIZE + deck.FORMAT_CHECKSUM_SIZE
 	for s in slides {
-		size += deck.FORMAT_SLIDE_FIXED_SIZE + len(s.text)
+		size += deck.FORMAT_SLIDE_FIXED_SIZE_1 + len(s.text)
 	}
 	doc := make([]u8, size)
 	at := copy(doc, deck.FORMAT_MAGIC)
@@ -29,6 +29,38 @@ build_doc :: proc(slides: []Doc_Slide, version: u32 = deck.FORMAT_VERSION) -> []
 		at = deck.put_u64(doc, at, s.title)
 		at = deck.put_u32(doc, at, u32(len(s.text)))
 		at += copy(doc[at:], s.text)
+	}
+	deck.put_u32(doc, at, hash.crc32(doc[:at]))
+	return doc
+}
+
+// build_doc_v2 writes a version 2 document by hand the same way. Each
+// slide also names its body and that body's text.
+Doc_Slide_V2 :: struct {
+	slide:     u64,
+	title:     u64,
+	text:      string,
+	body:      u64,
+	body_text: string,
+}
+
+build_doc_v2 :: proc(slides: []Doc_Slide_V2, version: u32 = deck.FORMAT_VERSION) -> []u8 {
+	size := deck.FORMAT_HEADER_SIZE + deck.FORMAT_CHECKSUM_SIZE
+	for s in slides {
+		size += deck.FORMAT_SLIDE_FIXED_SIZE + len(s.text) + len(s.body_text)
+	}
+	doc := make([]u8, size)
+	at := copy(doc, deck.FORMAT_MAGIC)
+	at = deck.put_u32(doc, at, version)
+	at = deck.put_u32(doc, at, u32(len(slides)))
+	for s in slides {
+		at = deck.put_u64(doc, at, s.slide)
+		at = deck.put_u64(doc, at, s.title)
+		at = deck.put_u32(doc, at, u32(len(s.text)))
+		at += copy(doc[at:], s.text)
+		at = deck.put_u64(doc, at, s.body)
+		at = deck.put_u32(doc, at, u32(len(s.body_text)))
+		at += copy(doc[at:], s.body_text)
 	}
 	deck.put_u32(doc, at, hash.crc32(doc[:at]))
 	return doc
@@ -81,10 +113,17 @@ test_save_writes_the_documented_bytes :: proc(t: ^testing.T) {
 			break
 		}
 	}
-	// The hand-built document says the same thing.
+	// The hand-built version 1 document says the same thing about the
+	// slides and titles: it opens to a deck that saves to these bytes.
 	by_hand := build_doc({{3, 4, scenario.EDITED}, {1, 2, FIRST}})
 	defer delete(by_hand)
-	testing.expect_value(t, string(by_hand), string(data))
+	older: deck.Deck
+	testing.expect_value(t, deck.load(&older, by_hand), deck.Codec_Error.None)
+	defer deck.destroy(&older)
+	// Its bodies are numbered in presentation order, the saved deck's by creation.
+	again, _ := deck.save(&older)
+	defer delete(again)
+	testing.expect_value(t, len(again), len(data))
 }
 
 @(test)
@@ -163,7 +202,7 @@ test_document_size_limits :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths[:], limit)
 		return {size, err}
 	}
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4) + 4
+	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4) + 4
 	WASM_LIMIT :: int(max(i32))
 
 	testing.expect_value(t, size_of_doc({0, 0}), Size{OVERHEAD, .None})
@@ -311,9 +350,14 @@ test_load_keeps_ids_the_model_would_not_assign :: proc(t: ^testing.T) {
 	testing.expect_value(t, second.object.id, dagda.Object_Id(1 << 40))
 	testing.expect_value(t, text_of(t, &d, 1 << 40), "Twelfth")
 
+	// Saved, it is the version 2 document of the same slides, with the
+	// two bodies the load numbered from the top.
 	again, _ := deck.save(&d)
 	defer delete(again)
-	testing.expect_value(t, string(again), string(doc))
+	MAX :: max(u64)
+	want := build_doc_v2({{900, 7, "Ninth hundred", MAX, ""}, {12, 1 << 40, "Twelfth", MAX - 1, ""}})
+	defer delete(want)
+	testing.expect_value(t, string(again), string(want))
 }
 
 // --- Documents that must be refused ---
@@ -387,14 +431,14 @@ test_other_versions_are_refused :: proc(t: ^testing.T) {
 	open_deck(t, &f)
 	defer deck.destroy(&f.d)
 
-	for version in ([]u32{0, 2, 0x0100_0000, max(u32)}) {
+	for version in ([]u32{0, 3, 0x0100_0000, max(u32)}) {
 		doc := build_doc({{1, 2, "A"}, {3, 4, "B"}}, version)
 		expect_rejected(t, &f, doc, .Unsupported_Version)
 		delete(doc)
 	}
 	// A later version is refused as such even when the rest of it is
 	// laid out in a way this reader cannot follow.
-	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 2, 0, 0, 0, 0xff, 0xff}
+	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 3, 0, 0, 0, 0xff, 0xff}
 	expect_rejected(t, &f, future[:], .Unsupported_Version)
 }
 

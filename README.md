@@ -32,13 +32,21 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Format version 1 is little-endian binary: the magic `VISIDECK`, the format
+Format version 2 is little-endian binary: the magic `VISIDECK`, the format
 version, the slide count, then one record per slide in presentation order
-(slide ID, title ID, title length, UTF-8 title bytes), and a CRC-32 of
-everything before it. The exact layout is at the top of `deck/codec.odin`.
+(slide ID, title ID, title length, UTF-8 title bytes, body ID, body length,
+UTF-8 body bytes), and a CRC-32 of everything before it. The exact layout is at
+the top of `deck/codec.odin`.
 
-A document keeps slide order, slide IDs, title IDs and the exact bytes of every
-title. On reopen:
+Version 1, from before slides had bodies, is the same without the three body
+fields. `save` writes version 2 only. `load` reads both: a version 1 document
+opens with the slide IDs, title IDs, titles and order it holds, and an empty
+body on every slide. Those bodies take the highest IDs the document does not
+use, in presentation order, and saving writes them down. A reader from before
+bodies refuses a version 2 document as an unsupported version.
+
+A document keeps slide order, slide IDs, title IDs, body IDs and the exact
+bytes of every title and body. On reopen:
 
 - **Revisions restart.** They are not saved. A load counts as one change: the
   deck revision advances by one and every title starts at that revision, so a
@@ -53,7 +61,7 @@ damaged document, a zero or repeated ID, invalid UTF-8, another slide count or
 an unknown format version returns a `Codec_Error` and leaves the open deck
 exactly as it was.
 
-`edit_bridge/` exposes each title’s `replace_text` action through Dagda. Preview checks the current title revision and text validity. Commit checks again before recording a change.
+`edit_bridge/` exposes a `replace_text` action for each title and each body through Dagda, a slide's title before its body. Preview checks the field's current revision and text validity. Commit checks again before recording a change.
 
 `edit_bridge.open` opens a saved document over the bridge's live deck. It is
 `deck.load` followed by re-advertising the loaded titles, so discovery can

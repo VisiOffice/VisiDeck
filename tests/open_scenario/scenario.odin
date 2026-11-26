@@ -32,7 +32,7 @@ B_RENAMED :: "Roadmap, renamed by the agent"
 
 B_DOC_SIZE ::
 	deck.FORMAT_HEADER_SIZE +
-	deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE +
+	deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE_1 +
 	len(B_REUSED_TEXT) +
 	len(B_NEW_TEXT) +
 	deck.FORMAT_CHECKSUM_SIZE
@@ -58,7 +58,7 @@ Outcome :: enum i32 {
 // deck_b_document writes deck B's version 1 document by hand.
 deck_b_document :: proc() -> (doc: [B_DOC_SIZE]u8) {
 	at := copy(doc[:], deck.FORMAT_MAGIC)
-	at = deck.put_u32(doc[:], at, deck.FORMAT_VERSION)
+	at = deck.put_u32(doc[:], at, deck.FORMAT_VERSION_1)
 	at = deck.put_u32(doc[:], at, deck.SLIDE_COUNT)
 	slides := B_SLIDES
 	titles := [deck.SLIDE_COUNT]dagda.Object_Id{B_REUSED_TITLE, B_NEW_TITLE}
@@ -116,7 +116,7 @@ State :: struct {
 	deck_rev:   dagda.Revision,
 	history:    int,
 	last:       deck.Change_Info,
-	advertised: [deck.SLIDE_COUNT]dagda.Advertised_Edit,
+	advertised: [2 * deck.SLIDE_COUNT]dagda.Advertised_Edit,
 }
 
 state_of :: proc(l: ^Live) -> (s: State) {
@@ -156,11 +156,12 @@ same_state :: proc(x, y: State) -> (deck_same: bool, advertised_same: bool) {
 
 advertises :: proc(b: ^bridge.Bridge, want: [deck.SLIDE_COUNT]dagda.Object_Id) -> bool {
 	edits := bridge.advertised_edits(b)
-	if len(edits) != len(want) {
+	// A title and a body for each slide, the title first.
+	if len(edits) != 2 * len(want) {
 		return false
 	}
 	for id, i in want {
-		if edits[i].object_id != id || edits[i].edit != bridge.EDIT_REPLACE_TEXT || edits[i].argument != .Text {
+		if edits[2 * i].object_id != id || edits[2 * i].edit != bridge.EDIT_REPLACE_TEXT || edits[2 * i].argument != .Text {
 			return false
 		}
 	}
@@ -191,16 +192,18 @@ open_replaces_live_document :: proc() -> Outcome {
 	if !advertises(&live.b, {B_REUSED_TITLE, B_NEW_TITLE}) {
 		return .Discovery_Does_Not_Advertise_Loaded_Titles
 	}
-	if held[0].object_id != B_REUSED_TITLE || held[1].object_id != B_NEW_TITLE {
+	if held[0].object_id != B_REUSED_TITLE || held[2].object_id != B_NEW_TITLE {
 		return .Discovery_Does_Not_Advertise_Loaded_Titles
 	}
 	if first_two(&live.d) != B_SLIDES {
 		return .Deck_Does_Not_Hold_Loaded_Document
 	}
 	b_slides := B_SLIDES
-	for edit, i in bridge.advertised_edits(&live.b) {
+	for edit, n in bridge.advertised_edits(&live.b) {
+		i := n / 2
 		snap, err := deck.snapshot(&live.d, edit.object_id)
-		want := i == 0 ? B_REUSED_TEXT : B_NEW_TEXT
+		// A version 1 document: every body is there and empty.
+		want := n % 2 == 1 ? "" : i == 0 ? B_REUSED_TEXT : B_NEW_TEXT
 		if err != .None || snap.slide != b_slides[i] || snap.text != want || snap.revision != loaded {
 			return .Deck_Does_Not_Hold_Loaded_Document
 		}
@@ -276,7 +279,7 @@ corrupt_open_leaves_live_deck_alone :: proc() -> Outcome {
 
 	good := deck_b_document()
 	damaged := good
-	damaged[deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE + 2] ~= 0x20 // one letter of a title
+	damaged[deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE_1 + 2] ~= 0x20 // one letter of a title
 	attempts := [?]struct {
 		doc:  []u8,
 		want: deck.Codec_Error,

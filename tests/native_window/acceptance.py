@@ -862,20 +862,34 @@ class MoveSlide(FourSlides):
 SAVE_ROLE, SAVE_STATUS_ROLE = "deck.save", "deck.save_status"
 
 
-def read_document(path: Path) -> list[tuple[int, int, str]]:
-    """(slide ID, title ID, text) in file order from a version 1 document, checksum verified."""
+def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int, str]]]:
+    """The format version, and (slide ID, title ID, title, body ID, body) in
+    file order, checksum verified. A version 1 document has no bodies:
+    its body IDs are 0 and its body texts empty."""
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version == 1
+    assert version in (1, 2), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
         at += 20
-        slides.append((slide, title, raw[at:at + size].decode("utf-8")))
+        text = raw[at:at + size].decode("utf-8")
         at += size
+        body, body_text = 0, ""
+        if version == 2:
+            body, size = struct.unpack_from("<QI", raw, at)
+            at += 12
+            body_text = raw[at:at + size].decode("utf-8")
+            at += size
+        slides.append((slide, title, text, body, body_text))
     assert at == len(raw) - 4
-    return slides
+    return version, slides
+
+
+def read_document(path: Path) -> list[tuple[int, int, str]]:
+    """(slide ID, title ID, title) in file order, from either version."""
+    return [(slide, title, text) for slide, title, text, _, _ in read_document_fields(path)[1]]
 
 
 class SaveDocument(MoveSlide):

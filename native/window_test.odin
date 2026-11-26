@@ -262,7 +262,7 @@ Saved_Slide :: struct {
 start_loaded :: proc(t: ^testing.T, f: ^Fixture, slides: [deck.SLIDE_COUNT]Saved_Slide) -> bool {
 	buf: [256]u8
 	at := copy(buf[:], deck.FORMAT_MAGIC)
-	at = deck.put_u32(buf[:], at, deck.FORMAT_VERSION)
+	at = deck.put_u32(buf[:], at, deck.FORMAT_VERSION_1)
 	at = deck.put_u32(buf[:], at, deck.SLIDE_COUNT)
 	for s in slides {
 		at = deck.put_u64(buf[:], at, s.slide)
@@ -541,7 +541,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 // document writes a version 1 document of any supported size by hand.
 document :: proc(buf: []u8, slides: []Saved_Slide) -> []u8 {
 	at := copy(buf, deck.FORMAT_MAGIC)
-	at = deck.put_u32(buf, at, deck.FORMAT_VERSION)
+	at = deck.put_u32(buf, at, deck.FORMAT_VERSION_1)
 	at = deck.put_u32(buf, at, u32(len(slides)))
 	for s in slides {
 		at = deck.put_u64(buf, at, s.slide)

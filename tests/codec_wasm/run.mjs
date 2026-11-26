@@ -22,6 +22,7 @@ const runs = [
   ["open over a live deck", "open_replaces_live_document", "tests/open_scenario"],
   ["corrupt open over a live deck", "corrupt_open_leaves_live_deck_alone", "tests/open_scenario"],
   ["add slide acceptance", "add_slide_acceptance", "tests/add_slide_scenario"],
+  ["slide body acceptance", "body_acceptance", "tests/body_scenario"],
 ];
 let failed = false;
 for (const [what, name, where] of runs) {

@@ -1,5 +1,5 @@
 // Package deck is VisiDeck's headless document model: an in-memory
-// deck of slides, each owning one title. Canvas, outline and driver
+// deck of slides, each owning one title and one body. Canvas, outline and driver
 // front ends are meant to call this one model; none of them lives
 // here, and the package depends only on Dagda's core identity types.
 //
@@ -7,20 +7,32 @@
 // makes one of SLIDE_COUNT slides, add_slide appends one at a time, and
 // nothing removes a slide.
 //
-// Identity. Every slide and every title gets an ID when it is created
+// Fields. A slide has two text fields: its title (ROLE_TITLE) and its
+// body (ROLE_BODY). The body is free text of any number of lines,
+// separated by "\n", and may be empty. Each field is its own object:
+// its own ID, its own revision, its own entries in the undo history.
+// Everything that reads or changes text (snapshot, target_of, preview,
+// commit, undo) works on a field by its ID, whichever kind it is. The
+// types are named for the title, which came first: a Title_Snapshot of
+// a body is that body's snapshot, and its object.role says which it is.
+//
+// Identity. Every slide, title and body gets an ID when it is created
 // and keeps it for the deck's lifetime. Reordering slides changes their
 // order and nothing else, and adding a slide changes no existing ID.
+// The three kinds share one ID space. Slide and title IDs are given out
+// from the bottom of it and body IDs from the top; see fresh_ids_among.
 //
-// Revisions. Each title carries its own revision, advanced by every
-// real change to that title (commit or undo). A dagda.Action_Target
-// names a title and the revision the caller last saw, so a proposal
-// goes stale only when that same title changes. The deck also carries
+// Revisions. Each field carries its own revision, advanced by every
+// real change to that field (commit or undo). A dagda.Action_Target
+// names a field and the revision the caller last saw, so a proposal
+// goes stale only when that same field changes: editing a slide's body
+// does not stale a target for its title. The deck also carries
 // one revision advanced by every change of any kind, which gives
 // observers a total order.
 //
 // History. Every real commit records who made it. Undo is per author:
-// it reverts that author's most recent change, and refuses when the
-// title has since been changed by anything else. An agent acting for
+// it reverts that author's most recent change, to a title or a body,
+// and refuses when that field has since been changed by anything else. An agent acting for
 // an author passes that author's ID with Origin.Agent, so it shares
 // the author's undo history while staying distinguishable.
 //
@@ -49,6 +61,11 @@ MAX_OBSERVERS :: 4
 
 // Semantic role of a slide's title, as reported in dagda.Object_Info.
 ROLE_TITLE :: "slide.title"
+// Semantic role of a slide's body.
+ROLE_BODY :: "slide.body"
+
+// How many IDs a full deck uses: a slide, a title and a body each.
+MAX_IDS :: 3 * MAX_SLIDES
 
 Slide_Id :: distinct u64
 
@@ -84,15 +101,19 @@ Error :: enum {
 	Deck_Full,
 }
 
+// One text field of a slide: its title or its body.
 Title :: struct {
 	info:     dagda.Object_Info,
 	revision: dagda.Revision,
 	text:     []u8,
 }
 
+Field :: Title
+
 Slide :: struct {
 	id:    Slide_Id,
 	title: Title,
+	body:  Field,
 }
 
 // One undoable commit. before is the title's text from before the
@@ -121,10 +142,11 @@ Change_Kind :: enum {
 	Add_Slide,
 }
 
-// Borrowed view of one committed title. text points into the deck:
-// it stays valid until the next successful commit or undo of that
-// title, or destroy. Copy it to keep it longer. Reordering slides,
-// adding a slide and changes to other titles do not invalidate it.
+// Borrowed view of one committed field, a title or a body; object.role
+// says which. text points into the deck: it stays valid until the next
+// successful commit or undo of that field, or destroy. Copy it to keep
+// it longer. Reordering slides, adding a slide and changes to other
+// fields, the same slide's other field included, do not invalidate it.
 Title_Snapshot :: struct {
 	slide:    Slide_Id,
 	object:   dagda.Object_Info,
@@ -132,12 +154,16 @@ Title_Snapshot :: struct {
 	text:     string,
 }
 
+Field_Snapshot :: Title_Snapshot
+
 // One change, delivered to observers after it has been applied.
 // actor is who made the change (for an undo, who asked for it).
-// title is the changed title after the change, with the same
-// borrowing rule as Title_Snapshot; it is zero for a reorder, which
-// reports the moved slide in slide instead. For an added slide, slide
-// is the new slide and title is its title.
+// title is the changed field after the change, a title or a body as
+// title.object.role says, with the same borrowing rule as
+// Title_Snapshot; it is zero for a reorder, which reports the moved
+// slide in slide instead. For an added slide, slide is the new slide
+// and title is its title; its body is empty and is found with
+// find_body.
 Event :: struct {
 	kind:          Change_Kind,
 	deck_revision: dagda.Revision,
@@ -214,8 +240,10 @@ clone_text :: proc(text: string, allocator: mem.Allocator) -> ([]u8, Error) {
 }
 
 // init builds a deck of SLIDE_COUNT slides in the given order, each
-// with one title holding a copy of the matching string. Slide and
-// title IDs are assigned here and never change. On failure nothing
+// with a title holding a copy of the matching string and an empty
+// body. Slide, title and body IDs are assigned here and never change:
+// slides 1 and 3, titles 2 and 4, and the two highest IDs there are
+// for the bodies. On failure nothing
 // stays allocated and the deck is left zeroed.
 init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allocator) -> Error {
 	deck^ = {}
@@ -238,6 +266,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		slide.id = Slide_Id(next_id)
 		slide.title.info = {id = dagda.Object_Id(next_id + 1), role = ROLE_TITLE}
 		slide.title.text = texts[i]
+		slide.body.info = {id = dagda.Object_Id(max(u64) - u64(i)), role = ROLE_BODY}
 		deck.order[i] = slide.id
 		next_id += 2
 	}
@@ -248,6 +277,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 destroy :: proc(deck: ^Deck) {
 	for &slide in deck.slides {
 		delete(slide.title.text, deck.allocator)
+		delete(slide.body.text, deck.allocator)
 	}
 	for change in deck.history {
 		delete(change.before, deck.allocator)
@@ -274,13 +304,26 @@ slide_by_title :: proc(deck: ^Deck, id: dagda.Object_Id) -> ^Slide {
 	return nil
 }
 
-snapshot_of :: proc(slide: ^Slide) -> Title_Snapshot {
-	return {
-		slide = slide.id,
-		object = slide.title.info,
-		revision = slide.title.revision,
-		text = string(slide.title.text),
+// field_by_id finds the title or body with this ID and the slide that
+// owns it. Both are nil when no field has it.
+field_by_id :: proc(deck: ^Deck, id: dagda.Object_Id) -> (^Slide, ^Field) {
+	for &slide in deck.slides[:deck.count] {
+		if slide.title.info.id == id {
+			return &slide, &slide.title
+		}
+		if slide.body.info.id == id {
+			return &slide, &slide.body
+		}
 	}
+	return nil, nil
+}
+
+field_snapshot :: proc(slide: ^Slide, field: ^Field) -> Title_Snapshot {
+	return {slide = slide.id, object = field.info, revision = field.revision, text = string(field.text)}
+}
+
+snapshot_of :: proc(slide: ^Slide) -> Title_Snapshot {
+	return field_snapshot(slide, &slide.title)
 }
 
 notify :: proc(deck: ^Deck, event: Event) {
@@ -336,59 +379,106 @@ slide_order :: proc(deck: ^Deck) -> (order: [MAX_SLIDES]Slide_Id, count: int) {
 	return deck.order, deck.count
 }
 
-// id_in_use reports whether a slide or a title has this ID. Slide IDs
-// and title IDs share one space.
+// id_in_use reports whether a slide, a title or a body has this ID.
+// The three share one space.
 id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 	for slide in deck.slides[:deck.count] {
-		if u64(slide.id) == id || u64(slide.title.info.id) == id {
+		if u64(slide.id) == id || u64(slide.title.info.id) == id || u64(slide.body.info.id) == id {
 			return true
 		}
 	}
 	return false
 }
 
-// ids_in_use writes every slide and title ID of the deck into ids and
-// returns how many there are.
-ids_in_use :: proc(deck: ^Deck, ids: ^[2 * MAX_SLIDES]u64) -> (n: int) {
+// Ids is every ID a deck uses, apart by kind: slide and title IDs,
+// which new slides and titles are numbered after, and body IDs.
+Ids :: struct {
+	structural: [2 * MAX_SLIDES]u64,
+	n:          int,
+	bodies:     [MAX_SLIDES]u64,
+	body_count: int,
+}
+
+ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 	for slide in deck.slides[:deck.count] {
-		ids[n] = u64(slide.id)
-		ids[n + 1] = u64(slide.title.info.id)
-		n += 2
+		ids.structural[ids.n] = u64(slide.id)
+		ids.structural[ids.n + 1] = u64(slide.title.info.id)
+		ids.n += 2
+		ids.bodies[ids.body_count] = u64(slide.body.info.id)
+		ids.body_count += 1
 	}
 	return
 }
 
-// fresh_ids_among picks two IDs that are not among used, neither of
-// them zero. They are the two after the highest. A loaded deck can hold
-// IDs so high that there are not two after them; then they are the two
-// lowest IDs not in use, which fills gaps. used holds at most
-// 2 * MAX_SLIDES IDs, so that search is short and cannot fail.
-fresh_ids_among :: proc(used: []u64) -> (slide: u64, title: u64) {
-	highest: u64
-	for id in used {
-		highest = max(highest, id)
-	}
-	if highest <= max(u64) - 2 {
-		return highest + 1, highest + 2
-	}
-	found: [2]u64
-	n := 0
-	search: for id := u64(1); n < 2; id += 1 {
-		for other in used {
-			if other == id {
-				continue search
-			}
+ids_has :: proc(ids: ^Ids, id: u64) -> bool {
+	for other in ids.structural[:ids.n] {
+		if other == id {
+			return true
 		}
-		found[n] = id
-		n += 1
 	}
-	return found[0], found[1]
+	for other in ids.bodies[:ids.body_count] {
+		if other == id {
+			return true
+		}
+	}
+	return false
 }
 
-// fresh_ids is the slide ID and title ID the next add_slide gives out.
-fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64) {
-	used: [2 * MAX_SLIDES]u64
-	return fresh_ids_among(used[:ids_in_use(deck, &used)])
+// fresh_body_id is the highest ID nothing in ids uses. Bodies are
+// numbered from the top of the ID space downward, so that they stay
+// out of the way of slide and title IDs, which are numbered from the
+// bottom up, and of anything a front end numbers beside them. ids holds
+// at most MAX_IDS IDs, so the search is short and cannot fail.
+fresh_body_id :: proc(ids: ^Ids) -> u64 {
+	id := max(u64)
+	for ids_has(ids, id) {
+		id -= 1
+	}
+	return id
+}
+
+// fresh_ids_among picks the IDs for one more slide: a slide ID, a title
+// ID and a body ID, none of them zero and none in use.
+//
+// The slide and title IDs are what they were before slides had bodies:
+// the two after the highest slide or title ID. A loaded deck can hold
+// IDs so high that there are not two free ones after them; then they
+// are the two lowest IDs not in use, which fills gaps. The body ID is
+// the highest ID not in use; see fresh_body_id.
+//
+// ids is updated to hold the three, so calling again gives the IDs of
+// the slide after that.
+fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
+	highest: u64
+	for id in ids.structural[:ids.n] {
+		highest = max(highest, id)
+	}
+	if highest <= max(u64) - 2 && !ids_has(ids, highest + 1) && !ids_has(ids, highest + 2) {
+		slide, title = highest + 1, highest + 2
+	} else {
+		found: [2]u64
+		n := 0
+		for id := u64(1); n < 2; id += 1 {
+			if !ids_has(ids, id) {
+				found[n] = id
+				n += 1
+			}
+		}
+		slide, title = found[0], found[1]
+	}
+	ids.structural[ids.n] = slide
+	ids.structural[ids.n + 1] = title
+	ids.n += 2
+	body = fresh_body_id(ids)
+	ids.bodies[ids.body_count] = body
+	ids.body_count += 1
+	return
+}
+
+// fresh_ids is the slide, title and body ID the next add_slide gives out.
+fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64, body: u64) {
+	ids := ids_in_use(deck)
+	return fresh_ids_among(&ids)
 }
 
 // upcoming_title_ids is the title ID each further add_slide will give
@@ -396,29 +486,40 @@ fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64) {
 // still has room for, none when it is full or was never opened. The
 // deck is not changed.
 //
-// A caller that draws its own elements beside the deck's titles, in one
-// ID space, uses this to keep clear of the IDs titles will take. The
-// list holds until the deck is loaded over: adding a slide removes the
-// first entry and leaves the rest as they were.
+// A caller that draws its own elements beside the deck's fields, in one
+// ID space, uses this and upcoming_body_ids to keep clear of the IDs
+// fields will take. The list holds until the deck is loaded over:
+// adding a slide removes the first entry and leaves the rest as they
+// were.
 upcoming_title_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id, count: int) {
+	titles, _, count = upcoming_field_ids(deck)
+	return
+}
+
+// upcoming_body_ids is the same for bodies: the body ID each further
+// add_slide will give out, in order.
+upcoming_body_ids :: proc(deck: ^Deck) -> (bodies: [MAX_SLIDES]dagda.Object_Id, count: int) {
+	_, bodies, count = upcoming_field_ids(deck)
+	return
+}
+
+upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id, bodies: [MAX_SLIDES]dagda.Object_Id, count: int) {
 	if deck.count == 0 {
 		return
 	}
-	used: [2 * MAX_SLIDES]u64
-	n := ids_in_use(deck, &used)
+	ids := ids_in_use(deck)
 	for deck.count + count < MAX_SLIDES {
-		slide, title := fresh_ids_among(used[:n])
-		used[n] = slide
-		used[n + 1] = title
-		n += 2
+		_, title, body := fresh_ids_among(&ids)
 		titles[count] = dagda.Object_Id(title)
+		bodies[count] = dagda.Object_Id(body)
 		count += 1
 	}
 	return
 }
 
-// add_slide appends a slide after the last one, with one title holding
-// a copy of the given text, and returns a snapshot of that title. The
+// add_slide appends a slide after the last one, with a title holding
+// a copy of the given text and an empty body, and returns a snapshot of
+// that title. The body is found with find_body on the snapshot's slide. The
 // snapshot's slide and object.id are the new slide's and title's IDs,
 // which they keep for the deck's lifetime, and target_of(snapshot) is
 // ready to rename the title.
@@ -452,12 +553,13 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	}
 	text := clone_text(title, deck.allocator) or_return
 	// Nothing below can fail.
-	slide_id, title_id := fresh_ids(deck)
+	slide_id, title_id, body_id := fresh_ids(deck)
 	deck.revision += 1
 	slide := &deck.slides[deck.count]
 	slide^ = {
 		id = Slide_Id(slide_id),
 		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision},
 	}
 	deck.order[deck.count] = slide.id
 	deck.count += 1
@@ -498,28 +600,39 @@ move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor) -> Er
 	return .None
 }
 
-// find_title discovers a title by the slide that owns it and its
-// semantic role. The returned snapshot borrows the deck's text.
+// find_title discovers a field by the slide that owns it and its
+// semantic role, ROLE_TITLE or ROLE_BODY. The returned snapshot borrows
+// the deck's text. find_field is the same procedure under the name
+// that fits a body.
 find_title :: proc(deck: ^Deck, slide: Slide_Id, role: string) -> (Title_Snapshot, Error) {
 	owner := slide_by_id(deck, slide)
 	if owner == nil {
 		return {}, .Unknown_Slide
 	}
-	objects := [1]dagda.Object_Info{owner.title.info}
+	objects := [2]dagda.Object_Info{owner.title.info, owner.body.info}
 	ids: [1]dagda.Object_Id
 	if written, _ := dagda.find_by_role(objects[:], role, ids[:]); written == 0 {
 		return {}, .Unknown_Role
 	}
-	return snapshot_of(owner), .None
+	_, field := field_by_id(deck, ids[0])
+	return field_snapshot(owner, field), .None
 }
 
-// snapshot re-reads a title by an ID discovered earlier.
+find_field :: find_title
+
+// find_body discovers a slide's body.
+find_body :: proc(deck: ^Deck, slide: Slide_Id) -> (Title_Snapshot, Error) {
+	return find_title(deck, slide, ROLE_BODY)
+}
+
+// snapshot re-reads a field, a title or a body, by an ID discovered
+// earlier.
 snapshot :: proc(deck: ^Deck, id: dagda.Object_Id) -> (Title_Snapshot, Error) {
-	owner := slide_by_title(deck, id)
-	if owner == nil {
+	owner, field := field_by_id(deck, id)
+	if field == nil {
 		return {}, .Unknown_Object
 	}
-	return snapshot_of(owner), .None
+	return field_snapshot(owner, field), .None
 }
 
 // target_of turns a snapshot into the target for a proposal based on
@@ -528,14 +641,14 @@ target_of :: proc(snap: Title_Snapshot) -> dagda.Action_Target {
 	return {id = snap.object.id, base_revision = snap.revision}
 }
 
-// resolve finds the title a target names and checks the target with
-// dagda.check_target. The title is nil only for Unknown_Object.
+// resolve finds the field a target names, a title or a body, and
+// checks the target with dagda.check_target. The field is nil only for
+// Unknown_Object.
 resolve :: proc(deck: ^Deck, target: dagda.Action_Target) -> (^Title, Error) {
-	owner := slide_by_title(deck, target.id)
-	if owner == nil {
+	_, title := field_by_id(deck, target.id)
+	if title == nil {
 		return nil, .Unknown_Object
 	}
-	title := &owner.title
 	switch dagda.check_target(target, title.info, title.revision) {
 	case .None:
 		return title, .None
@@ -573,7 +686,9 @@ preview_destroy :: proc(p: ^Preview) {
 	p^ = {}
 }
 
-// commit applies a revision-checked rename on behalf of actor. A
+// commit applies a revision-checked replacement of one field's text, a
+// title's or a body's, on behalf of actor. Only that field's revision
+// advances. A body may hold line breaks ("\n") and may be made empty. A
 // rejected commit (unknown object, stale revision, invalid UTF-8,
 // failed allocation) leaves text, revisions, history and observers
 // untouched. Committing the text already there succeeds without
@@ -617,8 +732,8 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	title.text = storage
 	title.revision += 1
 	deck.revision += 1
-	owner := slide_by_title(deck, title.info.id)
-	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = snapshot_of(owner)})
+	owner, _ := field_by_id(deck, title.info.id)
+	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
 	return {revision = title.revision, changed = true}
 }
 
@@ -646,8 +761,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
-	owner := slide_by_title(deck, change.object)
-	title := &owner.title
+	owner, title := field_by_id(deck, change.object)
 	expected := dagda.Action_Target{id = change.object, base_revision = change.after_revision}
 	if dagda.check_target(expected, title.info, title.revision) != .None {
 		return {err = .Undo_Conflict, object = change.object, revision = title.revision}
@@ -665,7 +779,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 			earlier.after_revision = title.revision
 		}
 	}
-	notify(deck, Event{kind = .Undo, deck_revision = deck.revision, actor = actor, slide = owner.id, title = snapshot_of(owner)})
+	notify(deck, Event{kind = .Undo, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
 	return {object = change.object, revision = title.revision}
 }
 
