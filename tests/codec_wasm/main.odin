@@ -9,6 +9,7 @@ import open_scenario "../open_scenario"
 import add_slide_scenario "../add_slide_scenario"
 import body_scenario "../body_scenario"
 import six_slide_scenario "../six_slide_scenario"
+import duplicate_slide_scenario "../duplicate_slide_scenario"
 
 // codec_scenario returns 0 when every check passed, otherwise the
 // scenario.Outcome that failed.
@@ -55,4 +56,12 @@ body_acceptance :: proc "c" () -> i32 {
 six_slide_acceptance :: proc "c" () -> i32 {
 	context = runtime.default_context()
 	return i32(six_slide_scenario.run())
+}
+
+// duplicate_slide_acceptance returns 0 when every check passed,
+// otherwise the duplicate_slide_scenario.Outcome that failed.
+@(export)
+duplicate_slide_acceptance :: proc "c" () -> i32 {
+	context = runtime.default_context()
+	return i32(duplicate_slide_scenario.run())
 }

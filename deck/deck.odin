@@ -4,8 +4,9 @@
 // here, and the package depends only on Dagda's core identity types.
 //
 // Size. A deck holds between MIN_SLIDES and MAX_SLIDES slides. init
-// makes one of SLIDE_COUNT slides, add_slide appends one at a time, and
-// nothing removes a slide.
+// makes one of SLIDE_COUNT slides, add_slide appends one at a time,
+// duplicate_slide inserts a copy of one after it, and nothing removes a
+// slide.
 //
 // Fields. A slide has two text fields: its title (ROLE_TITLE) and its
 // body (ROLE_BODY). The body is free text of any number of lines,
@@ -36,9 +37,10 @@
 // an author passes that author's ID with Origin.Agent, so it shares
 // the author's undo history while staying distinguishable.
 //
-// Structural changes, which are reordering slides and adding one, are
-// not part of any author's undo history. Undo reverts renames only: it
-// never moves a slide back and never removes one. See add_slide.
+// Structural changes, which are reordering slides, adding one and
+// duplicating one, are not part of any author's undo history. Undo
+// reverts text changes only: it never moves a slide back and never
+// removes one. See add_slide and duplicate_slide.
 //
 // Text ownership. The deck owns all committed text and all history
 // text. Input strings are copied before a call returns and may be
@@ -154,6 +156,7 @@ Change_Kind :: enum {
 	Undo,
 	Reorder,
 	Add_Slide,
+	Duplicate_Slide,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -177,7 +180,9 @@ Field_Snapshot :: Title_Snapshot
 // Title_Snapshot; it is zero for a reorder, which reports the moved
 // slide in slide instead. For an added slide, slide is the new slide
 // and title is its title; its body is empty and is found with
-// find_body.
+// find_body. For a duplicated slide, slide is the copy and title is the
+// copy's title; its body, a copy of the original's, is found with
+// find_body, and the original is the slide before it in slide_order.
 Event :: struct {
 	kind:          Change_Kind,
 	deck_revision: dagda.Revision,
@@ -188,8 +193,8 @@ Event :: struct {
 
 // Observers are called synchronously, in registration order, exactly
 // once per applied change. An observer must not call back into the
-// deck to change it (commit, undo, move_slide, add_slide, add_observer,
-// remove_observer, destroy).
+// deck to change it (commit, undo, move_slide, add_slide,
+// duplicate_slide, add_observer, remove_observer, destroy).
 Observer :: #type proc(user_data: rawptr, event: Event)
 
 Observer_Slot :: struct {
@@ -489,14 +494,15 @@ fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
 	return
 }
 
-// fresh_ids is the slide, title and body ID the next add_slide gives out.
+// fresh_ids is the slide, title and body ID the next add_slide or
+// duplicate_slide gives out.
 fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64, body: u64) {
 	ids := ids_in_use(deck)
 	return fresh_ids_among(&ids)
 }
 
-// upcoming_title_ids is the title ID each further add_slide will give
-// out, in order, until the deck is full: one entry per slide the deck
+// upcoming_title_ids is the title ID each further add_slide or
+// duplicate_slide will give out, in order, until the deck is full: one entry per slide the deck
 // still has room for, none when it is full or was never opened. The
 // deck is not changed.
 //
@@ -580,6 +586,79 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	added = snapshot_of(slide)
 	notify(deck, Event{kind = .Add_Slide, deck_revision = deck.revision, actor = actor, slide = slide.id, title = added})
 	return added, .None
+}
+
+// duplicate_slide inserts a copy of a slide immediately after it in the
+// presentation order and returns a snapshot of the copy's title. The
+// copy's body is found with find_body on the snapshot's slide.
+//
+// The copy holds the source's committed title and body, byte for byte,
+// line breaks included, in storage of its own: a later change to either
+// slide leaves the other as it was. Text that is only proposed (a
+// preview, or whatever a front end holds uncommitted) is not copied.
+//
+// The copy is a new slide. Its slide, title and body IDs are the ones
+// add_slide would have given out next (see fresh_ids), so the upcoming
+// ID lists lose their first entry exactly as they do for an add. Nothing
+// that existed before is touched: every slide, title and body keeps its
+// ID, text and revision, the slides before and after keep their order
+// around the copy, and a target, snapshot or preview taken before is
+// exactly as valid afterwards.
+//
+// Like an add, a duplicate is a structural change. It advances the deck
+// revision by one and emits one Duplicate_Slide event. Both of the
+// copy's fields start at that new deck revision, whatever the source's
+// revisions were.
+//
+// Undo. The policy is add_slide's. A duplicate is not part of any
+// author's undo history: history_len does not change and undo never
+// removes the copy. The source's history is not copied either, so an
+// undo of a change to the source reverts the source alone, and a change
+// to the copy can be undone back to the text it was copied with and no
+// further.
+//
+// On an error (Deck_Full at MAX_SLIDES or for a deck that is not open,
+// which is checked first; Unknown_Slide; Alloc_Failed) nothing has
+// changed and no event is emitted.
+duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: Title_Snapshot, err: Error) {
+	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
+		return {}, .Deck_Full
+	}
+	from := slide_by_id(deck, source)
+	if from == nil {
+		return {}, .Unknown_Slide
+	}
+	// Committed text is valid UTF-8, so only allocation can fail here.
+	title := clone_text(string(from.title.text), deck.allocator) or_return
+	body, body_err := clone_text(string(from.body.text), deck.allocator)
+	if body_err != .None {
+		delete(title, deck.allocator)
+		return {}, body_err
+	}
+	// Nothing below can fail.
+	slide_id, title_id, body_id := fresh_ids(deck)
+	deck.revision += 1
+	slide := &deck.slides[deck.count]
+	slide^ = {
+		id = Slide_Id(slide_id),
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body},
+	}
+	at := 0
+	for id, i in deck.order[:deck.count] {
+		if id == source {
+			at = i + 1
+			break
+		}
+	}
+	for i := deck.count; i > at; i -= 1 {
+		deck.order[i] = deck.order[i - 1]
+	}
+	deck.order[at] = slide.id
+	deck.count += 1
+	copy = snapshot_of(slide)
+	notify(deck, Event{kind = .Duplicate_Slide, deck_revision = deck.revision, actor = actor, slide = slide.id, title = copy})
+	return copy, .None
 }
 
 // move_slide puts a slide at a zero-based position, shifting the

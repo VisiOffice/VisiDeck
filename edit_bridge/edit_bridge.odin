@@ -108,6 +108,17 @@ add_slide :: proc(b: ^Bridge, title: string, actor: deck.Actor) -> (deck.Title_S
 	return added, err
 }
 
+// duplicate_slide inserts a copy of a slide after it with
+// deck.duplicate_slide, whose rules these are, and returns the copy's
+// title snapshot. The copy's title and body are advertised from this
+// call on, between the source's entries and the next slide's; read
+// advertised_edits again, as after add_slide.
+duplicate_slide :: proc(b: ^Bridge, source: deck.Slide_Id, actor: deck.Actor) -> (deck.Title_Snapshot, deck.Error) {
+	copy, err := deck.duplicate_slide(b.d, source, actor)
+	refresh(b)
+	return copy, err
+}
+
 // init discovers every slide's title through VisiDeck and advertises
 // replace_text (.Text) for each discovered title ID.
 init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
