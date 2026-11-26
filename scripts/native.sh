@@ -5,6 +5,11 @@
 #                             running window and a separate dagda-client
 #   scripts/native.sh build   build build/visideck
 #
+# test never writes build/visideck. It builds its own executables under
+# build/acceptance: visideck-acceptance, which has the test-only
+# --test-add-slide flag, and visideck, built exactly as build does, to
+# check that the normal executable has no such flag.
+#
 #   ODIN                  the Odin compiler to use (default: odin on PATH)
 #   DAGDA_DIR             a Dagda checkout to build against
 #                         (default: .deps/dagda, see scripts/dagda.sh)
@@ -30,12 +35,17 @@ case "${1:-}" in
     shift
     "$odin" test native -collection:dagda="$DAGDA_DIR" -out:build/native_test \
       -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "$@"
-    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "$@"
-    "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:build/dagda-client
-    "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:build/measure
+    out=build/acceptance
+    mkdir -p "$out"
+    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck-acceptance" \
+      -define:VISIDECK_TEST_ADD_SLIDE=true "$@"
+    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "$@"
+    "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$out/dagda-client"
+    "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"
     export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
     export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
-    exec python3 tests/native_window/acceptance.py build/visideck build/dagda-client build/measure \
+    exec python3 tests/native_window/acceptance.py "$out/visideck-acceptance" "$out/visideck" \
+      "$out/dagda-client" "$out/measure" \
       ${VISIDECK_CAPTURE_DIR:+"$VISIDECK_CAPTURE_DIR"}
     ;;
   build)

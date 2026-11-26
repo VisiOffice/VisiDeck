@@ -61,9 +61,12 @@ to the deck while the window is open is in the next frame: its row, its
 headline, and its title for an agent. A field the person is typing or composing
 in is not disturbed.
 
-There is no control for adding a slide yet. `--test-add-slide <file>` is for
-the tests: while the window is open, writing a title to that file adds a slide
-with that title, without any keyboard or mouse input.
+There is no control for adding a slide yet. The tests add one through
+`--test-add-slide <file>`: while the window is open, writing a title to that
+file adds a slide with that title, without any keyboard or mouse input. The
+flag and its file watcher (`test_add_slide.odin`) are compiled only with
+`-define:VISIDECK_TEST_ADD_SLIDE=true`. `build/visideck` has neither and
+refuses the flag like any unknown argument.
 
 The host is handed two lists when it starts, the fields it may edit and the
 edits an agent is offered, and reads them again each time it needs them. Both
@@ -89,8 +92,9 @@ acceptance run.
 ./scripts/native.sh build    # build/visideck
 ```
 
-`test` first runs `window_test.odin`, which needs no window. It then starts
-`build/visideck` and drives it from `tests/native_window/acceptance.py`:
+`test` first runs `window_test.odin`, which needs no window. It then builds
+its own executables under `build/acceptance`, leaving `build/visideck` alone,
+starts `build/acceptance/visideck-acceptance` and drives it from `tests/native_window/acceptance.py`:
 mouse, key, text and preedit events are pushed onto SDL's queue through the
 host's `--control-stdin` channel, and a separate `dagda-client` process reads
 and edits the deck over the window's socket. Each result is checked in the

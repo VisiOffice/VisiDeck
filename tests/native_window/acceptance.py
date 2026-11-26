@@ -6,7 +6,7 @@ host's --control-stdin channel, and checks every result three ways: the
 pixels of the outline row, the pixels of the canvas headline, and what a
 separate dagda-client process sees over the window's socket.
 
-    acceptance.py <visideck> <dagda-client> <measure> [capture-dir]
+    acceptance.py <visideck-acceptance> <visideck> <dagda-client> <measure> [capture-dir]
 
 SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
 """
@@ -885,13 +885,42 @@ class LiveAdd:
         print(f"[{self.name}] new slide selected; typing in its headline made title {new} {typed!r} at revision {new_revision + 1}; a separate dagda-client discovered it and renamed it at that revision; row, headline and client agree on {renamed!r} at revision {found + 1}")
 
 
+def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
+    """--test-add-slide exists only in the acceptance executable. The
+    normal one refuses it as it refuses any unknown argument, without
+    opening a window or a socket, and never looks at the file."""
+    flag = b"--test-add-slide"
+    assert flag in acceptance.read_bytes(), "the acceptance executable was built without the flag"
+    assert flag not in normal.read_bytes(), "the normal executable contains the test flag"
+
+    request = tmp / "normal-add-slide"
+    content = "A title the normal build must not take".encode()
+    request.write_bytes(content)
+    os.utime(request, ns=(1_000_000_000, 1_000_000_000))
+    before = request.stat()
+    sock = tmp / "normal.sock"
+    done = subprocess.run(
+        [str(normal), "--test-add-slide", str(request), "--socket", str(sock), "--control-stdin"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+    )
+    assert done.returncode == 2, (done.returncode, done.stdout, done.stderr)
+    assert done.stdout == "" and done.stderr.startswith("usage: visideck"), (done.stdout, done.stderr)
+    assert "test-add-slide" not in done.stderr, done.stderr
+    assert not sock.exists(), "the normal executable opened its socket"
+    after = request.stat()
+    assert request.read_bytes() == content, "the normal executable changed the file"
+    assert (after.st_ino, after.st_mtime_ns, after.st_size) == (before.st_ino, before.st_mtime_ns, before.st_size), (before, after)
+    # The same arguments start the acceptance executable, so the refusal is the flag's.
+    print("[normal build] --test-add-slide refused with exit 2 and the usage line; the flag is not in the executable; the file was left as it was")
+
+
 def main() -> int:
-    if len(sys.argv) < 4:
+    if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
         return 2
-    binary, client, measure = (Path(p).resolve() for p in sys.argv[1:4])
+    binary, normal, client, measure = (Path(p).resolve() for p in sys.argv[1:5])
     tmp = Path(tempfile.mkdtemp(prefix="visideck-window."))
-    capture_dir = Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else tmp / "capture"
+    capture_dir = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else tmp / "capture"
     capture_dir.mkdir(parents=True, exist_ok=True)
     sock_dir = tmp / "sock"
     sock_dir.mkdir(mode=0o700)
@@ -934,6 +963,7 @@ def main() -> int:
         # ID the status line would have if it took the lowest ID no title
         # uses now. The second document's new title comes from a gap.
         add_file = tmp / "add-slide"
+        normal_build_has_no_add_slide_flag(normal, binary, tmp)
         gaps = tmp / "gaps.visideck"
         write_document(gaps, GAPS)
         for name, document, expected in (("live-add", None, 6), ("live-add-gap", gaps, 4)):
