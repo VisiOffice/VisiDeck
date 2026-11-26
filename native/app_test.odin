@@ -19,22 +19,37 @@ SECOND :: "Next steps"
 
 REMOTE :: deck.Actor{author = deck.Author_Id(2), origin = .Human}
 
+// slides and titles are the deck's order as it was when the window
+// opened: the first count entries, the rest zero.
 Harness :: struct {
 	doc:    deck.Deck,
 	app:    App,
-	slides: [deck.SLIDE_COUNT]deck.Slide_Id,
-	titles: [deck.SLIDE_COUNT]dagda.Object_Id,
+	count:  int,
+	slides: [deck.MAX_SLIDES]deck.Slide_Id,
+	titles: [deck.MAX_SLIDES]dagda.Object_Id,
 	shots:  int,
 }
 
 start :: proc(t: ^testing.T, h: ^Harness, titles := [deck.SLIDE_COUNT]string{FIRST, SECOND}) -> bool {
 	testing.expect_value(t, deck.init(&h.doc, titles), deck.Error.None)
+	return open_window(t, h)
+}
+
+// start_document opens the window on a saved document.
+start_document :: proc(t: ^testing.T, h: ^Harness, document: []u8) -> bool {
+	if !testing.expect_value(t, deck.load(&h.doc, document), deck.Codec_Error.None) {
+		return false
+	}
+	return open_window(t, h)
+}
+
+open_window :: proc(t: ^testing.T, h: ^Harness) -> bool {
 	if !testing.expect(t, app_init(&h.app, &h.doc, 1180, 540), "the window did not open") {
 		deck.destroy(&h.doc)
 		return false
 	}
-	h.slides = deck.slide_order(&h.doc)
-	for slide, i in h.slides {
+	h.slides, h.count = deck.slide_order(&h.doc)
+	for slide, i in h.slides[:h.count] {
 		snap, _ := deck.find_title(&h.doc, slide, deck.ROLE_TITLE)
 		h.titles[i] = snap.object.id
 	}
@@ -620,4 +635,76 @@ test_caret_clicks_leave_the_deck_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(&h.doc), 0)
 	expect_title(t, &h, a, FIRST, 0)
 	expect_title(t, &h, b, SECOND, 0)
+}
+
+// The document tests/add_slide_scenario saves: slides 5, 3, 1, 7 with
+// titles 6, 4, 2, 8.
+FOUR_SLIDES := #load("../tests/fixtures/four-slides-v1.visideck")
+
+// A deck that has grown to four slides: the outline has a row for each,
+// the fourth can be selected, and typing in its headline changes that
+// slide's title and no other.
+@(test)
+test_four_slide_deck_edits_the_fourth_headline :: proc(t: ^testing.T) {
+	h: Harness
+	if !start_document(t, &h, FOUR_SLIDES) {
+		return
+	}
+	defer stop(&h)
+	testing.expect_value(t, h.count, 4)
+	testing.expect_value(t, h.slides, [deck.MAX_SLIDES]deck.Slide_Id{5, 3, 1, 7})
+	testing.expect_value(t, h.titles, [deck.MAX_SLIDES]dagda.Object_Id{6, 4, 2, 8})
+	texts := [4]string{"Troisième — café", "Renamed with a target from before the adds", "Quarterly results", "Fourth slide"}
+	// A loaded deck's titles all start at the revision the load made.
+	loaded := committed(t, &h, 8).revision
+
+	// One outline row per slide, in order, each below the one before,
+	// and the first slide on the canvas.
+	testing.expect_value(t, len(h.app.outline.frame.elements), 4)
+	testing.expect_value(t, h.app.outline_count, 4)
+	below := f32(-1)
+	for id, i in h.titles[:h.count] {
+		testing.expect_value(t, h.app.outline.frame.elements[i].info.id, id)
+		row, found := view_element(&h.app, .Outline, id)
+		testing.expect(t, found)
+		testing.expect(t, row.bounds.y > below, "outline rows overlap or are out of order")
+		testing.expect(t, row.bounds.y + row.bounds.height <= 540, "an outline row is off the window")
+		below = row.bounds.y
+		expect_title(t, &h, id, texts[i], loaded)
+	}
+	testing.expect_value(t, h.app.selected, deck.Slide_Id(5))
+	expect_canvas(t, &h, 6, texts[0])
+	capture(t, &h, "four-slides-opened")
+
+	// Select the fourth row.
+	click_after_text(t, &h, .Outline, 8)
+	testing.expect_value(t, h.app.selected, deck.Slide_Id(7))
+	testing.expect_value(t, h.app.focus, View_Id.Outline)
+	expect_canvas(t, &h, 8, "Fourth slide")
+
+	// Edit its headline.
+	click_after_text(t, &h, .Canvas, 8)
+	testing.expect_value(t, h.app.focus, View_Id.Canvas)
+	type(t, &h, ", edited")
+	expect_title(t, &h, 8, "Fourth slide, edited", loaded + 1)
+	expect_canvas(t, &h, 8, "Fourth slide, edited")
+	capture(t, &h, "four-slides-fourth-edited")
+
+	// Title 8 changed. The other three hold what they held.
+	for id, i in h.titles[:3] {
+		expect_title(t, &h, id, texts[i], loaded)
+	}
+	testing.expect_value(t, deck.history_len(&h.doc), 1)
+	change, _ := deck.history_at(&h.doc, 0)
+	testing.expect_value(t, change.object, dagda.Object_Id(8))
+
+	// The harness kept the order as it was when the window opened; a
+	// reorder now does not reach into that copy, and the outline, which
+	// takes a new copy each layout, follows it.
+	testing.expect_value(t, deck.move_slide(&h.doc, 7, 0, REMOTE), deck.Error.None)
+	pump(t, &h)
+	testing.expect_value(t, h.slides, [deck.MAX_SLIDES]deck.Slide_Id{5, 3, 1, 7})
+	testing.expect_value(t, h.app.outline.frame.elements[0].info.id, dagda.Object_Id(8))
+	testing.expect_value(t, len(h.app.outline.frame.elements), 4)
+	expect_canvas(t, &h, 8, "Fourth slide, edited")
 }

@@ -60,7 +60,10 @@ App :: struct {
 	font:                    sdlhost.Font,
 	outline:                 Pane,
 	canvas:                  Pane,
-	outline_elements:        [deck.SLIDE_COUNT]dagda.Element,
+	// Room for a row per slide of the largest deck. app_layout fills
+	// the first outline_count and the outline is resolved from those.
+	outline_elements:        [deck.MAX_SLIDES]dagda.Element,
+	outline_count:           int,
 	canvas_elements:         [1]dagda.Canvas_Element,
 	needs_redraw:            bool,
 	needs_clear_composition: bool,
@@ -75,7 +78,12 @@ app_init :: proc(app: ^App, doc: ^deck.Deck, width, height: c.int) -> bool {
 	app^ = {}
 	app.doc = doc
 	app.actor = {author = DESKTOP_AUTHOR, origin = .Human}
-	app.selected = deck.slide_order(doc)[0]
+	order, count := deck.slide_order(doc)
+	if count == 0 {
+		fmt.eprintln("the deck has no slides")
+		return false
+	}
+	app.selected = order[0]
 
 	if !sdlhost.font_init(&app.font) {
 		return false
@@ -153,17 +161,21 @@ app_layout :: proc(app: ^App) -> bool {
 	app.canvas.origin = {x = outline_width}
 	app.canvas.size = {width = f32(w) - outline_width, height = f32(h)}
 
-	for slide, i in deck.slide_order(app.doc) {
+	// The order is a copy, taken once per layout: one row per slide the
+	// deck holds now, and no row for the unused entries after count.
+	order, count := deck.slide_order(app.doc)
+	for slide, i in order[:count] {
 		snap, _ := deck.find_title(app.doc, slide, deck.ROLE_TITLE)
 		app.outline_elements[i] = {info = snap.object, kind = .Button, text = snap.text}
 	}
+	app.outline_count = count
 	selected := selected_title(app)
 	app.canvas_elements[0] = {info = selected.object, kind = .Label, text = selected.text, bounds = HEADLINE_BOUNDS}
 
 	dagda.frame_destroy(&app.outline.frame)
 	dagda.frame_destroy(&app.canvas.frame)
 	outline_ok, canvas_ok: bool
-	app.outline.frame, outline_ok = dagda.resolve({elements = app.outline_elements[:]}, app.outline.size)
+	app.outline.frame, outline_ok = dagda.resolve({elements = app.outline_elements[:app.outline_count]}, app.outline.size)
 	app.canvas.frame, canvas_ok = dagda.resolve_canvas({size = CANVAS_SIZE, elements = app.canvas_elements[:]}, app.canvas.size)
 
 	// The committed text may have changed under the caret.
@@ -361,7 +373,7 @@ app_undo :: proc(app: ^App) {
 		app_set_status(app, "Nothing to undo")
 	case .Undo_Conflict:
 		app_set_status(app, "Undo refused: slide.title #%d was changed by someone else", res.object)
-	case .Unknown_Slide, .Unknown_Role, .Unknown_Object, .Stale_Revision, .Invalid_Text, .Invalid_Position, .Alloc_Failed:
+	case .Unknown_Slide, .Unknown_Role, .Unknown_Object, .Stale_Revision, .Invalid_Text, .Invalid_Position, .Alloc_Failed, .Deck_Full:
 		app_set_status(app, "Undo failed: %v", res.err)
 	}
 }
