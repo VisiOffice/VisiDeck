@@ -26,6 +26,33 @@ front ends is in this repository yet.
 Ownership of every returned string is documented on the type that carries it in
 `deck/deck.odin`.
 
+## Saving and loading
+
+`deck/codec.odin` turns a deck into bytes and back (`save`, `save_into`,
+`load`). It touches memory only, so the same code and the same bytes serve the
+native build and `js_wasm32`; reading and writing files is the caller's job.
+
+Format version 1 is little-endian binary: the magic `VISIDECK`, the format
+version, the slide count, then one record per slide in presentation order
+(slide ID, title ID, title length, UTF-8 title bytes), and a CRC-32 of
+everything before it. The exact layout is at the top of `deck/codec.odin`.
+
+A document keeps slide order, slide IDs, title IDs and the exact bytes of every
+title. On reopen:
+
+- **Revisions restart.** They are not saved. A load counts as one change: the
+  deck revision advances by one and every title starts at that revision, so a
+  deck loaded fresh has every revision at 1. When a document is loaded over an
+  open deck, any target taken before the load is rejected as stale.
+- **Undo history is empty.** History and authors are not saved. Nothing from
+  before the save, or from the deck that was open, can be undone.
+- **Observers stay attached** and get no event for the load.
+
+`load` checks the whole document before changing anything. A truncated or
+damaged document, a zero or repeated ID, invalid UTF-8, another slide count or
+an unknown format version returns a `Codec_Error` and leaves the open deck
+exactly as it was.
+
 `edit_bridge/` exposes each title’s `replace_text` action through Dagda. Preview checks the current title revision and text validity. Commit checks again before recording a change.
 
 ## Test
@@ -38,11 +65,14 @@ Dagda repository; `dev-2026-11a` for the revision used here).
 ```
 
 The script clones Dagda at the pinned commit into `.deps/dagda` and runs the
-native suites in `tests/deck` and `tests/edit_bridge`. Two environment variables adjust it:
+native suites in `tests/deck` and `tests/edit_bridge`. It then builds the save
+and load acceptance (`tests/codec_scenario`) for `js_wasm32` and runs it under
+Node.js. These environment variables adjust it:
 
 | Variable | Meaning |
 |---|---|
 | `ODIN` | Compiler to run. Defaults to `odin` on `PATH`. |
 | `DAGDA_REPO` | Where to clone Dagda from. Defaults to the public repository; a local clone works too. |
+| `NODE` | Node.js to run the `js_wasm32` build with. Defaults to `node` on `PATH`. Without one the build still runs and the run is reported as skipped. |
 
 The Dagda commit is pinned in `scripts/dagda.sh`.

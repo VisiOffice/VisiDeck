@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Run the headless deck tests natively against the pinned Dagda.
+# Run the headless deck tests natively against the pinned Dagda, then
+# the save and load acceptance as js_wasm32.
 #
 #   ODIN         the Odin compiler to use (default: odin on PATH)
 #   DAGDA_REPO   see scripts/dagda.sh
+#   NODE         the Node.js that runs the js_wasm32 build (default: node
+#                on PATH; without one the build still runs, the run is
+#                reported as skipped)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,3 +16,13 @@ cd "$root"
 for suite in deck edit_bridge; do
   "${ODIN:-odin}" test "tests/$suite" -collection:dagda=.deps/dagda -out:"build/${suite}_test" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "$@"
 done
+
+# The codec must behave the same in the browser build. Extra arguments
+# are for the native test runner and are not passed on.
+"${ODIN:-odin}" build tests/codec_wasm -target:js_wasm32 -no-entry-point -collection:dagda=.deps/dagda -out:build/codec_scenario.wasm
+node=${NODE:-node}
+if command -v "$node" >/dev/null; then
+  "$node" tests/codec_wasm/run.mjs build/codec_scenario.wasm
+else
+  echo "js_wasm32 save and load acceptance SKIPPED: built, but '$node' was not found to run it." >&2
+fi

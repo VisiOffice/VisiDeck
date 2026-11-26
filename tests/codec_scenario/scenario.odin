@@ -1,0 +1,205 @@
+// Package codec_scenario is the save and load acceptance run, written
+// without the test runner so the same code runs natively and as
+// js_wasm32. run reports the first check that failed.
+package codec_scenario
+
+import "core:hash"
+import "dagda:dagda"
+import deck "../../deck"
+
+FIRST :: "Quarterly results"
+SECOND :: "Next steps"
+
+// "Résumé — Q4 café" with precomposed accents and an em dash.
+EDITED :: "Résumé — Q4 café"
+RENAMED :: "Renamed after reopening"
+
+PERSON :: deck.Actor{author = deck.Author_Id(1), origin = .Human}
+
+// The version 1 document for the edited, reordered deck, built by hand
+// from the layout in deck/codec.odin. Slide 3 comes first.
+GOLDEN := [?]u8 {
+	// "VISIDECK"
+	0x56, 0x49, 0x53, 0x49, 0x44, 0x45, 0x43, 0x4b,
+	// format version 1, two slides
+	0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+	// slide 3, title 4, 21 bytes
+	0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x15, 0x00, 0x00, 0x00,
+	0x52, 0xc3, 0xa9, 0x73, 0x75, 0x6d, 0xc3, 0xa9, 0x20, 0xe2, 0x80, 0x94,
+	0x20, 0x51, 0x34, 0x20, 0x63, 0x61, 0x66, 0xc3, 0xa9,
+	// slide 1, title 2, 17 bytes
+	0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x11, 0x00, 0x00, 0x00,
+	0x51, 0x75, 0x61, 0x72, 0x74, 0x65, 0x72, 0x6c, 0x79, 0x20, 0x72, 0x65,
+	0x73, 0x75, 0x6c, 0x74, 0x73,
+	// CRC-32
+	0xb6, 0x5c, 0xeb, 0x8e,
+}
+
+GOLDEN_VERSION_OFFSET :: 8
+GOLDEN_SECOND_TITLE_ID_OFFSET :: 16 + 20 + 21 + 8
+
+Outcome :: enum i32 {
+	Passed,
+	Setup_Failed,
+	Save_Failed,
+	Saved_Bytes_Differ,
+	Load_Failed,
+	Order_Not_Preserved,
+	Slide_Ids_Not_Preserved,
+	Title_Ids_Not_Preserved,
+	Text_Not_Preserved,
+	History_Not_Empty_After_Load,
+	Rename_After_Load_Failed,
+	Undo_After_Load_Failed,
+	Truncated_Accepted,
+	Duplicate_Id_Accepted,
+	Unsupported_Version_Accepted,
+	Rejected_Load_Changed_Deck,
+}
+
+// reseal recomputes a document's checksum after a test has altered it,
+// so the document is refused for what was altered and not for the sum.
+reseal :: proc(doc: []u8) {
+	body := len(doc) - deck.FORMAT_CHECKSUM_SIZE
+	deck.put_u32(doc, body, hash.crc32(doc[:body]))
+}
+
+// State is everything a rejected load must leave alone.
+State :: struct {
+	order:     [deck.SLIDE_COUNT]deck.Slide_Id,
+	titles:    [deck.SLIDE_COUNT]dagda.Object_Id,
+	revisions: [deck.SLIDE_COUNT]dagda.Revision,
+	texts:     [deck.SLIDE_COUNT][64]u8,
+	lengths:   [deck.SLIDE_COUNT]int,
+	deck_rev:  dagda.Revision,
+	history:   int,
+}
+
+state_of :: proc(d: ^deck.Deck) -> (s: State) {
+	s.order = deck.slide_order(d)
+	for slide, i in s.order {
+		snap, _ := deck.find_title(d, slide, deck.ROLE_TITLE)
+		s.titles[i] = snap.object.id
+		s.revisions[i] = snap.revision
+		s.lengths[i] = copy(s.texts[i][:], snap.text)
+	}
+	s.deck_rev = d.revision
+	s.history = deck.history_len(d)
+	return
+}
+
+run :: proc() -> Outcome {
+	// Edit a title, reorder the slides and save.
+	original: deck.Deck
+	if deck.init(&original, {FIRST, SECOND}) != .None {
+		return .Setup_Failed
+	}
+	defer deck.destroy(&original)
+	slides := deck.slide_order(&original)
+	a, _ := deck.find_title(&original, slides[0], deck.ROLE_TITLE)
+	b, _ := deck.find_title(&original, slides[1], deck.ROLE_TITLE)
+	a_id, b_id := a.object.id, b.object.id
+	if res := deck.commit(&original, deck.target_of(b), EDITED, PERSON); res.err != .None || !res.changed {
+		return .Setup_Failed
+	}
+	if deck.move_slide(&original, slides[1], 0, PERSON) != .None {
+		return .Setup_Failed
+	}
+	data, save_err := deck.save(&original)
+	if save_err != .None {
+		return .Save_Failed
+	}
+	defer delete(data)
+	if string(data) != string(GOLDEN[:]) {
+		return .Saved_Bytes_Differ
+	}
+
+	// Load into a fresh deck and discover both titles.
+	reopened: deck.Deck
+	if deck.load(&reopened, data) != .None {
+		return .Load_Failed
+	}
+	defer deck.destroy(&reopened)
+	expected_order := [deck.SLIDE_COUNT]deck.Slide_Id{slides[1], slides[0]}
+	if deck.slide_order(&reopened) != expected_order {
+		return .Order_Not_Preserved
+	}
+	b2, b2_err := deck.find_title(&reopened, slides[1], deck.ROLE_TITLE)
+	a2, a2_err := deck.find_title(&reopened, slides[0], deck.ROLE_TITLE)
+	if b2_err != .None || a2_err != .None || b2.slide != slides[1] || a2.slide != slides[0] {
+		return .Slide_Ids_Not_Preserved
+	}
+	if b2.object.id != b_id || a2.object.id != a_id || b2.object.role != deck.ROLE_TITLE {
+		return .Title_Ids_Not_Preserved
+	}
+	if b2.text != EDITED || a2.text != FIRST {
+		return .Text_Not_Preserved
+	}
+	if deck.history_len(&reopened) != 0 || deck.undo(&reopened, PERSON).err != .Nothing_To_Undo {
+		return .History_Not_Empty_After_Load
+	}
+
+	// Rename the reloaded title by ID, then undo once.
+	found, found_err := deck.snapshot(&reopened, b_id)
+	if found_err != .None {
+		return .Rename_After_Load_Failed
+	}
+	renamed := deck.commit(&reopened, deck.target_of(found), RENAMED, PERSON)
+	after, _ := deck.snapshot(&reopened, b_id)
+	if renamed.err != .None || !renamed.changed || after.text != RENAMED || after.revision != found.revision + 1 {
+		return .Rename_After_Load_Failed
+	}
+	undone := deck.undo(&reopened, PERSON)
+	restored, _ := deck.snapshot(&reopened, b_id)
+	if undone.err != .None || undone.object != b_id || restored.text != EDITED || restored.revision != found.revision + 2 {
+		return .Undo_After_Load_Failed
+	}
+	if deck.history_len(&reopened) != 0 {
+		return .Undo_After_Load_Failed
+	}
+
+	// Documents that must be refused, tried against an open deck that
+	// has an edit and an undo step of its own.
+	if deck.commit(&reopened, deck.target_of(restored), RENAMED, PERSON).err != .None {
+		return .Setup_Failed
+	}
+	before := state_of(&reopened)
+
+	if deck.load(&reopened, data[:len(data) - 1]) != .Truncated {
+		return .Truncated_Accepted
+	}
+	if deck.load(&reopened, data[:deck.FORMAT_HEADER_SIZE + 10]) != .Truncated {
+		return .Truncated_Accepted
+	}
+
+	duplicate := GOLDEN
+	deck.put_u64(duplicate[:], GOLDEN_SECOND_TITLE_ID_OFFSET, u64(b_id))
+	reseal(duplicate[:])
+	if deck.load(&reopened, duplicate[:]) != .Duplicate_Id {
+		return .Duplicate_Id_Accepted
+	}
+
+	newer := GOLDEN
+	deck.put_u32(newer[:], GOLDEN_VERSION_OFFSET, deck.FORMAT_VERSION + 1)
+	reseal(newer[:])
+	if deck.load(&reopened, newer[:]) != .Unsupported_Version {
+		return .Unsupported_Version_Accepted
+	}
+
+	if state_of(&reopened) != before {
+		return .Rejected_Load_Changed_Deck
+	}
+	// The open deck still works: its own undo step is still there.
+	if deck.undo(&reopened, PERSON).err != .None {
+		return .Rejected_Load_Changed_Deck
+	}
+	last, _ := deck.snapshot(&reopened, b_id)
+	if last.text != EDITED {
+		return .Rejected_Load_Changed_Deck
+	}
+	return .Passed
+}
