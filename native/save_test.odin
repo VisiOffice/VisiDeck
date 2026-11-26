@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:sys/posix"
 import "core:testing"
 import "dagda:dagda"
 import deck "../deck"
@@ -252,4 +253,68 @@ test_save_leaves_an_occupied_temporary_name_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(after), string(before))
 	testing.expect_value(t, count(dir), 4 + SAVE_TEMP_ATTEMPTS - 1)
 	still_theirs(t, neighbour)
+}
+
+mode_of :: proc(t: ^testing.T, path: string, loc := #caller_location) -> os.Permissions {
+	info, err := os.stat(path, context.allocator)
+	testing.expect_value(t, err, nil, loc = loc)
+	defer os.file_info_delete(info, context.allocator)
+	return info.mode
+}
+
+// The temporary file is private to its owner from the moment it
+// exists, before a byte of the document is in it, even under a umask
+// that would let a new file be read by everyone.
+@(test)
+test_save_temporary_file_is_created_owner_only :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	path := fmt.aprintf("%s/deck.visideck", dir)
+	defer delete(path)
+	testing.expect_value(t, os.write_entire_file(path, "what was there before"), nil)
+	testing.expect_value(t, os.chmod(path, os.Permissions_Read_All + {.Write_User, .Write_Group}), nil)
+
+	previous := posix.umask({.IWGRP, .IWOTH}) // 0022
+	file, temp, created := save_create_temp(path)
+	posix.umask(previous)
+	if !testing.expect(t, created) {
+		return
+	}
+	defer delete(temp)
+	// As created: empty, and nobody but the owner.
+	testing.expect_value(t, mode_of(t, temp), SAVE_TEMP_PERMISSIONS)
+	info, _ := os.stat(temp, context.allocator)
+	testing.expect_value(t, info.size, 0)
+	os.file_info_delete(info, context.allocator)
+	testing.expect_value(t, os.close(file), nil)
+	testing.expect_value(t, os.remove(temp), nil)
+}
+
+// A document that is no longer there is written anyway, private to
+// its owner: there are no permissions to carry over.
+@(test)
+test_save_to_a_missing_destination_is_owner_only :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	path := fmt.aprintf("%s/gone.visideck", dir)
+	defer delete(path)
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
+	testing.expect_value(t, mode_of(t, path), SAVE_TEMP_PERMISSIONS)
+	only_entry(t, dir, "gone.visideck")
+	// Saving again keeps what the document now has.
+	testing.expect_value(t, os.chmod(path, os.Permissions_Read_All + {.Write_User, .Write_Group}), nil)
+	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
+	testing.expect_value(t, mode_of(t, path), os.Permissions_Read_All + {.Write_User, .Write_Group})
 }

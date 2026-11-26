@@ -17,16 +17,43 @@ save_temp_name :: proc(path: string, attempt: int, allocator := context.allocato
 	return fmt.aprintf("%s%s.%s.%d.%d.tmp", dir, dir == "" ? "" : "/", name, os.get_pid(), attempt, allocator = allocator)
 }
 
+// What the temporary file is created with: the owner alone can read
+// or write it. Document bytes are only ever written to a file nobody
+// else can open, whatever the umask and whatever the destination
+// allows. The destination's own bits are applied once the bytes are in.
+SAVE_TEMP_PERMISSIONS :: os.Permissions{.Read_User, .Write_User}
+
+// save_create_temp creates the temporary file for a save of path,
+// empty, exclusively, with SAVE_TEMP_PERMISSIONS. A name that exists
+// is left alone, whatever holds it, and the next is tried. The caller
+// owns the file and the name, and removes the file if the save does
+// not complete.
+save_create_temp :: proc(path: string) -> (file: ^os.File, name: string, ok: bool) {
+	for attempt in 0 ..< SAVE_TEMP_ATTEMPTS {
+		candidate := save_temp_name(path, attempt)
+		created, open_err := os.open(candidate, {.Write, .Create, .Excl}, SAVE_TEMP_PERMISSIONS)
+		if open_err == nil {
+			return created, candidate, true
+		}
+		delete(candidate)
+		if open_err != os.General_Error.Exist {
+			break
+		}
+	}
+	return nil, "", false
+}
+
 // save_document writes the deck to path as a version 1 document.
 //
 //  1. The whole document is encoded in memory.
-//  2. A new temporary file is created beside path, exclusively: if
-//     the name exists, whatever holds it is left alone and the next
-//     name is tried.
+//  2. A new temporary file is created beside path, exclusively and
+//     readable by the owner alone (save_create_temp).
 //  3. The document is written in full.
-//  4. The destination's permission bits are applied to the open
-//     temporary file, so the result has them whatever the umask. A
-//     document that does not exist yet gets what the umask allows.
+//  4. The destination is looked at. If it exists, its permission bits
+//     are applied to the open temporary file, so the result has them
+//     whatever the umask. If it does not exist, which means it was
+//     removed since it was opened, the new document stays private to
+//     the owner. Any other answer stops the save.
 //  5. The file is flushed to disk and closed, and both are checked.
 //  6. The temporary file is renamed over path, which replaces the
 //     destination in one step.
@@ -45,45 +72,46 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 	}
 	defer delete(data)
 
-	file: ^os.File
-	temp: string
-	for attempt in 0 ..< SAVE_TEMP_ATTEMPTS {
-		name := save_temp_name(path, attempt)
-		created, open_err := os.open(name, {.Write, .Create, .Excl}, os.Permissions_Read_All + {.Write_User})
-		if open_err == nil {
-			file, temp = created, name
-			break
-		}
-		delete(name)
-		if open_err != os.General_Error.Exist {
-			return .Create_Failed
-		}
-	}
-	if file == nil {
+	file, temp, created := save_create_temp(path)
+	if !created {
 		return .Create_Failed
 	}
 	defer delete(temp)
 	// From here the temporary file is ours to remove.
 
-	ok := true
+	failed := Save_Error.None
 	written := 0
-	for ok && written < len(data) {
+	for failed == .None && written < len(data) {
 		n, write_err := os.write(file, data[written:])
 		written += n
-		ok = write_err == nil && n > 0
-	}
-	if ok {
-		if info, stat_err := os.stat(path, context.allocator); stat_err == nil {
-			ok = os.fchmod(file, info.mode) == nil
-			os.file_info_delete(info, context.allocator)
+		if write_err != nil || n <= 0 {
+			failed = .Write_Failed
 		}
 	}
-	ok = ok && os.sync(file) == nil
+	if failed == .None {
+		info, stat_err := os.stat(path, context.allocator)
+		switch {
+		case stat_err == nil:
+			if os.fchmod(file, info.mode) != nil {
+				failed = .Write_Failed
+			}
+			os.file_info_delete(info, context.allocator)
+		case stat_err == os.General_Error.Not_Exist:
+			// Nothing to copy: the file keeps SAVE_TEMP_PERMISSIONS.
+		case:
+			failed = .Inspect_Failed
+		}
+	}
+	if failed == .None && os.sync(file) != nil {
+		failed = .Write_Failed
+	}
 	// Closed whatever happened, and a failed close is a failed save.
-	ok = os.close(file) == nil && ok
-	if !ok {
+	if os.close(file) != nil && failed == .None {
+		failed = .Write_Failed
+	}
+	if failed != .None {
 		os.remove(temp)
-		return .Write_Failed
+		return failed
 	}
 	if os.rename(temp, path) != nil {
 		os.remove(temp)

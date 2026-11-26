@@ -49,6 +49,9 @@ Save_Error :: enum {
 	Create_Failed,
 	// The temporary file could not be written in full or flushed.
 	Write_Failed,
+	// The document is there but its permissions could not be read, so
+	// the new file could not be given them.
+	Inspect_Failed,
 	// The temporary file could not be moved over the document.
 	Replace_Failed,
 }
@@ -67,6 +70,8 @@ save_error_message :: proc(err: Save_Error) -> string {
 		return "Not saved: could not create a file beside the document."
 	case .Write_Failed:
 		return "Not saved: could not write the new file."
+	case .Inspect_Failed:
+		return "Not saved: could not read the document's permissions."
 	case .Replace_Failed:
 		return "Not saved: could not replace the document."
 	}
