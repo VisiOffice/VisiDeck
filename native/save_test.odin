@@ -177,3 +177,79 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
 	testing.expect(t, os.exists(good))
 }
+
+// The first temporary name is taken by a file that is not ours. The
+// save goes round it, and neither a save that works nor one that
+// fails touches it.
+@(test)
+test_save_leaves_an_occupied_temporary_name_alone :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	path := fmt.aprintf("%s/deck.visideck", dir)
+	defer delete(path)
+	testing.expect_value(t, os.write_entire_file(path, "what was there before"), nil)
+	neighbour := save_temp_name(path, 0)
+	defer delete(neighbour)
+	testing.expect_value(t, os.write_entire_file(neighbour, "someone else's"), nil)
+
+	f: Fixture
+	if !four(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+
+	still_theirs :: proc(t: ^testing.T, neighbour: string, loc := #caller_location) {
+		kept, err := os.read_entire_file(neighbour, context.allocator)
+		defer delete(kept)
+		testing.expect_value(t, err, nil, loc = loc)
+		testing.expect_value(t, string(kept), "someone else's", loc = loc)
+	}
+	count :: proc(dir: string) -> int {
+		entries, _ := os.read_directory_by_path(dir, 0, context.allocator)
+		defer os.file_info_slice_delete(entries, context.allocator)
+		return len(entries)
+	}
+
+	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
+	still_theirs(t, neighbour)
+	testing.expect_value(t, count(dir), 2)
+	bytes, _ := os.read_entire_file(path, context.allocator)
+	defer delete(bytes)
+	reopened: deck.Deck
+	if testing.expect_value(t, deck.load(&reopened, bytes), deck.Codec_Error.None) {
+		deck.destroy(&reopened)
+	}
+
+	// A save that fails after creating its own file removes that one only.
+	blocked := fmt.aprintf("%s/blocked", dir)
+	defer delete(blocked)
+	inside := fmt.aprintf("%s/kept.txt", blocked)
+	defer delete(inside)
+	testing.expect_value(t, os.make_directory(blocked), nil)
+	testing.expect_value(t, os.write_entire_file(inside, "kept"), nil)
+	taken := save_temp_name(blocked, 0)
+	defer delete(taken)
+	testing.expect_value(t, os.write_entire_file(taken, "someone else's"), nil)
+	testing.expect_value(t, save_document(&f.doc, blocked), Save_Error.Replace_Failed)
+	still_theirs(t, taken)
+	still_theirs(t, neighbour)
+	testing.expect_value(t, count(dir), 4)
+
+	// Every name taken: nothing is created, nothing is removed.
+	for attempt in 1 ..< SAVE_TEMP_ATTEMPTS {
+		name := save_temp_name(path, attempt)
+		testing.expect_value(t, os.write_entire_file(name, "someone else's"), nil)
+		delete(name)
+	}
+	before, _ := os.read_entire_file(path, context.allocator)
+	defer delete(before)
+	testing.expect_value(t, save_document(&f.doc, path), Save_Error.Create_Failed)
+	after, _ := os.read_entire_file(path, context.allocator)
+	defer delete(after)
+	testing.expect_value(t, string(after), string(before))
+	testing.expect_value(t, count(dir), 4 + SAVE_TEMP_ATTEMPTS - 1)
+	still_theirs(t, neighbour)
+}

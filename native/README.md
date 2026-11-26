@@ -75,9 +75,10 @@ At four slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
 path as a version 1 document. `save_document` in `save.odin` encodes the whole
-deck, writes it to a temporary file in the same directory, flushes it, and
-renames it over the destination, so the file is always the old document or the
-new one. If any step fails the temporary file is removed, the file and the deck
+deck, writes it to a new temporary file created exclusively in the same
+directory, gives that file the destination's permission bits, flushes and
+closes it, and renames it over the destination, so the file is always the old document or the
+new one. If any step fails the temporary file this save created is removed, and nothing else is, the file and the deck
 are as they were, and the line under the slide (role `deck.save_status`) says
 why; it reads "Saved" after a save until the deck next changes. Saving is not an
 edit: selection, revisions and the undo history do not move. A deck that was not

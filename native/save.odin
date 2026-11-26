@@ -4,19 +4,40 @@ import "core:fmt"
 import "core:os"
 import deck "../deck"
 
+// How many temporary names a save tries before giving up. Each is
+// created exclusively, so a name something else already holds is
+// skipped, never opened.
+SAVE_TEMP_ATTEMPTS :: 16
+
+// save_temp_name is the temporary file a save of path tries on the
+// given attempt: beside path, hidden, and carrying the process ID so
+// two windows saving the same document do not want the same name.
+save_temp_name :: proc(path: string, attempt: int, allocator := context.allocator) -> string {
+	dir, name := os.split_path(path)
+	return fmt.aprintf("%s%s.%s.%d.%d.tmp", dir, dir == "" ? "" : "/", name, os.get_pid(), attempt, allocator = allocator)
+}
+
 // save_document writes the deck to path as a version 1 document.
 //
-// The whole document is encoded first, written to a temporary file in
-// the same directory, flushed to disk, and only then moved over path
-// with a rename, which replaces the destination in one step. A reader
-// of path sees the old document or the new one, never part of either.
-// On any failure the temporary file is removed and path is left as it
-// was. The deck is only read.
+//  1. The whole document is encoded in memory.
+//  2. A new temporary file is created beside path, exclusively: if
+//     the name exists, whatever holds it is left alone and the next
+//     name is tried.
+//  3. The document is written in full.
+//  4. The destination's permission bits are applied to the open
+//     temporary file, so the result has them whatever the umask. A
+//     document that does not exist yet gets what the umask allows.
+//  5. The file is flushed to disk and closed, and both are checked.
+//  6. The temporary file is renamed over path, which replaces the
+//     destination in one step.
+//
+// A reader of path sees the old document or the new one, never part
+// of either. A failure at any step before the rename leaves path
+// exactly as it was, and removes the temporary file this call
+// created and nothing else. The deck is only read.
 //
 // The temporary file is in the destination's directory because a
-// rename is only atomic within one file system. Its name carries the
-// process ID, so two windows saving the same document do not write
-// into each other's file.
+// rename is only atomic within one file system.
 save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 	data, encode_err := deck.save(doc)
 	if encode_err != .None {
@@ -24,34 +45,43 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 	}
 	defer delete(data)
 
-	dir, name := os.split_path(path)
-	temp := fmt.aprintf("%s%s.%s.%d.tmp", dir, dir == "" ? "" : "/", name, os.get_pid())
-	defer delete(temp)
-
-	// Keep the permissions the document already has.
-	perm := os.Permissions_Read_All + {.Write_User}
-	if info, stat_err := os.stat(path, context.allocator); stat_err == nil {
-		perm = info.mode
-		os.file_info_delete(info, context.allocator)
-	}
-
-	file, open_err := os.open(temp, {.Write, .Create, .Trunc}, perm)
-	if open_err != nil {
-		return .Create_Failed
-	}
-	written := 0
-	write_err: os.Error
-	for written < len(data) && write_err == nil {
-		n: int
-		n, write_err = os.write(file, data[written:])
-		written += n
-		if n == 0 && write_err == nil {
+	file: ^os.File
+	temp: string
+	for attempt in 0 ..< SAVE_TEMP_ATTEMPTS {
+		name := save_temp_name(path, attempt)
+		created, open_err := os.open(name, {.Write, .Create, .Excl}, os.Permissions_Read_All + {.Write_User})
+		if open_err == nil {
+			file, temp = created, name
 			break
 		}
+		delete(name)
+		if open_err != os.General_Error.Exist {
+			return .Create_Failed
+		}
 	}
-	sync_err := os.sync(file)
-	close_err := os.close(file)
-	if write_err != nil || written != len(data) || sync_err != nil || close_err != nil {
+	if file == nil {
+		return .Create_Failed
+	}
+	defer delete(temp)
+	// From here the temporary file is ours to remove.
+
+	ok := true
+	written := 0
+	for ok && written < len(data) {
+		n, write_err := os.write(file, data[written:])
+		written += n
+		ok = write_err == nil && n > 0
+	}
+	if ok {
+		if info, stat_err := os.stat(path, context.allocator); stat_err == nil {
+			ok = os.fchmod(file, info.mode) == nil
+			os.file_info_delete(info, context.allocator)
+		}
+	}
+	ok = ok && os.sync(file) == nil
+	// Closed whatever happened, and a failed close is a failed save.
+	ok = os.close(file) == nil && ok
+	if !ok {
 		os.remove(temp)
 		return .Write_Failed
 	}

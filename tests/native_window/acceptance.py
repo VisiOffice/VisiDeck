@@ -16,6 +16,7 @@ import math
 import os
 import select
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -43,7 +44,7 @@ FOCUS_BORDER = (108, 178, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -56,6 +57,8 @@ class Window:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             bufsize=0,
+            # The window's own umask, when a test wants one.
+            preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
         )
         self.buf = bytearray()
         ready = self.read_line("startup")
@@ -912,6 +915,10 @@ class SaveDocument(MoveSlide):
         ones = {title: 1 for title in texts}
         original = path.read_bytes()
         assert self.save_line() == ""
+        # The document is group-writable and this window's umask would not allow that on a new file.
+        assert stat.S_IMODE(path.stat().st_mode) == 0o660
+        neighbour = path.parent / "notes beside the deck.txt"
+        neighbour.write_text("not the window's")
 
         # Move slide 7 up once and rename its title in the headline.
         row = agent.title(8)
@@ -937,12 +944,15 @@ class SaveDocument(MoveSlide):
         image = self.state("save-saved", [6, 4, 8, 2], 3, texts, revisions, 1)
         self.shown(image, "Saved")
         assert read_document(path) == [(5, 6, texts[6]), (3, 4, texts[4]), (7, 8, self.RENAMED), (1, 2, texts[2])], read_document(path)
-        assert sorted(p.name for p in path.parent.iterdir()) == [path.name], f"something was left beside the document: {list(path.parent.iterdir())}"
+        assert sorted(p.name for p in path.parent.iterdir()) == sorted([path.name, neighbour.name]), f"something was left beside the document: {list(path.parent.iterdir())}"
+        assert neighbour.read_text() == "not the window's"
+        assert stat.S_IMODE(path.stat().st_mode) == 0o660, f"the saved document is {stat.S_IMODE(path.stat().st_mode):o}, not 660"
+        neighbour.unlink()
         # Still an ordinary session: the rename can be undone, which takes "Saved" down.
         w.key("ctrl+z")
         self.state("save-undone-after", [6, 4, 8, 2], 4, {**texts, 8: "Fourth slide"}, {**ones, 8: 3}, 0)
         assert self.save_line() == ""
-        print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 1 unchanged; nothing left beside the file. Ctrl+Z afterwards still undid the rename in the window, not in the file")
+        print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 1 unchanged; the file beside the document untouched and nothing new left there; under umask 0077 the 0660 document is still 0660. Ctrl+Z afterwards still undid the rename in the window, not in the file")
 
     def reopened(self, path: Path) -> None:
         agent = self.agent
@@ -958,9 +968,10 @@ class SaveDocument(MoveSlide):
         print(f"[save] a fresh process opened the same path: slides [5, 3, 7, 1] with titles [6, 4, 8, 2], title 8 reading {self.RENAMED!r} byte for byte and title 6 {texts[6]!r}")
 
     def failure(self, path: Path) -> None:
-        """The directory refuses new files, so the temporary file cannot be created."""
+        """The document's directory is moved away while the window is open,
+        so there is nowhere to create the temporary file. That fails for
+        any user, root included."""
         w, agent = self.window, self.agent
-        assert os.geteuid() != 0, "a read-only directory does not stop root; run the tests as an ordinary user"
         texts = {title: text for _, title, text in FOUR}
         texts[8] = self.RENAMED
         on_disk = path.read_bytes()
@@ -975,7 +986,8 @@ class SaveDocument(MoveSlide):
         revisions = {6: 1, 4: 1, 8: 2, 2: 1}
         self.state("save-fail-edited", [6, 4, 8, 2], 2, texts, revisions, 1)
 
-        path.parent.chmod(0o555)
+        away = path.parent.with_name(path.parent.name + "-moved")
+        path.parent.rename(away)
         try:
             self.click_save()
             deadline = time.monotonic() + 5
@@ -985,11 +997,12 @@ class SaveDocument(MoveSlide):
             message = self.save_line()
             image = self.state("save-failed", [6, 4, 8, 2], 2, texts, revisions, 1)
             self.shown(image, message)
-            assert path.read_bytes() == on_disk, "a failed save changed the file"
-            assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
+            assert not path.parent.exists(), "the failed save created the directory"
+            assert (away / path.name).read_bytes() == on_disk, "a failed save changed the file"
+            assert sorted(p.name for p in away.iterdir()) == [path.name]
         finally:
-            path.parent.chmod(0o755)
-        # The deck is alive and saves once the directory allows it.
+            away.rename(path.parent)
+        # The deck is alive and saves once the document's directory is back.
         self.click_save()
         deadline = time.monotonic() + 5
         while self.save_line() != "Saved":
@@ -997,7 +1010,7 @@ class SaveDocument(MoveSlide):
             time.sleep(0.01)
         self.state("save-after-failure", [6, 4, 8, 2], 2, texts, revisions, 1)
         assert read_document(path)[2] == (7, 8, self.AGAIN) and sorted(p.name for p in path.parent.iterdir()) == [path.name]
-        print(f"[save] with the document's directory read-only, Save showed {message!r} under the slide; the file was byte-identical, nothing was left beside it, and the deck kept the unsaved rename, its revisions and undo depth; with the directory writable again the same window saved it")
+        print(f"[save] with the document's directory moved away, Save showed {message!r} under the slide; the file was byte-identical, nothing was created, and the deck kept the unsaved rename, its revisions and undo depth; with the directory back the same window saved it")
 
     def untitled(self) -> None:
         save = self.agent.one(SAVE_ROLE)
@@ -1456,8 +1469,9 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as save_dir:
             copy = Path(save_dir) / "copy — café.visideck"
             shutil.copyfile(FOUR_SLIDES, copy)
+            copy.chmod(0o660)
             for step in ("edit", "reopened", "failure"):
-                window = Window(normal, sock, capture_dir, copy)
+                window = Window(normal, sock, capture_dir, copy, umask=0o077)
                 saving = SaveDocument(window, Agent(client, sock), Metrics(measure))
                 getattr(saving, step)(copy)
                 if step != "failure":
