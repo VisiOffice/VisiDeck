@@ -272,20 +272,16 @@ otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 `DAGDA_DIR` points the build at a Dagda checkout other than the one
 `scripts/dagda.sh` fetches.
 
-The menus need Dagda's host menu bar and context menus, which are on the
-Dagda branch `feat/sdlhost-menu-bar` and not yet in the commit
-`scripts/dagda.sh` pins. Until the pin moves to the merged commit, build
-against a checkout of that branch:
-
-```sh
-DAGDA_DIR=/path/to/dagda-at-f4a734e ./scripts/native.sh test
-```
+The pinned host draws an outline around the row whose context menu is open.
+The native acceptance suite checks that the outline follows the row through
+a reorder and clears on Escape while the editor keeps its caret.
+Run the same checks with the offscreen driver using
+`SDL_VIDEODRIVER=offscreen ./scripts/native.sh test`.
 
 ## Known gaps
 
 - The host lays out one canvas per window and paints every element itself. The
-  outline therefore scales with the slide, both fields use one text size, and
-  the selected slide's row is not marked unless it has the keyboard.
+  outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
 - Dragging does not select text.
