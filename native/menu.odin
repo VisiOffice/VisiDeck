@@ -1,5 +1,6 @@
 // The window's commands, and the Compact layout that shows them: a
-// classic menu bar (File, Edit, View, Slide) over a short toolbar.
+// classic menu bar (File, Edit, View, Slide) over a short toolbar, and a
+// context menu on each outline row.
 //
 // The names follow VisiGrid, which has a Compact toolbar layout and a
 // Ribbon one, and a Show/Hide Toolbar command in its View menu. This is
@@ -10,13 +11,13 @@
 // toolbar, or both, is layout. Every place a command appears uses the
 // same availability and the same action.
 //
-// Dagda has buttons and labels and no menu of its own. The menu here is
-// made of those: a title is a button, an open menu is a column of
-// buttons declared after everything they lie over, and an item that is
-// not available is a label, as an unavailable control already was. The
-// host gives that a mouse and Tab, Enter and Space. It has no arrow-key
-// navigation, no Escape, and no way to hand the keyboard back to the
-// field it was in; those need the host, and are not imitated here.
+// The menus are the host's (sdlhost.App.menus and context_menus). The
+// host draws them, opens and closes them, moves through them with the
+// keyboard, gives the keyboard back to where it was when one closes,
+// and lists every item to a driver whether or not its menu is open. The
+// window declares what is in them and keeps each item's text and
+// availability current from the frame builder, window_canvas. An item
+// reaches window_action as an ordinary Activate.
 package main
 
 import "dagda:dagda"
@@ -39,7 +40,6 @@ Command :: enum {
 }
 
 Menu :: enum {
-	None,
 	File,
 	Edit,
 	View,
@@ -47,14 +47,15 @@ Menu :: enum {
 }
 
 MENU_TITLES :: [Menu]string {
-	.None  = "",
 	.File  = "File",
 	.Edit  = "Edit",
 	.View  = "View",
 	.Slide = "Slide",
 }
 
-// Which menu a command is in. Every command is in exactly one.
+// Which menu a command is in. Every command is in exactly one, and the
+// commands of a menu are next to each other in Command, in the order the
+// menu lists them.
 COMMAND_MENU :: [Command]Menu {
 	.Save           = .File,
 	.Save_As        = .File,
@@ -69,8 +70,11 @@ COMMAND_MENU :: [Command]Menu {
 // The toolbar's commands, left to right.
 TOOLBAR_COMMANDS :: [3]Command{.Save, .Undo, .Add_Slide}
 
-// The role a driver finds a command by. The six that were controls
-// before there was a menu keep the roles they had.
+// The role a driver finds a command by: its menu item's. The six that
+// were controls before there was a menu keep the roles they had. A
+// menu item is listed whether or not its menu is open, so each of these
+// is in every frame a driver sees exactly once, whatever the toolbar
+// shows.
 COMMAND_ROLES :: [Command]string {
 	.Save           = ROLE_SAVE,
 	.Save_As        = ROLE_SAVE_AS,
@@ -82,23 +86,20 @@ COMMAND_ROLES :: [Command]string {
 	.Move_Down      = ROLE_MOVE_DOWN,
 }
 
+// A toolbar button is a second place to reach a command, with a role of
+// its own so that a command's role still names one element.
+TOOLBAR_ROLES :: [3]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide"}
+
 ROLE_UNDO :: "deck.undo"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
-ROLE_MENU_TITLE :: "menu.title"
-// A menu item for a command whose own element is on the toolbar.
-ROLE_MENU_ITEM :: "menu.item"
 
 UNDO_LABEL :: "Undo"
 HIDE_TOOLBAR_LABEL :: "Hide Toolbar"
 SHOW_TOOLBAR_LABEL :: "Show Toolbar"
 
-// The menu bar is across the top, the toolbar under it. An open menu
-// hangs from its title over whatever is below.
-MENU_BAR_HEIGHT :: f32(32)
-MENU_TITLE :: dagda.Rect{x = 16, y = 2, width = 64, height = 28}
-MENU_TITLE_STEP :: f32(72)
-MENU_ITEM_WIDTH :: f32(200)
-MENU_ITEM_HEIGHT :: f32(32)
+// The host draws its menu bar across the top of the window, this tall.
+// The toolbar is under it.
+MENU_BAR_HEIGHT :: sdlhost.MENU_BAR_HEIGHT
 TOOLBAR_Y :: f32(36)
 TOOLBAR_HEIGHT :: f32(32)
 // How far everything under the toolbar moves up when it is hidden.
@@ -108,20 +109,46 @@ TOOLBAR_BOUNDS :: [3]dagda.Rect {
 	{x = 112, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
 	{x = 208, y = TOOLBAR_Y, width = 152, height = TOOLBAR_HEIGHT},
 }
-// Where a command's element is kept while nothing shows it: beside the
-// canvas, where it is not painted and cannot be clicked. A driver still
-// finds it by its role and invokes it, with no menu opening on the
-// person's screen.
-PARKED :: dagda.Rect{x = WINDOW_SIZE.width + 16, y = 0, width = MENU_ITEM_WIDTH, height = MENU_ITEM_HEIGHT}
 
-menu_title_bounds :: proc(menu: Menu) -> dagda.Rect {
-	bounds := MENU_TITLE
-	bounds.x += f32(int(menu) - 1) * MENU_TITLE_STEP
-	return bounds
+// The commands on an outline row's context menu, in its order. They act
+// on that row's slide, which need not be the selected one.
+Slide_Command :: enum {
+	Duplicate,
+	Move_Up,
+	Move_Down,
 }
 
-// command_id is where the window keeps the ID of a command's own
-// element, the one that carries the command's role.
+SLIDE_COMMAND_LABELS :: [Slide_Command]string {
+	.Duplicate = "Duplicate Slide",
+	.Move_Up   = MOVE_UP_LABEL,
+	.Move_Down = MOVE_DOWN_LABEL,
+}
+
+// Every row's menu has these three items. Twelve rows share each role,
+// as they share the title role; a driver acting on a particular slide
+// uses the Slide menu's commands, which act on the selected one.
+SLIDE_COMMAND_ROLES :: [Slide_Command]string {
+	.Duplicate = "outline.duplicate_slide",
+	.Move_Up   = "outline.move_up",
+	.Move_Down = "outline.move_down",
+}
+
+// Menus is what the host borrows for the whole run. Each context menu
+// slot belongs to one slide from when the slide is first seen until it
+// is gone, so an open row menu, and the IDs of its items, stay with
+// their slide when the order changes.
+Menus :: struct {
+	bar:        [len(Menu)]sdlhost.Menu,
+	bar_items:  [len(Command)]sdlhost.Menu_Item,
+	rows:       [deck.MAX_SLIDES]sdlhost.Context_Menu,
+	row_items:  [deck.MAX_SLIDES][len(Slide_Command)]sdlhost.Menu_Item,
+	// The slide each slot belongs to, zero for a free slot.
+	row_slide:  [deck.MAX_SLIDES]deck.Slide_Id,
+	// The items' IDs, kept with the window's other view IDs.
+	row_ids:    [deck.MAX_SLIDES][Slide_Command]dagda.Object_Id,
+}
+
+// command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
 	case .Save:
@@ -144,19 +171,9 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	return nil
 }
 
-on_toolbar :: proc(command: Command) -> bool {
-	for shown in TOOLBAR_COMMANDS {
-		if shown == command {
-			return true
-		}
-	}
-	return false
-}
-
 // command_available is the one availability rule for a command,
 // wherever it is shown and whoever asks.
 command_available :: proc(w: ^Window, command: Command) -> bool {
-	index, count, found := selected_position(w)
 	switch command {
 	case .Save:
 		return window_can_save(w)
@@ -166,12 +183,32 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return deck.history_len(w.doc) > 0
 	case .Toggle_Toolbar:
 		return true
-	case .Add_Slide, .Duplicate:
+	case .Add_Slide:
+		return deck.slide_count(w.doc) < deck.MAX_SLIDES
+	case .Duplicate:
+		return slide_command_available(w, w.selected, .Duplicate)
+	case .Move_Up:
+		return slide_command_available(w, w.selected, .Move_Up)
+	case .Move_Down:
+		return slide_command_available(w, w.selected, .Move_Down)
+	}
+	return false
+}
+
+// slide_command_available is when a command can act on a given slide,
+// from where that slide is now.
+slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command) -> bool {
+	index, count, found := slide_position(w, slide)
+	if !found {
+		return false
+	}
+	switch command {
+	case .Duplicate:
 		return count < deck.MAX_SLIDES
 	case .Move_Up:
-		return found && index > 0
+		return index > 0
 	case .Move_Down:
-		return found && index < count - 1
+		return index < count - 1
 	}
 	return false
 }
@@ -233,131 +270,173 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		}
 		return true
 	case .Duplicate:
-		return window_duplicate_selected(w, origin)
+		return slide_command_run(w, w.selected, .Duplicate, origin)
 	case .Move_Up:
-		return window_move_selected(w, -1, action_actor(origin))
+		return slide_command_run(w, w.selected, .Move_Up, origin)
 	case .Move_Down:
-		return window_move_selected(w, +1, action_actor(origin))
+		return slide_command_run(w, w.selected, .Move_Down, origin)
 	}
 	return false
 }
 
-// menu_element reports whether an ID is part of the menu as it is drawn
-// now: a title, or an item of the open menu.
-menu_element :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	for title in w.menu_ids {
-		if id == title {
-			return true
-		}
-	}
-	if w.open_menu == .None {
+// slide_command_run does a slide command on a given slide, wherever it
+// is now. Duplicate follows Add Slide: the person's own activation
+// selects the copy, a driver's leaves the selection where it is. A move
+// never changes which slide is selected.
+slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command, origin: sdlhost.Action_Origin) -> bool {
+	if !slide_command_available(w, slide, command) {
 		return false
 	}
-	menus := COMMAND_MENU
-	for command in Command {
-		if menus[command] == w.open_menu && (id == command_id(w, command)^ || id == w.item_ids[command]) {
-			return true
-		}
+	switch command {
+	case .Duplicate:
+		return window_duplicate(w, slide, origin)
+	case .Move_Up:
+		return window_move(w, slide, -1, action_actor(origin))
+	case .Move_Down:
+		return window_move(w, slide, +1, action_actor(origin))
 	}
 	return false
 }
 
-// menu_action handles an activation of a menu title or of a command's
-// element, from the toolbar, an open menu or a driver. handled is false
-// for any other ID.
-//
-// A title opens its menu, closes it if it is the one open, and replaces
-// another that is. Doing a command from the person's side closes the
-// open menu. A driver's activation leaves the person's menu as it is,
-// open or closed, and cannot open one.
+// menu_action handles an activation of a toolbar button, a menu bar item
+// or an outline row's menu item, from the person or a driver. handled is
+// false for any other ID.
 menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
-	for menu in Menu {
-		if menu != .None && id == w.menu_ids[menu] {
-			if origin == .Driver {
-				return false, true
-			}
-			w.open_menu = w.open_menu == menu ? .None : menu
-			return true, true
-		}
+	if id == 0 {
+		return false, false
 	}
 	for command in Command {
-		if id != command_id(w, command)^ && id != w.item_ids[command] {
+		if id == command_id(w, command)^ {
+			return command_run(w, command, origin), true
+		}
+	}
+	for command, i in TOOLBAR_COMMANDS {
+		if id == w.toolbar_ids[i] {
+			return command_run(w, command, origin), true
+		}
+	}
+	for slot in 0 ..< deck.MAX_SLIDES {
+		slide := w.menus.row_slide[slot]
+		if slide == 0 {
 			continue
 		}
-		changed = command_run(w, command, origin)
-		if origin != .Driver && w.open_menu != .None {
-			w.open_menu = .None
-			changed = true
+		for command in Slide_Command {
+			if id == w.menus.row_ids[slot][command] {
+				return slide_command_run(w, slide, command, origin), true
+			}
 		}
-		return changed, true
 	}
 	return false, false
 }
 
-// menu_elements writes the toolbar, the menu bar, the open menu and the
-// parked commands into out, in that order, and returns how many. They go
-// after everything else in the frame: a later element is painted over an
-// earlier one and is the one a click reaches, which is what lets an open
-// menu lie over the toolbar, the outline and the slide. An open menu's
-// items follow their title, so Tab goes from a title into its menu.
-menu_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
-	put :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, command: Command, text: string, bounds: dagda.Rect) {
-		kind: dagda.Element_Kind = command_available(w, command) ? .Button : .Label
-		out[n^] = {info = {id = id, role = role}, kind = kind, text = text, bounds = bounds}
-		n^ += 1
-	}
-	roles := COMMAND_ROLES
-	menus := COMMAND_MENU
+// menus_init points the menu bar's menus at their items. It runs once,
+// before the host is given the menus.
+menus_init :: proc(w: ^Window) {
 	titles := MENU_TITLES
-	// Which commands have their own element on the toolbar.
-	shown: [Command]bool
-	if !w.toolbar_hidden {
-		bounds := TOOLBAR_BOUNDS
-		for command, i in TOOLBAR_COMMANDS {
-			text := command_label(w, command)
-			// The toolbar says why there is no adding, as the control did.
-			if command == .Add_Slide && !command_available(w, command) {
-				text = DECK_FULL_LABEL
-			}
-			put(w, out, &n, command_id(w, command)^, roles[command], command, text, bounds[i])
-			shown[command] = true
-		}
-	}
+	menus := COMMAND_MENU
 	for menu in Menu {
-		if menu == .None {
-			continue
-		}
-		title := menu_title_bounds(menu)
-		out[n] = {info = {id = w.menu_ids[menu], role = ROLE_MENU_TITLE}, kind = .Button, text = titles[menu], bounds = title}
-		n += 1
-		if menu != w.open_menu {
-			continue
-		}
-		item := dagda.Rect{x = title.x, y = MENU_BAR_HEIGHT, width = MENU_ITEM_WIDTH, height = MENU_ITEM_HEIGHT}
+		first, last := -1, -1
 		for command in Command {
-			if menus[command] != menu {
-				continue
+			if menus[command] == menu {
+				if first < 0 {
+					first = int(command)
+				}
+				last = int(command)
 			}
-			// The item is the command's own element unless the toolbar
-			// already has that.
-			if shown[command] {
-				put(w, out, &n, w.item_ids[command], ROLE_MENU_ITEM, command, command_label(w, command), item)
-			} else {
-				put(w, out, &n, command_id(w, command)^, roles[command], command, command_label(w, command), item)
-				shown[command] = true
+		}
+		items := w.menus.bar_items[:]
+		w.menus.bar[int(menu)] = {text = titles[menu], items = items[first:last + 1]}
+	}
+}
+
+// menus_sync gives each slide a row menu, frees the slot of a slide that
+// is gone, and brings every item's ID, text and availability up to date.
+// It runs in the frame builder, the one place the host lets them change.
+menus_sync :: proc(w: ^Window) {
+	order, count := deck.slide_order(w.doc)
+	present :: proc(order: []deck.Slide_Id, slide: deck.Slide_Id) -> bool {
+		for s in order {
+			if s == slide {
+				return true
 			}
-			item.y += MENU_ITEM_HEIGHT
+		}
+		return false
+	}
+	for &slide in w.menus.row_slide {
+		if slide != 0 && !present(order[:count], slide) {
+			slide = 0
 		}
 	}
-	parked := PARKED
-	for command in Command {
-		// The toolbar's show and hide is the person's own; a driver has
-		// no use for it while its menu is closed.
-		if shown[command] || command == .Toggle_Toolbar {
+	for slide in order[:count] {
+		bound := false
+		for owner in w.menus.row_slide {
+			if owner == slide {
+				bound = true
+				break
+			}
+		}
+		if bound {
 			continue
 		}
-		put(w, out, &n, command_id(w, command)^, roles[command], command, command_label(w, command), parked)
-		parked.y += MENU_ITEM_HEIGHT + 8
+		for &owner in w.menus.row_slide {
+			if owner == 0 {
+				owner = slide
+				break
+			}
+		}
+	}
+
+	roles := COMMAND_ROLES
+	for command in Command {
+		w.menus.bar_items[int(command)] = {
+			info    = {id = command_id(w, command)^, role = roles[command]},
+			text    = command_label(w, command),
+			enabled = command_available(w, command),
+		}
+	}
+	labels := SLIDE_COMMAND_LABELS
+	slide_roles := SLIDE_COMMAND_ROLES
+	for slot in 0 ..< deck.MAX_SLIDES {
+		slide := w.menus.row_slide[slot]
+		target: dagda.Object_Id
+		if slide != 0 {
+			title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
+			target = title.object.id
+		}
+		for command in Slide_Command {
+			w.menus.row_items[slot][int(command)] = {
+				info    = {id = w.menus.row_ids[slot][command], role = slide_roles[command]},
+				text    = labels[command],
+				enabled = slide != 0 && slide_command_available(w, slide, command),
+			}
+		}
+		// A free slot's target is no element, so it never opens.
+		w.menus.rows[slot] = {target_id = target, items = w.menus.row_items[slot][:]}
+	}
+}
+
+// toolbar_elements writes the toolbar's buttons into out and returns how
+// many: none while it is hidden.
+toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	if w.toolbar_hidden {
+		return 0
+	}
+	bounds := TOOLBAR_BOUNDS
+	roles := TOOLBAR_ROLES
+	for command, i in TOOLBAR_COMMANDS {
+		text := command_label(w, command)
+		available := command_available(w, command)
+		// The toolbar says why there is no adding, as the control did.
+		if command == .Add_Slide && !available {
+			text = DECK_FULL_LABEL
+		}
+		out[n] = {
+			info   = {id = w.toolbar_ids[i], role = roles[i]},
+			kind   = available ? .Button : .Label,
+			text   = text,
+			bounds = bounds[i],
+		}
+		n += 1
 	}
 	return
 }

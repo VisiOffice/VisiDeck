@@ -747,16 +747,16 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	// The window's own elements have the odd IDs up to 25, the last
 	// before the deck's upcoming title IDs run out at 24, and every ID
 	// from there: two headlines, the sheet, the status line, the save
-	// line, the mark, eight commands, four menu titles, three menu
-	// items, and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(34))
+	// line, the mark, eight menu bar items, three toolbar buttons,
+	// thirty-six row menu items, and now this headline.
+	testing.expect_value(t, third_headline, dagda.Object_Id(66))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(35))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(67))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
@@ -831,10 +831,49 @@ test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
 
 // --- The Add Slide button ---
 
-// add_control is the Add Slide element as the host would resolve it.
-add_control :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (kind: dagda.Element_Kind, text: string, actions: dagda.Action_Set) {
-	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+// driver_frame is the frame a driver sees, built the way the host builds
+// it: the canvas, then every menu bar item and every row menu item,
+// whether or not its menu is open. A closed menu's items have no bounds.
+// An item is a button with Activate while it is enabled and a label
+// without it otherwise. The caller destroys the frame.
+driver_frame :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> dagda.Frame {
+	app := window_app(w)
+	resolved, ok := dagda.resolve_canvas(app.canvas(app.user_data), WINDOW_SIZE)
 	testing.expect(t, ok, "two elements share an ID", loc = loc)
+	elements := make([dynamic]dagda.Resolved_Element)
+	append(&elements, ..resolved.elements)
+	item :: proc(out: ^[dynamic]dagda.Resolved_Element, it: sdlhost.Menu_Item) {
+		append(out, dagda.Resolved_Element {
+			info = it.info,
+			kind = it.enabled ? .Button : .Label,
+			text = it.text,
+			actions = it.enabled ? {.Activate} : {},
+			window_overlay = true,
+		})
+	}
+	for menu in app.menus {
+		for it in menu.items {
+			item(&elements, it)
+		}
+	}
+	for row in app.context_menus {
+		for it in row.items {
+			item(&elements, it)
+		}
+	}
+	// Every ID the driver sees is one element's.
+	for el, i in elements {
+		for other in elements[:i] {
+			testing.expectf(t, el.info.id != other.info.id, "%v and %v share an ID", el.info, other.info, loc = loc)
+		}
+	}
+	delete(resolved.elements)
+	return {elements = elements[:], allocator = context.allocator, transform = resolved.transform, has_canvas = true}
+}
+
+// add_control is the Add Slide command as a driver finds it.
+add_control :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (kind: dagda.Element_Kind, text: string, actions: dagda.Action_Set) {
+	resolved := driver_frame(t, w, loc)
 	defer dagda.frame_destroy(&resolved)
 	el, found := dagda.find(resolved, w.add_id)
 	testing.expect(t, found, "no Add Slide element", loc = loc)
@@ -842,11 +881,12 @@ add_control :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (kind
 	return el.kind, el.text, el.actions
 }
 
-// activate does what the host does for a click or an agent's invoke:
-// it dispatches through the resolved frame to the app's handler.
+// activate does what the host does for a driver's invoke: it dispatches
+// through the frame the driver sees to the app's handler.
 activate :: proc(w: ^Window, id: dagda.Object_Id) -> dagda.Invoke_Result {
 	app := window_app(w)
-	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	t: testing.T
+	resolved := driver_frame(&t, w)
 	defer dagda.frame_destroy(&resolved)
 	return dagda.invoke(resolved, id, .Activate, app.handle, app.user_data)
 }
@@ -905,10 +945,14 @@ test_add_slide_button_appends_and_stops_when_full :: proc(t: ^testing.T) {
 	testing.expect(t, ids_of(&f.window, {a, b}) == before)
 
 	// Full: the same element, no longer a button, and nothing changes.
+	// The toolbar's button says why.
 	kind, text, actions = add_control(t, &f.window)
 	testing.expect_value(t, kind, dagda.Element_Kind.Label)
-	testing.expect_value(t, text, DECK_FULL_LABEL)
+	testing.expect_value(t, text, ADD_SLIDE_LABEL)
 	testing.expect(t, .Activate not_in actions)
+	toolbar_add := shown(t, &f.window, f.window.toolbar_ids[2])
+	testing.expect_value(t, toolbar_add.kind, dagda.Element_Kind.Label)
+	testing.expect_value(t, toolbar_add.text, DECK_FULL_LABEL)
 	testing.expect_value(t, f.window.add_id, button)
 	full := f.doc.revision
 	testing.expect_value(t, activate(&f.window, button), dagda.Invoke_Result.Unsupported_Action)
@@ -969,8 +1013,7 @@ test_add_slide_is_recorded_as_person_or_agent_of_the_desktop_author :: proc(t: ^
 // control_kind is what one of the window's controls resolves to: a
 // button that can be activated, or a label that cannot.
 control_kind :: proc(t: ^testing.T, w: ^Window, id: dagda.Object_Id, role: string, loc := #caller_location) -> dagda.Element_Kind {
-	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
-	testing.expect(t, ok, "two elements share an ID", loc = loc)
+	resolved := driver_frame(t, w, loc)
 	defer dagda.frame_destroy(&resolved)
 	el, found := dagda.find(resolved, id)
 	testing.expect(t, found, loc = loc)
@@ -1068,12 +1111,6 @@ test_move_up_and_down_follow_the_selected_slide :: proc(t: ^testing.T) {
 
 // --- A full outline ---
 
-// is_parked reports whether an element is kept wholly beside the canvas,
-// where it is not painted and cannot be clicked.
-is_parked :: proc(el: dagda.Resolved_Element) -> bool {
-	return el.canvas_bounds.x >= WINDOW_SIZE.width
-}
-
 // in_canvas reports whether a rectangle lies wholly inside the window.
 in_canvas :: proc(r: dagda.Rect) -> bool {
 	return r.x >= 0 && r.y >= 0 && r.x + r.width <= WINDOW_SIZE.width && r.y + r.height <= WINDOW_SIZE.height
@@ -1096,11 +1133,11 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	Placed :: struct {
-		add, undo, save, file, edit, view, slide, status: dagda.Rect,
+		save, undo, add, status: dagda.Rect,
 	}
 	placed :: proc(t: ^testing.T, w: ^Window, resolved: dagda.Frame) -> (p: Placed) {
-		ids := [8]dagda.Object_Id{w.add_id, w.undo_id, w.save_id, w.menu_ids[.File], w.menu_ids[.Edit], w.menu_ids[.View], w.menu_ids[.Slide], w.status_id}
-		out := [8]^dagda.Rect{&p.add, &p.undo, &p.save, &p.file, &p.edit, &p.view, &p.slide, &p.status}
+		ids := [4]dagda.Object_Id{w.toolbar_ids[0], w.toolbar_ids[1], w.toolbar_ids[2], w.status_id}
+		out := [4]^dagda.Rect{&p.save, &p.undo, &p.add, &p.status}
 		for id, i in ids {
 			el, found := dagda.find(resolved, id)
 			testing.expect(t, found)
@@ -1123,18 +1160,13 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 			defer dagda.frame_destroy(&resolved)
 			rows := 0
 			for el, i in resolved.elements {
-				// A command nothing shows is kept beside the canvas.
-				if is_parked(el) {
-					continue
-				}
 				testing.expectf(t, in_canvas(el.canvas_bounds), "%v is not wholly in the window with %d slides", el.info, count)
+				// The host's menu bar is across the top.
+				testing.expectf(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT, "%v is under the menu bar", el.info)
 				if el.info.role == deck.ROLE_TITLE {
 					rows += 1
 				}
 				for other in resolved.elements[:i] {
-					if is_parked(other) {
-						continue
-					}
 					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY) && other.info.role == ROLE_SLIDE
 					testing.expectf(t, on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
@@ -1364,40 +1396,35 @@ test_duplicate_stops_when_the_deck_is_full :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
 }
 
-// --- The Compact layout: menu bar and toolbar ---
+// --- The Compact layout: the host's menu bar, the toolbar, row menus ---
 
-// Shown is one element of a resolved frame, copied out so it can be read
+// Shown is one element as a driver sees it, copied out so it can be read
 // after the frame is gone.
 Shown :: struct {
-	found:  bool,
-	id:     dagda.Object_Id,
-	role:   string,
-	kind:   dagda.Element_Kind,
-	text:   string,
-	bounds: dagda.Rect,
-	parked: bool,
-	// What a click in its middle reaches.
-	on_top: bool,
+	found:   bool,
+	id:      dagda.Object_Id,
+	role:    string,
+	kind:    dagda.Element_Kind,
+	text:    string,
+	bounds:  dagda.Rect,
+	// A menu item, which the host draws, rather than a canvas element.
+	overlay: bool,
 }
 
-// shown is an element as the host would resolve it now.
 shown :: proc(t: ^testing.T, w: ^Window, id: dagda.Object_Id, loc := #caller_location) -> (s: Shown) {
-	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
-	testing.expect(t, ok, "two elements share an ID", loc = loc)
+	resolved := driver_frame(t, w, loc)
 	defer dagda.frame_destroy(&resolved)
 	el, found := dagda.find(resolved, id)
 	if !found {
 		return
 	}
-	middle := dagda.Point{x = el.bounds.x + el.bounds.width / 2, y = el.bounds.y + el.bounds.height / 2}
-	hit, was_hit := dagda.hit_test(resolved, middle)
 	testing.expect_value(t, .Activate in el.actions, el.kind == .Button, loc = loc)
-	return {found = true, id = id, role = el.info.role, kind = el.kind, text = el.text, bounds = el.canvas_bounds, parked = is_parked(el), on_top = was_hit && hit == id}
+	return {found = true, id = id, role = el.info.role, kind = el.kind, text = el.text, bounds = el.canvas_bounds, overlay = el.window_overlay}
 }
 
-// roles_shown counts the elements with a role, parked ones included.
+// roles_shown counts the elements a driver sees with a role.
 roles_shown :: proc(t: ^testing.T, w: ^Window, role: string) -> (count: int) {
-	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	resolved := driver_frame(t, w)
 	defer dagda.frame_destroy(&resolved)
 	for el in resolved.elements {
 		if el.info.role == role {
@@ -1407,8 +1434,24 @@ roles_shown :: proc(t: ^testing.T, w: ^Window, role: string) -> (count: int) {
 	return
 }
 
+// row_slot is the row menu that belongs to a slide.
+row_slot :: proc(t: ^testing.T, w: ^Window, slide: deck.Slide_Id, loc := #caller_location) -> int {
+	window_canvas(w)
+	for owner, slot in w.menus.row_slide {
+		if owner == slide {
+			return slot
+		}
+	}
+	testing.expectf(t, false, "slide %v has no row menu", slide, loc = loc)
+	return 0
+}
+
+row_item :: proc(w: ^Window, slot: int, command: Slide_Command) -> sdlhost.Menu_Item {
+	return w.menus.row_items[slot][int(command)]
+}
+
 @(test)
-test_compact_layout_is_a_menu_bar_over_a_short_toolbar :: proc(t: ^testing.T) {
+test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) {
 		return
@@ -1416,120 +1459,64 @@ test_compact_layout_is_a_menu_bar_over_a_short_toolbar :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	testing.expect_value(t, w.layout, Toolbar_Layout.Compact)
-	testing.expect_value(t, w.open_menu, Menu.None)
+	window_canvas(w)
+	app := window_app(w)
 
-	// Four titles, left to right across the top, each a button.
-	titles := MENU_TITLES
-	left := f32(-1)
-	for menu in ([4]Menu{.File, .Edit, .View, .Slide}) {
-		title := shown(t, w, w.menu_ids[menu])
-		testing.expect(t, title.found && title.on_top && !title.parked)
-		testing.expect_value(t, title.role, ROLE_MENU_TITLE)
-		testing.expect_value(t, title.kind, dagda.Element_Kind.Button)
-		testing.expect_value(t, title.text, titles[menu])
-		testing.expect(t, title.bounds.x > left && title.bounds.y + title.bounds.height <= MENU_BAR_HEIGHT)
-		left = title.bounds.x + title.bounds.width
-	}
-	testing.expect_value(t, roles_shown(t, w, ROLE_MENU_TITLE), 4)
-
-	// The toolbar: Save, Undo and Add Slide under the menu bar, each the
-	// command's own element. An untitled deck with nothing done has
-	// nothing to save or undo.
-	save, undo, add := shown(t, w, w.save_id), shown(t, w, w.undo_id), shown(t, w, w.add_id)
-	for control in ([3]Shown{save, undo, add}) {
-		testing.expect(t, control.found && control.on_top && !control.parked)
-		testing.expect(t, control.bounds.y >= MENU_BAR_HEIGHT && control.bounds.y + control.bounds.height <= OUTLINE_ROW.y)
-	}
-	testing.expect(t, save.bounds.x < undo.bounds.x && undo.bounds.x < add.bounds.x)
-	testing.expect_value(t, save.role, ROLE_SAVE)
-	testing.expect_value(t, undo.role, ROLE_UNDO)
-	testing.expect_value(t, add.role, ROLE_ADD_SLIDE)
-	testing.expect_value(t, save.kind, dagda.Element_Kind.Label)
-	testing.expect_value(t, undo.kind, dagda.Element_Kind.Label)
-	testing.expect_value(t, add.kind, dagda.Element_Kind.Button)
-	testing.expect_value(t, add.text, ADD_SLIDE_LABEL)
-
-	// The commands only a menu shows are still in the frame, once each,
-	// beside the canvas, as available as they would be in the menu.
+	// Four menus, each listing its commands in order under their roles.
+	testing.expect_value(t, len(app.menus), 4)
+	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
+	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
+	for menu, i in app.menus {
+		testing.expect_value(t, menu.text, titles[i])
+		testing.expect_value(t, len(menu.items), len(want[i]))
+		for command, k in want[i] {
+			item := menu.items[k]
+			testing.expect_value(t, item.info.id, command_id(w, command)^)
+			testing.expect_value(t, item.info.role, roles[command])
+			testing.expect_value(t, item.text, command_label(w, command))
+			testing.expect_value(t, item.enabled, command_available(w, command))
+		}
+	}
+	// An untitled deck has nowhere to save and nothing to undo; the first
+	// slide is selected, so it cannot move up.
+	testing.expect(t, !app.menus[0].items[0].enabled)
+	testing.expect(t, !app.menus[1].items[0].enabled)
+	testing.expect(t, app.menus[3].items[1].enabled)
+	testing.expect(t, !app.menus[3].items[2].enabled)
+	testing.expect(t, app.menus[3].items[3].enabled)
+
+	// A driver finds every command's role exactly once, on its menu item.
 	for command in Command {
-		testing.expect_value(t, roles_shown(t, w, roles[command]), command == .Toggle_Toolbar ? 0 : 1)
+		testing.expect_value(t, roles_shown(t, w, roles[command]), 1)
+		item := shown(t, w, command_id(w, command)^)
+		testing.expect(t, item.found && item.overlay)
+		testing.expect_value(t, item.kind == .Button, command_available(w, command))
 	}
-	for command in ([4]Command{.Save_As, .Duplicate, .Move_Up, .Move_Down}) {
-		kept := shown(t, w, command_id(w, command)^)
-		testing.expect(t, kept.found && kept.parked && !kept.on_top)
-		testing.expect_value(t, kept.role, roles[command])
-		testing.expect_value(t, kept.kind == .Button, command_available(w, command))
+
+	// The toolbar: Save, Undo and Add Slide, under the host's menu bar,
+	// above the outline, with roles of their own.
+	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	defer dagda.frame_destroy(&resolved)
+	toolbar_roles := TOOLBAR_ROLES
+	left := f32(0)
+	for command, i in TOOLBAR_COMMANDS {
+		el, found := dagda.find(resolved, w.toolbar_ids[i])
+		testing.expect(t, found)
+		testing.expect_value(t, el.info.role, toolbar_roles[i])
+		testing.expect_value(t, el.kind == .Button, command_available(w, command))
+		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= OUTLINE_ROW.y)
+		testing.expect(t, el.canvas_bounds.x > left)
+		left = el.canvas_bounds.x + el.canvas_bounds.width
 	}
-	testing.expect_value(t, shown(t, w, w.dup_id).kind, dagda.Element_Kind.Button)
-	testing.expect_value(t, shown(t, w, w.up_id).kind, dagda.Element_Kind.Label)
-	testing.expect_value(t, shown(t, w, w.down_id).kind, dagda.Element_Kind.Button)
-	testing.expect_value(t, roles_shown(t, w, ROLE_MENU_ITEM), 0)
-}
-
-@(test)
-test_a_menu_opens_under_its_title_over_what_is_below :: proc(t: ^testing.T) {
-	f: Fixture
-	if !start(t, &f) {
-		return
+	// The only buttons on the canvas, and so the only Tab stops besides
+	// the text fields, are the toolbar's. Nothing is kept off screen.
+	for el in resolved.elements {
+		testing.expectf(t, in_canvas(el.canvas_bounds), "%v is off the canvas", el.info)
+		if el.kind == .Button {
+			testing.expectf(t, el.info.id == w.toolbar_ids[0] || el.info.id == w.toolbar_ids[1] || el.info.id == w.toolbar_ids[2], "%v is a button off the toolbar", el.info)
+		}
 	}
-	defer deck.destroy(&f.doc)
-	w := &f.window
-	revision := f.doc.revision
-	slide := w.menu_ids[.Slide]
-	testing.expect_value(t, activate(w, slide), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.open_menu, Menu.Slide)
-	testing.expect_value(t, f.doc.revision, revision)
-
-	// Add Slide, Duplicate, Move Up, Move Down, in a column from under
-	// the title, each on top of whatever it lies over. The first slide
-	// is selected, so there is no moving it up.
-	title := shown(t, w, slide)
-	items := [4]Shown{shown(t, w, w.item_ids[.Add_Slide]), shown(t, w, w.dup_id), shown(t, w, w.up_id), shown(t, w, w.down_id)}
-	texts := [4]string{ADD_SLIDE_LABEL, DUPLICATE_LABEL, MOVE_UP_LABEL, MOVE_DOWN_LABEL}
-	roles := [4]string{ROLE_MENU_ITEM, ROLE_DUPLICATE, ROLE_MOVE_UP, ROLE_MOVE_DOWN}
-	kinds := [4]dagda.Element_Kind{.Button, .Button, .Label, .Button}
-	below := title.bounds.y + title.bounds.height
-	for item, i in items {
-		testing.expect(t, item.found && item.on_top && !item.parked)
-		testing.expect_value(t, item.text, texts[i])
-		testing.expect_value(t, item.role, roles[i])
-		testing.expect_value(t, item.kind, kinds[i])
-		testing.expect_value(t, item.bounds.x, title.bounds.x)
-		testing.expect(t, item.bounds.y >= below && in_canvas(item.bounds))
-		below = item.bounds.y + item.bounds.height
-	}
-	// The menu reaches down over the toolbar and the outline.
-	testing.expect(t, below > OUTLINE_ROW.y)
-	// The toolbar's own Add Slide is still the command's element.
-	testing.expect_value(t, shown(t, w, w.add_id).role, ROLE_ADD_SLIDE)
-	testing.expect_value(t, roles_shown(t, w, ROLE_ADD_SLIDE), 1)
-
-	// Another title replaces the open menu; the open one's title closes it.
-	testing.expect_value(t, activate(w, w.menu_ids[.File]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.open_menu, Menu.File)
-	testing.expect(t, shown(t, w, w.dup_id).parked)
-	testing.expect_value(t, shown(t, w, w.item_ids[.Save]).text, SAVE_LABEL)
-	testing.expect(t, !shown(t, w, w.save_as_id).parked)
-	testing.expect_value(t, activate(w, w.menu_ids[.File]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.open_menu, Menu.None)
-	testing.expect(t, !shown(t, w, w.item_ids[.Save]).found)
-
-	// A press on the open menu leaves it open; a press anywhere else
-	// closes it, and still does what it does there.
-	testing.expect_value(t, activate(w, slide), dagda.Invoke_Result.Applied)
-	testing.expect(t, !press(&f, w.dup_id))
-	testing.expect(t, !press(&f, slide))
-	testing.expect_value(t, w.open_menu, Menu.Slide)
-	testing.expect(t, press(&f, f.b.object.id))
-	testing.expect_value(t, w.open_menu, Menu.None)
-	testing.expect_value(t, w.selected, f.b.slide)
-	testing.expect_value(t, activate(w, slide), dagda.Invoke_Result.Applied)
-	testing.expect(t, window_pointer(w, {phase = .Press}))
-	testing.expect_value(t, w.open_menu, Menu.None)
-	// With no menu open a press on nothing is nothing.
-	testing.expect(t, !window_pointer(w, {phase = .Press}))
-	testing.expect_value(t, f.doc.revision, revision)
 }
 
 // A command is one action with one availability rule, wherever it is
@@ -1545,59 +1532,61 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 	w := &f.window
 	a := f.a.object.id
 	agree :: proc(t: ^testing.T, w: ^Window, command: Command, loc := #caller_location) -> dagda.Element_Kind {
-		menus := COMMAND_MENU
-		w.open_menu = menus[command]
-		own, item := shown(t, w, command_id(w, command)^, loc), shown(t, w, w.item_ids[command], loc)
-		w.open_menu = .None
-		testing.expect(t, own.found && item.found, loc = loc)
-		testing.expect_value(t, item.kind, own.kind, loc)
-		testing.expect_value(t, own.kind == .Button, command_available(w, command), loc)
-		return own.kind
+		item := shown(t, w, command_id(w, command)^, loc)
+		for c, i in TOOLBAR_COMMANDS {
+			if c == command {
+				testing.expect_value(t, shown(t, w, w.toolbar_ids[i], loc).kind, item.kind, loc)
+			}
+		}
+		testing.expect_value(t, item.kind == .Button, command_available(w, command), loc)
+		return item.kind
 	}
 
 	// Undo: nothing to undo, then one edit, undone from the toolbar; then
-	// another, undone from the Edit menu, which closes.
+	// another, undone from the Edit menu.
 	testing.expect_value(t, agree(t, w, .Undo), dagda.Element_Kind.Label)
+	testing.expect_value(t, activate(w, w.toolbar_ids[1]), dagda.Invoke_Result.Unsupported_Action)
 	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Unsupported_Action)
 	testing.expect(t, window_commit(w, a, "Renamed once"))
 	testing.expect_value(t, agree(t, w, .Undo), dagda.Element_Kind.Button)
-	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Applied)
+	testing.expect_value(t, activate(w, w.toolbar_ids[1]), dagda.Invoke_Result.Applied)
 	expect_text(t, &f, a, FIRST)
 	testing.expect(t, window_commit(w, a, "Renamed twice"))
-	testing.expect_value(t, activate(w, w.menu_ids[.Edit]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, activate(w, w.item_ids[.Undo]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.open_menu, Menu.None)
+	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Applied)
 	expect_text(t, &f, a, FIRST)
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
 	testing.expect_value(t, agree(t, w, .Undo), dagda.Element_Kind.Label)
 
 	// Add Slide from the Slide menu, then from the toolbar, up to the
-	// limit. Both stop there, and so does Duplicate.
+	// limit. Both stop there, and so does Duplicate, on the Slide menu and
+	// on every row's menu.
 	revision := f.doc.revision
-	testing.expect_value(t, activate(w, w.menu_ids[.Slide]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, activate(w, w.item_ids[.Add_Slide]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, w.open_menu, Menu.None)
+	testing.expect(t, window_action(w, w.add_id, .Activate))
 	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 	testing.expect_value(t, f.doc.revision, revision + 1)
 	for deck.slide_count(&f.doc) < deck.MAX_SLIDES {
 		testing.expect_value(t, agree(t, w, .Add_Slide), dagda.Element_Kind.Button)
-		testing.expect_value(t, activate(w, w.add_id), dagda.Invoke_Result.Applied)
+		testing.expect_value(t, activate(w, w.toolbar_ids[2]), dagda.Invoke_Result.Applied)
 	}
 	testing.expect_value(t, agree(t, w, .Add_Slide), dagda.Element_Kind.Label)
-	testing.expect_value(t, shown(t, w, w.add_id).text, DECK_FULL_LABEL)
-	w.open_menu = .Slide
-	testing.expect_value(t, shown(t, w, w.item_ids[.Add_Slide]).text, ADD_SLIDE_LABEL)
-	testing.expect_value(t, shown(t, w, w.dup_id).kind, dagda.Element_Kind.Label)
+	testing.expect_value(t, agree(t, w, .Duplicate), dagda.Element_Kind.Label)
+	testing.expect_value(t, shown(t, w, w.toolbar_ids[2]).text, DECK_FULL_LABEL)
+	testing.expect_value(t, shown(t, w, w.add_id).text, ADD_SLIDE_LABEL)
+	order, count := deck.slide_order(&f.doc)
+	for slide in order[:count] {
+		testing.expect(t, !row_item(w, row_slot(t, w, slide), .Duplicate).enabled)
+	}
 	full := f.doc.revision
-	for id in ([3]dagda.Object_Id{w.add_id, w.item_ids[.Add_Slide], w.dup_id}) {
+	for id in ([3]dagda.Object_Id{w.add_id, w.toolbar_ids[2], w.dup_id}) {
 		testing.expect_value(t, activate(w, id), dagda.Invoke_Result.Unsupported_Action)
 		// Even an activation that reached the handler directly.
 		changed, handled := menu_action(w, id, .Driver)
 		testing.expect(t, handled && !changed)
 	}
+	changed, handled := menu_action(w, row_item(w, row_slot(t, w, order[3]), .Duplicate).info.id, .Local)
+	testing.expect(t, handled && !changed)
 	testing.expect_value(t, deck.slide_count(&f.doc), deck.MAX_SLIDES)
 	testing.expect_value(t, f.doc.revision, full)
-	testing.expect_value(t, w.open_menu, Menu.Slide)
 }
 
 @(test)
@@ -1615,68 +1604,174 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	for id, i in before_ids {
 		ids[i] = id^
 	}
-	row, headline, add := shown(t, w, a), shown(t, w, headline_id(w, a)), shown(t, w, w.add_id)
-
-	testing.expect_value(t, activate(w, w.menu_ids[.View]), dagda.Invoke_Result.Applied)
+	row, headline, add := shown(t, w, a), shown(t, w, headline_id(w, a)), shown(t, w, w.toolbar_ids[2])
 	toggle := shown(t, w, w.toggle_toolbar_id)
-	testing.expect(t, toggle.found && toggle.on_top)
+	testing.expect(t, toggle.found && toggle.overlay)
 	testing.expect_value(t, toggle.role, ROLE_TOGGLE_TOOLBAR)
 	testing.expect_value(t, toggle.text, HIDE_TOOLBAR_LABEL)
+
 	// A driver does not rearrange the person's window.
 	changed, handled := menu_action(w, w.toggle_toolbar_id, .Driver)
 	testing.expect(t, handled && !changed && !w.toolbar_hidden)
-	testing.expect_value(t, w.open_menu, Menu.View)
 
-	testing.expect_value(t, activate(w, w.toggle_toolbar_id), dagda.Invoke_Result.Applied)
-	testing.expect(t, w.toolbar_hidden)
-	testing.expect_value(t, w.open_menu, Menu.None)
-	// No toolbar: its three commands are kept beside the canvas with the
-	// others, under the same IDs and roles, and everything below has
-	// moved up into the room.
-	for command in TOOLBAR_COMMANDS {
-		kept := shown(t, w, command_id(w, command)^)
-		testing.expect(t, kept.found && kept.parked)
-		testing.expect_value(t, kept.kind == .Button, command_available(w, command))
+	changed, handled = menu_action(w, w.toggle_toolbar_id, .Local)
+	testing.expect(t, handled && changed && w.toolbar_hidden)
+	testing.expect_value(t, shown(t, w, w.toggle_toolbar_id).text, SHOW_TOOLBAR_LABEL)
+	// No toolbar: its buttons are gone from the frame, everything below
+	// has moved up into the room, and every command is still found by its
+	// role and still runs.
+	for id in w.toolbar_ids {
+		testing.expect(t, !shown(t, w, id).found)
 	}
-	testing.expect_value(t, shown(t, w, w.add_id).role, ROLE_ADD_SLIDE)
+	roles := COMMAND_ROLES
+	for command in Command {
+		testing.expect_value(t, roles_shown(t, w, roles[command]), 1)
+	}
 	testing.expect_value(t, shown(t, w, a).bounds.y, row.bounds.y - TOOLBAR_STEP)
 	testing.expect_value(t, shown(t, w, headline_id(w, a)).bounds.y, headline.bounds.y - TOOLBAR_STEP)
-	testing.expect_value(t, shown(t, w, w.menu_ids[.View]).bounds.y, MENU_TITLE.y)
-	// A parked command still runs for a driver, which opens no menu.
-	_, driven := menu_action(w, w.add_id, .Driver)
-	testing.expect(t, driven)
-	testing.expect_value(t, deck.slide_count(&f.doc), 3)
-	testing.expect_value(t, w.open_menu, Menu.None)
-	// In the Slide menu the item is now the command's own element.
-	testing.expect_value(t, activate(w, w.menu_ids[.Slide]), dagda.Invoke_Result.Applied)
-	item := shown(t, w, w.add_id)
-	testing.expect(t, item.on_top && !item.parked)
-	testing.expect_value(t, item.role, ROLE_ADD_SLIDE)
-	testing.expect(t, !shown(t, w, w.item_ids[.Add_Slide]).found)
 	testing.expect_value(t, activate(w, w.add_id), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, deck.slide_count(&f.doc), 4)
+	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 
 	// Show it again: everything is where it was, under the IDs it had.
-	testing.expect_value(t, activate(w, w.menu_ids[.View]), dagda.Invoke_Result.Applied)
-	testing.expect_value(t, shown(t, w, w.toggle_toolbar_id).text, SHOW_TOOLBAR_LABEL)
-	testing.expect_value(t, activate(w, w.toggle_toolbar_id), dagda.Invoke_Result.Applied)
-	testing.expect(t, !w.toolbar_hidden)
-	testing.expect(t, shown(t, w, w.add_id).bounds == add.bounds)
+	changed, handled = menu_action(w, w.toggle_toolbar_id, .Local)
+	testing.expect(t, handled && changed && !w.toolbar_hidden)
+	testing.expect(t, shown(t, w, w.toolbar_ids[2]).bounds == add.bounds)
 	testing.expect(t, shown(t, w, a).bounds == row.bounds)
 	after_ids, n := view_ids(w)
 	for id, i in after_ids[:n] {
 		testing.expect_value(t, id^, ids[i])
 	}
 	// Hiding and showing is not an edit.
-	testing.expect_value(t, f.doc.revision, revision + 2)
+	testing.expect_value(t, f.doc.revision, revision + 1)
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
 }
 
-// Duplicate from the Slide menu: the person's activation selects the
-// copy and closes the menu; a driver's leaves the selection, the
-// person's fields and their open menu as they are, and opens none.
+// Each outline row has a menu bound to its slide: Duplicate Slide, Move
+// Up and Move Down, available by where that slide is.
 @(test)
-test_duplicate_from_the_menu_keeps_its_selection_rules :: proc(t: ^testing.T) {
+test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
+	f: Fixture
+	buf: [256]u8
+	doc := document(buf[:], {{5, 6, "a"}, {3, 4, "b"}, {1, 2, "c"}, {7, 8, "d"}})
+	if !testing.expect_value(t, deck.load(&f.doc, doc), deck.Codec_Error.None) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+		return
+	}
+	w := &f.window
+	window_canvas(w)
+	app := window_app(w)
+	testing.expect_value(t, len(app.context_menus), deck.MAX_SLIDES)
+	labels := SLIDE_COMMAND_LABELS
+	roles := SLIDE_COMMAND_ROLES
+	// One menu per slide, aimed at its row; the rest aim at nothing.
+	aimed := 0
+	for row in app.context_menus {
+		if row.target_id == 0 {
+			for item in row.items {
+				testing.expect(t, !item.enabled)
+			}
+			continue
+		}
+		aimed += 1
+		testing.expect(t, is_title(w, row.target_id))
+		testing.expect_value(t, len(row.items), 3)
+		for item, k in row.items {
+			testing.expect_value(t, item.text, labels[Slide_Command(k)])
+			testing.expect_value(t, item.info.role, roles[Slide_Command(k)])
+		}
+	}
+	testing.expect_value(t, aimed, 4)
+	// First, middle and last.
+	first, middle, last := row_slot(t, w, 5), row_slot(t, w, 3), row_slot(t, w, 7)
+	testing.expect_value(t, app.context_menus[first].target_id, dagda.Object_Id(6))
+	testing.expect(t, row_item(w, first, .Duplicate).enabled && !row_item(w, first, .Move_Up).enabled && row_item(w, first, .Move_Down).enabled)
+	testing.expect(t, row_item(w, middle, .Move_Up).enabled && row_item(w, middle, .Move_Down).enabled)
+	testing.expect(t, row_item(w, last, .Move_Up).enabled && !row_item(w, last, .Move_Down).enabled)
+
+	// B's Move Down acts on B, not the selected slide, and the selection
+	// and the slide on the canvas stay. One revision.
+	revision := f.doc.revision
+	selected := w.selected
+	headline := headline_id(w, 6)
+	down := row_item(w, middle, .Move_Down).info.id
+	testing.expect_value(t, activate(w, down), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {6, 2, 4, 8})
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	testing.expect_value(t, w.selected, selected)
+	testing.expect_value(t, headline_id(w, 6), headline)
+	// The menu stays with its slide: same slot, same item IDs, availability
+	// from where the slide is now.
+	testing.expect_value(t, row_slot(t, w, 3), middle)
+	testing.expect_value(t, row_item(w, middle, .Move_Down).info.id, down)
+	testing.expect_value(t, app.context_menus[middle].target_id, dagda.Object_Id(4))
+
+	// Someone else reorders the deck: B's items still act on B, wherever
+	// it is when one is chosen.
+	testing.expect_value(t, deck.move_slide(&f.doc, 3, 3, AGENT), deck.Error.None)
+	expect_resolves(t, w, {6, 2, 8, 4})
+	testing.expect(t, !row_item(w, middle, .Move_Down).enabled)
+	testing.expect_value(t, activate(w, down), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect_value(t, activate(w, row_item(w, middle, .Move_Up).info.id), dagda.Invoke_Result.Applied)
+	expect_resolves(t, w, {6, 2, 4, 8})
+	testing.expect_value(t, f.doc.revision, revision + 3)
+	testing.expect_value(t, w.selected, selected)
+}
+
+// Duplicate Slide on a row's menu copies that row's slide. The person's
+// activation selects the copy; a driver's leaves the selection, and the
+// person's fields, where they are.
+@(test)
+test_row_menu_duplicate_follows_add_slides_selection_rules :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	a, b := f.a.object.id, f.b.object.id
+	window_canvas(w)
+	source, headline, body := w.selected, headline_id(w, a), w.multiline[0]
+	before := ids_of(w, {a, b})
+	b_slot := row_slot(t, w, f.b.slide)
+	duplicate_b := row_item(w, b_slot, .Duplicate).info.id
+
+	// A driver duplicates B: one copy, right after B; nothing of the
+	// person's moves.
+	revision := f.doc.revision
+	changed, handled := menu_action(w, duplicate_b, .Driver)
+	testing.expect(t, changed && handled)
+	order, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 3)
+	testing.expect_value(t, order[1], f.b.slide)
+	testing.expect_value(t, f.doc.revision, revision + 1)
+	window_canvas(w)
+	testing.expect_value(t, w.selected, source)
+	testing.expect_value(t, headline_id(w, a), headline)
+	testing.expect_value(t, w.multiline[0], body)
+	testing.expect(t, ids_of(w, {a, b}) == before)
+	copy, _ := deck.find_title(&f.doc, order[2], deck.ROLE_TITLE)
+	expect_text(t, &f, copy.object.id, SECOND)
+	// The copy has a menu of its own; B's is still B's.
+	testing.expect(t, row_slot(t, w, order[2]) != b_slot)
+	testing.expect_value(t, row_slot(t, w, f.b.slide), b_slot)
+
+	// The person duplicates B: the new copy is right after B and selected.
+	changed, handled = menu_action(w, duplicate_b, .Local)
+	testing.expect(t, changed && handled)
+	order, count = deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 4)
+	testing.expect_value(t, order[1], f.b.slide)
+	testing.expect_value(t, w.selected, order[2])
+	testing.expect_value(t, f.doc.revision, revision + 2)
+}
+
+// The Slide menu's Duplicate acts on the selected slide, for the person
+// and for a driver, and only the person's selects the copy.
+@(test)
+test_duplicate_from_the_slide_menu_keeps_its_selection_rules :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) {
 		return
@@ -1688,35 +1783,18 @@ test_duplicate_from_the_menu_keeps_its_selection_rules :: proc(t: ^testing.T) {
 	source, headline, body := w.selected, headline_id(w, a), w.multiline[0]
 	before := ids_of(w, {a, b})
 
-	// A driver, with no menu open: it finds the command beside the canvas.
-	testing.expect(t, shown(t, w, w.dup_id).parked)
-	changed, handled := menu_action(w, w.dup_id, .Driver)
-	testing.expect(t, changed && handled)
-	testing.expect_value(t, w.open_menu, Menu.None)
-	// A driver, while the person has the Slide menu open.
-	testing.expect_value(t, activate(w, w.menu_ids[.Slide]), dagda.Invoke_Result.Applied)
-	changed, handled = menu_action(w, w.dup_id, .Driver)
-	testing.expect(t, changed && handled)
-	testing.expect_value(t, w.open_menu, Menu.Slide)
-	// A driver cannot open or close the person's menus.
-	changed, handled = menu_action(w, w.menu_ids[.File], .Driver)
-	testing.expect(t, handled && !changed)
-	testing.expect_value(t, w.open_menu, Menu.Slide)
+	testing.expect_value(t, activate(w, w.dup_id), dagda.Invoke_Result.Applied)
 	window_canvas(w)
-	testing.expect_value(t, deck.slide_count(&f.doc), 4)
+	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 	testing.expect_value(t, w.selected, source)
 	testing.expect_value(t, headline_id(w, a), headline)
 	testing.expect_value(t, w.multiline[0], body)
 	testing.expect(t, ids_of(w, {a, b}) == before)
 
-	// The person, from the open menu.
-	changed, handled = menu_action(w, w.dup_id, .Local)
+	changed, handled := menu_action(w, w.dup_id, .Local)
 	testing.expect(t, changed && handled)
-	testing.expect_value(t, w.open_menu, Menu.None)
 	order, count := deck.slide_order(&f.doc)
-	testing.expect_value(t, count, 5)
+	testing.expect_value(t, count, 4)
 	testing.expect_value(t, order[0], source)
 	testing.expect_value(t, w.selected, order[1])
-	testing.expect(t, w.selected != source)
-	testing.expect(t, shown(t, w, w.dup_id).parked)
 }

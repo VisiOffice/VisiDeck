@@ -22,7 +22,7 @@ AGENT :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Agent}
 
 WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
 
-// Across the top are the menu bar and, under it, the toolbar; see
+// Across the top are the host's menu bar and, under it, the toolbar; see
 // menu.odin. Below them the window is two columns. The left one is the
 // outline: a row for each slide, with room for the largest deck, and the
 // status line under it. The right one is the slide, over the line that
@@ -157,9 +157,9 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 BODY_BOUNDS :: dagda.Rect{x = 408, y = 236, width = 708, height = 256}
 // Room for the largest deck: a row per slide, the mark beside the
 // selected one, the status line, the save line, the slide sheet,
-// headline and body; then an element for each command, a menu item for
-// each command the toolbar also shows, and the four menu titles.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 6 + len(Command) + len(TOOLBAR_COMMANDS) + 4
+// headline and body; then the toolbar. The menus are not canvas
+// elements: the host draws them.
+ELEMENT_COUNT :: deck.MAX_SLIDES + 6 + len(TOOLBAR_COMMANDS)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -180,29 +180,26 @@ Window :: struct {
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
-	// The Add Slide control.
+	// The menu bar's items: Add Slide, Move Up and Move Down, Save and
+	// Save As, Duplicate, Undo, and the View menu's show and hide of the
+	// toolbar. Each carries its command's role; see command_id.
 	add_id:     dagda.Object_Id,
-	// Move Up and Move Down, for the selected slide.
 	up_id:      dagda.Object_Id,
 	down_id:    dagda.Object_Id,
-	// Save and the line that says what the last save came to.
 	save_id:    dagda.Object_Id,
+	// The line that says what the last save came to.
 	save_status_id: dagda.Object_Id,
 	save_as_id: dagda.Object_Id,
 	// The mark beside the selected slide's row.
 	mark_id:    dagda.Object_Id,
-	// The Duplicate control, for the selected slide.
 	dup_id:     dagda.Object_Id,
-	// Undo, and the View menu's show and hide of the toolbar.
 	undo_id:    dagda.Object_Id,
 	toggle_toolbar_id: dagda.Object_Id,
-	// The menu titles. menu_ids[.None] is not used.
-	menu_ids:   [Menu]dagda.Object_Id,
-	// The menu item for a command whose own element is on the toolbar.
-	// Only the toolbar's commands have one.
-	item_ids:   [Command]dagda.Object_Id,
-	// Which menu is open, and whether the toolbar is put away.
-	open_menu:  Menu,
+	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
+	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
+	// What the host borrows for its menu bar and the rows' menus.
+	menus:      Menus,
+	// Whether the toolbar is put away.
 	toolbar_hidden: bool,
 	layout:     Toolbar_Layout,
 	// Where Save writes: the file the deck was opened from, or the one
@@ -281,23 +278,29 @@ view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // that is not a headline, in the order they are given IDs. An element
 // added to the window goes at the end, so the ones before it keep the
 // IDs they would have had.
-// The sheet, the status line, the save line and the mark; a command's
-// element each; four menu titles; a menu item for each toolbar command.
-VIEW_ID_COUNT :: 4 + len(Command) + 4 + len(TOOLBAR_COMMANDS)
+// The sheet, the status line, the save line and the mark; a menu bar item
+// for each command; a toolbar button each; and three items on each row's
+// menu.
+VIEW_ID_COUNT :: 4 + len(Command) + len(TOOLBAR_COMMANDS) + deck.MAX_SLIDES * len(Slide_Command)
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id,
-		&w.menu_ids[.File], &w.menu_ids[.Edit], &w.menu_ids[.View], &w.menu_ids[.Slide],
 	}
 	for id in first {
 		ids[n] = id
 		n += 1
 	}
-	for command in TOOLBAR_COMMANDS {
-		ids[n] = &w.item_ids[command]
+	for &id in w.toolbar_ids {
+		ids[n] = &id
 		n += 1
+	}
+	for &slot in w.menus.row_ids {
+		for &id in slot {
+			ids[n] = &id
+			n += 1
+		}
 	}
 	return
 }
@@ -406,6 +409,7 @@ window_sync :: proc(w: ^Window) {
 			break
 		}
 	}
+	menus_sync(w)
 }
 
 window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
@@ -419,6 +423,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 		return false
 	}
 	w.selected = order[0]
+	menus_init(w)
 	window_sync(w)
 	return true
 }
@@ -433,9 +438,9 @@ window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Ti
 	return bridge.add_slide(&w.bridge, title, actor)
 }
 
-// window_duplicate_selected inserts a copy of the selected slide right
-// after it with deck.duplicate_slide, for an activation that came from
-// origin, and reports whether it did. What is copied, which IDs the copy
+// window_duplicate inserts a copy of a slide right after it with
+// deck.duplicate_slide, for an activation that came from origin, and
+// reports whether it did. What is copied, which IDs the copy
 // gets, what that does to revisions and that it is not part of undo are
 // the deck's rules. The copy holds the committed title and body: a
 // composition still open in a field is not text yet and is not copied.
@@ -445,8 +450,8 @@ window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Ti
 // leaves the selection where it is: the selected slide keeps its row,
 // its headline and body keep their IDs, and whatever the person is
 // typing or composing there stays. A full deck is left as it was.
-window_duplicate_selected :: proc(w: ^Window, origin: sdlhost.Action_Origin) -> bool {
-	copy, err := bridge.duplicate_slide(&w.bridge, w.selected, action_actor(origin))
+window_duplicate :: proc(w: ^Window, slide: deck.Slide_Id, origin: sdlhost.Action_Origin) -> bool {
+	copy, err := bridge.duplicate_slide(&w.bridge, slide, action_actor(origin))
 	if err != .None {
 		return false
 	}
@@ -465,33 +470,46 @@ action_actor :: proc(origin: sdlhost.Action_Origin) -> deck.Actor {
 	return origin == .Driver ? AGENT : PERSON
 }
 
-// selected_position is where the selected slide is in the presentation
-// order, and how many slides there are.
-selected_position :: proc(w: ^Window) -> (index: int, count: int, found: bool) {
+window_duplicate_selected :: proc(w: ^Window, origin: sdlhost.Action_Origin) -> bool {
+	return window_duplicate(w, w.selected, origin)
+}
+
+// slide_position is where a slide is in the presentation order, and how
+// many slides there are.
+slide_position :: proc(w: ^Window, slide: deck.Slide_Id) -> (index: int, count: int, found: bool) {
 	order, n := deck.slide_order(w.doc)
-	for slide, i in order[:n] {
-		if slide == w.selected {
+	for s, i in order[:n] {
+		if s == slide {
 			return i, n, true
 		}
 	}
 	return 0, n, false
 }
 
-// window_move_selected moves the selected slide one place up (step -1)
-// or down (step +1) with deck.move_slide, and reports whether it moved.
+selected_position :: proc(w: ^Window) -> (index: int, count: int, found: bool) {
+	return slide_position(w, w.selected)
+}
+
+// window_move moves a slide one place up (step -1) or down (step +1)
+// with deck.move_slide, from wherever it is now, and reports whether it
+// moved.
 // What a move does to revisions and that it is not part of undo are
 // the deck's rules. The selection is a slide ID, so it goes with the
 // slide: the same slide is selected afterwards, the same headline is on
 // the canvas under the same ID, and whatever is being typed there
 // stays. At the first position there is no up and at the last no down;
 // such a move changes nothing.
-window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
-	index, count, found := selected_position(w)
+window_move :: proc(w: ^Window, slide: deck.Slide_Id, step: int, actor := PERSON) -> bool {
+	index, count, found := slide_position(w, slide)
 	to := index + step
 	if !found || to < 0 || to >= count {
 		return false
 	}
-	return deck.move_slide(w.doc, w.selected, to, actor) == .None
+	return deck.move_slide(w.doc, slide, to, actor) == .None
+}
+
+window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
+	return window_move(w, w.selected, step, actor)
 }
 
 // window_adopt_path makes path the document Save writes to. The
@@ -601,10 +619,10 @@ save_status :: proc(w: ^Window) -> string {
 	return save_error_message(w.save_error)
 }
 
-// window_action is what the host calls when an element is activated: a
-// click on it, Enter or Space with the keyboard on it, or a driver's
-// invoke. Everything that can be activated is a menu title or a
-// command's element; see menu.odin.
+// window_action is what the host calls when an element or a menu item
+// is activated: a click on it, Enter or Space with the keyboard on it,
+// or a driver's invoke. Everything that can be activated is a toolbar
+// button or a menu item; see menu.odin.
 //
 // A local Add Slide or Duplicate activation selects the new slide.
 // Driver activation preserves the person's selection and the identity
@@ -696,12 +714,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = BODY_BOUNDS}
 	n += 1
 	// Everything so far is under the toolbar and moves up when it is
-	// hidden. The menu and the toolbar go last, over all of it.
+	// hidden.
 	lift := content_lift(w)
 	for &el in w.elements[:n] {
 		el.bounds.y -= lift
 	}
-	n += menu_elements(w, w.elements[n:])
+	n += toolbar_elements(w, w.elements[n:])
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 
@@ -727,25 +745,17 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 	return window_undo(user_data)
 }
 
-// window_pointer selects a slide when its outline row is pressed, and
-// closes an open menu when the press is anywhere but on the menu. The
-// press still does whatever it does where it landed.
+// window_pointer selects a slide when its outline row is pressed with
+// the primary button. The host keeps a secondary press, which opens the
+// row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
-	if ev.phase != .Press {
+	if ev.phase != .Press || !ev.has_target || !is_title(w, ev.target_id) {
 		return false
-	}
-	closed := false
-	if w.open_menu != .None && !(ev.has_target && menu_element(w, ev.target_id)) {
-		w.open_menu = .None
-		closed = true
-	}
-	if !ev.has_target || !is_title(w, ev.target_id) {
-		return closed
 	}
 	title, err := deck.snapshot(w.doc, ev.target_id)
 	if err != .None || title.slide == w.selected {
-		return closed
+		return false
 	}
 	w.selected = title.slide
 	return true
@@ -801,5 +811,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
+		menus                 = w.menus.bar[:],
+		context_menus         = w.menus.rows[:],
 	}
 }

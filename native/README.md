@@ -12,7 +12,14 @@ the deck to it and takes finished edits back.
   lines in one undo step. The body retains its document ID across moves.
 - The window has a menu bar (File, Edit, View, Slide) over a short toolbar
   (Save, Undo, Add Slide). Click a menu's title to open it and an item to run
-  it. A click on the title again, or anywhere else, closes it.
+  it, or press F10 (the first menu) or Alt and a title's first letter. Up and
+  Down move through the items, skipping unavailable ones; Left and Right move
+  between menus; Enter runs the item; Escape closes the menu. A click on the
+  title again, or anywhere else, closes it. However a menu closes, the
+  keyboard is back where it was, with the caret and any composition.
+- Right-click an outline row, or press Shift+F10 while its title has the
+  keyboard, for Duplicate Slide, Move Up and Move Down on that row's slide.
+  The slide on the canvas stays where it is.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
   "Untitled slide". It is selected, so its headline is on the slide to click
   and type in. A deck holds twelve slides; at twelve the toolbar's control
@@ -20,7 +27,8 @@ the deck to it and takes finished edits back.
 - Slide > Duplicate inserts a copy of the selected slide right after it, with
   the same title and body. The copy is selected. It is a slide of its own:
   editing either one leaves the other alone. In a full deck it does nothing.
-- Slide > Move Up and Move Down move the selected slide one place.
+- Slide > Move Up and Move Down move the selected slide one place. On a row's
+  menu they move that row's slide, and the selection stays.
 - File holds Save and Save As, and Edit holds Undo.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
@@ -110,32 +118,55 @@ anything to undo.
 Save, Undo and Add Slide are also on the toolbar. Native Open and Present
 are not built and have no entry.
 
-The host has no menus, so these are made of what it has. A title is a button
-(role `menu.title`). An open menu is a column of elements declared last in
-the frame, which puts them on top for painting and for clicks. An available
-item is a button and an unavailable one is a label, as the controls were
-before. `window_pointer` closes the open menu on a press anywhere but on a
-menu; the press still does what it does where it landed.
+The menus are the host's: `App.menus` for the menu bar and
+`App.context_menus` for the rows. The host draws them over the canvas,
+opens and closes them, handles the pointer and the keyboard while one is
+open, and gives the keyboard back to where it was when one closes, with the
+caret, the selection and any composition. A menu and its items are not
+canvas elements and not Tab stops. An item reaches `window_action` as an
+ordinary `Activate`, from the person (`.Local`) or a driver (`.Driver`).
+Both slices are borrowed for the whole run from `Window.menus`;
+`menus_sync`, which runs in the frame builder, keeps each item's ID, text
+and availability up to date there.
 
-Every command but the View toggle is in every frame exactly once under its
-own role, whether or not anything shows it. One that neither the toolbar nor
-the open menu shows is declared beside the canvas, where it is not painted
-and cannot be clicked, so an agent finds and invokes it by role as before
-with no menu open. `inspect` reports such an element with a null
-`visible_canvas_bounds`. When the toolbar already shows a command, the
-menu's item for it is a second element with role `menu.item`.
+A driver finds every command by its role whether or not its menu is open:
+the host lists each item with its role, a button with `activate` while it is
+available and a label without it otherwise, and with empty bounds while its
+menu is closed. A command's role is its menu item's. The toolbar's buttons
+have roles of their own (`toolbar.save`, `toolbar.undo`,
+`toolbar.add_slide`), so each command role names exactly one element. The
+host also lists each menu title, role `menu.title`, under an ID it makes up.
 
-A driver's activation runs the command and nothing else: it does not open or
-close the person's menu, and it cannot open a menu or hide the toolbar. Those
-are the person's view, not the deck.
+A driver's activation runs the command and nothing else: it does not open,
+close or move the person's menu, and it cannot hide the toolbar, which is the
+person's view and not the deck.
 
-What the keyboard does today is what the host does for any button: Tab
-reaches a title, Enter or Space opens it, Tab moves into the open menu, and
-Enter runs the item. See Known gaps for the rest.
+### Row menus
 
-The Add Slide button is a Dagda button (role `deck.add_slide`), so a click,
-Enter or Space with the keyboard on it, and an agent's `invoke` all reach
-`window_action`. The handler reads `sdlhost.current_action_origin()` during
+Every outline row has a menu: Duplicate Slide, Move Up and Move Down (roles
+`outline.duplicate_slide`, `outline.move_up`, `outline.move_down`), acting on
+that row's slide. Twelve context menu slots are declared once. A slot is
+given to a slide when the window first sees it and kept until the slide is
+gone, and its `target_id` is that slide's title ID, which is the row's
+element ID. An open row menu therefore stays with its slide when the order
+changes, and an item chosen later acts on the slide wherever it is then,
+with availability read from where it is then.
+
+| Item | One activation | Available |
+| --- | --- | --- |
+| Duplicate Slide | a copy right after the row's slide; the person's activation selects it, a driver's does not | under twelve slides |
+| Move Up | the row's slide one place earlier; the selection stays | not the first slide |
+| Move Down | the row's slide one place later; the selection stays | not the last slide |
+
+They use the same deck operations and actors as the Slide menu. Add Slide
+appends, so it is on the toolbar and in the Slide menu and not here. Twelve
+rows share each of these roles, as they share the title role. A driver that
+means a particular slide selects nothing: it uses the Slide menu's commands,
+which act on the selected slide.
+
+Add Slide, as a toolbar button or a menu item (role `deck.add_slide`), is
+reached by a click, Enter or Space with the keyboard on it, and an agent's
+`invoke`, and all of them reach `window_action`. The handler reads `sdlhost.current_action_origin()` during
 dispatch. A local activation selects the appended slide. A driver activation
 keeps the current slide, editable field, caret, and any active composition.
 The same reading decides who the add is recorded as: a driver activation is
@@ -241,6 +272,15 @@ otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 `DAGDA_DIR` points the build at a Dagda checkout other than the one
 `scripts/dagda.sh` fetches.
 
+The menus need Dagda's host menu bar and context menus, which are on the
+Dagda branch `feat/sdlhost-menu-bar` and not yet in the commit
+`scripts/dagda.sh` pins. Until the pin moves to the merged commit, build
+against a checkout of that branch:
+
+```sh
+DAGDA_DIR=/path/to/dagda-at-f4a734e ./scripts/native.sh test
+```
+
 ## Known gaps
 
 - The host lays out one canvas per window and paints every element itself. The
@@ -249,15 +289,9 @@ otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
 - Dragging does not select text.
-- The menus have no arrow keys and no Escape, no key opens them, and closing
-  one does not give the keyboard back to the field it came from: a click on a
-  title takes the keyboard from the field as a click on any button does. The
-  host exposes no key events, no focus to save and restore, and no overlay,
-  and this window does not work around that. The request to Dagda is the
-  vault note `Projects/Dagda/Menu Bar Request.md`. `menu_keyboard_gaps` in the
-  acceptance script prints what happens today.
-- An unavailable menu item is drawn as a label, larger and centred, because
-  the host has no disabled button.
-- The commands kept beside the canvas are still Tab stops, so Tab passes
-  through places with nothing drawn after the last menu title.
-- A click outside an open menu both closes it and acts where it landed.
+- Opening a row's menu does not mark the row it belongs to: the host draws
+  the menu at the pointer and does not tell the window that a menu is open or
+  for which element, so the window cannot draw the row as the target.
+- The menu titles' IDs are the host's, chosen from the top of the ID range,
+  which is where the deck allocates body IDs; a title's ID can change when a
+  body with that ID comes on screen.
