@@ -41,6 +41,7 @@ CARET = (255, 206, 84)
 PREEDIT_BG = (62, 78, 118)
 SELECTION_BG = (58, 108, 190)
 FOCUS_BORDER = (108, 178, 255)
+CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
@@ -2442,7 +2443,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     """The caret at ab|cd, a menu opened and dismissed with Escape, then X
     typed: the same field reads abXcd. Once with the File menu, once with
     a row's menu."""
-    row = agent.title(4)
+    row = agent.title(2)
     window.click(metrics.boundary_x(row, row["text"]), metrics.mid_y(row))
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, headline["text"]), metrics.mid_y(headline))
@@ -2458,18 +2459,63 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     assert open_items(agent) == [], "Escape did not close the File menu"
     window.text("X")
     window.settle()
-    text = agent.title(4)["text"]
+    text = agent.title(2)["text"]
     assert text == "abXcd", f"caret at ab|cd, File opened by a click, Down, Escape, X: the field reads {text!r}, want 'abXcd'"
-    other = agent.title(2)
-    window.right_click(other["bounds"]["x"] + 40, metrics.mid_y(other))
+    # Restart at ab|cd on A. Sample the left edge of B's outline, outside
+    # its inspected bounds and clear of the popup anchored inside the row.
+    window.key("ctrl+a")
+    window.text("abcd")
+    headline = agent.one(HEADLINE_ROLE)
+    window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     window.settle()
-    assert [el["role"] for el in open_items(agent)] == list(ROW_ROLES), open_items(agent)
+    other = agent.title(4)
+    old = other["bounds"]
+
+    def edge_pixels(image: Image, box: dict) -> int:
+        strip = {"x": box["x"] - 2, "y": box["y"] + 4, "width": 2, "height": box["height"] - 8}
+        return image.count(strip, CONTEXT_OUTLINE)
+
+    def assert_a_selected() -> None:
+        assert agent.one("outline.selected")["bounds"]["y"] == agent.title(2)["bounds"]["y"]
+        assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
+
+    assert_a_selected()
+    assert edge_pixels(window.screenshot("row-outline-before"), old) == 0
+    window.right_click(old["x"] + 40, metrics.mid_y(other))
+    window.settle()
+    items = open_items(agent)
+    assert [el["role"] for el in items] == list(ROW_ROLES), items
+    assert_a_selected()
+    opened = edge_pixels(window.screenshot("row-outline-open"), agent.title(4)["bounds"])
+    assert opened >= old["height"] - 8, opened
+
+    # A driver invokes B's own Move Up without dismissing the local popup.
+    move_up = next(el for el in items if el["role"] == "outline.move_up")
+    code, reply = agent.call("invoke", str(move_up["id"]), "activate")
+    assert code == 0 and reply["ok"], reply
+    window.settle()
+    assert [el["id"] for el in open_items(agent)] == [el["id"] for el in items]
+    assert_a_selected()
+    new = agent.title(4)["bounds"]
+    assert new["y"] + new["height"] <= old["y"], (old, new)
+    assert agent.title(2)["bounds"] == old
+    moved = window.screenshot("row-outline-moved")
+    at_new, at_old = edge_pixels(moved, new), edge_pixels(moved, old)
+    assert at_new >= new["height"] - 8 and at_old == 0, (at_new, at_old)
+
     window.key("escape")
-    window.text("Y")
     window.settle()
-    text = agent.title(4)["text"]
-    assert text == "abXYcd" and agent.title(2) == other, (text, agent.title(2))
-    print("[menu caret] caret at ab|cd in the headline; a click on File, Down, Escape, then X: 'abXcd'; a right click on the other row, Escape, then Y: 'abXYcd', the other title unchanged")
+    assert open_items(agent) == []
+    assert_a_selected()
+    dismissed = window.screenshot("row-outline-dismissed")
+    assert edge_pixels(dismissed, agent.title(4)["bounds"]) == edge_pixels(dismissed, old) == 0
+    window.text("X")
+    window.settle()
+    assert agent.title(2)["text"] == "abXcd" and agent.title(4)["text"] == other["text"]
+    assert_a_selected()
+    print(f"[menu caret] B's outline moved from y={old['y']} to {new['y']}; "
+          f"edge pixels before/open: 0/{opened}, moved new/old: {at_new}/{at_old}, dismissed: 0; "
+          f"A selected, X produced abXcd, B still {other['text']!r}")
 
 
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
