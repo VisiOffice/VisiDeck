@@ -5,11 +5,14 @@ import "core:strings"
 import "core:sync"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
+import deck "../deck"
+import exporter "../export"
 import sdl "vendor:sdl3"
 
-// Open and Save As share one SDL file dialog at a time. SDL may call
-// back on another thread. Park a copy of the answer under the mutex,
-// then let the next canvas rebuild open or save on the window thread.
+// Open, Save As and Export PDF share one SDL file dialog at a time. SDL
+// may call back on another thread. Park a copy of the answer under the
+// mutex, then let the next canvas rebuild open, save or export on the
+// window thread.
 Save_As_Answer :: struct {
 	mu:      sync.Mutex,
 	handle:  sdlhost.Rebuild_Handle,
@@ -26,6 +29,7 @@ Save_As_Answer :: struct {
 save_as_answer: Save_As_Answer
 
 DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "visideck"}}
+PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
 
 // save_as_deliver parks an answer for the window: a chosen path
 // (copied), a cancel, or failed = true if the chooser did not open.
@@ -60,19 +64,32 @@ save_as_dialog_answered :: proc "c" (_: rawptr, files: [^]cstring, _: i32) {
 choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	start: cstring
 	if current != "" {
-		start = strings.clone_to_cstring(current, context.temp_allocator)
+		suggested := current
+		if w.choosing == .Export_PDF {
+			if strings.has_suffix(current, ".visideck") {
+				suggested = strings.concatenate({current[:len(current) - len(".visideck")], ".pdf"}, context.temp_allocator)
+			} else {
+				suggested = strings.concatenate({current, ".pdf"}, context.temp_allocator)
+			}
+		}
+		start = strings.clone_to_cstring(suggested, context.temp_allocator)
 	}
-	filters := raw_data(DOCUMENT_FILTERS[:])
 	parent := sdl.GetKeyboardFocus()
 	switch w.choosing {
 	case .Open:
-		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start, false)
+		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start, false)
 	case .Save, .Guard_Save:
-		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start)
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start)
+	case .Export_PDF:
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PDF_EXPORT_FILTERS[:]), len(PDF_EXPORT_FILTERS), start)
 	case .None:
 		return false
 	}
 	return true
+}
+
+export_pdf_document :: proc(doc: ^deck.Deck, path: string) -> exporter.Error {
+	return exporter.export_pdf_file(doc, path)
 }
 
 save_as_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
@@ -121,6 +138,7 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 			err = .Chooser_Failed
 			w.save_error = err
 			w.save_tried = true
+			w.status_is_export = false
 		}
 		if guarded {
 			if err != .None {
@@ -128,6 +146,13 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 			} else if chosen {
 				file_execute_pending(w)
 			}
+		}
+	case .Export_PDF:
+		_ = window_export_pdf_chosen(w, path, chosen)
+		if failed {
+			w.export_error = .Chooser_Failed
+			w.export_tried = true
+			w.status_is_export = true
 		}
 	case .None:
 	}

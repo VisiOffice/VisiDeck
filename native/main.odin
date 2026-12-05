@@ -109,6 +109,7 @@ run :: proc() -> int {
 		return 1
 	}
 	defer bullet_layout_destroy(&window.present.bullets)
+	window_set_pdf_exporter(&window, export_pdf_document)
 	app := window_app(&window)
 	choose: Choose_Proc = choose_with_dialog
 	when TEST_ADD_SLIDE {

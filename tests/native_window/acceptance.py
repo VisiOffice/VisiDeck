@@ -217,6 +217,7 @@ COMMAND_MENUS = {
     "deck.redo": "Edit",
     "deck.save": "File",
     "deck.save_as": "File",
+    "deck.export_pdf": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.present": "View",
@@ -2279,7 +2280,7 @@ class CompactMenu(Duplicate):
         deck_revision, depth = agent.status()
         w.key("f10")
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.recent"], open_items(agent)
+        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
@@ -2632,7 +2633,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     open_menu(window, agent, "File")
-    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as"], open_items(agent)
+    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf"], open_items(agent)
     window.key("down")
     window.key("escape")
     window.settle()
