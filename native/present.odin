@@ -68,6 +68,8 @@ Presentation :: struct {
 	body_id:      dagda.Object_Id,
 	position_buf: [32]u8,
 	bullets:      Bullet_Layout,
+	// The window's actual fullscreen state, from App.on_fullscreen.
+	fullscreen:   bool,
 }
 
 present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
@@ -79,18 +81,57 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	}
 	w.presenting = true
 	w.present.slide = slide
+	present_request_fullscreen(w, true)
 	return true
 }
 
-// present_exit ends the presentation. The editor's selection was never
-// moved, so the slide that was selected when it started is on the canvas
-// again.
+// present_exit ends the presentation on the slide it was showing: that
+// slide becomes the editor's selection, as in other presentation apps.
+// Selection is view state, so the deck's revision and history stay as
+// they were.
 present_exit :: proc(w: ^Window) -> bool {
 	if !w.presenting {
 		return false
 	}
+	if _, _, found := slide_position(w, w.present.slide); found {
+		w.selected = w.present.slide
+	}
 	w.presenting = false
 	w.present.slide = 0
+	present_request_fullscreen(w, false)
+	return true
+}
+
+// Present asks for borderless fullscreen on the window's current display
+// and gives it back on exit. The request is only a request: SDL or the
+// compositor may decline it, and a window with no host yet (the unit
+// tests) has no handle. The presentation works either way.
+present_request_fullscreen :: proc(w: ^Window, on: bool) {
+	if w.file.handle.id != 0 {
+		_ = sdlhost.request_fullscreen(w.file.handle, on)
+	}
+}
+
+// present_fullscreen is App.on_fullscreen: the window's actual state.
+// If the compositor takes fullscreen away while presenting (a window
+// manager key, say), the presentation carries on in the window; Escape
+// still ends it.
+present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
+	w := (^Window)(user_data)
+	w.present.fullscreen = fullscreen
+	return true
+}
+
+// present_jump moves the presentation to the first (to_end = false) or
+// last slide.
+present_jump :: proc(w: ^Window, to_end: bool) -> bool {
+	index, count := present_place(w)
+	to := to_end ? count - 1 : 0
+	if !w.presenting || count == 0 || to == index {
+		return false
+	}
+	order, _ := deck.slide_order(w.doc)
+	w.present.slide = order[to]
 	return true
 }
 
@@ -142,10 +183,14 @@ present_key :: proc(user_data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods,
 	if !w.presenting || mods != {} || repeat {
 		return false
 	}
+	// Dagda offers Space only when no button or field has it, so a focused
+	// Previous or Next still activates on Space as any button does.
 	switch key {
-	case .Left:   return present_step(w, -1)
-	case .Right:  return present_step(w, 1)
-	case .Escape: return present_exit(w)
+	case .Left, .PageUp:            return present_step(w, -1)
+	case .Right, .PageDown, .Space: return present_step(w, 1)
+	case .Home:                     return present_jump(w, false)
+	case .End:                      return present_jump(w, true)
+	case .Escape:                   return present_exit(w)
 	}
 	return false
 }

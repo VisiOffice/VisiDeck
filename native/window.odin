@@ -883,6 +883,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_text_redo          = window_field_redo,
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
+		on_fullscreen         = present_fullscreen,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,

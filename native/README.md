@@ -36,10 +36,11 @@ the deck to it and takes finished edits back.
 - File holds New, Open, Save and Save As, and Edit holds Undo and Redo.
   New starts a fresh untitled deck. Open shows the platform file picker
   filtered to VisiDeck documents. The File menu also lists recent paths.
-  All three actions ask about unsaved changes first. Ctrl+S is
-  bound to Save through Dagda's `App.menu_shortcuts`; Dagda v0.3.1 has no
-  standard chord for Ctrl+Shift+S, Ctrl+O or Ctrl+N, so Save As, Open and
-  New stay menu-only in this build rather than collide with Ctrl+S.
+  All three actions ask about unsaved changes first. Ctrl+S (Save),
+  Ctrl+Shift+S (Save As), Ctrl+O (Open) and Ctrl+N (New) are bound
+  through Dagda's `App.menu_shortcuts`, Command on macOS. A shortcut
+  leaves the keyboard where it was: with the caret in a field, Save As
+  dismissed or answered, typing goes on at the caret.
   Ctrl+Shift+Z (Ctrl+Y on Windows) redoes through `App.on_redo`, and a
   focused field's redo through `App.on_text_redo`; redo is per author in
   the deck, like undo. Closing a window with unsaved changes is refused
@@ -277,7 +278,11 @@ from First Slide starts at the beginning of the deck's current order. The
 window sets `App.menus_hidden` while presenting. The canvas shows the
 committed title and the complete body in a single read-only label. Dagda
 renders hard line breaks and clips overflow to the body bounds. Previous,
-Next, the slide position and Exit appear below the slide.
+Next, the slide position and Exit appear below the slide. Entering asks
+Dagda for borderless fullscreen on the window's current display
+(`sdlhost.request_fullscreen`), and ending gives it back. If the
+compositor declines it, or takes it away while presenting, the
+presentation carries on in the window (`App.on_fullscreen`).
 
 | Element | Role |
 | --- | --- |
@@ -289,10 +294,14 @@ Next, the slide position and Exit appear below the slide.
 
 - Previous and Next stop at the first and last slides: there they are
   labels and do nothing.
-- The presentation keeps its own place, a slide ID, apart from the editor's
-  selection. Started on slide 3, taken to slide 6 and ended, the editor is
-  on slide 3. If the order changes while presenting, it stays on its slide.
-- Left and Right move one slide per press. Escape or Exit returns to the editor.
+- The presentation keeps its own place, a slide ID, while it runs. If the
+  order changes while presenting, it stays on its slide. Ending it selects
+  that slide in the editor: started on slide 3, moved on with Space and
+  ended with Escape, the editor is on slide 4.
+- With no control focused, Right, Space and Page Down go on one slide;
+  Left and Page Up go back one; Home and End go to the first and last.
+  Repeated or modified keys do nothing. Escape or Exit returns to the
+  editor. Space on a focused Previous or Next activates that button.
 - Entering, moving and ending a presentation never change the deck: its
   revision and undo history are what they were. While presenting, Ctrl+Z
   does nothing.
@@ -341,7 +350,7 @@ Run the same checks with the offscreen driver using
 
 ## Known gaps
 
-- **Editing bullets on Dagda v0.3.1.** Enter `- a` in the body, press Enter,
+- **Editing bullets on Dagda v0.3.2.** Enter `- a` in the body, press Enter,
   then type `b`. The result is `- a\nb`. Pasting a single newline at the
   same caret produces the identical proposal. On an empty `- ` line, Enter
   leaves the marker on the preceding line. The host handles Return before
@@ -365,32 +374,6 @@ Run the same checks with the offscreen driver using
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
-- **Presentation keys on Dagda v0.3.1.** Start Present on slide 3 of the
-  six-slide fixture. With no control focused, Space and Page Down should
-  advance to slide 4, Page Up should return to slide 2, and Home and End
-  should jump to slides 1 and 6. Each leaves slide 3 on screen.
-  `sdlhost.Key` and the dispatch to `App.on_key` expose only Left, Right
-  and Escape. Space can also activate a focused button. The smallest
-  host example is an app with an `on_key` callback that logs its key and
-  a single label on its canvas:
-
-  ```odin
-  log_key :: proc(_: rawptr, key: sdlhost.Key, _: sdlhost.Key_Mods, _: bool) -> bool {
-      fmt.println(key)
-      return true
-  }
-  // Set app.on_key = log_key and press Right, then Home.
-  ```
-
-  Right logs a key. None of the five other
-  keys reaches the callback. The stdin driver additionally rejects
-  `key pageup` and `key pagedown`. Dagda needs app-key dispatch for these
-  keys (including Space precedence) and both page-key driver commands.
-- **Full screen.** Start the window at its normal size and click Present.
-  The menu disappears and the OS window keeps its size. A minimal host app
-  with one Present button has the same limitation. Its action can rebuild
-  the canvas, but `sdlhost.App` exposes no full-screen request. Enter and
-  Exit need a reversible host window-mode request.
 - **Focus after Exit.** Click the headline, click Present, press Escape and
   type Q. Typing resumes after clicking the headline again. Restoring the
   prior caret needs a host focus-restoration API.

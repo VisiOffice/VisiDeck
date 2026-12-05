@@ -1,6 +1,7 @@
 package main
 
 import "core:testing"
+import "dagda:dagda/sdlhost"
 import "dagda:dagda"
 import deck "../deck"
 
@@ -76,9 +77,9 @@ six_slides :: proc(t: ^testing.T, f: ^Fixture) -> (order: [deck.MAX_SLIDES]deck.
 	return
 }
 
-// Present starts on the selected slide, keeps its own place, stops at
-// the ends, and Exit is back in the editor on the slide that was
-// selected. None of it touches the deck's revision or undo history.
+// Present starts on the selected slide, keeps its own place while it
+// runs, stops at the ends, and Exit is back in the editor on the slide
+// it ended on. None of it touches the deck's revision or undo history.
 @(test)
 test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 	f: Fixture
@@ -149,20 +150,20 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, presented(t, w), want[5])
 	unchanged(t, &f, revision, depth)
 
-	// Exit: the editor, on the slide that was selected.
+	// Exit: the editor, on the slide the presentation ended on.
 	changed, handled = menu_action(w, controls[.Exit], .Local)
 	testing.expect(t, changed && handled && !w.presenting)
-	testing.expect_value(t, w.selected, order[2])
+	testing.expect_value(t, w.selected, order[5])
 	p = presented(t, w)
 	testing.expect(t, p.editor && p.title == "")
-	title, _ := deck.find_title(&f.doc, order[2], deck.ROLE_TITLE)
-	expect_text(t, &f, headline_id(w, title.object.id), "Third")
+	title, _ := deck.find_title(&f.doc, order[5], deck.ROLE_TITLE)
+	expect_text(t, &f, headline_id(w, title.object.id), "Sixth")
+	w.selected = order[2]
 	testing.expect_value(t, w.menus.bar_items[int(Command.Present)].text, PRESENT_LABEL)
 	unchanged(t, &f, revision, depth)
 
-	// View > Present starts on the selected slide again, not where the
-	// last presentation ended. Previous stops at the first slide, and
-	// Exit ends it.
+	// With slide 3 selected in the editor again, View > Present starts
+	// there. Previous stops at the first slide, and Exit selects it.
 	changed, _ = menu_action(w, w.present_id, .Local)
 	testing.expect(t, changed && w.presenting)
 	testing.expect_value(t, presented(t, w), want[2])
@@ -176,8 +177,79 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, presented(t, w), want[0])
 	changed, _ = menu_action(w, controls[.Exit], .Local)
 	testing.expect(t, changed && !w.presenting)
-	testing.expect_value(t, w.selected, order[2])
+	testing.expect_value(t, w.selected, order[0])
 	unchanged(t, &f, revision, depth)
+}
+
+// The presentation keys: from slide 3 of 6, Space and Page Down go on,
+// Page Up goes back, Home and End go to the ends, and Escape leaves the
+// editor on the slide shown. Modified and repeated keys are not taken.
+// None of it changes the deck's revision or history.
+@(test)
+test_present_keys :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	order := six_slides(t, &f)
+	w.selected = order[2]
+	revision, depth := f.doc.revision, deck.history_len(&f.doc)
+	testing.expect(t, !present_key(w, .Space, {}, false))
+	testing.expect(t, present_enter(w, order[2]))
+	steps := [?]struct {
+		key:     sdlhost.Key,
+		mods:    sdlhost.Key_Mods,
+		repeat:  bool,
+		changed: bool,
+		at:      int,
+	} {
+		{.Space, {}, false, true, 3},
+		{.PageUp, {}, false, true, 2},
+		{.PageDown, {}, false, true, 3},
+		{.Space, {.Shift}, false, false, 3},
+		{.Right, {}, true, false, 3},
+		{.End, {}, false, true, 5},
+		{.End, {}, false, false, 5},
+		{.Space, {}, false, false, 5},
+		{.Home, {}, false, true, 0},
+		{.PageUp, {}, false, false, 0},
+		{.End, {}, false, true, 5},
+		{.Home, {}, false, true, 0},
+		{.PageDown, {}, false, true, 1},
+		{.Space, {}, false, true, 2},
+		{.Space, {}, false, true, 3},
+	}
+	for step, i in steps {
+		testing.expectf(t, present_key(w, step.key, step.mods, step.repeat) == step.changed, "step %d", i)
+		testing.expectf(t, w.present.slide == order[step.at], "step %d: wanted slide %d", i, step.at + 1)
+		testing.expect_value(t, w.selected, order[2])
+	}
+	testing.expect(t, present_key(w, .Escape, {}, false))
+	testing.expect(t, !w.presenting)
+	testing.expect_value(t, w.selected, order[3])
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+}
+
+// on_fullscreen records the window's state and asks for a rebuild. The
+// presentation does not depend on it: losing fullscreen keeps presenting.
+@(test)
+test_present_survives_losing_fullscreen :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect(t, window_app(w).on_fullscreen != nil)
+	testing.expect(t, present_enter(w, w.selected))
+	testing.expect(t, present_fullscreen(w, true))
+	testing.expect(t, w.present.fullscreen && w.presenting)
+	testing.expect(t, present_fullscreen(w, false))
+	testing.expect(t, !w.present.fullscreen && w.presenting)
+	testing.expect(t, present_exit(w))
 }
 
 // The presented slide is a slide, not a place: if a driver moves it, the

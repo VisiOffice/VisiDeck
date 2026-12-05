@@ -31,9 +31,10 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
    `First deck.visideck` in the folder of your choice. **Ctrl+S** saves later
    changes to that file. Reopen it with **File > Open**, your file manager’s
    **Open With > VisiDeck**, or `visideck "/path/to/First deck.visideck"`.
-4. Click **Present** to start at the selected slide, or choose
-   **View > Present from First Slide**. Use Left and Right or the on-screen
-   buttons to move between slides. Escape returns to the editor.
+4. Click **Present** to start full screen at the selected slide, or choose
+   **View > Present from First Slide**. Space, Right or Page Down go on;
+   Left or Page Up go back; Home and End jump to the ends. Escape returns to
+   the editor on the slide you stopped at.
 
 ### Where files go
 

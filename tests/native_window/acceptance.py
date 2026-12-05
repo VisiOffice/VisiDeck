@@ -1353,6 +1353,44 @@ class SaveAs(SaveDocument):
         assert read_document(dest) == want
         print(f"[save as] {label}: a fresh process opened {dest.name!r} and shows titles {[t for _, t, _ in want]} reading {[text for _, _, text in want]}")
 
+    def shortcut_keeps_the_caret(self, c: Path) -> None:
+        """The caret at ab|cd in the headline. Ctrl+Shift+S asks for Save As
+        with the keyboard still in the field: dismissed, then X typed reads
+        abXcd. Answered with c, it writes c, and Y typed reads abXYcd."""
+        w, agent, metrics = self.window, self.agent, self.metrics
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(metrics.boundary_x(headline, headline["text"]), metrics.mid_y(headline))
+        w.key("ctrl+a")
+        w.text("abcd")
+        w.settle()
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
+        w.settle()
+        status = agent.status()
+
+        self.choose(None)
+        w.key("ctrl+shift+s")
+        w.settle()
+        w.settle()  # the cancel is delivered on a later frame
+        assert not c.exists() and agent.status() == status
+        w.text("X")
+        w.settle()
+        text = agent.one(HEADLINE_ROLE)["text"]
+        assert text == "abXcd", f"caret at ab|cd, Ctrl+Shift+S dismissed, X: the headline reads {text!r}, want 'abXcd'"
+
+        self.choose(c)
+        w.key("ctrl+shift+s")
+        deadline = time.monotonic() + 5
+        while not c.exists():
+            assert time.monotonic() < deadline, "Ctrl+Shift+S did not reach Save As"
+            time.sleep(0.01)
+        assert any(text == "abXcd" for _, _, text in read_document(c)), read_document(c)
+        w.text("Y")
+        w.settle()
+        text = agent.one(HEADLINE_ROLE)["text"]
+        assert text == "abXYcd", f"after Ctrl+Shift+S saved, Y: the headline reads {text!r}, want 'abXYcd'"
+        print(f"[save as] Ctrl+Shift+S with the caret at ab|cd: dismissed, X made 'abXcd'; answered with {c.name!r}, it wrote the deck and Y made 'abXYcd'. Focus stayed in the headline both times")
+
     def from_a_to_b(self, a: Path, b: Path, missing: Path) -> None:
         """Open A, Save As B, edit, Save; then a cancel and a failed Save As."""
         w, agent = self.window, self.agent
@@ -2749,16 +2787,39 @@ class PresentMode(Duplicate):
         strip = {"x": 4, "y": 2, "width": 260, "height": HOST_MENU_BAR - 4}
         assert w.screenshot("hidden-menu").ink_right_edge(strip) == -1
 
-        # Pinned Dagda gaps. On an interior slide with no control focused,
-        # each requested key has a distinct observable target or direction.
-        for key, wanted in (("space", 4), ("pageup", 2), ("pagedown", 4), ("home", 1), ("end", 6)):
-            if key in ("pageup", "pagedown"):
-                assert w.control_reply(f"key {key}") == f"CONTROL_ERR invalid key {key}"
-            else:
-                w.key(key)
+        # Fullscreen is asked for on entering. The driver may decline it,
+        # so the state is reported, not required.
+        entered = w.control_reply("window-info")
+        print(f"[present] fullscreen on entering: {'fullscreen=1' in entered} ({os.environ.get('SDL_VIDEODRIVER', '(default)')})")
+
+        # Slide 3, Space once: slide 4. Escape: the editor, with slide 4
+        # selected. The deck's revision and undo depth are unchanged.
+        w.key("space")
+        w.settle()
+        self.expect_slide(slides, 3, "key-space")
+        w.key("escape")
+        w.settle()
+        assert not agent.any(PRESENT_TITLE_ROLE)
+        assert self.marked_row() == 3 and agent.one(HEADLINE_ROLE)["text"] == slides[3][0], (self.marked_row(), agent.one(HEADLINE_ROLE)["text"])
+        assert agent.status() == status, (agent.status(), status)
+        left = w.control_reply("window-info")
+        assert "fullscreen=1" not in left, left
+        print("[present] from slide 3, Space showed slide 4 and Escape returned to the editor with slide 4 (Budget) selected; deck revision and undo depth unchanged; not fullscreen after")
+
+        # Each presentation key from slide 3, with no control focused.
+        self.select(SIX[2][1])
+        assert agent.one(BODY_ROLE)["text"] == edited
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
+        w.settle()
+        self.expect_slide(slides, 2, "keys")
+        for key, at in (("pagedown", 3), ("pageup", 2), ("pageup", 1), ("pagedown", 2),
+                        ("end", 5), ("end", 5), ("space", 5), ("home", 0), ("pageup", 0),
+                        ("space", 1), ("space", 2)):
+            w.key(key)
             w.settle()
-            assert self.place() == "3 of 6", (key, self.place())
-            print(f"[present gap] {key}: wanted {wanted} of 6; Dagda v0.3.1 leaves slide 3 on screen")
+            assert self.place() == f"{at + 1} of 6", (key, self.place(), at + 1)
+        self.expect_slide(slides, 2, "keys-back")
+        print("[present] Page Down, Page Up, Home, End and Space moved through the deck and stopped at its ends")
 
         for key, at in (("right", 3), ("left", 2)):
             w.key(key)
@@ -2815,18 +2876,18 @@ class PresentMode(Duplicate):
         assert self.place() == "3 of 6", self.place()
         print(f"[present] a driver's invoke of Next was refused ({reply['error']}) and Ctrl+Z undid nothing; still 3 of 6")
 
-        # Through to the last slide, then Exit: the editor on Progress.
+        # Through to the last slide, then Exit: the editor on that slide.
         for at in (3, 4, 5):
             self.click("next")
         self.click("exit")
         assert agent.any(PRESENT_TITLE_ROLE) == []
-        assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and agent.one(BODY_ROLE)["text"] == edited
-        assert self.marked_row() == 2, self.marked_row()
+        assert agent.one(HEADLINE_ROLE)["text"] == slides[5][0] and agent.one(BODY_ROLE)["text"] == slides[5][1]
+        assert self.marked_row() == 5, self.marked_row()
         assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
         assert agent.status() == status, (agent.status(), status)
         outline_fits(agent)
         w.screenshot("present-exit")
-        print("[present] presented through to 6 of 6, then Exit: the editor, with Progress selected and on the canvas, its edited body, the toolbar and outline back; deck revision and undo depth as before")
+        print("[present] presented through to 6 of 6, then Exit: the editor, with slide 6 selected and on the canvas, the toolbar and outline back; deck revision and undo depth as before")
 
         # Start from the beginning with a different editor slide selected.
         assert w.screenshot("restored-menu").ink_right_edge(strip) > 0
@@ -2838,7 +2899,7 @@ class PresentMode(Duplicate):
         self.expect_slide(slides, 0, "view-present-first")
         w.key("escape")
         w.settle()
-        assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 2
+        assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
         assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide"]
 
@@ -3270,6 +3331,7 @@ def main() -> int:
             window = Window(binary, sock, capture_dir, a, save_as_file=choice)
             saving = SaveAs(window, Agent(client, sock), Metrics(measure), choice)
             saving.from_a_to_b(a, b, Path(docs) / "not-here" / "c.visideck")
+            saving.shortcut_keeps_the_caret(Path(docs) / "c — shortcut.visideck")
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())

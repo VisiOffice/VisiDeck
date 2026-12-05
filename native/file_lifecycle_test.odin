@@ -41,10 +41,10 @@ test_redo_hooks_and_command :: proc(t: ^testing.T) {
 	testing.expect_value(t, command_available(&f.window, .Redo), false)
 }
 
-// --- Ctrl+S through App.menu_shortcuts ---
+// --- File shortcuts through App.menu_shortcuts ---
 
 @(test)
-test_menu_shortcuts_bind_save :: proc(t: ^testing.T) {
+test_menu_shortcuts_bind_the_file_commands :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) {
 		return
@@ -55,14 +55,12 @@ test_menu_shortcuts_bind_save :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(app.menu_shortcuts), FILE_SHORTCUT_SLOTS)
 	testing.expect_value(t, app.menu_shortcuts[0].item_id, command_id(&f.window, .Save)^)
 	testing.expect_value(t, app.menu_shortcuts[0].shortcut, sdlhost.Standard_Shortcut.Save)
-	// Dagda v0.3.1 has no standard chord for Save As, Open or New;
-	// those slots stay unbound rather than collide with Ctrl+S.
 	testing.expect_value(t, app.menu_shortcuts[1].item_id, command_id(&f.window, .Save_As)^)
+	testing.expect_value(t, app.menu_shortcuts[1].shortcut, sdlhost.Standard_Shortcut.Save_As)
 	testing.expect_value(t, app.menu_shortcuts[2].item_id, command_id(&f.window, .Open)^)
+	testing.expect_value(t, app.menu_shortcuts[2].shortcut, sdlhost.Standard_Shortcut.Open)
 	testing.expect_value(t, app.menu_shortcuts[3].item_id, command_id(&f.window, .New)^)
-	for entry in app.menu_shortcuts[1:] {
-		testing.expect_value(t, entry.shortcut, sdlhost.Standard_Shortcut.None)
-	}
+	testing.expect_value(t, app.menu_shortcuts[3].shortcut, sdlhost.Standard_Shortcut.New)
 }
 
 // --- Unsaved changes ---

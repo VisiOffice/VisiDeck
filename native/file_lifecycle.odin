@@ -12,14 +12,10 @@ import bridge "../edit_bridge"
 // window.odin only gains the File_State field, its view IDs, the
 // App hooks and the saved-revision baseline.
 //
-// Shortcuts. Dagda v0.3.1's App.menu_shortcuts binds only its
-// Standard_Shortcut chords: Print, Save and Find (Ctrl/Cmd+P/S/F),
-// and a chord with Shift never matches. Ctrl+S therefore binds to
-// Save below. There is no Dagda chord for Ctrl+Shift+S, Ctrl+O or
-// Ctrl+N in this pin: binding Save As, Open or New to .Save would
-// collide with Save and Dagda suppresses both items, so their slots
-// stay .None until Dagda offers those chords. New, Open and Save As
-// are still one activation away in the File menu (and by driver).
+// Shortcuts. App.menu_shortcuts binds Dagda's standard chords to the
+// File menu: Ctrl+S Save, Ctrl+Shift+S Save As, Ctrl+O Open and Ctrl+N
+// New (Command on macOS). Dagda tells Save and Save As apart by Shift
+// alone, so both are bound at once.
 
 FILE_ID_NEW :: 0
 FILE_ID_OPEN :: 1
@@ -173,9 +169,9 @@ window_field_redo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // Refresh shortcut IDs after the window assigns its controls.
 file_sync :: proc(w: ^Window) {
 	w.shortcuts[0] = {item_id = command_id(w, .Save)^, shortcut = .Save}
-	w.shortcuts[1] = {item_id = command_id(w, .Save_As)^, shortcut = .None}
-	w.shortcuts[2] = {item_id = command_id(w, .Open)^, shortcut = .None}
-	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .None}
+	w.shortcuts[1] = {item_id = command_id(w, .Save_As)^, shortcut = .Save_As}
+	w.shortcuts[2] = {item_id = command_id(w, .Open)^, shortcut = .Open}
+	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .New}
 }
 
 // --- New and Open ---
