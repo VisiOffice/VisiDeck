@@ -3,6 +3,50 @@
 The headless document model for VisiDeck, written in Odin on top of
 [Dagda](https://github.com/dagda-framework/dagda)'s core identity types.
 
+## Using VisiDeck
+
+### Install on Linux
+
+From this checkout on x86-64 Linux, install Git, Clang, SDL3, FreeType,
+a TrueType font such as Liberation Sans, Python 3, curl and tar. On Arch,
+the SDL3 and FreeType packages are `sdl3` and `freetype2`. Then run
+
+```sh
+./scripts/install.sh
+```
+
+The installer fetches the pinned Dagda checkout and its verified Odin compiler,
+builds VisiDeck, and installs it for your user. To use an existing matching
+compiler, set `ODIN` to its absolute path. Make sure `~/.local/bin` is on your
+desktop session’s `PATH` so the launcher and file manager can find `visideck`.
+
+### Make and present a first deck
+
+1. Launch **VisiDeck** from your applications menu or run `~/.local/bin/visideck`.
+   The untitled deck starts with two slides.
+2. Click the first headline and replace it with your title. Click the body
+   below to add text. Select the second slide in the outline to edit it, or
+   choose **Slide > Add Slide** to add another.
+3. Choose **File > Save As** and enter a filename such as
+   `First deck.visideck` in the folder of your choice. **Ctrl+S** saves later
+   changes to that file. Reopen it with **File > Open**, your file manager’s
+   **Open With > VisiDeck**, or `visideck "/path/to/First deck.visideck"`.
+4. Click **Present** to start at the selected slide, or choose
+   **View > Present from First Slide**. Use Left and Right or the on-screen
+   buttons to move between slides. Escape returns to the editor.
+
+### Where files go
+
+Decks live wherever you save them. The executable is `~/.local/bin/visideck`.
+Its launcher, icon and MIME registration live under `~/.local/share`.
+Run `./scripts/uninstall.sh` from the checkout to remove the app and its
+desktop integration. Your saved decks stay in place.
+
+Both scripts accept a `PREFIX` environment variable for a different install
+root. Run `./tests/packaging/install.sh` to exercise installation, file launch
+and removal in a temporary prefix. The `visideck-git` Arch package recipe is
+in [packaging/aur](packaging/aur/).
+
 ## What is here
 
 `deck/` holds one to 200 slides, each with a title and a body. A new

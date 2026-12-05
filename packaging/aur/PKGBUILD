@@ -1,0 +1,43 @@
+pkgname=visideck-git
+pkgver=r57.88f61b1
+pkgrel=1
+pkgdesc='Native slide editor and presentation viewer'
+arch=('x86_64')
+url='https://github.com/VisiOffice/VisiDeck'
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'sdl3' 'freetype2' 'ttf-liberation' 'hicolor-icon-theme' 'desktop-file-utils' 'shared-mime-info')
+makedepends=('git' 'clang' 'python')
+provides=('visideck')
+conflicts=('visideck')
+
+# setup-odin.sh verifies this source against the selected Dagda revision's lockfile.
+_odin_version=dev-2026-12
+_odin_archive="odin-linux-amd64-${_odin_version}.tar.gz"
+source=("visideck::git+${url}.git"
+        'dagda::git+https://github.com/dagda-framework/dagda.git'
+        "https://github.com/odin-lang/Odin/releases/download/${_odin_version}/${_odin_archive}")
+sha256sums=('SKIP' 'SKIP' 'ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01')
+noextract=("$_odin_archive")
+
+pkgver() {
+  cd "$srcdir/visideck"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "$srcdir/visideck"
+  DAGDA_REPO="$srcdir/dagda" ./scripts/dagda.sh
+  bash .deps/dagda/scripts/setup-odin.sh "$srcdir/$_odin_archive"
+}
+
+build() {
+  cd "$srcdir/visideck"
+  DAGDA_DIR="$PWD/.deps/dagda" ODIN="$PWD/.deps/dagda/scripts/odin.sh" ./scripts/native.sh build
+}
+
+package() {
+  cd "$srcdir/visideck"
+  source packaging/linux/files.sh
+  install_visideck_files "$PWD" "$pkgdir/usr"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE COPYING
+}
