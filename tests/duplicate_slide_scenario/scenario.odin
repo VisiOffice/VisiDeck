@@ -262,7 +262,7 @@ holds_expected :: proc(document: []u8) -> Outcome {
 run :: proc() -> Outcome {
 	d: deck.Deck
 	b: bridge.Bridge
-	doc, again: [MAX_DOCUMENT]u8
+	doc: [MAX_DOCUMENT]u8
 	defer deck.destroy(&d)
 	n, built := build(&d, &b, doc[:])
 	if built != .Passed {
@@ -278,14 +278,22 @@ run :: proc() -> Outcome {
 			return .Did_Not_Fill
 		}
 	}
-	full, _ := deck.save_into(&d, doc[:])
+	full, save_err := deck.save(&d)
+	if save_err != .None {
+		return .Save_Failed
+	}
+	defer delete(full)
 	revision := d.revision
 	refused, err := bridge.duplicate_slide(&b, COPY, PERSON)
 	if err != .Deck_Full || refused != {} {
 		return .Full_Deck_Not_Refused
 	}
-	m, _ := deck.save_into(&d, again[:])
-	if d.revision != revision || deck.slide_count(&d) != deck.MAX_SLIDES || deck.history_len(&d) != 2 || string(again[:m]) != string(doc[:full]) {
+	again, again_err := deck.save(&d)
+	if again_err != .None {
+		return .Save_Failed
+	}
+	defer delete(again)
+	if d.revision != revision || deck.slide_count(&d) != deck.MAX_SLIDES || deck.history_len(&d) != 2 || string(again) != string(full) {
 		return .Refusal_Changed_The_Deck
 	}
 	return .Passed

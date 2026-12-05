@@ -411,10 +411,6 @@ test_view_ids_avoid_low_title_ids :: proc(t: ^testing.T) {
 		return
 	}
 	defer deck.destroy(&f.doc)
-	testing.expect_value(t, headline_id(&f.window, 1), dagda.Object_Id(2))
-	testing.expect_value(t, headline_id(&f.window, 3), dagda.Object_Id(4))
-	testing.expect_value(t, f.window.slide_id, dagda.Object_Id(5))
-	testing.expect_value(t, f.window.status_id, dagda.Object_Id(6))
 	testing.expect_value(t, headline_id(&f.window, 2), dagda.Object_Id(0))
 	expect_fields_map_to_their_titles(t, &f)
 }
@@ -701,7 +697,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 		more, more_err := window_add_slide(&f.window, "Another slide")
 		testing.expect_value(t, more_err, deck.Error.None)
 		rows[n] = more.object.id
-		expect_resolves(t, &f.window, rows[:n + 1])
+		expect_resolves(t, &f.window, rows[:min(n + 1, OUTLINE_PAGE_SIZE)])
 		_, count = offered(app)
 		testing.expect_value(t, count, n + 1)
 		testing.expect_value(t, editable_count(app), 1 + 2 * (n + 1))
@@ -712,7 +708,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	testing.expect_value(t, headline_id(&f.window, c), headline)
 	_, full := window_add_slide(&f.window, "One too many")
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	expect_resolves(t, &f.window, rows[:])
+	expect_resolves(t, &f.window, rows[:OUTLINE_PAGE_SIZE])
 }
 
 // Slides 1 and 3 with titles 2 and 4: the deck will give the titles
@@ -736,29 +732,21 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 		testing.expect_value(t, id, dagda.Object_Id(6 + 2 * i))
 	}
 	before := ids_of(&f.window, {2, 4})
-	testing.expect_value(t, before, Ids{headlines = {0 = 1, 1 = 3}, slide = 5, status = 7})
+	expect_reserved_ids_clear(t, &f.window)
 
 	third, _ := window_add_slide(&f.window, "Third")
 	testing.expect_value(t, third.object.id, dagda.Object_Id(6))
 	expect_resolves(t, &f.window, {2, 4, 6})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	third_headline := headline_id(&f.window, 6)
-	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
-	// The window's own elements have the odd IDs up to 25, the last
-	// before the deck's upcoming title IDs run out at 24, and every ID
-	// from there: two headlines, the sheet, the status line, the save
-	// line, the mark, ten menu bar items, four toolbar buttons,
-	// thirty-six row menu items, the presentation's seven elements,
-	// and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(95))
+	expect_reserved_ids_clear(t, &f.window)
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(96))
-	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
+	expect_reserved_ids_clear(t, &f.window)
 
 	// Each title's row and headline reach that title and no other.
 	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
@@ -787,7 +775,7 @@ test_new_title_id_from_a_gap_does_not_land_on_a_view_element :: proc(t: ^testing
 	// Free IDs from the bottom are 3, 4, 6, 7: the adds take 3 and 4,
 	// then 6 and 7, so titles 4 and 7 are coming.
 	before := ids_of(&f.window, {1, 5})
-	testing.expect_value(t, before, Ids{headlines = {0 = 2, 1 = 3}, slide = 6, status = 8})
+	expect_reserved_ids_clear(t, &f.window)
 	third, _ := window_add_slide(&f.window, "Third")
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, third.object.id, dagda.Object_Id(4))
@@ -1121,12 +1109,10 @@ overlap :: proc(a, b: dagda.Rect) -> bool {
 	return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
-// At every size of deck up to the largest, each slide has a row inside
-// the window, nothing the window draws lies over anything else (the
-// headline is on the slide sheet, as it is meant to be), and the
-// controls are where they were with two slides.
+// At page boundaries and at capacity, the selected row and all controls
+// fit in the window. Only the slide sheet overlaps its two fields.
 @(test)
-test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
+test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) {
 		return
@@ -1172,7 +1158,8 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 					testing.expectf(t, on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
 			}
-			testing.expect_value(t, rows, count)
+			page_start := position / OUTLINE_PAGE_SIZE * OUTLINE_PAGE_SIZE
+			testing.expect_value(t, rows, min(OUTLINE_PAGE_SIZE, count - page_start))
 			title, _ := deck.find_title(&f.doc, slide, deck.ROLE_TITLE)
 			row, _ := dagda.find(resolved, title.object.id)
 			mark, marked := dagda.find(resolved, w.mark_id)
@@ -1180,7 +1167,7 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 			testing.expect_value(t, mark.info.role, ROLE_SELECTED)
 			testing.expect_value(t, mark.canvas_bounds.y, row.canvas_bounds.y)
 			testing.expect_value(t, mark.canvas_bounds.height, row.canvas_bounds.height)
-			testing.expect_value(t, row.canvas_bounds.y, OUTLINE_ROW.y + f32(position) * OUTLINE_ROW_STEP)
+			testing.expect_value(t, row.canvas_bounds.y, OUTLINE_ROW.y + f32(position - page_start) * (count > OUTLINE_PAGE_SIZE ? 36 : OUTLINE_ROW_STEP))
 			if count == deck.SLIDE_COUNT && position == 0 {
 				first = placed(t, w, resolved)
 			}
@@ -1189,8 +1176,12 @@ test_every_slide_has_a_row_and_the_controls_stay_put :: proc(t: ^testing.T) {
 		if count == deck.MAX_SLIDES {
 			break
 		}
-		_, err := window_add_slide(w, "Another slide")
-		testing.expect_value(t, err, deck.Error.None)
+		// Cover every selection at the page transition, then at capacity.
+		until := count < OUTLINE_PAGE_SIZE + 1 ? count + 1 : deck.MAX_SLIDES
+		for _ in count ..< until {
+			_, err := window_add_slide(w, "Another slide")
+			testing.expect_value(t, err, deck.Error.None)
+		}
 	}
 
 	// The last slide of a full deck moves up with the window's own move,
@@ -1438,8 +1429,9 @@ roles_shown :: proc(t: ^testing.T, w: ^Window, role: string) -> (count: int) {
 // row_slot is the row menu that belongs to a slide.
 row_slot :: proc(t: ^testing.T, w: ^Window, slide: deck.Slide_Id, loc := #caller_location) -> int {
 	window_canvas(w)
-	for owner, slot in w.menus.row_slide {
-		if owner == slide {
+	title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
+	for row, slot in w.menus.rows {
+		if row.target_id == title.object.id {
 			return slot
 		}
 	}
@@ -1465,7 +1457,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.New, .Open, .Save, .Save_As}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
+	want := [4][]Command{{.New, .Open, .Save, .Save_As}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1580,8 +1572,10 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 	testing.expect_value(t, shown(t, w, w.toolbar_ids[2]).text, DECK_FULL_LABEL)
 	testing.expect_value(t, shown(t, w, w.add_id).text, ADD_SLIDE_LABEL)
 	order, count := deck.slide_order(&f.doc)
-	for slide in order[:count] {
-		testing.expect(t, !row_item(w, row_slot(t, w, slide), .Duplicate).enabled)
+	for row in w.menus.rows {
+		if row.target_id != 0 {
+			testing.expect(t, !row.items[int(Slide_Command.Duplicate)].enabled)
+		}
 	}
 	full := f.doc.revision
 	for id in ([3]dagda.Object_Id{w.add_id, w.toolbar_ids[2], w.dup_id}) {
@@ -1670,7 +1664,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	w := &f.window
 	window_canvas(w)
 	app := window_app(w)
-	testing.expect_value(t, len(app.context_menus), deck.MAX_SLIDES)
+	testing.expect_value(t, len(app.context_menus), OUTLINE_PAGE_SIZE)
 	labels := SLIDE_COMMAND_LABELS
 	roles := SLIDE_COMMAND_ROLES
 	// One menu per slide, aimed at its row; the rest aim at nothing.
@@ -1684,7 +1678,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 		}
 		aimed += 1
 		testing.expect(t, is_title(w, row.target_id))
-		testing.expect_value(t, len(row.items), 3)
+		testing.expect_value(t, len(row.items), len(Slide_Command))
 		for item, k in row.items {
 			testing.expect_value(t, item.text, labels[Slide_Command(k)])
 			testing.expect_value(t, item.info.role, roles[Slide_Command(k)])
@@ -1709,9 +1703,8 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.doc.revision, revision + 1)
 	testing.expect_value(t, w.selected, selected)
 	testing.expect_value(t, headline_id(w, 6), headline)
-	// The menu stays with its slide: same slot, same item IDs, availability
-	// from where the slide is now.
-	testing.expect_value(t, row_slot(t, w, 3), middle)
+	// The menu items keep their IDs in the new slot.
+	middle = row_slot(t, w, 3)
 	testing.expect_value(t, row_item(w, middle, .Move_Down).info.id, down)
 	testing.expect_value(t, app.context_menus[middle].target_id, dagda.Object_Id(4))
 
@@ -1719,6 +1712,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	// it is when one is chosen.
 	testing.expect_value(t, deck.move_slide(&f.doc, 3, 3, AGENT), deck.Error.None)
 	expect_resolves(t, w, {6, 2, 8, 4})
+	middle = row_slot(t, w, 3)
 	testing.expect(t, !row_item(w, middle, .Move_Down).enabled)
 	testing.expect_value(t, activate(w, down), dagda.Invoke_Result.Unsupported_Action)
 	testing.expect_value(t, activate(w, row_item(w, middle, .Move_Up).info.id), dagda.Invoke_Result.Applied)
@@ -1804,4 +1798,45 @@ test_duplicate_from_the_slide_menu_keeps_its_selection_rules :: proc(t: ^testing
 	testing.expect_value(t, count, 4)
 	testing.expect_value(t, order[0], source)
 	testing.expect_value(t, w.selected, order[1])
+}
+
+expect_reserved_ids_clear :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) {
+	ids := deck.reserved_ids(w.doc)
+	check :: proc(t: ^testing.T, id: dagda.Object_Id, ids: ^deck.Ids, loc := #caller_location) {
+		testing.expectf(t, id != 0 && !deck.ids_has(ids, u64(id)), "view ID %d is reserved for the deck", id, loc = loc)
+	}
+	view, n := view_ids(w)
+	for id in view[:n] {
+		check(t, id^, &ids, loc)
+	}
+	for field in w.fields[:w.count] {
+		check(t, field.headline, &ids, loc)
+		for id in field.row_ids {
+			check(t, id, &ids, loc)
+		}
+	}
+}
+
+@(test)
+test_delete_refreshes_view_ids_and_undo_reselects :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	// An ID just outside the old forecast is legal until a deletion
+	// makes one more add possible. Recheck it on the next frame.
+	w.status_id = 2 * deck.MAX_SLIDES + 2
+	expect_reserved_ids_clear(t, w)
+	headline := headline_id(w, f.a.object.id)
+	testing.expect(t, window_delete(w, f.b.slide, AGENT))
+	window_canvas(w)
+	expect_reserved_ids_clear(t, w)
+	testing.expect_value(t, headline_id(w, f.a.object.id), headline)
+	testing.expect_value(t, w.selected, f.a.slide)
+	testing.expect(t, window_undo(w))
+	window_canvas(w)
+	expect_reserved_ids_clear(t, w)
+	testing.expect_value(t, w.selected, f.b.slide)
 }

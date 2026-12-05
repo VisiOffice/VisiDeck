@@ -42,6 +42,7 @@ Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
+	Delete,
 }
 
 Menu :: enum {
@@ -75,6 +76,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Duplicate      = .Slide,
 	.Move_Up        = .Slide,
 	.Move_Down      = .Slide,
+	.Delete         = .Slide,
 }
 
 // The toolbar's commands, left to right.
@@ -99,6 +101,7 @@ COMMAND_ROLES :: [Command]string {
 	.Duplicate      = ROLE_DUPLICATE,
 	.Move_Up        = ROLE_MOVE_UP,
 	.Move_Down      = ROLE_MOVE_DOWN,
+	.Delete         = "deck.delete_slide",
 }
 
 // A toolbar button is a second place to reach a command, with a role of
@@ -112,6 +115,7 @@ ROLE_OPEN :: "file.open"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
 ROLE_PRESENT :: "view.present"
 
+DELETE_LABEL :: "Delete Slide"
 UNDO_LABEL :: "Undo"
 REDO_LABEL :: "Redo"
 NEW_LABEL :: "New"
@@ -139,36 +143,33 @@ Slide_Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
+	Delete,
 }
 
 SLIDE_COMMAND_LABELS :: [Slide_Command]string {
 	.Duplicate = "Duplicate Slide",
 	.Move_Up   = MOVE_UP_LABEL,
 	.Move_Down = MOVE_DOWN_LABEL,
+	.Delete    = DELETE_LABEL,
 }
 
-// Every row's menu has these three items. Twelve rows share each role,
+// Every row's menu has these four items. Twelve rows share each role,
 // as they share the title role; a driver acting on a particular slide
 // uses the Slide menu's commands, which act on the selected one.
 SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Duplicate = "outline.duplicate_slide",
 	.Move_Up   = "outline.move_up",
 	.Move_Down = "outline.move_down",
+	.Delete    = "outline.delete_slide",
 }
 
-// Menus is what the host borrows for the whole run. Each context menu
-// slot belongs to one slide from when the slide is first seen until it
-// is gone, so an open row menu, and the IDs of its items, stay with
-// their slide when the order changes.
+// The host borrows these arrays for the run. Only visible rows have a
+// declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
-	rows:       [deck.MAX_SLIDES]sdlhost.Context_Menu,
-	row_items:  [deck.MAX_SLIDES][len(Slide_Command)]sdlhost.Menu_Item,
-	// The slide each slot belongs to, zero for a free slot.
-	row_slide:  [deck.MAX_SLIDES]deck.Slide_Id,
-	// The items' IDs, kept with the window's other view IDs.
-	row_ids:    [deck.MAX_SLIDES][Slide_Command]dagda.Object_Id,
+	rows:       [OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
+	row_items:  [OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
 }
 
 // command_id is where the window keeps the ID of a command's menu item.
@@ -200,6 +201,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.up_id
 	case .Move_Down:
 		return &w.down_id
+	case .Delete:
+		return &w.delete_id
 	}
 	return nil
 }
@@ -233,6 +236,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return slide_command_available(w, w.selected, .Move_Up)
 	case .Move_Down:
 		return slide_command_available(w, w.selected, .Move_Down)
+	case .Delete:
+		return slide_command_available(w, w.selected, .Delete)
 	}
 	return false
 }
@@ -251,6 +256,8 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 		return index > 0
 	case .Move_Down:
 		return index < count - 1
+	case .Delete:
+		return count > deck.MIN_SLIDES
 	}
 	return false
 }
@@ -283,6 +290,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return MOVE_UP_LABEL
 	case .Move_Down:
 		return MOVE_DOWN_LABEL
+	case .Delete:
+		return DELETE_LABEL
 	}
 	return ""
 }
@@ -308,7 +317,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Save_As:
 		return window_save_as(w)
 	case .Undo:
-		return deck.undo(w.doc, action_actor(origin)).err == .None
+		return undo_for_author(w, action_actor(origin))
 	case .Redo:
 		return deck.redo(w.doc, action_actor(origin)).err == .None
 	case .Toggle_Toolbar:
@@ -343,6 +352,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return slide_command_run(w, w.selected, .Move_Up, origin)
 	case .Move_Down:
 		return slide_command_run(w, w.selected, .Move_Down, origin)
+	case .Delete:
+		return slide_command_run(w, w.selected, .Delete, origin)
 	}
 	return false
 }
@@ -362,6 +373,8 @@ slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Comma
 		return window_move(w, slide, -1, action_actor(origin))
 	case .Move_Down:
 		return window_move(w, slide, +1, action_actor(origin))
+	case .Delete:
+		return window_delete(w, slide, action_actor(origin))
 	}
 	return false
 }
@@ -386,14 +399,11 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
-	for slot in 0 ..< deck.MAX_SLIDES {
-		slide := w.menus.row_slide[slot]
-		if slide == 0 {
-			continue
-		}
-		for command in Slide_Command {
-			if id == w.menus.row_ids[slot][command] {
-				return slide_command_run(w, slide, command, origin), true
+	for row in w.menus.rows {
+		for item, i in row.items {
+			if item.info.id == id {
+				title, err := deck.snapshot(w.doc, row.target_id)
+				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
 			}
 		}
 	}
@@ -420,43 +430,9 @@ menus_init :: proc(w: ^Window) {
 	}
 }
 
-// menus_sync gives each slide a row menu, frees the slot of a slide that
-// is gone, and brings every item's ID, text and availability up to date.
-// It runs in the frame builder, the one place the host lets them change.
+// Rebind the host menus to this frame's rows and command availability.
 menus_sync :: proc(w: ^Window) {
-	order, count := deck.slide_order(w.doc)
-	present :: proc(order: []deck.Slide_Id, slide: deck.Slide_Id) -> bool {
-		for s in order {
-			if s == slide {
-				return true
-			}
-		}
-		return false
-	}
-	for &slide in w.menus.row_slide {
-		if slide != 0 && !present(order[:count], slide) {
-			slide = 0
-		}
-	}
-	for slide in order[:count] {
-		bound := false
-		for owner in w.menus.row_slide {
-			if owner == slide {
-				bound = true
-				break
-			}
-		}
-		if bound {
-			continue
-		}
-		for &owner in w.menus.row_slide {
-			if owner == 0 {
-				owner = slide
-				break
-			}
-		}
-	}
-
+	order, _ := deck.slide_order(w.doc)
 	roles := COMMAND_ROLES
 	for command in Command {
 		w.menus.bar_items[int(command)] = {
@@ -467,22 +443,18 @@ menus_sync :: proc(w: ^Window) {
 	}
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
-	for slot in 0 ..< deck.MAX_SLIDES {
-		slide := w.menus.row_slide[slot]
-		target: dagda.Object_Id
-		if slide != 0 {
-			title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
-			target = title.object.id
-		}
+	_, start, end := outline_page(w)
+	w.menus.rows = {}
+	for slide, slot in order[start:end] {
+		field := w.fields[start + slot]
 		for command in Slide_Command {
 			w.menus.row_items[slot][int(command)] = {
-				info    = {id = w.menus.row_ids[slot][command], role = slide_roles[command]},
+				info    = {id = field.row_ids[command], role = slide_roles[command]},
 				text    = labels[command],
-				enabled = slide != 0 && slide_command_available(w, slide, command),
+				enabled = slide_command_available(w, slide, command),
 			}
 		}
-		// A free slot's target is no element, so it never opens.
-		w.menus.rows[slot] = {target_id = target, items = w.menus.row_items[slot][:]}
+		w.menus.rows[slot] = {target_id = field.title, items = w.menus.row_items[slot][:]}
 	}
 	file_sync(w)
 }

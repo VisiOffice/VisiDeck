@@ -550,3 +550,33 @@ test_load_does_not_keep_the_callers_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, text_of(t, &d, 2), "Kept")
 	testing.expect_value(t, text_of(t, &d, 4), "Also kept")
 }
+
+// The capacity is a reader limit. A 200-record v2 document uses the same
+// layout as the older fixtures, even when its order differs from ID order.
+@(test)
+test_200_slide_v2_round_trip_and_201_refusal :: proc(t: ^testing.T) {
+	slides: [201]Doc_Slide_V2
+	for &slide, i in slides {
+		id := u64(3 * (len(slides) - i))
+		slide = {id, id - 1, "Title", id - 2, "Body\n第二行"}
+	}
+	full := build_doc_v2(slides[:200], 2)
+	defer delete(full)
+	over := build_doc_v2(slides[:], 2)
+	defer delete(over)
+	d: deck.Deck
+	defer deck.destroy(&d)
+	if !testing.expect_value(t, deck.load(&d, full), deck.Codec_Error.None) {
+		return
+	}
+	testing.expect_value(t, deck.slide_count(&d), 200)
+	_, err := deck.add_slide(&d, "201", PERSON)
+	testing.expect_value(t, err, deck.Error.Deck_Full)
+	revision := d.revision
+	testing.expect_value(t, deck.load(&d, over), deck.Codec_Error.Unsupported_Slide_Count)
+	testing.expect_value(t, d.revision, revision)
+	saved, save_err := deck.save(&d)
+	defer delete(saved)
+	testing.expect_value(t, save_err, deck.Codec_Error.None)
+	testing.expect(t, string(saved) == string(full))
+}

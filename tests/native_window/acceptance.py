@@ -222,13 +222,14 @@ COMMAND_MENUS = {
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
     "deck.move_down": "Slide",
+    "deck.delete_slide": "Slide",
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
 PRESENT_ROLE = "view.present"
 # An outline row's menu, in its order. Every row's menu has these.
-ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down")
-ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down")
+ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down", "outline.delete_slide")
+ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down", "Delete Slide")
 WINDOW_W, WINDOW_H = 1180, 612
 HOST_MENU_BAR = 32
 # The host draws an unavailable item's text in this colour.
@@ -1573,7 +1574,8 @@ class LiveAdd:
 ADD_ROLE = "deck.add_slide"
 UNTITLED = "Untitled slide"
 # How many slides a deck holds: deck.MAX_SLIDES.
-CAPACITY = 12
+CAPACITY = 200
+PAGE_SIZE = 12
 
 
 def outline_fits(agent: Agent) -> None:
@@ -1714,9 +1716,9 @@ class AddButton:
         assert still == button, (still, button)
         print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), preserving the caret at ab|cd; the control is still a button in the same place")
 
-        # Click the visible control until the deck is full. Each click adds
+        # Fill the first outline page. Each click adds
         # one row, selects it, and leaves every earlier row where it was.
-        for count in range(5, CAPACITY + 1):
+        for count in range(5, PAGE_SIZE + 1):
             earlier = agent.elements(TITLE_ROLE)
             self.click_middle(agent.one(ADD_ROLE))
             self.wait_rows(count)
@@ -1754,8 +1756,10 @@ class AddButton:
         outline_fits(agent)
         image = w.screenshot("add-button-twelfth-moved")
         self.painted(image, agent.title(last["id"]), "Twelfth")
-        print(f"[add button] ten clicks later the deck holds {CAPACITY} slides, every row inside the window above the status line; the twelfth row was selected, renamed 'Twelfth' and moved up twice with the Move Up button: titles {moved}")
+        print(f"[add button] the deck holds {PAGE_SIZE} slides, every row inside the window above the status line; the twelfth row was selected, renamed 'Twelfth' and moved up twice with the Move Up button: titles {moved}")
 
+    def check_full_add(self, button: dict) -> None:
+        w, agent = self.window, self.agent
         full = agent.one(ADD_ROLE)
         assert full["id"] == button["id"], full
         assert full["kind"] == "label" and full["text"] == "Add Slide" and full["actions"] == [], full
@@ -1770,7 +1774,7 @@ class AddButton:
         code, reply = agent.call("invoke", str(full["id"]), "activate")
         assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
         assert (self.titles(), agent.status(), agent.one(HEADLINE_ROLE)) == before, "activating the full deck's control changed something"
-        assert len(agent.elements(TITLE_ROLE)) == CAPACITY
+        assert len(agent.elements(TITLE_ROLE)) == (CAPACITY - 1) % PAGE_SIZE + 1
         image = w.screenshot("add-button-full")
         assert image.ink_right_edge(toolbar["bounds"]) > toolbar["bounds"]["x"], f"the full deck's control is not painted ({image.path})"
         print(f"[add button] at {CAPACITY} slides the control is a label reading 'Deck is full' with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
@@ -1885,6 +1889,7 @@ class ButtonWhileComposing(AddButton):
 
 
 DUPLICATE_ROLE = "deck.duplicate_slide"
+DELETE_ROLE = "deck.delete_slide"
 BODY_ROLE = "slide.body"
 
 
@@ -2063,9 +2068,9 @@ class Duplicate(AddButton):
         assert agent.status()[1] == 0
         print("[duplicate] a fresh process opened the saved file: eight rows in the saved order, and each slide selected in turn shows its own title and body, the edited copy and its untouched source next to each other")
 
-        # Duplicate up to the capacity with the visible control, then once more.
+        # Fill the first page with the visible Duplicate control.
         self.select(saved[2][1])
-        for count in range(len(saved) + 1, CAPACITY + 1):
+        for count in range(len(saved) + 1, PAGE_SIZE + 1):
             self.click_middle(agent.one(DUPLICATE_ROLE))
             self.wait_rows(count)
             assert self.marked_row() == count - 6, self.marked_row()
@@ -2073,6 +2078,8 @@ class Duplicate(AddButton):
         rows = self.rows()
         assert [r[1] for r in rows[2:7]] == [self.COPY_TITLE.encode()] * 5, rows
         assert sorted(r[0] for r in rows[3:7]) == [18, 20, 22, 24], rows
+    def check_full_duplicate(self, path: Path) -> None:
+        w, agent = self.window, self.agent
         full = agent.one(DUPLICATE_ROLE)
         assert full["kind"] == "label" and full["text"] == "Duplicate" and full["actions"] == [], full
         before = (self.titles(), agent.status(), agent.one(HEADLINE_ROLE), self.on_slide())
@@ -2093,7 +2100,7 @@ class Duplicate(AddButton):
         w.click(*middle(title))
         w.settle()
         assert not on_screen(agent.one(DUPLICATE_ROLE)), "the Slide menu did not close"
-        print(f"[duplicate] four more clicks filled the deck to {CAPACITY}, each copy after the selected slide and selected; at {CAPACITY} the control is a label with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
+        print(f"[duplicate] at {CAPACITY} the control is a label with no action: two clicks and an invoke (Unsupported_Action) changed nothing")
 
 
 class CompactMenu(Duplicate):
@@ -2144,9 +2151,9 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == text, self.body()
 
-    def expect_popup(self, row: dict, kinds: tuple[str, str, str]) -> list[dict]:
+    def expect_popup(self, row: dict, kinds: tuple[str, ...]) -> list[dict]:
         """The row's menu is open beside it, inside the window, with the
-        three items available or not as kinds says."""
+        items enabled or disabled as specified by kinds."""
         items = self.row_popup()
         assert [(el["role"], el["text"]) for el in items] == list(zip(ROW_ROLES, ROW_TEXTS)), items
         assert tuple(el["kind"] for el in items) == kinds, [(el["text"], el["kind"]) for el in items]
@@ -2200,6 +2207,7 @@ class CompactMenu(Duplicate):
             ("Duplicate", "button", DUPLICATE_ROLE),
             ("Move Up", "button", MOVE_UP_ROLE),
             ("Move Down", "button", MOVE_DOWN_ROLE),
+            ("Delete Slide", "button", DELETE_ROLE),
         ], items
         below = title["bounds"]["y"] + title["bounds"]["height"]
         for el in items:
@@ -2233,7 +2241,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == ["deck.save", "deck.save_as"], open_items(agent)
         w.key("right", 3)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE]
+        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
         w.key("left", 2)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE]
@@ -2281,7 +2289,7 @@ class CompactMenu(Duplicate):
         before_b = agent.title(b_title)
         deck_revision, depth = agent.status()
         row = self.right_click_row(b_title)
-        items = self.expect_popup(row, ("button", "button", "button"))
+        items = self.expect_popup(row, ("button", "button", "button", "button"))
         assert self.on_slide()[:2] == (a_headline, a_body_id) and agent.one(HEADLINE_ROLE)["text"] == "Progress", "the right click changed the slide on the canvas"
         image = w.screenshot("compact-row-menu")
         for el in items:
@@ -2404,7 +2412,7 @@ class CompactMenu(Duplicate):
         w.key("right")
         w.key("shift+f10")
         w.settle()
-        self.expect_popup(row, ("button", "label", "button"))
+        self.expect_popup(row, ("button", "label", "button", "button"))
         deck_revision, depth = agent.status()
         w.key("down")
         w.key("up")
@@ -2422,15 +2430,22 @@ class CompactMenu(Duplicate):
         row = agent.title(last)
         w.right_click(row["bounds"]["x"] + 40, row["bounds"]["y"] + row["bounds"]["height"] - 2)
         w.settle()
-        self.expect_popup(row, ("button", "button", "label"))
+        self.expect_popup(row, ("button", "button", "label", "button"))
         w.key("escape")
 
-        # Full: Duplicate Slide is unavailable everywhere, and does nothing.
-        while len(self.order()) < CAPACITY:
-            click_command(w, agent, agent.one(ADD_ROLE))
+    def check_capacity(self, path: Path) -> None:
+        # Open a 199-slide document and add the 200th through the toolbar.
+        w, agent = self.window, self.agent
+        button = agent.one(ADD_ROLE)
+        click_command(w, agent, button)
+        w.settle()
+        assert self.order()[-1] == 2 * CAPACITY
+        assert self.marked_row() == (CAPACITY - 1) % PAGE_SIZE
+        self.check_full_add(button)
+        self.check_full_duplicate(path)
         assert agent.one(TOOLBAR_ROLES[ADD_ROLE])["text"] == "Deck is full"
         row = self.right_click_row(self.order()[3])
-        items = self.expect_popup(row, ("label", "button", "button"))
+        items = self.expect_popup(row, ("label", "button", "button", "button"))
         before = (self.order(), agent.status(), agent.one(HEADLINE_ROLE))
         w.click(*middle(items[0]))
         w.key("enter")
@@ -2445,6 +2460,112 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.closed()
         print(f"[compact] the last row's menu opened inside the window with Move Down unavailable; at {CAPACITY} slides Duplicate Slide is drawn unavailable, and a click, Enter and a driver's invoke (Unsupported_Action) changed nothing")
+
+
+def check_fifty_slides(window: Window, agent: Agent) -> None:
+    def page(first: int, last: int, selected: int) -> None:
+        rows = agent.elements(TITLE_ROLE)
+        assert [el["id"] for el in rows] == list(range(2 * first, 2 * last + 1, 2))
+        assert agent.one(HEADLINE_ROLE)["text"] == f"Slide {selected}"
+        mark = agent.one("outline.selected")
+        assert mark["bounds"]["y"] == agent.title(2 * selected)["bounds"]["y"]
+        assert agent.one("outline.page_up")["kind"] == ("label" if first == 1 else "button")
+        assert agent.one("outline.page_down")["kind"] == ("label" if last == 50 else "button")
+        assert len(agent.elements("outline.delete_slide")) == len(rows)
+        outline_fits(agent)
+
+    def turn(direction: str) -> None:
+        window.click(*middle(agent.one(f"outline.page_{direction}")))
+        window.settle()
+
+    status = agent.status()
+    page(1, 12, 1)
+    assert agent.revision(100) == 1  # Off-page titles remain advertised.
+    turn("up")
+    page(1, 12, 1)
+    for first in (13, 25, 37, 49):
+        turn("down")
+        page(first, min(50, first + 11), first)
+    turn("down")
+    page(49, 50, 49)
+    # The row's menu follows its actual slide across a page boundary.
+    window.right_click(*middle(agent.title(98)))
+    window.settle()
+    move_up = next(item for item in open_items(agent) if item["role"] == "outline.move_up")
+    window.click(*middle(move_up))
+    window.settle()
+    assert agent.elements(TITLE_ROLE)[-1]["id"] == 98
+    assert agent.one("outline.selected")["bounds"]["y"] == agent.title(98)["bounds"]["y"]
+    click_command(window, agent, agent.one(MOVE_DOWN_ROLE))
+    page(49, 50, 49)
+    window.click(*middle(agent.title(100)))
+    for first in (37, 25, 13, 1):
+        turn("up")
+        page(first, first + 11, first + 1)
+    assert agent.status() == (status[0] + 2, status[1])
+
+    # A new local slide takes the selection straight to the last page.
+    click_command(window, agent, agent.one(ADD_ROLE))
+    assert [el["id"] for el in agent.elements(TITLE_ROLE)] == [98, 100, 102]
+    click_command(window, agent, agent.one(DELETE_ROLE))
+    page(49, 50, 50)
+    window.key("ctrl+z")
+    window.settle()
+    assert agent.one("outline.selected")["bounds"]["y"] == agent.title(102)["bounds"]["y"]
+    print("[paging] traversed all 50 slides in both directions; selection followed moves, add, delete and undo")
+
+
+def check_delete(window: Window, agent: Agent, metrics: Metrics) -> None:
+    def rows():
+        return [el["id"] for el in agent.elements(TITLE_ROLE)]
+
+    def selected():
+        mark = agent.one("outline.selected")["bounds"]["y"]
+        return next(el["id"] for el in agent.elements(TITLE_ROLE) if el["bounds"]["y"] == mark)
+
+    # A, B, C. Delete B, then C at the end. Both undo operations
+    # restore and select the original slide.
+    click_command(window, agent, agent.one(ADD_ROLE))
+    window.click(*middle(agent.title(4)))
+    for remaining, selection in (([2, 6], 6), ([2], 2)):
+        click_command(window, agent, agent.one(DELETE_ROLE))
+        assert rows() == remaining and selected() == selection
+    before = agent.status()
+    assert agent.one(DELETE_ROLE)["kind"] == "label"
+    click_command(window, agent, agent.one(DELETE_ROLE))
+    window.right_click(*middle(agent.title(2)))
+    window.settle()
+    item = next(el for el in open_items(agent) if el["role"] == "outline.delete_slide")
+    assert item["kind"] == "label" and not item["actions"]
+    window.click(*middle(item))
+    window.key("escape")
+    window.settle()
+    assert rows() == [2] and agent.status() == before
+    for restored, selection in (([2, 6], 6), ([2, 4, 6], 4)):
+        window.key("ctrl+z")
+        window.settle()
+        assert rows() == restored and selected() == selection
+
+    # Delete A from its own menu while the caret sits inside B's headline.
+    headline = agent.one(HEADLINE_ROLE)
+    window.click(metrics.boundary_x(headline, "Next"), metrics.mid_y(headline))
+    window.text("X")
+    window.right_click(*middle(agent.title(2)))
+    window.settle()
+    item = next(el for el in open_items(agent) if el["role"] == "outline.delete_slide")
+    window.click(*middle(item))
+    window.settle()
+    assert rows() == [4, 6] and selected() == 4
+    assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
+    window.text("Y")
+    window.settle()
+    assert agent.title(4)["text"] == "NextXY steps"
+    for _ in range(2):
+        window.key("ctrl+z")
+        window.settle()
+    assert rows() == [2, 4, 6] and selected() == 2
+    assert agent.title(4)["text"] == "NextX steps"
+    print("[delete] both menus respected the last slide; delete and undo selected the expected slides and preserved the other headline’s caret")
 
 
 def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None:
@@ -2942,6 +3063,18 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        for size in (50, CAPACITY - 1):
+            document = tmp / f"deck-{size}.visideck"
+            write_document(document, [(2 * i - 1, 2 * i, f"Slide {i}") for i in range(1, size + 1)])
+            window = Window(normal, sock, capture_dir, document)
+            agent = Agent(client, sock)
+            if size == 50:
+                check_fifty_slides(window, agent)
+            else:
+                CompactMenu(window, agent, Metrics(measure)).check_capacity(document)
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
         # A deck that has grown to four slides.
         window = Window(binary, sock, capture_dir, FOUR_SLIDES)
         FourSlides(window, Agent(client, sock), Metrics(measure)).run()
@@ -3004,6 +3137,11 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        window = Window(normal, sock, capture_dir)
+        check_delete(window, Agent(client, sock), Metrics(measure))
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir)
         menu_keeps_the_caret(window, Agent(client, sock), Metrics(measure))
         code = window.quit()
