@@ -72,7 +72,7 @@ Save_Error :: enum {
 	Path_Too_Long,
 }
 
-// Ask for a path for w.choosing (.Open or .Save), starting at current.
+// Ask for a path for w.choosing for Open or Save As, starting at current.
 // The chooser delivers its answer later on the window thread.
 Choose_Proc :: #type proc(w: ^Window, current: string) -> bool
 
@@ -218,16 +218,16 @@ Window :: struct {
 	save_tried: bool,
 	save_error: Save_Error,
 	saved_revision: dagda.Revision,
-	// New, Open, the close guard, its path field and recent files;
+	// New, Open, the close guard and recent files;
 	// see file_lifecycle.odin.
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Every field the host may edit: each outline row, each headline, and the selected
-	// slide's body and the untitled-save path field.
+	// slide's body.
 	// The host holds the whole array, so the entries a smaller deck
 	// does not need repeat the first one, which changes nothing.
 	multiline: [1]dagda.Object_Id,
-	editable:   [2 * deck.MAX_SLIDES + 2]dagda.Object_Id,
+	editable:   [2 * deck.MAX_SLIDES + 1]dagda.Object_Id,
 	// Agent targets include every title and the currently displayed body. The host
 	// holds the whole array here too, and the spare entries repeat the
 	// first: Dagda counts only the first declaration of an edit.

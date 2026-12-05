@@ -44,7 +44,10 @@ the deck to it and takes finished edits back.
   focused field's redo through `App.on_text_redo`; redo is per author in
   the deck, like undo. Closing a window with unsaved changes is refused
   through `App.on_close_request` and asks Save, Discard or Cancel in the
-  window; Save or Discard finishes the close with `request_close`.
+  window. Save on an untitled deck opens the Save As picker. Canceling the
+  picker returns to the prompt. A failed save shows its reason there and
+  leaves the requested action pending. Save or Discard finishes a deferred
+  close with `request_close`.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
 - Present, on the toolbar and in the View menu, presents the deck in the

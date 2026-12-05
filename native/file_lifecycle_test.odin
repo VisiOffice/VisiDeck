@@ -167,7 +167,7 @@ test_close_guard_save_writes_then_closes :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_close_guard_save_untitled_asks_for_a_path_in_the_window :: proc(t: ^testing.T) {
+test_close_guard_untitled_retries_the_save_as_picker :: proc(t: ^testing.T) {
 	dir, ok := scratch(t)
 	if !ok {
 		return
@@ -185,21 +185,60 @@ test_close_guard_save_untitled_asks_for_a_path_in_the_window :: proc(t: ^testing
 	testing.expect(t, window_set_document(w, "", save_document))
 	testing.expect(t, window_commit(w, f.a.object.id, "Untitled work"))
 	testing.expect(t, !window_close_request(w))
+	window_set_chooser(w, cannot_ask)
 	testing.expect(t, file_guard_choice(w, .Save))
-	testing.expect_value(t, w.file.prompt, File_Prompt.Path)
+	testing.expect_value(t, file_message(w), save_error_message(.Chooser_Failed))
+	window_set_chooser(w, ask)
+	testing.expect(t, file_guard_choice(w, .Save))
+	testing.expect_value(t, w.choosing, Chooser_Mode.Guard_Save)
+	testing.expect(t, !file_guard_choice(w, .Discard))
+	window_file_chosen(w, "", false, false)
+	testing.expect_value(t, w.file.prompt, File_Prompt.Guard)
 	testing.expect(t, !w.file.close_released)
-	// The path field is editable through the app's text commit.
-	app := window_app(w)
-	file_attach(&app, rawptr(w))
-	testing.expect(t, app.text_edit.on_commit(w, file_id(w, FILE_ID_PATH_FIELD), path))
-	testing.expect_value(t, file_path_text(w), path)
-	changed, handled := file_action(w, file_id(w, FILE_ID_PATH_OK))
-	testing.expect(t, handled && changed)
+	testing.expect(t, window_is_dirty(w))
+	testing.expect(t, file_guard_choice(w, .Save))
+	window_file_chosen(w, dir, true, false)
+	testing.expect(t, w.save_error != .None)
+	testing.expect_value(t, file_message(w), save_error_message(w.save_error))
+	testing.expect_value(t, w.file.pending, File_Pending.Close)
+	testing.expect_value(t, w.path, "")
+	testing.expect(t, file_guard_choice(w, .Save))
+	window_file_chosen(w, path, true, false)
 	testing.expect(t, w.file.close_released)
 	testing.expect_value(t, w.path, path)
 	testing.expect(t, !window_is_dirty(w))
 	testing.expect(t, os.exists(path))
 	testing.expect(t, window_close_request(w))
+}
+
+@(test)
+test_open_guard_save_then_open_uses_two_chooser_answers :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	path := fmt.aprintf("%s/saved.visideck", dir)
+	defer delete(path)
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	window_set_document(w, "", save_document)
+	window_set_chooser(w, ask)
+	testing.expect(t, window_commit(w, f.a.object.id, "Keep me"))
+	testing.expect(t, file_request_open(w))
+	testing.expect(t, file_guard_choice(w, .Save))
+	testing.expect_value(t, w.choosing, Chooser_Mode.Guard_Save)
+	window_file_chosen(w, path, true, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Open)
+	testing.expect_value(t, f.chooser_calls, 2)
+	window_file_chosen(w, "", false, false)
+	testing.expect_value(t, w.path, path)
+	testing.expect(t, !window_is_dirty(w))
+	expect_text(t, &f, f.a.object.id, "Keep me")
 }
 
 // --- File > New and File > Open ---

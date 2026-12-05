@@ -67,7 +67,7 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	switch w.choosing {
 	case .Open:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start, false)
-	case .Save:
+	case .Save, .Guard_Save:
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start)
 	case .None:
 		return false
@@ -114,11 +114,20 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 				file_do_open_path(w, path)
 			}
 		}
-	case .Save:
-		window_save_as_chosen(w, path, chosen)
+	case .Save, .Guard_Save:
+		guarded := w.choosing == .Guard_Save
+		err := window_save_as_chosen(w, path, chosen)
 		if failed {
-			w.save_error = .Chooser_Failed
+			err = .Chooser_Failed
+			w.save_error = err
 			w.save_tried = true
+		}
+		if guarded {
+			if err != .None {
+				file_set_message(w, save_error_message(err))
+			} else if chosen {
+				file_execute_pending(w)
+			}
 		}
 	case .None:
 	}

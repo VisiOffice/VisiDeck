@@ -8,7 +8,7 @@ import bridge "../edit_bridge"
 
 // File lifecycle: redo wiring lives with the commands in menu.odin;
 // everything else about New, Open, unsaved changes, the close guard,
-// the in-window path field and recent files lives here, so that
+// the save chooser and recent files lives here, so that
 // window.odin only gains the File_State field, its view IDs, the
 // App hooks and the saved-revision baseline.
 //
@@ -27,13 +27,10 @@ FILE_ID_REDO :: 2
 FILE_ID_PROMPT_SAVE :: 3
 FILE_ID_PROMPT_DISCARD :: 4
 FILE_ID_PROMPT_CANCEL :: 5
-FILE_ID_PATH_FIELD :: 6
-FILE_ID_PATH_OK :: 7
-FILE_ID_PATH_CANCEL :: 8
-FILE_ID_RECENT_0 :: 9
-FILE_ID_MESSAGE :: 17
-FILE_ID_PROMPT_LABEL :: 18
-FILE_VIEW_ID_COUNT :: 19
+FILE_ID_RECENT_0 :: 6
+FILE_ID_MESSAGE :: FILE_ID_RECENT_0 + RECENT_MAX
+FILE_ID_PROMPT_LABEL :: FILE_ID_MESSAGE + 1
+FILE_VIEW_ID_COUNT :: FILE_ID_PROMPT_LABEL + 1
 RECENT_MAX :: 8
 FILE_SHORTCUT_SLOTS :: 4
 
@@ -41,16 +38,12 @@ ROLE_FILE_PROMPT :: "file.prompt"
 ROLE_FILE_PROMPT_SAVE :: "file.prompt_save"
 ROLE_FILE_PROMPT_DISCARD :: "file.prompt_discard"
 ROLE_FILE_PROMPT_CANCEL :: "file.prompt_cancel"
-ROLE_FILE_PATH :: "file.path"
-ROLE_FILE_PATH_OK :: "file.path_ok"
-ROLE_FILE_PATH_CANCEL :: "file.path_cancel"
 ROLE_FILE_RECENT :: "file.recent"
 ROLE_FILE_MESSAGE :: "file.message"
 
 File_Prompt :: enum {
 	None,
 	Guard,
-	Path,
 }
 
 File_Pending :: enum {
@@ -64,6 +57,7 @@ Chooser_Mode :: enum {
 	None,
 	Open,
 	Save,
+	Guard_Save,
 }
 
 Guard_Choice :: enum {
@@ -78,8 +72,6 @@ File_State :: struct {
 	pending:      File_Pending,
 	pending_path: [MAX_PATH]u8,
 	pending_len:  int,
-	path_buf:     [MAX_PATH]u8,
-	path_len:     int,
 	message_buf:  [160]u8,
 	message_len:  int,
 	recent_buf:   [RECENT_MAX][MAX_PATH]u8,
@@ -104,18 +96,6 @@ file_id :: proc(w: ^Window, slot: int) -> dagda.Object_Id {
 // the opened deck's revision, so those are the only baselines.
 window_is_dirty :: proc(w: ^Window) -> bool {
 	return w.doc.revision != w.saved_revision
-}
-
-file_path_text :: proc(w: ^Window) -> string {
-	return string(w.file.path_buf[:w.file.path_len])
-}
-
-file_set_path_text :: proc(w: ^Window, text: string) -> bool {
-	if len(text) > len(w.file.path_buf) {
-		return false
-	}
-	w.file.path_len = copy(w.file.path_buf[:], text)
-	return true
 }
 
 file_message :: proc(w: ^Window) -> string {
@@ -190,28 +170,19 @@ window_field_redo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 	return window_redo(user_data)
 }
 
-// file_sync runs in the frame builder (from menus_sync): it keeps
-// the App.menu_shortcuts backing array pointing at the current menu
-// item IDs and, while the path field is shown, keeps it in the
-// host's editable list in a spare slot window_sync leaves repeating
-// the first title.
+// Refresh shortcut IDs after the window assigns its controls.
 file_sync :: proc(w: ^Window) {
 	w.shortcuts[0] = {item_id = command_id(w, .Save)^, shortcut = .Save}
 	w.shortcuts[1] = {item_id = command_id(w, .Save_As)^, shortcut = .None}
 	w.shortcuts[2] = {item_id = command_id(w, .Open)^, shortcut = .None}
 	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .None}
-	last := len(w.editable) - 1
-	if w.file.prompt == .Path {
-		w.editable[last] = file_id(w, FILE_ID_PATH_FIELD)
-	} else if w.editable[last] == file_id(w, FILE_ID_PATH_FIELD) && w.count > 0 {
-		w.editable[last] = w.fields[0].title
-	}
 }
 
 // --- New and Open ---
 
 file_request_new :: proc(w: ^Window) -> bool {
 	if window_is_dirty(w) {
+		file_set_message(w, "")
 		w.file.pending = .New
 		w.file.prompt = .Guard
 		return true
@@ -310,6 +281,10 @@ window_close_request :: proc(user_data: rawptr) -> bool {
 	if !window_is_dirty(w) {
 		return true
 	}
+	if w.choosing == .Guard_Save {
+		return false
+	}
+	file_set_message(w, "")
 	w.file.pending = .Close
 	w.file.prompt = .Guard
 	return false
@@ -339,69 +314,38 @@ file_execute_pending :: proc(w: ^Window) {
 	}
 }
 
-// file_guard_choice is what the guard's three buttons do. Save
-// writes first (through the in-window path field when the deck has
-// no file yet) and only then lets the pending action proceed.
+// Resume the requested operation only after the save completes.
 file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
+	if w.file.prompt != .Guard || w.choosing != .None {
+		return false
+	}
+	file_set_message(w, "")
 	switch choice {
 	case .Cancel:
 		w.file.prompt = .None
 		w.file.pending = .None
-		return true
 	case .Discard:
 		file_execute_pending(w)
-		return true
 	case .Save:
-		if window_can_save(w) {
-			if window_save(w) == .None && !window_is_dirty(w) {
+		if w.save == nil {
+			file_set_message(w, "Saving is not available.")
+		} else if window_can_save(w) {
+			if err := window_save(w); err != .None {
+				file_set_message(w, save_error_message(err))
+			} else {
 				file_execute_pending(w)
 			}
-			return true
+		} else if !window_choose_file(w, .Guard_Save) {
+			file_set_message(w, save_error_message(.Chooser_Failed))
 		}
-		// No file yet: ask where, in the window, then proceed.
-		w.file.prompt = .Path
-		file_set_path_text(w, w.path)
-		file_set_message(w, "")
-		return true
 	}
-	return false
-}
-
-// Save the untitled deck before completing the pending command.
-file_path_confirm :: proc(w: ^Window) -> bool {
-	path := file_path_text(w)
-	if path == "" {
-		file_set_message(w, "Enter a path.")
-		return false
-	}
-	if w.save == nil {
-		file_set_message(w, "Saving is not available.")
-		return false
-	}
-	if err := w.save(w.doc, path); err != .None {
-		file_set_message(w, save_error_message(err))
-		return false
-	}
-	window_adopt_path(w, path)
-	w.save_error = .None
-	w.save_tried = true
-	w.saved_revision = w.doc.revision
-	file_add_recent(w, w.path)
-	w.file.prompt = .None
-	file_set_message(w, "")
-	file_execute_pending(w)
 	return true
 }
-
-// --- Showing the guard and the path field, and reaching them ---
 
 PROMPT_LABEL_BOUNDS :: dagda.Rect{x = 360, y = 448, width = 804, height = 28}
 PROMPT_SAVE_BOUNDS :: dagda.Rect{x = 360, y = 484, width = 140, height = 36}
 PROMPT_DISCARD_BOUNDS :: dagda.Rect{x = 508, y = 484, width = 140, height = 36}
 PROMPT_CANCEL_BOUNDS :: dagda.Rect{x = 656, y = 484, width = 140, height = 36}
-PATH_FIELD_BOUNDS :: dagda.Rect{x = 360, y = 484, width = 560, height = 36}
-PATH_OK_BOUNDS :: dagda.Rect{x = 928, y = 484, width = 108, height = 36}
-PATH_CANCEL_BOUNDS :: dagda.Rect{x = 1044, y = 484, width = 120, height = 36}
 FILE_MESSAGE_BOUNDS :: dagda.Rect{x = 360, y = 528, width = 804, height = 28}
 
 file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
@@ -420,14 +364,10 @@ file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 			question = "Save changes before opening another deck?"
 		}
 		add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, PROMPT_LABEL_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, .Button, SAVE_LABEL, PROMPT_SAVE_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, .Button, "Discard", PROMPT_DISCARD_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, .Button, "Cancel", PROMPT_CANCEL_BOUNDS)
-	case .Path:
-		add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, "Save the deck as", PROMPT_LABEL_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PATH_FIELD), ROLE_FILE_PATH, .Label, file_path_text(w), PATH_FIELD_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PATH_OK), ROLE_FILE_PATH_OK, .Button, SAVE_LABEL, PATH_OK_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PATH_CANCEL), ROLE_FILE_PATH_CANCEL, .Button, "Cancel", PATH_CANCEL_BOUNDS)
+		kind: dagda.Element_Kind = w.choosing == .None ? .Button : .Label
+		add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, PROMPT_SAVE_BOUNDS)
+		add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", PROMPT_DISCARD_BOUNDS)
+		add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", PROMPT_CANCEL_BOUNDS)
 	case .None:
 	}
 	if file_message(w) != "" {
@@ -446,10 +386,7 @@ file_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handled:
 		return file_guard_choice(w, .Discard), true
 	case file_id(w, FILE_ID_PROMPT_CANCEL):
 		return file_guard_choice(w, .Cancel), true
-	case file_id(w, FILE_ID_PATH_OK):
-		return file_path_confirm(w), true
-	case file_id(w, FILE_ID_PATH_CANCEL):
-		return file_path_cancel(w), true
+
 	}
 	if !w.presenting && w.file.prompt == .None && w.choosing == .None {
 		for i in 0 ..< w.file.recent_count {
@@ -466,7 +403,6 @@ File_Attach :: struct {
 	window: ^Window,
 	canvas: sdlhost.Canvas_Proc,
 	handle: dagda.Action_Handler,
-	commit: sdlhost.Text_Commit_Handler,
 	ready:  proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle),
 }
 
@@ -496,17 +432,6 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 	return file_attach_state.handle(user_data, id, action)
 }
 
-file_commit :: proc(user_data: rawptr, id: dagda.Object_Id, new_text: string) -> bool {
-	w := (^Window)(user_data)
-	if id == file_id(w, FILE_ID_PATH_FIELD) {
-		return file_set_path_text(w, new_text)
-	}
-	if file_attach_state.commit == nil {
-		return false
-	}
-	return file_attach_state.commit(user_data, id, new_text)
-}
-
 file_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
 	file_attach_state.window.file.handle = handle
 	if file_attach_state.ready != nil {
@@ -514,28 +439,13 @@ file_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
 	}
 }
 
-// file_attach wraps the app's canvas, action handler, text commit
-// and ready callbacks so the guard and the path field can be shown
-// and reached, in the same way save_as_attach wraps the chooser's
-// answer in. Call it after save_as_attach.
+// Attach the prompt and its actions after the chooser wraps the base canvas.
 file_attach :: proc(app: ^sdlhost.App, window: rawptr) {
 	file_attach_state.window = (^Window)(window)
 	file_attach_state.canvas = app.canvas
 	file_attach_state.handle = app.handle
-	file_attach_state.commit = app.text_edit.on_commit
 	file_attach_state.ready = app.on_ready
 	app.canvas = file_canvas
 	app.handle = file_handle
-	app.text_edit.on_commit = file_commit
 	app.on_ready = file_ready
-}
-
-file_path_cancel :: proc(w: ^Window) -> bool {
-	if w.file.pending != .None {
-		w.file.prompt = .Guard
-	} else {
-		w.file.prompt = .None
-		w.file.pending = .None
-	}
-	return true
 }

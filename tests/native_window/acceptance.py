@@ -3036,6 +3036,31 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
         window.control("close")
         window.settle()
         assert window.proc.poll() is None, "the close guard kept the window open"
+        # Canceling the picker or failing to write keeps the guard and the draft.
+        answer.unlink()
+        invoke(agent.one("file.prompt_save"))
+        assert agent.one("file.prompt") and not agent.any("file.path")
+        assert agent.title(first["id"])["text"] == "Unsaved work"
+        answer.write_text(str(tmp / "missing-dir" / "deck.visideck"))
+        invoke(agent.one("file.prompt_save"))
+        assert agent.one("file.message")["text"] == agent.one(SAVE_STATUS_ROLE)["text"]
+        assert "could not create" in agent.one("file.message")["text"]
+
+        # Retry through the New guard. Opening the saved file verifies both the
+        # pending action and the bytes written before it ran.
+        invoke(agent.one("file.prompt_cancel"))
+        assert not agent.any("file.message")
+        invoke(agent.one("file.new"))
+        saved = tmp / "guarded save.visideck"
+        answer.write_text(str(saved))
+        invoke(agent.one("file.prompt_save"))
+        assert agent.title(2)["text"] == SLIDE_A and saved.is_file()
+        invoke(agent.one("file.open"))
+        assert agent.title(2)["text"] == "Unsaved work"
+        code, reply = agent.rename("commit", 2, agent.revision(2), "Discard this edit")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        window.control("close")
+        window.settle()
         discard = agent.one("file.prompt_discard")
         code, reply = agent.call("invoke", str(discard["id"]), "activate")
         assert (code, reply["ok"]) == (0, True), (code, reply)
