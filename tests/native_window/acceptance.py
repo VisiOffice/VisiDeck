@@ -2974,6 +2974,57 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
     print("[multiline body] queued input, join, normalized paste/undo, preedit and driver conflicts, reorder, Save and fresh reopen passed")
 
 
+def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    path = tmp / "bullet-list.visideck"
+    shutil.copyfile(FOUR_SLIDES, path)
+    w = Window(normal, sock, capture, path)
+    agent = Agent(client, sock)
+    try:
+        body = agent.one(BODY_ROLE)
+        item = "Width " * 24 + "end"
+        raw = "- " + item + "\n  • Nested\n    - Deep"
+        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
+        assert code == 0 and reply["ok"], reply
+        revision = agent.revision(body["id"])
+        box = body["bounds"]
+        w.click(box["x"] + 20, box["y"] + 16)
+        w.key("tab")
+        w.text("X")
+        w.settle()
+        assert agent.revision(body["id"]) == revision and agent.one(BODY_ROLE)["text"] == raw
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        label = agent.one(PRESENT_BODY_ROLE)
+        lines = label["text"].splitlines()
+        assert lines[0].startswith("• Width") and lines[-2:] == ["  • Nested", "    • Deep"], lines
+        wrapped = lines[1:-2]
+        assert wrapped and all(line.startswith(" ") for line in wrapped), lines
+        assert " ".join([lines[0][2:], *(line.lstrip(" ") for line in wrapped)]) == item
+        image = w.screenshot("bullets-present")
+        # Locate the leading glyph of each painted line. Continuations and
+        # deeper list items both start to the right of the first marker.
+        bands = []
+        last_y = -2
+        for x, y, pixel in image.pixels(label["bounds"], inset=4):
+            if min(pixel) >= 160:
+                if y > last_y + 1:
+                    bands.append(x)
+                bands[-1] = min(bands[-1], x)
+                last_y = y
+        assert len(bands) == len(lines), (bands, lines)
+        assert all(left > bands[0] for left in bands[1:]) and bands[-1] > bands[-2], bands
+        w.key("escape")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == raw and agent.revision(body["id"]) == revision
+        w.key("ctrl+s")
+        w.settle()
+        version, records = read_document_fields(path)
+        assert version == 2 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
+
+
 def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
 
@@ -3256,6 +3307,7 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0

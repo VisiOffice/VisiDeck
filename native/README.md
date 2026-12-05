@@ -301,6 +301,14 @@ Next, the slide position and Exit appear below the slide.
 - The keyboard reaches the controls as it reaches any button: Tab to one,
   then Enter or Space.
 
+### Bulleted body text
+
+Present recognizes an ASCII hyphen or a bullet followed by a space at the
+start of a body line. Each pair of leading spaces adds one level. Long
+items wrap under their text. VisiDeck measures the glyphs using the Dagda
+font and keeps the displayed line breaks separate from the stored body.
+Saving and reopening preserves the original markers, spaces and line breaks.
+
 ## Build and test
 
 Needs SDL3, FreeType and a sans-serif TrueType font, the same as Dagda's SDL
@@ -333,6 +341,19 @@ Run the same checks with the offscreen driver using
 
 ## Known gaps
 
+- **Editing bullets on Dagda v0.3.1.** Enter `- a` in the body, press Enter,
+  then type `b`. The result is `- a\nb`. Pasting a single newline at the
+  same caret produces the identical proposal. On an empty `- ` line, Enter
+  leaves the marker on the preceding line. The host handles Return before
+  `App.on_key` and calls `on_commit(user_data, id, new_text)` with the whole
+  replacement. It applies its original proposal's caret after the rebuild.
+  Continuing or ending the list needs the Enter edit range and a way to
+  return the new text and caret together.
+- **Drawing editable bullets.** Type `- a` and open Present. The slide shows
+  `• a`; returning to edit shows the two original marker bytes. The host
+  uses `Canvas_Element.text` for paint, hit-testing, selection, clipboard
+  and IME. Formatted editing needs a layout mapping those source offsets to
+  the painted rows. Tab in the body continues to move focus.
 - The host lays out one canvas per window and paints every element itself. The
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not

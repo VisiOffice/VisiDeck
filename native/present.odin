@@ -67,6 +67,7 @@ Presentation :: struct {
 	control_ids:  [Present_Control]dagda.Object_Id,
 	body_id:      dagda.Object_Id,
 	position_buf: [32]u8,
+	bullets:      Bullet_Layout,
 }
 
 present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
@@ -184,7 +185,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = PRESENT_TITLE}
 	n += 1
 	body, _ := deck.find_body(w.doc, w.present.slide)
-	w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body.text, bounds = PRESENT_BODY}
+	w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, PRESENT_BODY.width), bounds = PRESENT_BODY}
 	n += 1
 	position := fmt.bprintf(w.present.position_buf[:], "%d of %d", index + 1, count)
 	w.elements[n] = {info = {id = w.present.position_id, role = ROLE_PRESENT_POSITION}, kind = .Label, text = position, bounds = PRESENT_POSITION}

@@ -108,6 +108,7 @@ run :: proc() -> int {
 		fmt.eprintf("the path %q is too long\n", document)
 		return 1
 	}
+	defer bullet_layout_destroy(&window.present.bullets)
 	app := window_app(&window)
 	choose: Choose_Proc = choose_with_dialog
 	when TEST_ADD_SLIDE {
