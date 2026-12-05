@@ -2963,7 +2963,7 @@ class PresentMode(Duplicate):
 
 
 def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
-    """Acceptance build uses a 250ms Present controls timeout: verify controls
+    """Acceptance build uses a 1500ms Present controls timeout: verify controls
     are absent in fullscreen until pointer motion, disappear after timeout,
     keys navigate while hidden, and forward past the last slide shows the end
     screen and then exits without changing deck revision or undo history."""
@@ -3007,7 +3007,7 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert kinds == ("button", "button", "button", "button"), kinds
         assert agent.one("present.position")["text"] == "2 of 4"
 
-        # After the short timeout (250ms) with no motion, controls disappear again.
+        # After the short timeout (1500ms) with no motion, controls disappear again.
         deadline = time.monotonic() + 3.0
         while any(agent.any(r) for r in PRESENT_CONTROL_ROLES):
             assert time.monotonic() < deadline, "controls did not hide after timeout"
