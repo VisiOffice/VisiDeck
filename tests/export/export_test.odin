@@ -2,6 +2,7 @@ package export_test
 
 import "core:math"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import deck "../../deck"
@@ -168,4 +169,86 @@ test_export_pdf_bullets_levels_indents_and_wrapping :: proc(t: ^testing.T) {
 	}
 	defer delete(pdf)
 	testing.expect(t, strings.has_prefix(string(pdf), "%PDF-1.4\n"))
+}
+
+@(test)
+test_export_pptx_deterministic_bullets_and_xml_escaping :: proc(t: ^testing.T) {
+	empty: deck.Deck
+	empty_bytes, empty_err := exporter.export_pptx_bytes(&empty)
+	testing.expect_value(t, empty_err, exporter.Error.Empty_Deck)
+	testing.expect_value(t, len(empty_bytes), 0)
+
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"Zoë & Café <Q4>", "Next \"Steps\" & 'Notes'"}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&d)
+
+	order, count := deck.slide_order(&d)
+	testing.expect_value(t, count, 2)
+	body0, _ := deck.find_body(&d, order[0])
+	res0 := deck.commit(&d, deck.target_of(body0), "Plain <intro> & €48k ✓\r\n- First\n  • Nested Zoë\n    - Deep\n   • Odd spaces", {author = 1, origin = .Human})
+	testing.expect_value(t, res0.err, deck.Error.None)
+	body1, _ := deck.find_body(&d, order[1])
+	res1 := deck.commit(&d, deck.target_of(body1), "日本語 localisation", {author = 1, origin = .Human})
+	testing.expect_value(t, res1.err, deck.Error.None)
+
+	a, err_a := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, err_a, exporter.Error.None) {
+		return
+	}
+	defer delete(a)
+
+	b, err_b := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, err_b, exporter.Error.None) {
+		return
+	}
+	defer delete(b)
+
+	// Output is strictly deterministic (no timestamps).
+	testing.expect(t, slice.equal(a, b), "export_pptx_bytes must produce byte-identical output")
+
+	raw := string(a)
+	testing.expect(t, strings.has_prefix(raw, "PK\x03\x04"), "PPTX must start with ZIP local header")
+	testing.expect(t, strings.contains(raw, "PK\x05\x06"), "PPTX must include ZIP end-of-central-directory")
+	for entry in ([]string{
+		"[Content_Types].xml",
+		"_rels/.rels",
+		"ppt/presentation.xml",
+		"ppt/_rels/presentation.xml.rels",
+		"ppt/theme/theme1.xml",
+		"ppt/slideMasters/slideMaster1.xml",
+		"ppt/slideLayouts/slideLayout1.xml",
+		"ppt/slides/slide1.xml",
+		"ppt/slides/slide2.xml",
+	}) {
+		testing.expectf(t, strings.contains(raw, entry), "missing PPTX entry %q", entry)
+	}
+	// Stored ZIP contains XML verbatim: check escaping, UTF-8, bullets, and levels.
+	testing.expect(t, strings.contains(raw, "Zoë &amp; Café &lt;Q4&gt;"))
+	testing.expect(t, strings.contains(raw, "Next &quot;Steps&quot; &amp; &apos;Notes&apos;"))
+	testing.expect(t, strings.contains(raw, "Plain &lt;intro&gt; &amp; €48k ✓"))
+	testing.expect(t, strings.contains(raw, "日本語 localisation"))
+	testing.expect(t, strings.contains(raw, "<a:buNone/>"))
+	testing.expect(t, strings.contains(raw, `lvl="0"`))
+	testing.expect(t, strings.contains(raw, `lvl="1"`))
+	testing.expect(t, strings.contains(raw, `lvl="2"`))
+	testing.expect(t, strings.contains(raw, `<a:buChar char="•"/>`))
+
+	// Atomic file write + refuses empty path and directory.
+	testing.expect_value(t, exporter.export_pptx_file(&d, ""), exporter.Error.Write_Failed)
+	testing.expect_value(t, exporter.export_pptx_file(&d, "/tmp"), exporter.Error.Write_Failed)
+
+	path := "/tmp/visideck_export_pptx_unit_test.pptx"
+	_ = os.remove(path)
+	defer _ = os.remove(path)
+	if !testing.expect_value(t, exporter.export_pptx_file(&d, path), exporter.Error.None) {
+		return
+	}
+	disk, rerr := os.read_entire_file(path, context.allocator)
+	if !testing.expect(t, rerr == nil) {
+		return
+	}
+	defer delete(disk)
+	testing.expect(t, slice.equal(disk, a))
 }
