@@ -45,6 +45,8 @@ case "${1:-}" in
     "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"
     export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
     export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
+    # A steady caret, so screenshots do not depend on the blink phase.
+    export DAGDA_CARET_BLINK="${DAGDA_CARET_BLINK:-0}"
     exec python3 tests/native_window/acceptance.py "$out/visideck-acceptance" "$out/visideck" \
       "$out/dagda-client" "$out/measure" \
       ${VISIDECK_CAPTURE_DIR:+"$VISIDECK_CAPTURE_DIR"}

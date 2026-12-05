@@ -38,8 +38,9 @@ SLIDE_B = "Next steps"
 E_ACUTE = "é"
 CAFE = "Caf" + E_ACUTE + " menu"
 
-# Colours the host paints an editable field with.
-CARET = (255, 206, 84)
+# Colours the host paints an editable field with: VisiDeck's EDITING_COLORS.
+# Since Dagda v0.3.5 the caret is the text colour, so pixels cannot tell it
+# from lettering; where typing lands is checked by the text it produces.
 PREEDIT_BG = (62, 78, 118)
 SELECTION_BG = (58, 108, 190)
 FOCUS_BORDER = (108, 178, 255)
@@ -548,8 +549,7 @@ class Acceptance:
             image = self.window.screenshot(name)
             assert image.count(headline["bounds"], PREEDIT_BG) > 50, f"no preedit in the headline ({image.path})"
             assert image.count(headline["bounds"], FOCUS_BORDER) > 50, "the headline lost focus"
-            assert image.count(headline["bounds"], CARET) > 6, "no caret or preedit underline in the headline"
-            for colour in (PREEDIT_BG, FOCUS_BORDER, CARET, SELECTION_BG):
+            for colour in (PREEDIT_BG, FOCUS_BORDER, SELECTION_BG):
                 assert image.count(row["bounds"], colour) == 0, "the outline row shows editing state"
             # The headline paints "Next " + preedit; the row still paints the committed title.
             self.expect_painted(image, headline, "Next sute")
@@ -585,7 +585,9 @@ class Acceptance:
         restored = self.expect_title("composition-undone", SLIDE_B, r + 2)
         assert self.row()["text"].encode() == original_bytes and self.headline()["text"].encode() == original_bytes
         assert self.agent.status() == (deck_revision + 2, undo_depth)
-        assert restored.ink_right_edge(headline["bounds"]) == original.ink_right_edge(headline["bounds"])
+        # The caret is text-coloured since Dagda v0.3.5 and may sit just past
+        # the last glyph; the bytes above already prove the text is restored.
+        assert abs(restored.ink_right_edge(headline["bounds"]) - original.ink_right_edge(headline["bounds"])) <= 4, (restored.ink_right_edge(headline["bounds"]), original.ink_right_edge(headline["bounds"]))
         print(f"[5] one commit at revision {r + 1}; the agent's commit at {r} was stale; one undo restored the title at {r + 2}")
 
     def conflicting_rename(self) -> None:
@@ -954,7 +956,7 @@ class MoveSlide(FourSlides):
         w.click(self.metrics.boundary_x(headline, "Fourth"), self.metrics.mid_y(headline))
         before = w.screenshot("four-slides-move-caret")
         box = headline["bounds"]
-        assert before.count(box, FOCUS_BORDER) > 50 and before.count(box, CARET) > 6 and before.count(box, PREEDIT_BG) == 0, f"no plain caret in the headline ({before.path})"
+        assert before.count(box, FOCUS_BORDER) > 50 and before.count(box, PREEDIT_BG) == 0, f"the headline is not focused without a preedit ({before.path})"
         code, reply = agent.call("invoke", str(up["id"]), "activate")
         assert code == 0 and reply["ok"] is True, reply
         after = self.state("move-by-client", [6, 8, 4, 2], deck_revision + 4, texts, ones, 0)
@@ -1572,10 +1574,10 @@ class LiveAdd:
         # preedit over the selection, caret, every pixel.
         box = headline["bounds"]
         assert list(after.pixels(box)) == list(before.pixels(box)), f"the composing headline changed when the slide was added ({before.path} -> {after.path})"
-        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50 and after.count(box, CARET) > 6
+        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50
         self.painted(after, headline, "Next sute")
         for row in rows:
-            for colour in (PREEDIT_BG, FOCUS_BORDER, CARET, SELECTION_BG):
+            for colour in (PREEDIT_BG, FOCUS_BORDER, SELECTION_BG):
                 assert after.count(row["bounds"], colour) == 0, f"row {row['id']} shows editing state ({after.path})"
         print(f"[{self.name}] slide added while composing: row for title {new} appeared; headline element {headline['id']} kept its ID, focus, preedit over the selection and every pixel; deck revision {deck_revision} -> {deck_revision + 1}, undo depth still {undo_depth}")
 
@@ -1867,7 +1869,7 @@ class ButtonWhileComposing(AddButton):
         assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
         box = headline["bounds"]
         assert list(after.pixels(box)) == list(before.pixels(box)), f"the composing headline changed ({before.path} -> {after.path})"
-        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50 and after.count(box, CARET) > 6
+        assert after.count(box, PREEDIT_BG) > 50 and after.count(box, FOCUS_BORDER) > 50
         self.painted(after, agent.title(6), UNTITLED)
         # Finish. Enter is the input method's; the text is what it commits.
         w.key("enter")
@@ -1893,7 +1895,7 @@ class ButtonWhileComposing(AddButton):
         image = w.screenshot("person-add-slide-added")
         box = new_headline["bounds"]
         self.painted(image, new_headline, UNTITLED)
-        for colour in (PREEDIT_BG, SELECTION_BG, FOCUS_BORDER, CARET):
+        for colour in (PREEDIT_BG, SELECTION_BG, FOCUS_BORDER):
             assert image.count(box, colour) == 0, f"the new headline shows editing state ({image.path})"
         # The input method's commit arrives after the click. It has nowhere to land.
         w.text("stages")

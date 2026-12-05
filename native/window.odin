@@ -14,6 +14,7 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 import bridge "../edit_bridge"
 import exporter "../export"
+import sdl "vendor:sdl3"
 
 DESKTOP_AUTHOR :: deck.Author_Id(1)
 PERSON :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Human}
@@ -50,6 +51,16 @@ EXPORT_PDF_LABEL :: "Export PDF"
 MAX_PATH :: 4096
 SAVED_MESSAGE :: "Saved"
 EXPORTED_PDF_MESSAGE :: "Exported PDF"
+
+// VisiDeck's editing accents: the blue selection, preedit background and
+// focus border it has always had. The caret is left to Dagda, which draws
+// it in the field's text colour, one logical pixel wide, blinking at the
+// desktop's rate.
+EDITING_COLORS :: sdlhost.Editing_Colors{
+	selection          = sdl.Color{58, 108, 190, 255},
+	preedit_background = sdl.Color{62, 78, 118, 255},
+	focus_border       = sdl.Color{108, 178, 255, 255},
+}
 
 // Save_Error is why a save did not happen. After any of them the
 // document on disk is what it was and the deck is untouched.
@@ -1015,6 +1026,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,
+		editing_colors        = EDITING_COLORS,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,
