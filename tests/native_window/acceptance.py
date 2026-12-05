@@ -790,7 +790,7 @@ class HighIds:
         )
 
 
-FOUR_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "four-slides-v1.visideck"
+FOUR_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "four-slides-v1.vdeck"
 # What that document holds, in presentation order: (slide ID, title ID, text).
 FOUR = [
     (5, 6, "Troisième — café"),
@@ -1157,9 +1157,9 @@ class SaveDocument(MoveSlide):
         print("[save] an untitled deck: Save is a label with nothing to activate")
 
 
-SIX_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "six-slides-v2.visideck"
+SIX_SLIDES = Path(__file__).resolve().parent.parent / "fixtures" / "six-slides-v2.vdeck"
 
-# What six-slides-v2.visideck holds, as tests/fixtures/README.md states it:
+# What six-slides-v2.vdeck holds, as tests/fixtures/README.md states it:
 # (slide ID, title ID, title, body ID, body) in presentation order.
 SIX = [
     (1, 2, "Project update — November", U64_MAX, "Status: on track\nOwner: Zoë"),
@@ -1453,7 +1453,7 @@ class SaveAs(SaveDocument):
         assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
         # A named pipe with nobody writing to it. Opening it would wait for
         # ever; the window must refuse it at once and stay responsive.
-        pipe = b.parent / "pipe.visideck"
+        pipe = b.parent / "pipe.vdeck"
         os.mkfifo(pipe, 0o600)
         self.choose(pipe)
         started = time.monotonic()
@@ -3040,7 +3040,7 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
 
 
 def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
-    path = tmp / "bullet-list.visideck"
+    path = tmp / "bullet-list.vdeck"
     shutil.copyfile(FOUR_SLIDES, path)
     w = Window(normal, sock, capture, path)
     agent = Agent(client, sock)
@@ -3093,7 +3093,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
 def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """File > Export PDF: shared chooser seam, greyed out while presenting,
     failure status, and bullet positions matching Present."""
-    doc = tmp / "export-pdf.visideck"
+    doc = tmp / "export-pdf.vdeck"
     shutil.copyfile(FOUR_SLIDES, doc)
     choice = tmp / "export-choice"
     out_pdf = tmp / "exported.pdf"
@@ -3186,7 +3186,7 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
     The window is started as `visideck <file>` on a copy of the
     four-slide fixture. Every result is read back through the driver.
     """
-    document = tmp / "lifecycle.visideck"
+    document = tmp / "lifecycle.visideck"  # Keep the legacy path through Ctrl+S.
     shutil.copyfile(FOUR_SLIDES, document)
     answer = tmp / "open-answer"
     window = Window(binary, sock, capture_dir, document, save_as_file=answer, positional=True)
@@ -3213,6 +3213,8 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
         window.key("ctrl+s")
         window.settle()
         assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved", agent.one(SAVE_STATUS_ROLE)
+        assert read_document_fields(document)[1][0][2] == "Lifecycle draft"
+        assert not document.with_suffix(".vdeck").exists()
         # The same scripted chooser supplies cancel and selection to File > Open.
         def invoke(item):
             code, reply = agent.call("invoke", str(item["id"]), "activate")
@@ -3247,7 +3249,7 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
         invoke(agent.one("file.prompt_save"))
         assert agent.one("file.prompt") and not agent.any("file.path")
         assert agent.title(first["id"])["text"] == "Unsaved work"
-        answer.write_text(str(tmp / "missing-dir" / "deck.visideck"))
+        answer.write_text(str(tmp / "missing-dir" / "deck.vdeck"))
         invoke(agent.one("file.prompt_save"))
         assert agent.one("file.message")["text"] == agent.one(SAVE_STATUS_ROLE)["text"]
         assert "could not create" in agent.one("file.message")["text"]
@@ -3257,10 +3259,11 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
         invoke(agent.one("file.prompt_cancel"))
         assert not agent.any("file.message")
         invoke(agent.one("file.new"))
-        saved = tmp / "guarded save.visideck"
-        answer.write_text(str(saved))
+        saved = tmp / "guarded save.vdeck"
+        answer.write_text(str(saved.with_suffix("")))
         invoke(agent.one("file.prompt_save"))
         assert agent.title(2)["text"] == SLIDE_A and saved.is_file()
+        answer.write_text(str(saved))
         invoke(agent.one("file.open"))
         assert agent.title(2)["text"] == "Unsaved work"
         code, reply = agent.rename("commit", 2, agent.revision(2), "Discard this edit")
@@ -3280,8 +3283,8 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
     state = tmp / "crash-state"
     recovery = state / "visideck" / "recovery"
     sockets = tmp / "sock"
-    first = tmp / "crash-a.visideck"
-    second = tmp / "crash-b.visideck"
+    first = tmp / "crash-a.vdeck"
+    second = tmp / "crash-b.vdeck"
     for document in (first, second):
         shutil.copyfile(SIX_SLIDES, document)
     choice = tmp / "crash-save-choice"
@@ -3304,7 +3307,7 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
         # Do not send an SDL event while waiting. The worker must wake an idle window.
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
-            for path in recovery.glob("*.visideck"):
+            for path in recovery.glob("*.vdeck"):
                 meta = json.loads(Path(f"{path}.json").read_text())
                 if meta["pid"] == w.proc.pid and meta["original_path"] == str(document or ""):
                     if read_document_fields(path)[1][0][4] == body:
@@ -3353,9 +3356,13 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
         assert not la.any("recovery.prompt")
         assert live.quit() == 0 and acopy.exists()
         crash(a)
+        # Recreate a previous release's recovery pair, retaining its PID, path and mtime.
+        legacy_copy = acopy.with_suffix(".visideck")
+        acopy.rename(legacy_copy)
+        Path(f"{acopy}.json").rename(f"{legacy_copy}.json")
         later, agent = launch("later", first)
         invoke(later, agent, "recovery.later")
-        assert later.quit() == 0 and acopy.exists()
+        assert later.quit() == 0 and legacy_copy.exists()
         restore_and_save("restore-a", first, first, "abXcd")
         assert set(recovery.iterdir()) == {bcopy, Path(f"{bcopy}.json")}
         b.control("close")
@@ -3367,7 +3374,7 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
         type_body(untitled, ua, "untitled work")
         wait_for_copy(untitled, None, "untitled work")
         crash(untitled)
-        restore_and_save("restore-untitled", None, tmp / "rescued.visideck", "untitled work")
+        restore_and_save("restore-untitled", None, tmp / "rescued.vdeck", "untitled work")
         assert not list(recovery.iterdir())
         print("[crash recovery] named and untitled SIGKILL/restart, dirty restore, Ctrl+S, caret, and two independent windows")
     finally:
@@ -3406,7 +3413,7 @@ def main() -> int:
 
         # Documents loaded before the window starts.
         for name, slides in (("ids-apart", APART), ("max-id", MAXIMUM)):
-            document = tmp / f"{name}.visideck"
+            document = tmp / f"{name}.vdeck"
             write_document(document, slides)
             window = Window(binary, sock, capture_dir, document)
             HighIds(name, window, Agent(client, sock), Metrics(measure), slides).run()
@@ -3414,7 +3421,7 @@ def main() -> int:
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
         for size in (50, CAPACITY - 1):
-            document = tmp / f"deck-{size}.visideck"
+            document = tmp / f"deck-{size}.vdeck"
             write_document(document, [(2 * i - 1, 2 * i, f"Slide {i}") for i in range(1, size + 1)])
             window = Window(normal, sock, capture_dir, document)
             agent = Agent(client, sock)
@@ -3438,7 +3445,7 @@ def main() -> int:
         assert code == 0 and not sock.exists(), (code, sock.exists())
         # Save, on a copy of the fixture in a directory of its own.
         with tempfile.TemporaryDirectory() as save_dir:
-            copy = Path(save_dir) / "copy — café.visideck"
+            copy = Path(save_dir) / "copy — café.vdeck"
             shutil.copyfile(FOUR_SLIDES, copy)
             copy.chmod(0o660)
             for step in ("edit", "reopened", "failure"):
@@ -3454,7 +3461,7 @@ def main() -> int:
         assert code == 0 and not sock.exists(), (code, sock.exists())
         check_multiline_document(normal, client, sock, capture_dir, tmp / "multiline.vdeck")
         with tempfile.TemporaryDirectory() as six_dir:
-            copy = Path(six_dir) / "project update.visideck"
+            copy = Path(six_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             for step in ("edit", "reopened"):
                 window = Window(normal, sock, capture_dir, copy)
@@ -3463,7 +3470,7 @@ def main() -> int:
                 window = None
                 assert code == 0 and not sock.exists(), (code, sock.exists())
         with tempfile.TemporaryDirectory() as dup_dir:
-            copy = Path(dup_dir) / "project update.visideck"
+            copy = Path(dup_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             for step in ("edit", "reopened"):
                 window = Window(normal, sock, capture_dir, copy)
@@ -3472,7 +3479,7 @@ def main() -> int:
                 window = None
                 assert code == 0 and not sock.exists(), (code, sock.exists())
         with tempfile.TemporaryDirectory() as menu_dir:
-            copy = Path(menu_dir) / "project update.visideck"
+            copy = Path(menu_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             window = Window(normal, sock, capture_dir, copy)
             CompactMenu(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
@@ -3480,7 +3487,7 @@ def main() -> int:
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
         with tempfile.TemporaryDirectory() as present_dir:
-            copy = Path(present_dir) / "project update.visideck"
+            copy = Path(present_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             window = Window(normal, sock, capture_dir, copy)
             PresentMode(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
@@ -3505,7 +3512,7 @@ def main() -> int:
         # Save As. The chooser's answer comes from a file; see SaveAs.
         with tempfile.TemporaryDirectory() as answers, tempfile.TemporaryDirectory() as docs:
             choice = Path(answers) / "chosen"
-            dest = Path(docs) / "new deck — café.visideck"
+            dest = Path(docs) / "new deck — café.vdeck"
             window = Window(binary, sock, capture_dir, save_as_file=choice)
             saving = SaveAs(window, Agent(client, sock), Metrics(measure), choice)
             saving.untitled(dest)
@@ -3519,12 +3526,12 @@ def main() -> int:
             assert code == 0 and not sock.exists(), (code, sock.exists())
         with tempfile.TemporaryDirectory() as answers, tempfile.TemporaryDirectory() as docs:
             choice = Path(answers) / "chosen"
-            a, b = Path(docs) / "a.visideck", Path(docs) / "b — café.visideck"
+            a, b = Path(docs) / "a.vdeck", Path(docs) / "b — café.vdeck"
             shutil.copyfile(FOUR_SLIDES, a)
             window = Window(binary, sock, capture_dir, a, save_as_file=choice)
             saving = SaveAs(window, Agent(client, sock), Metrics(measure), choice)
-            saving.from_a_to_b(a, b, Path(docs) / "not-here" / "c.visideck")
-            saving.shortcut_keeps_the_caret(Path(docs) / "c — shortcut.visideck")
+            saving.from_a_to_b(a, b, Path(docs) / "not-here" / "c.vdeck")
+            saving.shortcut_keeps_the_caret(Path(docs) / "c — shortcut.vdeck")
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
@@ -3554,7 +3561,7 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
-        gaps = tmp / "gaps.visideck"
+        gaps = tmp / "gaps.vdeck"
         write_document(gaps, GAPS)
         for name, document, expected in (("live-add", None, 6), ("live-add-gap", gaps, 4)):
             window = Window(binary, sock, capture_dir, document, add_file)

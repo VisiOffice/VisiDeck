@@ -23,7 +23,7 @@ AGENT :: deck.Actor{author = deck.Author_Id(1), origin = .Agent}
 // The document this run must save. It was not written by the engine:
 // tests/fixtures/README.md states what it holds, and the bytes were laid
 // out by hand from the layout in deck/codec.odin.
-FIXTURE := #load("../fixtures/two-slides-body-v2.visideck")
+FIXTURE := #load("../fixtures/two-slides-body-v2.vdeck")
 
 // What the fixture holds, in presentation order.
 EXPECTED_SLIDES :: [deck.SLIDE_COUNT]deck.Slide_Id{1, 3}

@@ -1,6 +1,7 @@
 package main
 
 import "base:runtime"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "dagda:dagda"
@@ -28,7 +29,10 @@ Save_As_Answer :: struct {
 
 save_as_answer: Save_As_Answer
 
-DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "visideck"}}
+DOCUMENT_EXTENSION :: ".vdeck"
+LEGACY_DOCUMENT_EXTENSION :: ".visideck"
+
+DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}}
 PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
 
 // save_as_deliver parks an answer for the window: a chosen path
@@ -60,18 +64,44 @@ save_as_dialog_answered :: proc "c" (_: rawptr, files: [^]cstring, _: i32) {
 	}
 }
 
+has_document_extension :: proc(path: string) -> bool {
+	ext := os.ext(path)
+	return strings.equal_fold(ext, DOCUMENT_EXTENSION) || strings.equal_fold(ext, LEGACY_DOCUMENT_EXTENSION)
+}
+
+chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
+	stem := current
+	if has_document_extension(current) {
+		stem = current[:len(current) - len(os.ext(current))]
+	}
+	switch mode {
+	case .Save, .Guard_Save:
+		if current == "" {
+			stem = "Untitled"
+		}
+		return strings.concatenate({stem, DOCUMENT_EXTENSION}, context.temp_allocator)
+	case .Export_PDF:
+		if current != "" {
+			return strings.concatenate({stem, ".pdf"}, context.temp_allocator)
+		}
+	case .Open, .None:
+	}
+	return current
+}
+
+// Apply the default extension only to an actual Save As filename. A directory
+// answer still goes through the normal destination check and is refused.
+save_as_destination :: proc(path: string) -> string {
+	if path != "" && os.ext(path) == "" && !strings.has_suffix(path, "/") && !os.is_dir(path) {
+		return strings.concatenate({path, DOCUMENT_EXTENSION}, context.temp_allocator)
+	}
+	return path
+}
+
 // choose_with_dialog is the window's Choose_Proc in the application.
 choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	start: cstring
-	if current != "" {
-		suggested := current
-		if w.choosing == .Export_PDF {
-			if strings.has_suffix(current, ".visideck") {
-				suggested = strings.concatenate({current[:len(current) - len(".visideck")], ".pdf"}, context.temp_allocator)
-			} else {
-				suggested = strings.concatenate({current, ".pdf"}, context.temp_allocator)
-			}
-		}
+	if suggested := chooser_suggestion(w.choosing, current); suggested != "" {
 		start = strings.clone_to_cstring(suggested, context.temp_allocator)
 	}
 	parent := sdl.GetKeyboardFocus()

@@ -213,7 +213,7 @@ recovery_publish :: proc(w: ^Window, data: []u8) -> bool {
 	prefix := recovery_prefix(original)
 	defer delete(prefix)
 	// The session suffix also isolates concurrent editors of the same file.
-	path := fmt.aprintf("%s/%s%d-%d.visideck", r.dir, prefix, os.get_pid(), r.session)
+	path := fmt.aprintf("%s/%s%d-%d%s", r.dir, prefix, os.get_pid(), r.session, DOCUMENT_EXTENSION)
 	defer delete(path)
 	meta := fmt.aprintf("%s.json", path)
 	defer delete(meta)
@@ -332,7 +332,7 @@ recovery_offer :: proc(w: ^Window) {
 	}
 	newest: i64
 	for entry in entries {
-		if entry.type != .Regular || !strings.has_prefix(entry.name, prefix) || !strings.has_suffix(entry.name, ".visideck") {
+		if entry.type != .Regular || !strings.has_prefix(entry.name, prefix) || !has_document_extension(entry.name) {
 			continue
 		}
 		lock, corrupt := recovery_candidate(entry, prefix, original)

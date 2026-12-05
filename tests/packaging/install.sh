@@ -8,6 +8,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 export PREFIX="$scratch/install prefix"
 export XDG_DATA_HOME="$PREFIX/share"
 export XDG_CACHE_HOME="$scratch/cache"
+export XDG_STATE_HOME="$scratch/state"
 export XDG_CONFIG_HOME="$scratch/config"
 desktop="$PREFIX/share/applications/visideck.desktop"
 icon="$PREFIX/share/icons/hicolor/scalable/apps/visideck.svg"
@@ -38,27 +39,43 @@ namespace = {"m": "http://www.freedesktop.org/standards/shared-mime-info"}
 root = ET.parse(mime_file).getroot()
 assert root.tag == "{%s}mime-info" % namespace["m"]
 mime = root.find("m:mime-type[@type='application/x-visideck']", namespace)
-assert mime is not None and mime.find("m:glob[@pattern='*.visideck']", namespace) is not None
+assert mime is not None
+assert [g.get("pattern") for g in mime.findall("m:glob", namespace)] == ["*.vdeck", "*.visideck"]
+assert mime.find("m:magic/m:match[@type='string'][@offset='0'][@value='VISIDECK']", namespace) is not None
 PY
 if command -v update-desktop-database >/dev/null; then
   grep -Fqx 'application/x-visideck=visideck.desktop;' "$PREFIX/share/applications/mimeinfo.cache"
 fi
+fixture="$root/tests/fixtures/four-slides-v1.vdeck"
 if command -v update-mime-database >/dev/null; then
-  grep -Fqx '50:application/x-visideck:*.visideck' "$mime/globs2"
+  grep -Fqx '50:application/x-visideck:*.vdeck' "$mime/globs2"
+  grep -Fqx '49:application/x-visideck:*.visideck' "$mime/globs2"
+  python3 - "$mime/magic" <<'PYMAGIC'
+from pathlib import Path
+import sys
+
+assert b"[50:application/x-visideck]\n>0=\x00\x08VISIDECK\n" in Path(sys.argv[1]).read_bytes()
+PYMAGIC
+  if command -v gio >/dev/null; then
+    cp -- "$fixture" "$scratch/extensionless"
+    LC_ALL=C gio info -a standard::content-type "$scratch/extensionless" | grep -Fq 'standard::content-type: application/x-visideck'
+  fi
 fi
 
-# Exercise the installed command with one file-manager argument containing spaces.
-doc="$scratch/First deck.visideck"
-fixture="$root/tests/fixtures/four-slides-v1.visideck"
-cp -- "$fixture" "$doc"
+docs=("$scratch/First deck.vdeck" "$scratch/Legacy deck.visideck")
 export PATH="$PREFIX/bin:$PATH"
-SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software visideck "$doc" --control-stdin <<< quit
+for doc in "${docs[@]}"; do
+  cp -- "$fixture" "$doc"
+  SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software visideck "$doc" --control-stdin <<< quit
+done
 touch "$PREFIX/bin/keep"
 "$root/scripts/uninstall.sh"
 for file in "$PREFIX/bin/visideck" "$desktop" "$icon" "$definition"; do
   [[ ! -e "$file" ]]
 done
-cmp -- "$fixture" "$doc"
+for doc in "${docs[@]}"; do
+  cmp -- "$fixture" "$doc"
+done
 [[ -f "$PREFIX/bin/keep" ]]
 for cache in "$mime/globs2" "$PREFIX/share/applications/mimeinfo.cache"; do
   if [[ -f "$cache" ]] && grep -Fq application/x-visideck "$cache"; then

@@ -72,7 +72,7 @@ test_dirty_tracking_and_failed_save :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -90,7 +90,7 @@ test_dirty_tracking_and_failed_save :: proc(t: ^testing.T) {
 	testing.expect_value(t, window_save(w), Save_Error.None)
 	testing.expect(t, !window_is_dirty(w), "a successful save cleans it")
 
-	missing := fmt.aprintf("%s/not-here/deck.visideck", dir)
+	missing := fmt.aprintf("%s/not-here/deck.vdeck", dir)
 	defer delete(missing)
 	testing.expect(t, window_set_document(w, missing, save_document))
 	testing.expect(t, window_commit(w, f.a.object.id, "Changed again"))
@@ -138,7 +138,7 @@ test_close_guard_save_writes_then_closes :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -171,7 +171,7 @@ test_close_guard_untitled_retries_the_save_as_picker :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/new.visideck", dir)
+	path := fmt.aprintf("%s/new.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -216,7 +216,7 @@ test_open_guard_save_then_open_uses_two_chooser_answers :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/saved.visideck", dir)
+	path := fmt.aprintf("%s/saved.vdeck", dir)
 	defer delete(path)
 	f: Fixture
 	if !start(t, &f) {
@@ -249,7 +249,7 @@ test_file_new :: proc(t: ^testing.T) {
 	}
 	defer deck.destroy(&f.doc)
 	w := &f.window
-	testing.expect(t, window_set_document(w, "somewhere.visideck", save_document))
+	testing.expect(t, window_set_document(w, "somewhere.vdeck", save_document))
 	testing.expect(t, window_commit(w, f.a.object.id, "Dirty"))
 	// Dirty: New asks first; Cancel keeps the deck.
 	changed, handled := menu_action(w, command_id(w, .New)^, .Local)
@@ -275,7 +275,7 @@ test_file_open_with_the_platform_chooser :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/other.visideck", dir)
+	path := fmt.aprintf("%s/other.vdeck", dir)
 	defer delete(path)
 
 	// A document on disk with known titles.
@@ -309,7 +309,7 @@ test_file_open_with_the_platform_chooser :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.choosing, Chooser_Mode.None)
 	testing.expect(t, file_message(w) != "")
 	window_set_chooser(w, ask)
-	missing := fmt.aprintf("%s/missing.visideck", dir)
+	missing := fmt.aprintf("%s/missing.vdeck", dir)
 	defer delete(missing)
 	testing.expect(t, file_request_open(w))
 	window_file_chosen(w, missing, true, false)
@@ -369,45 +369,45 @@ test_recent_files_list :: proc(t: ^testing.T) {
 	}
 	defer deck.destroy(&f.doc)
 	w := &f.window
-	file_add_recent(w, "/a.visideck")
-	file_add_recent(w, "/b.visideck")
-	file_add_recent(w, "/a.visideck")
+	file_add_recent(w, "/a.vdeck")
+	file_add_recent(w, "/b.vdeck")
+	file_add_recent(w, "/a.vdeck")
 	testing.expect_value(t, w.file.recent_count, 2)
 	first, _ := file_recent(w, 0)
 	second, _ := file_recent(w, 1)
-	testing.expect_value(t, first, "/a.visideck")
-	testing.expect_value(t, second, "/b.visideck")
+	testing.expect_value(t, first, "/a.vdeck")
+	testing.expect_value(t, second, "/b.vdeck")
 	for i in 0 ..< RECENT_MAX + 4 {
-		name := fmt.aprintf("/r%d.visideck", i)
+		name := fmt.aprintf("/r%d.vdeck", i)
 		file_add_recent(w, name)
 		delete(name)
 	}
 	testing.expect_value(t, w.file.recent_count, RECENT_MAX)
 	front, _ := file_recent(w, 0)
-	want_front := fmt.aprintf("/r%d.visideck", RECENT_MAX + 3)
+	want_front := fmt.aprintf("/r%d.vdeck", RECENT_MAX + 3)
 	defer delete(want_front)
 	testing.expect_value(t, front, want_front)
 }
 
 @(test)
 test_positional_document_argument :: proc(t: ^testing.T) {
-	document, _, _, host_args, ok := parse_visideck_args({"deck.visideck", "--size", "800x600"})
+	document, _, _, host_args, ok := parse_visideck_args({"deck.vdeck", "--size", "800x600"})
 	defer delete(host_args)
 	testing.expect(t, ok)
-	testing.expect_value(t, document, "deck.visideck")
+	testing.expect_value(t, document, "deck.vdeck")
 	testing.expect_value(t, len(host_args), 2)
 
-	document2, _, _, host2, ok2 := parse_visideck_args({"--open", "a.visideck"})
+	document2, _, _, host2, ok2 := parse_visideck_args({"--open", "a.vdeck"})
 	defer delete(host2)
 	testing.expect(t, ok2)
-	testing.expect_value(t, document2, "a.visideck")
+	testing.expect_value(t, document2, "a.vdeck")
 	testing.expect_value(t, len(host2), 0)
 
-	_, _, _, host3, ok3 := parse_visideck_args({"a.visideck", "b.visideck"})
+	_, _, _, host3, ok3 := parse_visideck_args({"a.vdeck", "b.vdeck"})
 	defer delete(host3)
 	testing.expect(t, !ok3, "two documents are refused")
 
-	_, _, _, host4, ok4 := parse_visideck_args({"a.visideck", "--open", "b.visideck"})
+	_, _, _, host4, ok4 := parse_visideck_args({"a.vdeck", "--open", "b.vdeck"})
 	defer delete(host4)
 	testing.expect(t, !ok4, "a positional document and --open together are refused")
 }

@@ -28,9 +28,9 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
    below to add text. Select the second slide in the outline to edit it, or
    choose **Slide > Add Slide** to add another.
 3. Choose **File > Save As** and enter a filename such as
-   `First deck.visideck` in the folder of your choice. **Ctrl+S** saves later
+   `First deck.vdeck` in the folder of your choice. **Ctrl+S** saves later
    changes to that file. Reopen it with **File > Open**, your file manager’s
-   **Open With > VisiDeck**, or `visideck "/path/to/First deck.visideck"`.
+   **Open With > VisiDeck**, or `visideck "/path/to/First deck.vdeck"`.
 4. Click **Present** to start full screen at the selected slide, or choose
    **View > Present from First Slide**. Space, Right or Page Down go on;
    Left or Page Up go back; Home and End jump to the ends. Escape returns to
@@ -38,7 +38,11 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
 
 ### Where files go
 
-Decks live wherever you save them. The executable is `~/.local/bin/visideck`.
+Decks live wherever you save them. Save As adds `.vdeck` when you enter a name
+without an extension. Older `.visideck` files still open and Ctrl+S saves them at
+their original paths.
+
+The executable is `~/.local/bin/visideck`.
 Its launcher, icon and MIME registration live under `~/.local/share`.
 Run `./scripts/uninstall.sh` from the checkout to remove the app and its
 desktop integration. Your saved decks stay in place.

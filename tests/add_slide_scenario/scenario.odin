@@ -24,12 +24,12 @@ AGENT :: deck.Actor{author = deck.Author_Id(1), origin = .Agent}
 
 // The document this run saves, produced natively by
 // tests/add_slide_fixture. The same bytes must come out on every target.
-FIXTURE := #load("../fixtures/four-slides-v2.visideck")
+FIXTURE := #load("../fixtures/four-slides-v2.vdeck")
 
 // The same deck as it was saved before slides had bodies, in format
 // version 1. It is never rewritten. It must open to the same slides,
 // titles and order, with an empty body on each slide.
-FIXTURE_V1 := #load("../fixtures/four-slides-v1.visideck")
+FIXTURE_V1 := #load("../fixtures/four-slides-v1.vdeck")
 
 // What the fixture holds, in presentation order. Slides 3 and 1, with
 // titles 4 and 2, are the two-slide document's own. Slides 5 and 7 were

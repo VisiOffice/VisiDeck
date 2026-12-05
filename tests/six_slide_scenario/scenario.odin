@@ -21,7 +21,7 @@ AGENT :: deck.Actor{author = deck.Author_Id(1), origin = .Agent}
 // The document this run must save. It was not written by the engine:
 // tests/fixtures/README.md states what it holds, and the bytes were laid
 // out from the layout in deck/codec.odin.
-FIXTURE := #load("../fixtures/six-slides-v2.visideck")
+FIXTURE := #load("../fixtures/six-slides-v2.vdeck")
 
 // A slide as the fixture holds it.
 Expected :: struct {

@@ -712,6 +712,7 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 	if !chosen || w.save == nil {
 		return .None
 	}
+	path := save_as_destination(path)
 	err := Save_Error.Path_Too_Long
 	if len(path) > 0 && len(path) <= len(w.path_buf) {
 		err = w.save(w.doc, path)

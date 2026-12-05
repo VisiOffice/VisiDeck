@@ -1,5 +1,5 @@
 // Headless CLI PDF exporter for VisiDeck documents.
-// Usage: export-pdf <input.visideck> <output.pdf> [--font <path.ttf>]
+// Usage: export-pdf <input.vdeck> <output.pdf> [--font <path.ttf>]
 package main
 
 import "core:fmt"
@@ -10,7 +10,7 @@ import exporter "../../export"
 main :: proc() {
 	args := os.args[1:]
 	if len(args) < 2 {
-		fmt.eprintln("usage: export-pdf <input.visideck> <output.pdf> [--font <path.ttf>]")
+		fmt.eprintln("usage: export-pdf <input.vdeck> <output.pdf> [--font <path.ttf>]")
 		os.exit(2)
 	}
 	input_path := args[0]

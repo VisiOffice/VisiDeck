@@ -66,7 +66,7 @@ test_save_replaces_the_document_and_changes_nothing_else :: proc(t: ^testing.T) 
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 	testing.expect_value(t, os.write_entire_file(path, "what was there before"), nil)
 
@@ -95,7 +95,7 @@ test_save_replaces_the_document_and_changes_nothing_else :: proc(t: ^testing.T) 
 	testing.expect_value(t, w.selected, selected)
 	after, _ := deck.snapshot(&f.doc, 8)
 	testing.expect_value(t, after.revision, eight.revision)
-	only_entry(t, dir, "deck.visideck")
+	only_entry(t, dir, "deck.vdeck")
 
 	// The file is the deck, exactly.
 	bytes, read_err := os.read_entire_file(path, context.allocator)
@@ -139,7 +139,7 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	revision, depth := f.doc.revision, deck.history_len(&f.doc)
 
 	// No such directory: the temporary file cannot be created.
-	missing := fmt.aprintf("%s/not-here/deck.visideck", dir)
+	missing := fmt.aprintf("%s/not-here/deck.vdeck", dir)
 	defer delete(missing)
 	window_set_document(w, missing, save_document)
 	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
@@ -176,7 +176,7 @@ test_a_failed_save_keeps_the_file_and_the_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_status(w), save_error_message(.Not_A_File))
 
 	// A save that works clears it.
-	good := fmt.aprintf("%s/deck.visideck", dir)
+	good := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(good)
 	window_set_document(w, good, save_document)
 	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
@@ -194,7 +194,7 @@ test_save_leaves_an_occupied_temporary_name_alone :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 	testing.expect_value(t, os.write_entire_file(path, "what was there before"), nil)
 	neighbour := save_temp_name(path, 0)
@@ -277,7 +277,7 @@ test_save_temporary_file_is_created_owner_only :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 	testing.expect_value(t, os.write_entire_file(path, "what was there before"), nil)
 	testing.expect_value(t, os.chmod(path, os.Permissions_Read_All + {.Write_User, .Write_Group}), nil)
@@ -307,7 +307,7 @@ test_save_to_a_missing_destination_is_owner_only :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/gone.visideck", dir)
+	path := fmt.aprintf("%s/gone.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -317,7 +317,7 @@ test_save_to_a_missing_destination_is_owner_only :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
 	testing.expect_value(t, mode_of(t, path), SAVE_TEMP_PERMISSIONS)
-	only_entry(t, dir, "gone.visideck")
+	only_entry(t, dir, "gone.vdeck")
 	// Saving again keeps what the document now has.
 	testing.expect_value(t, os.chmod(path, os.Permissions_Read_All + {.Write_User, .Write_Group}), nil)
 	testing.expect_value(t, save_document(&f.doc, path), Save_Error.None)
@@ -360,13 +360,29 @@ title_6_in :: proc(t: ^testing.T, path: string, loc := #caller_location) -> stri
 }
 
 @(test)
+test_document_picker_names :: proc(t: ^testing.T) {
+	testing.expect_value(t, string(DOCUMENT_FILTERS[0].name), "VisiDeck document")
+	testing.expect_value(t, string(DOCUMENT_FILTERS[0].pattern), "vdeck;visideck")
+	testing.expect_value(t, chooser_suggestion(.Save, ""), "Untitled.vdeck")
+	testing.expect_value(t, chooser_suggestion(.Guard_Save, ""), "Untitled.vdeck")
+	testing.expect_value(t, chooser_suggestion(.Open, "/tmp/talk.visideck"), "/tmp/talk.visideck")
+	for path in ([]string{"/tmp/talk.vdeck", "/tmp/talk.visideck"}) {
+		testing.expect_value(t, chooser_suggestion(.Save, path), "/tmp/talk.vdeck")
+		testing.expect_value(t, chooser_suggestion(.Export_PDF, path), "/tmp/talk.pdf")
+		testing.expect_value(t, save_as_destination(path), path)
+	}
+	testing.expect_value(t, chooser_suggestion(.Export_PDF, "/tmp/talk.notes"), "/tmp/talk.notes.pdf")
+	testing.expect_value(t, save_as_destination("/tmp/talk.notes"), "/tmp/talk.notes")
+}
+
+@(test)
 test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
 	dir, ok := scratch(t)
 	if !ok {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/new — café.visideck", dir)
+	path := fmt.aprintf("%s/new — café.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -399,7 +415,7 @@ test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(&f.doc), depth)
 	testing.expect_value(t, w.selected, selected)
 	testing.expect_value(t, title_6_in(t, path), "Troisième — café")
-	only_entry(t, dir, "new — café.visideck")
+	only_entry(t, dir, "new — café.vdeck")
 
 	// Now it has a file: edit, and the ordinary Save goes there.
 	testing.expect_value(t, control_kind(t, w, w.save_id, ROLE_SAVE), dagda.Element_Kind.Button)
@@ -420,9 +436,9 @@ test_save_as_moves_the_document_and_leaves_the_old_file :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	a := fmt.aprintf("%s/a.visideck", dir)
+	a := fmt.aprintf("%s/a.vdeck", dir)
 	defer delete(a)
-	b := fmt.aprintf("%s/b.visideck", dir)
+	b := fmt.aprintf("%s/b.vdeck", dir)
 	defer delete(b)
 
 	f: Fixture
@@ -460,9 +476,9 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 		return
 	}
 	defer scratch_done(dir)
-	a := fmt.aprintf("%s/a.visideck", dir)
+	a := fmt.aprintf("%s/a.vdeck", dir)
 	defer delete(a)
-	missing := fmt.aprintf("%s/not-here/b.visideck", dir)
+	missing := fmt.aprintf("%s/not-here/b.vdeck", dir)
 	defer delete(missing)
 
 	f: Fixture
@@ -485,7 +501,7 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	testing.expect_value(t, w.path, a)
 	testing.expect_value(t, save_status(w), "")
 	testing.expect(t, w.choosing == .None)
-	only_entry(t, dir, "a.visideck")
+	only_entry(t, dir, "a.vdeck")
 
 	// A destination that cannot be written.
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
@@ -508,7 +524,7 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
 	testing.expect_value(t, title_6_in(t, a), "unsaved")
 	testing.expect_value(t, save_status(w), SAVED_MESSAGE)
-	only_entry(t, dir, "a.visideck")
+	only_entry(t, dir, "a.vdeck")
 	free_all(context.temp_allocator)
 }
 
@@ -525,9 +541,9 @@ test_save_as_refuses_a_named_pipe_without_waiting :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	a := fmt.aprintf("%s/a.visideck", dir)
+	a := fmt.aprintf("%s/a.vdeck", dir)
 	defer delete(a)
-	pipe := fmt.aprintf("%s/pipe.visideck", dir)
+	pipe := fmt.aprintf("%s/pipe.vdeck", dir)
 	defer delete(pipe)
 	cpipe := strings.clone_to_cstring(pipe)
 	defer delete(cpipe)
@@ -561,7 +577,7 @@ test_save_as_refuses_a_named_pipe_without_waiting :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_status(w), save_error_message(.Not_A_File))
 	testing.expect(t, is_pipe(cpipe), "the pipe was replaced or removed")
 	entries, _ := os.read_directory_by_path(dir, 0, context.allocator)
-	testing.expect_value(t, len(entries), 2) // a.visideck and the pipe: no temporary file
+	testing.expect_value(t, len(entries), 2) // a.vdeck and the pipe: no temporary file
 	os.file_info_slice_delete(entries, context.allocator)
 	testing.expect_value(t, w.path, a)
 	testing.expect_value(t, f.doc.revision, revision)
@@ -576,7 +592,7 @@ test_save_as_refuses_a_named_pipe_without_waiting :: proc(t: ^testing.T) {
 	// A directory is refused the same way, and a missing destination is still fine.
 	_, _, dir_err := save_inspect(dir)
 	testing.expect_value(t, dir_err, Save_Error.Not_A_File)
-	gone := fmt.aprintf("%s/gone.visideck", dir)
+	gone := fmt.aprintf("%s/gone.vdeck", dir)
 	defer delete(gone)
 	there, _, gone_err := save_inspect(gone)
 	testing.expect(t, !there)

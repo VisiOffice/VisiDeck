@@ -17,7 +17,7 @@ test_recovery_debounce_and_save :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/document.visideck", dir)
+	path := fmt.aprintf("%s/document.vdeck", dir)
 	defer delete(path)
 
 	f: Fixture
@@ -101,7 +101,7 @@ test_recovery_ownership_age_and_corruption :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	path := fmt.aprintf("%s/deck.visideck", dir)
+	path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(path)
 	f: Fixture
 	if !start(t, &f) {
@@ -186,7 +186,7 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 	newest := ""
 	defer delete(newest)
 	for i in 1 ..= 2 {
-		path := fmt.aprintf("%s/untitled-2147483647-%d.visideck", dir, i)
+		path := fmt.aprintf("%s/untitled-2147483647-%d.vdeck", dir, i)
 		defer delete(path)
 		side := fmt.aprintf("%s.json", path)
 		defer delete(side)
@@ -233,7 +233,7 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 
 	// The remaining older orphan has a damaged sidecar. Its filename still
 	// identifies the dead owner, but its document must never be restored.
-	old_side := fmt.aprintf("%s/untitled-2147483647-1.visideck.json", dir)
+	old_side := fmt.aprintf("%s/untitled-2147483647-1.vdeck.json", dir)
 	defer delete(old_side)
 	testing.expect_value(t, save_atomic_bytes(old_side, []u8{0}, true, SAVE_TEMP_PERMISSIONS), Save_Error.None)
 	recovery_offer(w)

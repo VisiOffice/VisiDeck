@@ -421,7 +421,7 @@ test_view_ids_avoid_low_title_ids :: proc(t: ^testing.T) {
 
 // --- Decks of more than two slides ---
 
-FOUR_SLIDES := #load("../tests/fixtures/four-slides-v1.visideck")
+FOUR_SLIDES := #load("../tests/fixtures/four-slides-v1.vdeck")
 
 // expect_every_slide runs the window's contract over a loaded document
 // of any supported size: a row per slide in presentation order, one
@@ -1866,7 +1866,7 @@ test_export_pdf_from_file_menu :: proc(t: ^testing.T) {
 		return
 	}
 	defer scratch_done(dir)
-	doc_path := fmt.aprintf("%s/deck.visideck", dir)
+	doc_path := fmt.aprintf("%s/deck.vdeck", dir)
 	defer delete(doc_path)
 	pdf_path := fmt.aprintf("%s/out.pdf", dir)
 	defer delete(pdf_path)
@@ -1957,7 +1957,7 @@ test_export_pdf_failures_report_reason_like_save :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 
-	testing.expect(t, window_set_document(w, "/tmp/orig.visideck", save_document))
+	testing.expect(t, window_set_document(w, "/tmp/orig.vdeck", save_document))
 
 	// 1. Chooser could not be opened (Choose_Proc returns false).
 	fail_choose :: proc(_: ^Window, _: string) -> bool { return false }
@@ -1981,7 +1981,7 @@ test_export_pdf_failures_report_reason_like_save :: proc(t: ^testing.T) {
 	testing.expect(t, window_export_pdf(w))
 	window_file_chosen(w, "/tmp/denied.pdf", true, false)
 	testing.expect_value(t, save_status(w), export_pdf_error_message(.Write_Failed))
-	testing.expect_value(t, w.path, "/tmp/orig.visideck")
+	testing.expect_value(t, w.path, "/tmp/orig.vdeck")
 	testing.expect(t, window_commit(w, f.a.object.id, "Edit after failed export"))
 	testing.expect_value(t, save_status(w), export_pdf_error_message(.Write_Failed))
 

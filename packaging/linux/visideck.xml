@@ -3,6 +3,10 @@
   <mime-type type="application/x-visideck">
     <comment>VisiDeck presentation</comment>
     <icon name="visideck"/>
-    <glob pattern="*.visideck"/>
+    <glob pattern="*.vdeck"/>
+    <glob pattern="*.visideck" weight="49"/>
+    <magic>
+      <match type="string" value="VISIDECK" offset="0"/>
+    </magic>
   </mime-type>
 </mime-info>

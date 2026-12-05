@@ -146,7 +146,7 @@ def pdf_line_lefts(pdf_path: Path) -> list[tuple[float, str]]:
 
 
 def check_bullets(cli: Path, tmp: Path) -> None:
-    doc = tmp / "bullets.visideck"
+    doc = tmp / "bullets.vdeck"
     out_pdf = tmp / "bullets.pdf"
     long_item = "Width " * 24 + "end"
     body = f"Ordinary\n- First\n  • Nested\n    - Deep\n- {long_item}"
@@ -198,9 +198,9 @@ def main() -> int:
         tmp = Path(td)
         cli = tmp / "export-pdf"
         run([ODIN, "build", str(ROOT / "tests" / "export_pdf"), f"-collection:dagda={DAGDA_DIR}", f"-out:{cli}"])
-        check_fixture(cli, tmp, "six-slides-v2.visideck", EXPECTED_SIX_SLIDES)
-        check_fixture(cli, tmp, "two-slides-body-v2.visideck", EXPECTED_TWO_SLIDES)
-        check_fixture(cli, tmp, "four-slides-v2.visideck", EXPECTED_FOUR_SLIDES)
+        check_fixture(cli, tmp, "six-slides-v2.vdeck", EXPECTED_SIX_SLIDES)
+        check_fixture(cli, tmp, "two-slides-body-v2.vdeck", EXPECTED_TWO_SLIDES)
+        check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
         check_bullets(cli, tmp)
     return 0
 

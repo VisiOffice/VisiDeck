@@ -19,7 +19,7 @@ AGENT :: deck.Actor{author = deck.Author_Id(1), origin = .Agent}
 
 // tests/fixtures/README.md states what this holds. In presentation
 // order its slides are 1, 11, 3, 5, 7, 9.
-FIXTURE := #load("../fixtures/six-slides-v2.visideck")
+FIXTURE := #load("../fixtures/six-slides-v2.vdeck")
 
 // The slide that is duplicated, second in the fixture.
 SOURCE :: deck.Slide_Id(11)

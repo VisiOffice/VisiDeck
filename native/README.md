@@ -102,7 +102,9 @@ again after deletion and restoration.
 `build/visideck --open <file>` (or `build/visideck <file>`) starts the window
 on a saved document instead of the built-in two slides. The same document
 can be reopened from the recent files in the File menu. Open and Save As
-use the platform file picker.
+use the platform file picker. Save As suggests `.vdeck` and adds it to a name
+without an extension. Older `.visideck` files still open and Save keeps their
+original paths.
 
 A document holds 1 to 200 slides. The outline shows up to twelve rows in
 presentation order. For larger decks, Page Up and Page Down select the
