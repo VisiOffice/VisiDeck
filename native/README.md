@@ -18,7 +18,7 @@ the deck to it and takes finished edits back.
   title again, or anywhere else, closes it. However a menu closes, the
   keyboard is back where it was, with the caret and any composition.
 - Right-click an outline row, or press Shift+F10 while its title has the
-  keyboard, for Duplicate Slide, Move Up and Move Down on that row's slide.
+  keyboard, for Duplicate Slide, Move Up, Move Down and Delete Slide.
   The slide on the canvas stays where it is.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
   "Untitled slide". It is selected, so its headline is on the slide to click
@@ -29,6 +29,10 @@ the deck to it and takes finished edits back.
   editing either one leaves the other alone. In a full deck it does nothing.
 - Slide > Move Up and Move Down move the selected slide one place. On a row's
   menu they move that row's slide, and the selection stays.
+- Slide > Delete Slide removes the selection. The next slide is selected,
+  or the previous slide at the end. Deleting another row leaves the caret
+  in the current headline. Ctrl+Z restores and selects the deleted slide.
+  Both Delete Slide items are disabled on the last remaining slide.
 - File holds Save and Save As, and Edit holds Undo.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
@@ -75,10 +79,10 @@ The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.
 
-A title ID can be any non-zero 64-bit number, so the window does not derive the
-headline's ID from the title's. When it starts it gives each headline, the
-slide sheet and the status line the lowest IDs that no title in the deck uses,
-and it finds the title behind a field by looking the field up.
+Document IDs can use the full non-zero 64-bit range. The window assigns its
+own element IDs clear of live slides and fields, deleted slides reserved for
+undo, and IDs the deck will allocate as it grows. It checks those reservations
+again after deletion and restoration.
 
 `build/visideck --open <file>` starts the window on a saved document instead of
 the built-in two slides. There is no file picker yet.
@@ -114,6 +118,7 @@ anything to undo.
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
+| Slide | Delete Slide | `deck.delete_slide` | more than one slide |
 | Slide | Add Slide | `deck.add_slide` | under twelve slides |
 | Slide | Duplicate | `deck.duplicate_slide` | under twelve slides |
 | Slide | Move Up | `deck.move_up` | not the first slide |
@@ -147,8 +152,8 @@ move or end a presentation, which are the person's view and not the deck.
 
 ### Row menus
 
-Every outline row has a menu: Duplicate Slide, Move Up and Move Down (roles
-`outline.duplicate_slide`, `outline.move_up`, `outline.move_down`), acting on
+Every outline row has a menu: Duplicate Slide, Move Up, Move Down and Delete Slide (roles
+`outline.duplicate_slide`, `outline.move_up`, `outline.move_down`, `outline.delete_slide`), acting on
 that row's slide. Twelve context menu slots are declared once. A slot is
 given to a slide when the window first sees it and kept until the slide is
 gone, and its `target_id` is that slide's title ID, which is the row's
@@ -159,6 +164,7 @@ with availability read from where it is then.
 | Item | One activation | Available |
 | --- | --- | --- |
 | Duplicate Slide | a copy right after the row's slide; the person's activation selects it, a driver's does not | under twelve slides |
+| Delete Slide | removes this row's slide | more than one slide |
 | Move Up | the row's slide one place earlier; the selection stays | not the first slide |
 | Move Down | the row's slide one place later; the selection stays | not the last slide |
 

@@ -39,6 +39,7 @@ Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
+	Delete,
 }
 
 Menu :: enum {
@@ -69,6 +70,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Duplicate      = .Slide,
 	.Move_Up        = .Slide,
 	.Move_Down      = .Slide,
+	.Delete         = .Slide,
 }
 
 // The toolbar's commands, left to right.
@@ -90,6 +92,7 @@ COMMAND_ROLES :: [Command]string {
 	.Duplicate      = ROLE_DUPLICATE,
 	.Move_Up        = ROLE_MOVE_UP,
 	.Move_Down      = ROLE_MOVE_DOWN,
+	.Delete         = "deck.delete_slide",
 }
 
 // A toolbar button is a second place to reach a command, with a role of
@@ -100,6 +103,7 @@ ROLE_UNDO :: "deck.undo"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
 ROLE_PRESENT :: "view.present"
 
+DELETE_LABEL :: "Delete Slide"
 UNDO_LABEL :: "Undo"
 HIDE_TOOLBAR_LABEL :: "Hide Toolbar"
 SHOW_TOOLBAR_LABEL :: "Show Toolbar"
@@ -124,21 +128,24 @@ Slide_Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
+	Delete,
 }
 
 SLIDE_COMMAND_LABELS :: [Slide_Command]string {
 	.Duplicate = "Duplicate Slide",
 	.Move_Up   = MOVE_UP_LABEL,
 	.Move_Down = MOVE_DOWN_LABEL,
+	.Delete    = DELETE_LABEL,
 }
 
-// Every row's menu has these three items. Twelve rows share each role,
+// Every row's menu has these four items. Twelve rows share each role,
 // as they share the title role; a driver acting on a particular slide
 // uses the Slide menu's commands, which act on the selected one.
 SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Duplicate = "outline.duplicate_slide",
 	.Move_Up   = "outline.move_up",
 	.Move_Down = "outline.move_down",
+	.Delete    = "outline.delete_slide",
 }
 
 // Menus is what the host borrows for the whole run. Each context menu
@@ -179,6 +186,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.up_id
 	case .Move_Down:
 		return &w.down_id
+	case .Delete:
+		return &w.delete_id
 	}
 	return nil
 }
@@ -208,6 +217,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return slide_command_available(w, w.selected, .Move_Up)
 	case .Move_Down:
 		return slide_command_available(w, w.selected, .Move_Down)
+	case .Delete:
+		return slide_command_available(w, w.selected, .Delete)
 	}
 	return false
 }
@@ -226,6 +237,8 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 		return index > 0
 	case .Move_Down:
 		return index < count - 1
+	case .Delete:
+		return count > deck.MIN_SLIDES
 	}
 	return false
 }
@@ -252,6 +265,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return MOVE_UP_LABEL
 	case .Move_Down:
 		return MOVE_DOWN_LABEL
+	case .Delete:
+		return DELETE_LABEL
 	}
 	return ""
 }
@@ -273,7 +288,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Save_As:
 		return window_save_as(w)
 	case .Undo:
-		return deck.undo(w.doc, action_actor(origin)).err == .None
+		return undo_for_author(w, action_actor(origin))
 	case .Toggle_Toolbar:
 		// How the person's window is laid out is theirs to change.
 		if origin == .Driver {
@@ -306,6 +321,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return slide_command_run(w, w.selected, .Move_Up, origin)
 	case .Move_Down:
 		return slide_command_run(w, w.selected, .Move_Down, origin)
+	case .Delete:
+		return slide_command_run(w, w.selected, .Delete, origin)
 	}
 	return false
 }
@@ -325,6 +342,8 @@ slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Comma
 		return window_move(w, slide, -1, action_actor(origin))
 	case .Move_Down:
 		return window_move(w, slide, +1, action_actor(origin))
+	case .Delete:
+		return window_delete(w, slide, action_actor(origin))
 	}
 	return false
 }

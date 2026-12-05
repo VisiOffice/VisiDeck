@@ -411,10 +411,6 @@ test_view_ids_avoid_low_title_ids :: proc(t: ^testing.T) {
 		return
 	}
 	defer deck.destroy(&f.doc)
-	testing.expect_value(t, headline_id(&f.window, 1), dagda.Object_Id(2))
-	testing.expect_value(t, headline_id(&f.window, 3), dagda.Object_Id(4))
-	testing.expect_value(t, f.window.slide_id, dagda.Object_Id(5))
-	testing.expect_value(t, f.window.status_id, dagda.Object_Id(6))
 	testing.expect_value(t, headline_id(&f.window, 2), dagda.Object_Id(0))
 	expect_fields_map_to_their_titles(t, &f)
 }
@@ -736,29 +732,21 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 		testing.expect_value(t, id, dagda.Object_Id(6 + 2 * i))
 	}
 	before := ids_of(&f.window, {2, 4})
-	testing.expect_value(t, before, Ids{headlines = {0 = 1, 1 = 3}, slide = 5, status = 7})
+	expect_reserved_ids_clear(t, &f.window)
 
 	third, _ := window_add_slide(&f.window, "Third")
 	testing.expect_value(t, third.object.id, dagda.Object_Id(6))
 	expect_resolves(t, &f.window, {2, 4, 6})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	third_headline := headline_id(&f.window, 6)
-	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
-	// The window's own elements have the odd IDs up to 25, the last
-	// before the deck's upcoming title IDs run out at 24, and every ID
-	// from there: two headlines, the sheet, the status line, the save
-	// line, the mark, ten menu bar items, four toolbar buttons,
-	// thirty-six row menu items, the presentation's seven elements,
-	// and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(76))
+	expect_reserved_ids_clear(t, &f.window)
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(77))
-	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
+	expect_reserved_ids_clear(t, &f.window)
 
 	// Each title's row and headline reach that title and no other.
 	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
@@ -787,7 +775,7 @@ test_new_title_id_from_a_gap_does_not_land_on_a_view_element :: proc(t: ^testing
 	// Free IDs from the bottom are 3, 4, 6, 7: the adds take 3 and 4,
 	// then 6 and 7, so titles 4 and 7 are coming.
 	before := ids_of(&f.window, {1, 5})
-	testing.expect_value(t, before, Ids{headlines = {0 = 2, 1 = 3}, slide = 6, status = 8})
+	expect_reserved_ids_clear(t, &f.window)
 	third, _ := window_add_slide(&f.window, "Third")
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, third.object.id, dagda.Object_Id(4))
@@ -1465,7 +1453,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
+	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1682,7 +1670,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 		}
 		aimed += 1
 		testing.expect(t, is_title(w, row.target_id))
-		testing.expect_value(t, len(row.items), 3)
+		testing.expect_value(t, len(row.items), len(Slide_Command))
 		for item, k in row.items {
 			testing.expect_value(t, item.text, labels[Slide_Command(k)])
 			testing.expect_value(t, item.info.role, roles[Slide_Command(k)])
@@ -1802,4 +1790,42 @@ test_duplicate_from_the_slide_menu_keeps_its_selection_rules :: proc(t: ^testing
 	testing.expect_value(t, count, 4)
 	testing.expect_value(t, order[0], source)
 	testing.expect_value(t, w.selected, order[1])
+}
+
+expect_reserved_ids_clear :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) {
+	ids := deck.reserved_ids(w.doc)
+	check :: proc(t: ^testing.T, id: dagda.Object_Id, ids: ^deck.Ids, loc := #caller_location) {
+		testing.expectf(t, id != 0 && !deck.ids_has(ids, u64(id)), "view ID %d is reserved for the deck", id, loc = loc)
+	}
+	view, n := view_ids(w)
+	for id in view[:n] {
+		check(t, id^, &ids, loc)
+	}
+	for field in w.fields[:w.count] {
+		check(t, field.headline, &ids, loc)
+	}
+}
+
+@(test)
+test_delete_refreshes_view_ids_and_undo_reselects :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	// An ID just outside the old forecast is legal until a deletion
+	// makes one more add possible. Recheck it on the next frame.
+	w.status_id = 2 * deck.MAX_SLIDES + 2
+	expect_reserved_ids_clear(t, w)
+	headline := headline_id(w, f.a.object.id)
+	testing.expect(t, window_delete(w, f.b.slide, AGENT))
+	window_canvas(w)
+	expect_reserved_ids_clear(t, w)
+	testing.expect_value(t, headline_id(w, f.a.object.id), headline)
+	testing.expect_value(t, w.selected, f.a.slide)
+	testing.expect(t, window_undo(w))
+	window_canvas(w)
+	expect_reserved_ids_clear(t, w)
+	testing.expect_value(t, w.selected, f.b.slide)
 }

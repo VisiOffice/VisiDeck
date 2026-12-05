@@ -222,13 +222,14 @@ COMMAND_MENUS = {
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
     "deck.move_down": "Slide",
+    "deck.delete_slide": "Slide",
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
 PRESENT_ROLE = "view.present"
 # An outline row's menu, in its order. Every row's menu has these.
-ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down")
-ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down")
+ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down", "outline.delete_slide")
+ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down", "Delete Slide")
 WINDOW_W, WINDOW_H = 1180, 612
 HOST_MENU_BAR = 32
 # The host draws an unavailable item's text in this colour.
@@ -1885,6 +1886,7 @@ class ButtonWhileComposing(AddButton):
 
 
 DUPLICATE_ROLE = "deck.duplicate_slide"
+DELETE_ROLE = "deck.delete_slide"
 BODY_ROLE = "slide.body"
 
 
@@ -2144,7 +2146,7 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == text, self.body()
 
-    def expect_popup(self, row: dict, kinds: tuple[str, str, str]) -> list[dict]:
+    def expect_popup(self, row: dict, kinds: tuple[str, ...]) -> list[dict]:
         """The row's menu is open beside it, inside the window, with the
         three items available or not as kinds says."""
         items = self.row_popup()
@@ -2200,6 +2202,7 @@ class CompactMenu(Duplicate):
             ("Duplicate", "button", DUPLICATE_ROLE),
             ("Move Up", "button", MOVE_UP_ROLE),
             ("Move Down", "button", MOVE_DOWN_ROLE),
+            ("Delete Slide", "button", DELETE_ROLE),
         ], items
         below = title["bounds"]["y"] + title["bounds"]["height"]
         for el in items:
@@ -2233,7 +2236,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == ["deck.save", "deck.save_as"], open_items(agent)
         w.key("right", 3)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE]
+        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
         w.key("left", 2)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE]
@@ -2281,7 +2284,7 @@ class CompactMenu(Duplicate):
         before_b = agent.title(b_title)
         deck_revision, depth = agent.status()
         row = self.right_click_row(b_title)
-        items = self.expect_popup(row, ("button", "button", "button"))
+        items = self.expect_popup(row, ("button", "button", "button", "button"))
         assert self.on_slide()[:2] == (a_headline, a_body_id) and agent.one(HEADLINE_ROLE)["text"] == "Progress", "the right click changed the slide on the canvas"
         image = w.screenshot("compact-row-menu")
         for el in items:
@@ -2404,7 +2407,7 @@ class CompactMenu(Duplicate):
         w.key("right")
         w.key("shift+f10")
         w.settle()
-        self.expect_popup(row, ("button", "label", "button"))
+        self.expect_popup(row, ("button", "label", "button", "button"))
         deck_revision, depth = agent.status()
         w.key("down")
         w.key("up")
@@ -2422,7 +2425,7 @@ class CompactMenu(Duplicate):
         row = agent.title(last)
         w.right_click(row["bounds"]["x"] + 40, row["bounds"]["y"] + row["bounds"]["height"] - 2)
         w.settle()
-        self.expect_popup(row, ("button", "button", "label"))
+        self.expect_popup(row, ("button", "button", "label", "button"))
         w.key("escape")
 
         # Full: Duplicate Slide is unavailable everywhere, and does nothing.
@@ -2430,7 +2433,7 @@ class CompactMenu(Duplicate):
             click_command(w, agent, agent.one(ADD_ROLE))
         assert agent.one(TOOLBAR_ROLES[ADD_ROLE])["text"] == "Deck is full"
         row = self.right_click_row(self.order()[3])
-        items = self.expect_popup(row, ("label", "button", "button"))
+        items = self.expect_popup(row, ("label", "button", "button", "button"))
         before = (self.order(), agent.status(), agent.one(HEADLINE_ROLE))
         w.click(*middle(items[0]))
         w.key("enter")
@@ -2445,6 +2448,58 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.closed()
         print(f"[compact] the last row's menu opened inside the window with Move Down unavailable; at {CAPACITY} slides Duplicate Slide is drawn unavailable, and a click, Enter and a driver's invoke (Unsupported_Action) changed nothing")
+
+
+def check_delete(window: Window, agent: Agent, metrics: Metrics) -> None:
+    def rows():
+        return [el["id"] for el in agent.elements(TITLE_ROLE)]
+
+    def selected():
+        mark = agent.one("outline.selected")["bounds"]["y"]
+        return next(el["id"] for el in agent.elements(TITLE_ROLE) if el["bounds"]["y"] == mark)
+
+    # A, B, C. Delete B, then C at the end. Both undo operations
+    # restore and select the original slide.
+    click_command(window, agent, agent.one(ADD_ROLE))
+    window.click(*middle(agent.title(4)))
+    for remaining, selection in (([2, 6], 6), ([2], 2)):
+        click_command(window, agent, agent.one(DELETE_ROLE))
+        assert rows() == remaining and selected() == selection
+    before = agent.status()
+    assert agent.one(DELETE_ROLE)["kind"] == "label"
+    click_command(window, agent, agent.one(DELETE_ROLE))
+    window.right_click(*middle(agent.title(2)))
+    window.settle()
+    item = next(el for el in open_items(agent) if el["role"] == "outline.delete_slide")
+    assert item["kind"] == "label" and not item["actions"]
+    window.click(*middle(item))
+    window.key("escape")
+    window.settle()
+    assert rows() == [2] and agent.status() == before
+    for restored, selection in (([2, 6], 6), ([2, 4, 6], 4)):
+        window.key("ctrl+z")
+        window.settle()
+        assert rows() == restored and selected() == selection
+
+    # Delete A from its own menu while the caret sits inside B's headline.
+    headline = agent.one(HEADLINE_ROLE)
+    window.click(metrics.boundary_x(headline, "Next"), metrics.mid_y(headline))
+    window.text("X")
+    window.right_click(*middle(agent.title(2)))
+    window.settle()
+    item = next(el for el in open_items(agent) if el["role"] == "outline.delete_slide")
+    window.click(*middle(item))
+    window.settle()
+    assert rows() == [4, 6] and selected() == 4
+    assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
+    window.text("Y")
+    window.settle()
+    assert agent.title(4)["text"] == "NextXY steps"
+    for _ in range(2):
+        window.key("ctrl+z")
+        window.settle()
+    assert rows() == [2, 4, 6] and selected() == 2
+    assert agent.title(4)["text"] == "NextX steps"
 
 
 def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None:
@@ -2940,6 +2995,11 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        window = Window(normal, sock, capture_dir)
+        check_delete(window, Agent(client, sock), Metrics(measure))
+        code = window.quit()
+        window = None
+        assert code == 0 and not sock.exists(), (code, sock.exists())
         window = Window(normal, sock, capture_dir)
         menu_keeps_the_caret(window, Agent(client, sock), Metrics(measure))
         code = window.quit()

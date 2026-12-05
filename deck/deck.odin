@@ -252,6 +252,7 @@ Commit_Result :: struct {
 // revision (zero if deleted). For delete undo, they name the slide
 // and the deck revision. Both are zero on Nothing_To_Undo.
 Undo_Result :: struct {
+	restored_slide: Slide_Id, // populated only when undo restores a deletion
 	err:      Error,
 	object:   dagda.Object_Id,
 	revision: dagda.Revision,
@@ -539,6 +540,16 @@ fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
 	body = fresh_body_id(ids)
 	ids.bodies[ids.body_count] = body
 	ids.body_count += 1
+	return
+}
+
+// reserved_ids includes live IDs, undoable deletions and the exact IDs that
+// subsequent adds or duplicates would allocate up to capacity.
+reserved_ids :: proc(deck: ^Deck) -> (ids: Ids) {
+	ids = ids_in_use(deck)
+	for _ in deck.count ..< MAX_SLIDES {
+		fresh_ids_among(&ids)
+	}
 	return
 }
 
@@ -962,7 +973,7 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 			field.revision = deck.revision
 		}
 		notify(deck, {kind = .Undo, deck_revision = deck.revision, actor = actor, slide = slide.id, title = snapshot_of(slide)})
-		return {object = object, revision = deck.revision}
+		return {object = object, revision = deck.revision, restored_slide = slide.id}
 	}
 	unreachable()
 }

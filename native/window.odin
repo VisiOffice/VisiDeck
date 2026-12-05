@@ -127,8 +127,8 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 140, width = 708, height = 80}
 //
 // A title ID can be any non-zero u64, so no fixed ID or offset is safe
 // for the elements that are not document objects. window_sync gives
-// them the lowest IDs that no title uses and that no slide added later
-// will give its title, and the window finds a field's title by looking
+// them IDs outside the deck's live, undoable and upcoming IDs,
+// and the window finds a field's title by looking
 // it up, never by arithmetic on the ID.
 //
 // The deck can grow while the window is open. The host is given its
@@ -197,6 +197,8 @@ Window :: struct {
 	toggle_toolbar_id: dagda.Object_Id,
 	present_id: dagda.Object_Id,
 	present_first_id: dagda.Object_Id,
+	delete_id: dagda.Object_Id,
+	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	// What the host borrows for its menu bar and the rows' menus.
@@ -258,33 +260,12 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	return false
 }
 
-// view_id_free reports whether a new view element may take this ID:
-// nothing the window draws uses it, and no title has it or will be
-// given it by a slide added later.
-view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if id == 0 || field_now_or_later(w, id) {
-		return false
-	}
-	ids, n := view_ids(w)
-	for used in ids[:n] {
-		if used^ == id {
-			return false
-		}
-	}
-	for field in w.fields[:w.count] {
-		if field.headline == id {
-			return false
-		}
-	}
-	return true
-}
-
 // view_ids is where the window keeps the ID of each element of its own
 // that is not a headline, in the order they are given IDs. An element
 // added to the window goes at the end, so the ones before it keep the
 // IDs they would have had.
 // The sheet, the status line, the save line and the mark; a menu bar item
-// for each command; a toolbar button each; three items on each row's
+// for each command; a toolbar button each; the items on each row's
 // menu; and what the presentation shows. Present came after the rest, so
 // its menu item, its toolbar button and the presentation's elements are
 // at the end.
@@ -325,37 +306,54 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	ids[n] = &w.present_first_id
 	n += 1
+	ids[n] = &w.delete_id
+	n += 1
 	return
 }
 
-// Reserve both existing and upcoming document fields when assigning view IDs.
-field_now_or_later :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	if _, err := deck.snapshot(w.doc, id); err == .None {
-		return true
+// Keep surviving view IDs. A load may claim one outright, and deleting
+// or restoring a slide changes the set of IDs reserved for future growth.
+sync_view_ids :: proc(w: ^Window) {
+	doc_ids := deck.reserved_ids(w.doc)
+	used := make(map[dagda.Object_Id]bool)
+	defer delete(used)
+	highest: u64
+	for id in doc_ids.structural[:doc_ids.n] {
+		highest = max(highest, id)
 	}
-	bodies, remaining := deck.upcoming_body_ids(w.doc)
-	for body in bodies[:remaining] {
-		if body == id {
-			return true
+	// Start away from both ends of the allocator and its current
+	// structural frontier, so deleting a neighbour preserves caret identity.
+	next := dagda.Object_Id(highest < 1 << 31 ? 1 << 32 : highest / 2)
+	view, n := view_ids(w)
+	keep :: proc(id: ^dagda.Object_Id, reserved: ^deck.Ids, used: ^map[dagda.Object_Id]bool) {
+		if deck.ids_has(reserved, u64(id^)) {
+			id^ = 0
+		} else if id^ != 0 {
+			used^[id^] = true
 		}
 	}
-	upcoming, n := deck.upcoming_title_ids(w.doc)
-	for later in upcoming[:n] {
-		if later == id {
-			return true
+	assign :: proc(id, next: ^dagda.Object_Id, reserved: ^deck.Ids, used: map[dagda.Object_Id]bool) {
+		if id^ != 0 {
+			return
 		}
+		for used[next^] || deck.ids_has(reserved, u64(next^)) {
+			next^ += 1
+		}
+		id^ = next^
+		next^ += 1
 	}
-	return false
-}
-
-// new_view_id is the lowest free ID. There are far fewer IDs in use or
-// spoken for than there are IDs, so the search cannot run out.
-new_view_id :: proc(w: ^Window) -> dagda.Object_Id {
-	id := dagda.Object_Id(1)
-	for !view_id_free(w, id) {
-		id += 1
+	for &field in w.fields[:w.count] {
+		keep(&field.headline, &doc_ids, &used)
 	}
-	return id
+	for id in view[:n] {
+		keep(id, &doc_ids, &used)
+	}
+	for &field in w.fields[:w.count] {
+		assign(&field.headline, &next, &doc_ids, used)
+	}
+	for id in view[:n] {
+		assign(id, &next, &doc_ids, used)
+	}
 }
 
 // window_sync brings the window's fields into line with the deck as it
@@ -372,35 +370,16 @@ new_view_id :: proc(w: ^Window) -> dagda.Object_Id {
 // editing state means anything then.
 window_sync :: proc(w: ^Window) {
 	order, count := deck.slide_order(w.doc)
-	fresh: [deck.MAX_SLIDES]Field
-	for slide, i in order[:count] {
-		title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
-		fresh[i] = {title = title.object.id, headline = headline_id(w, title.object.id)}
-	}
-	w.fields = fresh
-	w.count = count
-
-	// A view element whose ID a title has taken, or will, moves off it.
-	for &field in w.fields[:count] {
-		if field.headline != 0 && field_now_or_later(w, field.headline) {
-			field.headline = 0
+	if w.count == 0 || w.ids_revision != w.doc.revision {
+		fresh: [deck.MAX_SLIDES]Field
+		for slide, i in order[:count] {
+			title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
+			fresh[i] = {title = title.object.id, headline = headline_id(w, title.object.id)}
 		}
-	}
-	ids, id_count := view_ids(w)
-	for id in ids[:id_count] {
-		if field_now_or_later(w, id^) {
-			id^ = 0
-		}
-	}
-	for &field in w.fields[:count] {
-		if field.headline == 0 {
-			field.headline = new_view_id(w)
-		}
-	}
-	for id in ids[:id_count] {
-		if id^ == 0 {
-			id^ = new_view_id(w)
-		}
+		w.fields = fresh
+		w.count = count
+		sync_view_ids(w)
+		w.ids_revision = w.doc.revision
 	}
 
 	// The selected slide is still there unless a document was opened.
@@ -480,6 +459,21 @@ window_duplicate :: proc(w: ^Window, slide: deck.Slide_Id, origin: sdlhost.Actio
 	}
 	if origin == .Local {
 		w.selected = copy.slide
+	}
+	return true
+}
+
+// Deleting the current slide leaves its successor on screen, or its
+// predecessor at the end. A row menu can delete a different slide while
+// the selected headline keeps focus.
+window_delete :: proc(w: ^Window, slide: deck.Slide_Id, actor: deck.Actor) -> bool {
+	index := deck.slide_index(w.doc, slide)
+	if deck.delete_slide(w.doc, slide, actor) != .None {
+		return false
+	}
+	if w.selected == slide {
+		order, count := deck.slide_order(w.doc)
+		w.selected = order[min(index, count - 1)]
 	}
 	return true
 }
@@ -769,7 +763,15 @@ window_undo :: proc(user_data: rawptr) -> bool {
 	if w.presenting {
 		return false
 	}
-	return deck.undo(w.doc, PERSON).err == .None
+	return undo_for_author(w, PERSON)
+}
+
+undo_for_author :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	result := deck.undo(w.doc, actor)
+	if result.restored_slide != 0 {
+		w.selected = result.restored_slide
+	}
+	return result.err == .None
 }
 
 window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
