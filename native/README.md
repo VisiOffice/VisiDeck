@@ -90,7 +90,8 @@ VisiDeck owns the rest, in `window.odin`:
 An outline row carries the deck's own title ID and the role `slide.title`. It
 advertises `replace_text`, so an agent can find each title once. The selected
 slide's body uses its document ID and role `slide.body` and advertises its
-own revision-checked `replace_text`.
+own revision-checked `replace_text`. Both document IDs also advertise
+`set_rect` in slide EMU, with the same revision as their text.
 
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
@@ -200,7 +201,7 @@ the desktop author's agent, a local one is the person, under one author ID.
 At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 2 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 3 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same

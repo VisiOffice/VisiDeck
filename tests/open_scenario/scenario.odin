@@ -116,7 +116,7 @@ State :: struct {
 	deck_rev:   dagda.Revision,
 	history:    int,
 	last:       deck.Change_Info,
-	advertised: [2 * deck.SLIDE_COUNT]dagda.Advertised_Edit,
+	advertised: [5 * deck.SLIDE_COUNT]dagda.Advertised_Edit,
 }
 
 state_of :: proc(l: ^Live) -> (s: State) {
@@ -157,7 +157,7 @@ same_state :: proc(x, y: State) -> (deck_same: bool, advertised_same: bool) {
 advertises :: proc(b: ^bridge.Bridge, want: [deck.SLIDE_COUNT]dagda.Object_Id) -> bool {
 	edits := bridge.advertised_edits(b)
 	// A title and a body for each slide, the title first.
-	if len(edits) != 2 * len(want) {
+	if len(edits) != 5 * len(want) {
 		return false
 	}
 	for id, i in want {
@@ -199,7 +199,7 @@ open_replaces_live_document :: proc() -> Outcome {
 		return .Deck_Does_Not_Hold_Loaded_Document
 	}
 	b_slides := B_SLIDES
-	for edit, n in bridge.advertised_edits(&live.b) {
+	for edit, n in bridge.advertised_edits(&live.b)[:2*len(b_slides)] {
 		i := n / 2
 		snap, err := deck.snapshot(&live.d, edit.object_id)
 		// A version 1 document: every body is there and empty.

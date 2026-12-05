@@ -2,6 +2,7 @@ package deck_test
 
 import "core:testing"
 import "dagda:dagda"
+import scenario "../codec_scenario"
 import deck "../../deck"
 import body_scenario "../body_scenario"
 
@@ -168,7 +169,9 @@ test_body_survives_reorder_and_reopen :: proc(t: ^testing.T) {
 		{1, 2, FIRST, max(u64), ""},
 	})
 	defer delete(want)
-	testing.expect_value(t, string(data), string(want))
+	expected := scenario.default_v3(want, {1,2,0})
+	defer delete(expected)
+	testing.expect_value(t, string(data), string(expected))
 
 	fresh: deck.Deck
 	testing.expect_value(t, deck.load(&fresh, data), deck.Codec_Error.None)
@@ -217,6 +220,7 @@ test_version_1_bodies_keep_clear_of_high_ids :: proc(t: ^testing.T) {
 	all: [deck.MAX_IDS]u64
 	n := copy(all[:], ids.structural[:ids.n])
 	n += copy(all[n:], ids.bodies[:ids.body_count])
+	n += copy(all[n:], ids.notes[:ids.note_count])
 	testing.expect_value(t, n, deck.MAX_IDS)
 	for id, i in all[:n] {
 		testing.expect(t, id != 0)
@@ -256,7 +260,7 @@ test_bad_version_2_documents_are_refused :: proc(t: ^testing.T) {
 	damaged := make([]u8, len(good))
 	defer delete(damaged)
 	copy(damaged, good)
-	damaged[deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE + 2] ~= 0x20
+	damaged[deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE_2 + 2] ~= 0x20
 	expect_rejected(t, &f, damaged, .Corrupt)
 	// A version 1 header on a version 2 layout does not end where it says.
 	mislabelled := build_doc_v2({{1, 2, "A", 8, ""}, {3, 4, "B", 9, ""}}, deck.FORMAT_VERSION_1)
@@ -269,7 +273,7 @@ test_bad_version_2_documents_are_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_document_size_counts_bodies :: proc(t: ^testing.T) {
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4) + 4
+	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 44) + 4
 	size, err := deck.document_size({3, 4}, bodies = {10, 0})
 	testing.expect_value(t, err, deck.Codec_Error.None)
 	testing.expect_value(t, size, OVERHEAD + 17)

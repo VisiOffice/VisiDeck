@@ -176,7 +176,6 @@ DECK_FULL_LABEL :: "Deck is full"
 NEW_SLIDE_TITLE :: "Untitled slide"
 // The slide is a 16:9 sheet beside the outline.
 SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 80, width = 804, height = 452.25}
-HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 140, width = 708, height = 80}
 
 // An outline row is the document's title: it carries the deck's own
 // title ID and role, and it is the only element an agent can edit. The
@@ -212,7 +211,6 @@ ROLE_EXPORT_PDF :: "deck.export_pdf"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
-BODY_BOUNDS :: dagda.Rect{x = 408, y = 236, width = 708, height = 256}
 // Room for one page of outline rows and its buttons, the mark beside the
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline and body; then the toolbar. The menus are not canvas
@@ -226,6 +224,8 @@ Field :: struct {
 	headline: dagda.Object_Id,
 	row_ids:  [Slide_Command]dagda.Object_Id,
 }
+
+WINDOW_MAX_EDITS :: bridge.MAX_EDITS
 
 Window :: struct {
 	recovery: ^Recovery,
@@ -306,10 +306,9 @@ Window :: struct {
 	// does not need repeat the first one, which changes nothing.
 	multiline: [1]dagda.Object_Id,
 	editable:   [2 * deck.MAX_SLIDES + 1]dagda.Object_Id,
-	// Agent targets include every title and the currently displayed body. The host
-	// holds the whole array here too, and the spare entries repeat the
-	// first: Dagda counts only the first declaration of an edit.
-	advertised: [deck.MAX_SLIDES + 1]dagda.Advertised_Edit,
+	// The host borrows this fixed buffer across frames. Unused entries
+	// have the invalid object ID zero.
+	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
 	elements:   [ELEMENT_COUNT]dagda.Canvas_Element,
 	position_buf: [32]u8,
 	debug_status_buf: [64]u8,
@@ -486,19 +485,7 @@ window_sync :: proc(w: ^Window) {
 	body, _ := deck.find_body(w.doc, w.selected)
 	w.multiline[0] = body.object.id
 	w.editable[2 * count] = body.object.id
-	edits := bridge.advertised_edits(&w.bridge)
-	if len(edits) == 0 {
-		return
-	}
-	for &edit, i in w.advertised {
-		edit = edits[i < count ? 2 * i : 0]
-	}
-	for i in 0 ..< count {
-		if order[i] == w.selected {
-			w.advertised[count] = edits[2 * i + 1]
-			break
-		}
-	}
+	w.advertised, _, _ = bridge.advertise(w.doc, w.selected)
 	menus_sync(w)
 }
 
@@ -872,12 +859,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 			info   = {id = headline, role = ROLE_HEADLINE},
 			kind   = .Label,
 			text   = title.text,
-			bounds = HEADLINE_BOUNDS,
+			bounds = deck.slide_bounds(title.rect, SLIDE_BOUNDS),
 		}
 		n += 1
 	}
 	body, _ := deck.find_body(w.doc, w.selected)
-	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = BODY_BOUNDS}
+	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = deck.slide_bounds(body.rect, SLIDE_BOUNDS)}
 	n += 1
 	// Everything so far is under the toolbar and moves up when it is
 	// hidden.
@@ -970,6 +957,14 @@ window_agent_edit :: proc(
 	return bridge.commit(&w.bridge, target, edit, arg, AGENT).result
 }
 
+window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {
+	if edit == bridge.EDIT_SET_RECT {
+		w := (^Window)(user_data)
+		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
+	}
+	return .Applied
+}
+
 window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Revision, bool) {
 	w := (^Window)(user_data)
 	title, err := deck.snapshot(w.doc, id)
@@ -999,6 +994,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,
+			validate = window_validate_edit,
 			user_data = w,
 			revision_of = window_revision_of,
 		},

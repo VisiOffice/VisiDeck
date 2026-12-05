@@ -5,11 +5,11 @@
 // caller. It reads and writes one byte at a time, so the same bytes
 // come out on every target, native or js_wasm32.
 //
-// Format version 2. All integers are little-endian.
+// Format version 3. All integers are little-endian.
 //
 //	offset  size  field
 //	0       8     magic, the bytes "VISIDECK"
-//	8       4     format version (u32), 2
+//	8       4     format version (u32), 3
 //	12      4     slide count (u32)
 //	16      ...   one slide record per slide, in presentation order:
 //	                8  slide ID (u64)
@@ -19,26 +19,22 @@
 //	                8  body ID (u64)
 //	                4  body length in bytes (u32)
 //	                m  body text, UTF-8, not terminated
+//	               32  title then body rectangle (x, y, width, height as signed i32 EMU)
+//	                8  notes ID (u64)
+//	                4  notes length in bytes (u32)
+//	                k  notes text in UTF-8
 //	end-4   4     CRC-32 (IEEE) of every byte before it (u32)
 //
-// A slide record holds one title, whose role is ROLE_TITLE, and one
-// body, whose role is ROLE_BODY. A body's lines are separated by the
-// byte 0x0A; an empty body has length zero. Nothing else is stored.
-//
-// Format version 1 is version 2 without the last three fields of each
-// record: a slide has a title and no body. save writes version 2 only.
-// load reads both. A version 1 document opens with the slide IDs, title
-// IDs, titles and order it holds, and with an empty body on every
-// slide; see load for the IDs those bodies get. A reader from before
-// bodies reports a version 2 document as Unsupported_Version.
+// v2 records end after the body. v1 records end after the title.
+// Older documents acquire default geometry and empty notes when loaded.
+// Save always writes v3, including the IDs allocated during migration.
 //
 // The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 200).
 // The record layout is independent of those limits. Older readers
 // that require two slides reject a one-slide file with
 // Unsupported_Slide_Count, just as smaller readers reject large decks.
 //
-// What a document keeps: slide order, slide IDs, title IDs, body IDs
-// and the exact bytes of every title and body.
+// A document preserves slide order, all object IDs, box geometry and UTF-8 text.
 //
 // What it does not keep:
 //
@@ -48,10 +44,10 @@
 //   - Observers. They belong to the open deck, not to the document.
 //
 // A reader accepts a document only if all of this holds: the magic
-// matches, the version is 1 or 2, the slide count is in range, the
+// matches, the version is supported, the slide count is in range, the
 // checksum matches, the document ends exactly where its records say it
-// does, every ID is non-zero and appears once (slide, title and body
-// IDs share one space), and every title and body is valid UTF-8.
+// does, every ID is unique and non-zero, text is valid UTF-8 and each
+// rectangle intersects the slide.
 package deck
 
 import "core:hash"
@@ -59,13 +55,15 @@ import "core:unicode/utf8"
 import "dagda:dagda"
 
 FORMAT_MAGIC :: "VISIDECK"
-// The version save writes. load also reads FORMAT_VERSION_1.
-FORMAT_VERSION :: 2
+// The writer emits v3. The reader accepts all three versions.
+FORMAT_VERSION :: 3
+FORMAT_VERSION_2 :: 2
 FORMAT_VERSION_1 :: 1
 
 FORMAT_HEADER_SIZE :: len(FORMAT_MAGIC) + 4 + 4
-// The fixed part of a slide record: everything but the two texts.
-FORMAT_SLIDE_FIXED_SIZE :: FORMAT_SLIDE_FIXED_SIZE_1 + FORMAT_BODY_FIXED_SIZE
+// The fixed part of a slide record: everything apart from text bytes.
+FORMAT_SLIDE_FIXED_SIZE :: FORMAT_SLIDE_FIXED_SIZE_2 + 32 + FORMAT_BODY_FIXED_SIZE
+FORMAT_SLIDE_FIXED_SIZE_2 :: FORMAT_SLIDE_FIXED_SIZE_1 + FORMAT_BODY_FIXED_SIZE
 // The same in version 1, which is also where a version 2 record's
 // title text starts.
 FORMAT_SLIDE_FIXED_SIZE_1 :: 8 + 8 + 4
@@ -132,18 +130,17 @@ get_u64 :: proc(src: []u8, at: int) -> u64 {
 	return value
 }
 
-// document_size is the exact size of a version 2 document with one
+// document_size is the exact size of a version 3 document with one
 // slide per given length, each the length of that slide's title in
-// bytes. bodies holds the length of each slide's body, in the same
-// order; without it every body is empty. It reports
+// bytes. Optional body and notes lengths follow the same order. It reports
 // Unsupported_Slide_Count when there are fewer than MIN_SLIDES lengths
 // or more than MAX_SLIDES, or bodies is given and is not as long;
 // Text_Too_Long when a length does not fit the format's 32-bit field;
 // and Document_Too_Large when the total is more than limit. The default
 // limit is the largest buffer the target can describe, which on
 // js_wasm32 is smaller than two texts the format itself allows.
-document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil) -> (size: int, err: Codec_Error) {
-	if len(lengths) < MIN_SLIDES || len(lengths) > MAX_SLIDES || (bodies != nil && len(bodies) != len(lengths)) {
+document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil, notes: []int = nil) -> (size: int, err: Codec_Error) {
+	if len(lengths) < MIN_SLIDES || len(lengths) > MAX_SLIDES || (bodies != nil && len(bodies) != len(lengths)) || (notes != nil && len(notes) != len(lengths)) {
 		return 0, .Unsupported_Slide_Count
 	}
 	// Each length is checked first, so the 64-bit sum cannot wrap.
@@ -154,11 +151,13 @@ document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil) ->
 		}
 		total += u64(FORMAT_SLIDE_FIXED_SIZE) + u64(length)
 	}
-	for length in bodies {
-		if length < 0 || u64(length) > u64(max(u32)) {
-			return 0, .Text_Too_Long
+	for fields in ([2][]int{bodies, notes}) {
+		for length in fields {
+			if length < 0 || u64(length) > u64(max(u32)) {
+				return 0, .Text_Too_Long
+			}
+			total += u64(length)
 		}
-		total += u64(length)
 	}
 	if limit < 0 || total > u64(limit) {
 		return 0, .Document_Too_Large
@@ -169,13 +168,14 @@ document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil) ->
 // saved_size is the exact number of bytes save and save_into write for
 // the deck as it is now, or the reason the deck cannot be saved.
 saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
-	lengths, bodies: [MAX_SLIDES]int
+	lengths, bodies, notes: [MAX_SLIDES]int
 	for id, i in deck.order[:deck.count] {
 		slide := slide_by_id(deck, id)
 		lengths[i] = len(slide.title.text)
 		bodies[i] = len(slide.body.text)
+		notes[i] = len(slide.notes.text)
 	}
-	return document_size(lengths[:deck.count], bodies = bodies[:deck.count])
+	return document_size(lengths[:deck.count], bodies = bodies[:deck.count], notes = notes[:deck.count])
 }
 
 // save_into writes the deck's document into dst and returns the number
@@ -199,6 +199,14 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 		at = put_u64(dst, at, u64(slide.body.info.id))
 		at = put_u32(dst, at, u32(len(slide.body.text)))
 		at += copy(dst[at:], slide.body.text)
+		for rect in ([2]Box_Rect{slide.title.rect, slide.body.rect}) {
+			for component in ([4]i32{rect.x, rect.y, rect.width, rect.height}) {
+				at = put_u32(dst, at, transmute(u32)component)
+			}
+		}
+		at = put_u64(dst, at, u64(slide.notes.info.id))
+		at = put_u32(dst, at, u32(len(slide.notes.text)))
+		at += copy(dst[at:], slide.notes.text)
 	}
 	at = put_u32(dst, at, hash.crc32(dst[:at]))
 	return at, .None
@@ -230,9 +238,12 @@ Saved_Slide :: struct {
 	text:      []u8,
 	body:      dagda.Object_Id,
 	body_text: []u8,
+	notes: dagda.Object_Id,
+	notes_text: []u8,
+	title_rect, body_rect: Box_Rect,
 }
 
-// parse checks a whole document, of version 1 or 2, and returns its
+// parse checks a whole document, of version 1, 2 or 3, and returns its
 // slides in presentation order: the first count entries of slides. The
 // texts point into data. Nothing is allocated.
 parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
@@ -247,10 +258,11 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 	// The version is checked before anything else is read, because
 	// versions lay out the rest differently.
 	version := get_u32(data, len(FORMAT_MAGIC))
-	if version != FORMAT_VERSION && version != FORMAT_VERSION_1 {
+	if version < FORMAT_VERSION_1 || version > FORMAT_VERSION {
 		return {}, 0, .Unsupported_Version
 	}
-	has_bodies := version == FORMAT_VERSION
+	has_bodies := version >= FORMAT_VERSION_2
+	has_layout := version == FORMAT_VERSION
 	if len(data) < FORMAT_HEADER_SIZE {
 		return {}, 0, .Truncated
 	}
@@ -290,6 +302,15 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 				return {}, 0, .Truncated
 			}
 		}
+		if has_layout {
+			if len(data) - at < 40 {
+				return {}, 0, .Truncated
+			}
+			at, ok = skip_text(data, at + 40)
+			if !ok {
+				return {}, 0, .Truncated
+			}
+		}
 	}
 	if len(data) - at < FORMAT_CHECKSUM_SIZE {
 		return {}, 0, .Truncated
@@ -317,6 +338,26 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 			saved.body_text = data[at:][:body_len]
 			at += body_len
 		}
+		saved.title_rect, saved.body_rect = DEFAULT_TITLE_RECT, DEFAULT_BODY_RECT
+		if has_layout {
+			for rect in ([2]^Box_Rect{&saved.title_rect, &saved.body_rect}) {
+				rect^ = {
+					x = i32(get_u32(data, at)),
+					y = i32(get_u32(data, at + 4)),
+					width = i32(get_u32(data, at + 8)),
+					height = i32(get_u32(data, at + 12)),
+				}
+				if !valid_rect(rect^) {
+					return {}, 0, .Corrupt
+				}
+				at += 16
+			}
+			saved.notes = dagda.Object_Id(get_u64(data, at))
+			length := int(get_u32(data, at + 8))
+			at += FORMAT_BODY_FIXED_SIZE
+			saved.notes_text = data[at:][:length]
+			at += length
+		}
 	}
 	ids: [MAX_IDS]u64
 	n := 0
@@ -326,6 +367,10 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 		n += 2
 		if has_bodies {
 			ids[n] = u64(saved.body)
+			n += 1
+		}
+		if has_layout {
+			ids[n] = u64(saved.notes)
 			n += 1
 		}
 	}
@@ -340,7 +385,7 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 		}
 	}
 	for saved in slides[:count] {
-		if !utf8.valid_string(string(saved.text)) || !utf8.valid_string(string(saved.body_text)) {
+		if !utf8.valid_string(string(saved.text)) || !utf8.valid_string(string(saved.body_text)) || !utf8.valid_string(string(saved.notes_text)) {
 			return {}, 0, .Invalid_Text
 		}
 	}
@@ -386,10 +431,11 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 	is_open := deck.allocator.procedure != nil
 	alloc := is_open ? deck.allocator : allocator
 
-	// A title and a body per slide, title first.
-	texts: [2 * MAX_SLIDES][]u8
-	for i in 0 ..< 2 * count {
-		source := i % 2 == 0 ? saved[i / 2].text : saved[i / 2].body_text
+	// Clone all three fields before replacing the open document.
+	texts: [3 * MAX_SLIDES][]u8
+	for i in 0 ..< 3 * count {
+		slide := &saved[i / 3]
+		source := ([3][]u8{slide.text, slide.body_text, slide.notes_text})[i % 3]
 		storage, alloc_err := make([]u8, len(source), alloc)
 		if alloc_err != nil {
 			for j in 0 ..< i {
@@ -419,11 +465,18 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 		}
 	}
 
+	for &slide in saved[:count] {
+		if slide.notes == 0 {
+			slide.notes = dagda.Object_Id(allocate_note_id(&ids))
+		}
+	}
+
 	// Nothing below can fail.
 	if is_open {
 		for &slide in deck.slides {
 			delete(slide.title.text, alloc)
 			delete(slide.body.text, alloc)
+			delete(slide.notes.text, alloc)
 		}
 		clear_history(deck)
 		clear_all_redo(deck)
@@ -440,8 +493,9 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 	for slide, i in saved[:count] {
 		deck.slides[i] = {
 			id = slide.slide,
-			title = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, text = texts[2 * i]},
-			body = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, text = texts[2 * i + 1]},
+			title = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, text = texts[3 * i], rect = slide.title_rect},
+			body = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, text = texts[3 * i + 1], rect = slide.body_rect},
+			notes = {info = {id = slide.notes, role = ROLE_NOTES}, revision = deck.revision, text = texts[3 * i + 2]},
 		}
 		deck.order[i] = slide.slide
 	}

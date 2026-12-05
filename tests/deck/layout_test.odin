@@ -1,0 +1,107 @@
+package deck_test
+
+import "core:testing"
+import scenario "../codec_scenario"
+import deck "../../deck"
+
+@(test)
+box_move_resize_history_and_save :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	body := body_of(t, &f.d, f.slides[0])
+	target := deck.target_of(body)
+	testing.expect_value(t, body.rect, deck.DEFAULT_BODY_RECT)
+	for invalid in ([]deck.Box_Rect{
+		{}, {0, 0, 1, -1}, {deck.SLIDE_WIDTH_EMU, 0, 1, 1},
+		{0, deck.SLIDE_HEIGHT_EMU, 1, 1}, {-50, 0, 50, 10}, {0, -50, 10, 50},
+	}) {
+		testing.expect_value(t, deck.set_box_rect(&f.d, target, invalid, PERSON).err, deck.Error.Invalid_Position)
+	}
+	testing.expect(t, !deck.set_box_rect(&f.d, target, body.rect, PERSON).changed)
+	testing.expect_value(t, deck.history_len(&f.d), 0)
+	testing.expect_value(t, f.events.count, 0)
+	moved := deck.Box_Rect{-150_000, 1_000_000, 4_000_000, 2_000_000}
+	testing.expect(t, deck.set_box_rect(&f.d, target, moved, PERSON).changed)
+	testing.expect_value(t, deck.commit(&f.d, target, "stale", PEER).err, deck.Error.Stale_Revision)
+	edit(t, &f.d, body.object.id, "peer body", PEER)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Undo_Conflict)
+	testing.expect_value(t, deck.undo(&f.d, PEER).err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, body_of(t, &f.d, body.slide).rect, body.rect)
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.redo(&f.d, PEER).err, deck.Error.None)
+	data, err := deck.save(&f.d)
+	defer delete(data)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	testing.expect_value(t, deck.get_u32(data, 8), u32(3))
+	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
+	loaded := body_of(t, &f.d, body.slide)
+	testing.expect_value(t, loaded.rect, moved)
+	testing.expect_value(t, loaded.text, "peer body")
+	testing.expect_value(t, loaded.object.id, body.object.id)
+}
+
+@(test)
+notes_and_layout_survive_duplicate_delete_and_reopen :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	first := f.slides[0]
+	notes, err := deck.find_notes(&f.d, first)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, notes.text, "")
+	testing.expect_value(t, deck.set_box_rect(&f.d, deck.target_of(notes), deck.DEFAULT_TITLE_RECT, PERSON).err, deck.Error.Invalid_Position)
+	script :: "Opening remarks\n第二行"
+	edit(t, &f.d, notes.object.id, script, PERSON)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, text_of(t, &f.d, notes.object.id), "")
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.None)
+	title_rect := deck.Box_Rect{100, 200, 300, 400}
+	testing.expect(t, deck.set_box_rect(&f.d, target_at(t, &f.d, f.first), title_rect, PERSON).changed)
+	added, dup_err := deck.duplicate_slide(&f.d, first, PERSON)
+	testing.expect_value(t, dup_err, deck.Error.None)
+	testing.expect_value(t, added.rect, title_rect)
+	copy, _ := deck.find_notes(&f.d, added.slide)
+	testing.expect(t, copy.object.id != notes.object.id && copy.text == script)
+	edit(t, &f.d, copy.object.id, "different notes", PERSON)
+	testing.expect_value(t, deck.delete_slide(&f.d, first, PERSON), deck.Error.None)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).restored_slide, first)
+	testing.expect_value(t, text_of(t, &f.d, notes.object.id), script)
+	edit(t, &f.d, notes.object.id, "updated notes", PEER)
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.Redo_Conflict)
+	data, save_err := deck.save(&f.d)
+	defer delete(data)
+	testing.expect_value(t, save_err, deck.Codec_Error.None)
+	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
+	testing.expect_value(t, text_of(t, &f.d, notes.object.id), "updated notes")
+	testing.expect_value(t, text_of(t, &f.d, copy.object.id), "different notes")
+}
+
+@(test)
+invalid_v3_layout_or_notes_leave_open_document_intact :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	notes, _ := deck.find_notes(&f.d, f.slides[0])
+	edit(t, &f.d, notes.object.id, "A", PERSON)
+	data, err := deck.save(&f.d)
+	defer delete(data)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	// The first record has a nonempty title, empty body, and one byte of notes.
+	layout := deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE_2 + len(FIRST)
+	bad := make([]u8, len(data))
+	defer delete(bad)
+	for want in ([]deck.Codec_Error{.Corrupt, .Duplicate_Id, .Invalid_Text}) {
+		copy(bad, data)
+		#partial switch want {
+		case .Corrupt:       deck.put_u32(bad, layout + 8, 0) // zero title width
+		case .Duplicate_Id:  deck.put_u64(bad, layout + 32, u64(f.first))
+		case .Invalid_Text:  bad[layout + 44] = 0xff
+		case: unreachable()
+		}
+		scenario.reseal(bad)
+		expect_rejected(t, &f, bad, want)
+		testing.expect_value(t, text_of(t, &f.d, notes.object.id), "A")
+	}
+}

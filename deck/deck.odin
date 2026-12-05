@@ -1,5 +1,5 @@
 // Package deck is VisiDeck's headless document model: an in-memory
-// deck of slides, each owning one title and one body. Canvas, outline and driver
+// deck of slides with title and body boxes and plain-text speaker notes. Canvas, outline and driver
 // front ends are meant to call this one model; none of them lives
 // here, and the package depends only on Dagda's core identity types.
 //
@@ -8,8 +8,7 @@
 // duplicate_slide inserts a copy after its source, and delete_slide
 // removes any slide while at least one other remains.
 //
-// Fields. A slide has two text fields: its title (ROLE_TITLE) and its
-// body (ROLE_BODY). The body is free text of any number of lines,
+// Fields. Titles, bodies and speaker notes have distinct roles. The body is free text of any number of lines,
 // separated by "\n", and may be empty. Each field is its own object:
 // its own ID, its own revision, its own entries in the undo history.
 // Everything that reads or changes text (snapshot, target_of, preview,
@@ -17,11 +16,11 @@
 // types are named for the title, which came first: a Title_Snapshot of
 // a body is that body's snapshot, and its object.role says which it is.
 //
-// Identity. Every slide, title and body gets an ID when it is created
+// Identity. Every slide and field gets an ID when it is created
 // and keeps it for the deck's lifetime. Reordering slides changes their
 // order and nothing else, and adding a slide changes no existing ID.
-// The three kinds share one ID space. Slide and title IDs are given out
-// from the bottom of it and body IDs from the top; see fresh_ids_among.
+// Slide and title IDs grow from the bottom, body IDs from the top, and
+// notes IDs descend from the midpoint. All four share one ID space.
 //
 // Revisions. Each field carries its own revision, advanced by every
 // real change to that field (commit or undo). A dagda.Action_Target
@@ -71,8 +70,11 @@ ROLE_TITLE :: "slide.title"
 // Semantic role of a slide's body.
 ROLE_BODY :: "slide.body"
 
-// How many IDs a full deck uses: a slide, a title and a body each.
-MAX_IDS :: 3 * MAX_SLIDES
+// Semantic role of a slide's speaker notes.
+ROLE_NOTES :: "slide.notes"
+NOTES_ID_START :: u64(1) << 63
+
+MAX_IDS :: 4 * MAX_SLIDES
 
 Slide_Id :: distinct u64
 
@@ -111,11 +113,12 @@ Error :: enum {
 	Last_Slide,
 }
 
-// One text field of a slide: its title or its body.
+// Text and revision belong to the field. Only title and body have a box.
 Title :: struct {
 	info:     dagda.Object_Info,
 	revision: dagda.Revision,
 	text:     []u8,
+	rect:     Box_Rect,
 }
 
 Field :: Title
@@ -124,9 +127,10 @@ Slide :: struct {
 	id:    Slide_Id,
 	title: Title,
 	body:  Field,
+	notes: Field,
 }
 
-// A removed slide owns both fields while its delete is undoable.
+// A removed slide owns its fields while its delete is undoable.
 Deleted_Slide :: struct {
 	slide: Slide,
 	index: int,
@@ -143,6 +147,8 @@ Change :: struct {
 	before_revision: dagda.Revision,
 	after_revision:  dagda.Revision,
 	before:          []u8,
+	geometry:        bool,
+	before_rect:     Box_Rect,
 }
 
 // One undone change that redo can reapply. text is the field's text
@@ -152,6 +158,9 @@ Change :: struct {
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
 	kind:              Change_Kind,
+	geometry:          bool,
+	rect, expected_rect, expected_body_rect: Box_Rect,
+	expected_notes_hash: u64,
 	expected_body_hash: u64, // for a restored slide awaiting redo
 	actor:             Actor,
 	object:            dagda.Object_Id,
@@ -203,6 +212,7 @@ Title_Snapshot :: struct {
 	object:   dagda.Object_Info,
 	revision: dagda.Revision,
 	text:     string,
+	rect:     Box_Rect,
 }
 
 Field_Snapshot :: Title_Snapshot
@@ -327,6 +337,9 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		slide.id = Slide_Id(next_id)
 		slide.title.info = {id = dagda.Object_Id(next_id + 1), role = ROLE_TITLE}
 		slide.title.text = texts[i]
+		slide.title.rect = DEFAULT_TITLE_RECT
+		slide.body.rect = DEFAULT_BODY_RECT
+		slide.notes.info = {id = dagda.Object_Id(NOTES_ID_START - u64(i)), role = ROLE_NOTES}
 		slide.body.info = {id = dagda.Object_Id(max(u64) - u64(i)), role = ROLE_BODY}
 		deck.order[i] = slide.id
 		next_id += 2
@@ -342,6 +355,7 @@ clear_history :: proc(deck: ^Deck) {
 	for removed in deck.deleted {
 		delete(removed.slide.title.text, deck.allocator)
 		delete(removed.slide.body.text, deck.allocator)
+		delete(removed.slide.notes.text, deck.allocator)
 	}
 	clear(&deck.history)
 	clear(&deck.deleted)
@@ -351,6 +365,7 @@ destroy :: proc(deck: ^Deck) {
 	for &slide in deck.slides {
 		delete(slide.title.text, deck.allocator)
 		delete(slide.body.text, deck.allocator)
+		delete(slide.notes.text, deck.allocator)
 	}
 	clear_history(deck)
 	delete(deck.deleted)
@@ -400,12 +415,15 @@ field_by_id :: proc(deck: ^Deck, id: dagda.Object_Id) -> (^Slide, ^Field) {
 		if id != 0 && slide.body.info.id == id {
 			return &slide, &slide.body
 		}
+		if id != 0 && slide.notes.info.id == id {
+			return &slide, &slide.notes
+		}
 	}
 	return nil, nil
 }
 
 field_snapshot :: proc(slide: ^Slide, field: ^Field) -> Title_Snapshot {
-	return {slide = slide.id, object = field.info, revision = field.revision, text = string(field.text)}
+	return {slide = slide.id, object = field.info, revision = field.revision, text = string(field.text), rect = field.rect}
 }
 
 snapshot_of :: proc(slide: ^Slide) -> Title_Snapshot {
@@ -472,7 +490,7 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 		if slide.id == 0 {
 			continue
 		}
-		if u64(slide.id) == id || u64(slide.title.info.id) == id || u64(slide.body.info.id) == id {
+		if u64(slide.id) == id || u64(slide.title.info.id) == id || u64(slide.body.info.id) == id || u64(slide.notes.info.id) == id {
 			return true
 		}
 	}
@@ -487,6 +505,9 @@ Ids :: struct {
 	bodies:     [MAX_SLIDES]u64,
 	body_count: int,
 	deleted:    []Deleted_Slide, // IDs reserved for undo
+	notes:      [MAX_SLIDES]u64,
+	note_count: int,
+	note_cursor: u64,
 	body_cursor: u64, // highest candidate left during a growth forecast
 	gap_cursor:  u64, // lowest candidate left when filling structural gaps
 }
@@ -500,6 +521,8 @@ ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 		ids.structural[ids.n] = u64(slide.id)
 		ids.structural[ids.n + 1] = u64(slide.title.info.id)
 		ids.n += 2
+		ids.notes[ids.note_count] = u64(slide.notes.info.id)
+		ids.note_count += 1
 		ids.bodies[ids.body_count] = u64(slide.body.info.id)
 		ids.body_count += 1
 	}
@@ -509,11 +532,16 @@ ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 ids_has :: proc(ids: ^Ids, id: u64) -> bool {
 	for removed in ids.deleted {
 		slide := removed.slide
-		if id == u64(slide.id) || id == u64(slide.title.info.id) || id == u64(slide.body.info.id) {
+		if id == u64(slide.id) || id == u64(slide.title.info.id) || id == u64(slide.body.info.id) || id == u64(slide.notes.info.id) {
 			return true
 		}
 	}
 	for other in ids.structural[:ids.n] {
+		if other == id {
+			return true
+		}
+	}
+	for other in ids.notes[:ids.note_count] {
 		if other == id {
 			return true
 		}
@@ -538,6 +566,18 @@ fresh_body_id :: proc(ids: ^Ids) -> u64 {
 	return id
 }
 
+// Keep note IDs away from both historical ID sequences.
+allocate_note_id :: proc(ids: ^Ids) -> u64 {
+	id := ids.note_cursor == 0 ? NOTES_ID_START : ids.note_cursor
+	for ids_has(ids, id) {
+		id -= 1
+	}
+	ids.notes[ids.note_count] = id
+	ids.note_count += 1
+	ids.note_cursor = id - 1
+	return id
+}
+
 // fresh_ids_among picks the IDs for one more slide: a slide ID, a title
 // ID and a body ID, none of them zero and none in use.
 //
@@ -549,7 +589,7 @@ fresh_body_id :: proc(ids: ^Ids) -> u64 {
 //
 // ids is updated to hold the three, so calling again gives the IDs of
 // the slide after that.
-fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
+fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64, notes: u64) {
 	highest: u64
 	for removed in ids.deleted {
 		highest = max(highest, u64(removed.slide.id), u64(removed.slide.title.info.id))
@@ -577,6 +617,7 @@ fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
 	body = fresh_body_id(ids)
 	ids.bodies[ids.body_count] = body
 	ids.body_count += 1
+	notes = allocate_note_id(ids)
 	return
 }
 
@@ -595,7 +636,7 @@ reserved_ids :: proc(deck: ^Deck) -> (ids: Ids) {
 
 // fresh_ids is the slide, title and body ID the next add_slide or
 // duplicate_slide gives out.
-fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64, body: u64) {
+fresh_ids :: proc(deck: ^Deck) -> (slide: u64, title: u64, body: u64, notes: u64) {
 	ids := ids_in_use(deck)
 	return fresh_ids_among(&ids)
 }
@@ -628,7 +669,7 @@ upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id,
 	}
 	ids := ids_in_use(deck)
 	for deck.count + count < MAX_SLIDES {
-		_, title, body := fresh_ids_among(&ids)
+		_, title, body, _ := fresh_ids_among(&ids)
 		titles[count] = dagda.Object_Id(title)
 		bodies[count] = dagda.Object_Id(body)
 		count += 1
@@ -672,13 +713,14 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	}
 	text := clone_text(title, deck.allocator) or_return
 	// Nothing below can fail.
-	slide_id, title_id, body_id := fresh_ids(deck)
+	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
 	slide := free_slide_slot(deck)
 	slide^ = {
 		id = Slide_Id(slide_id),
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text},
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision},
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text, rect = DEFAULT_TITLE_RECT},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = DEFAULT_BODY_RECT},
+		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision},
 	}
 	deck.order[deck.count] = slide.id
 	deck.count += 1
@@ -734,14 +776,21 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		delete(title, deck.allocator)
 		return {}, body_err
 	}
+	notes, notes_err := clone_text(string(from.notes.text), deck.allocator)
+	if notes_err != .None {
+		delete(title, deck.allocator)
+		delete(body, deck.allocator)
+		return {}, notes_err
+	}
 	// Nothing below can fail.
-	slide_id, title_id, body_id := fresh_ids(deck)
+	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
 	slide := free_slide_slot(deck)
 	slide^ = {
 		id = Slide_Id(slide_id),
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title},
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body},
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title, rect = from.title.rect},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body, rect = from.body.rect},
+		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes},
 	}
 	at := 0
 	for id, i in deck.order[:deck.count] {
@@ -760,7 +809,7 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	return copy, .None
 }
 
-// delete_slide transfers the slide and both fields into the author's
+// delete_slide transfers the slide and its fields into the author's
 // undo history. Its IDs stay reserved while other slides can be added.
 delete_slide :: proc(deck: ^Deck, id: Slide_Id, actor: Actor) -> Error {
 	return apply_delete(deck, id, actor, -1)
@@ -859,7 +908,7 @@ find_title :: proc(deck: ^Deck, slide: Slide_Id, role: string) -> (Title_Snapsho
 	if owner == nil {
 		return {}, .Unknown_Slide
 	}
-	objects := [2]dagda.Object_Info{owner.title.info, owner.body.info}
+	objects := [3]dagda.Object_Info{owner.title.info, owner.body.info, owner.notes.info}
 	ids: [1]dagda.Object_Id
 	if written, _ := dagda.find_by_role(objects[:], role, ids[:]); written == 0 {
 		return {}, .Unknown_Role
@@ -869,6 +918,10 @@ find_title :: proc(deck: ^Deck, slide: Slide_Id, role: string) -> (Title_Snapsho
 }
 
 find_field :: find_title
+
+find_notes :: proc(deck: ^Deck, slide: Slide_Id) -> (Field_Snapshot, Error) {
+	return find_field(deck, slide, ROLE_NOTES)
+}
 
 // find_body discovers a slide's body.
 find_body :: proc(deck: ^Deck, slide: Slide_Id) -> (Title_Snapshot, Error) {
@@ -961,35 +1014,43 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	if clone_err != .None {
 		return {err = clone_err, revision = title.revision}
 	}
+	return commit_field(deck, title, storage, title.rect, false, actor)
+}
+
+commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, geometry: bool, actor: Actor) -> Commit_Result {
 	// Make room for the history entry before changing anything, so a
 	// failed allocation cannot leave a commit without its undo step.
 	if len(deck.history) == cap(deck.history) {
 		if reserve(&deck.history, max(8, 2 * cap(deck.history))) != nil {
 			delete(storage, deck.allocator)
-			return {err = .Alloc_Failed, revision = title.revision}
+			return {err = .Alloc_Failed, revision = field.revision}
 		}
 	}
 	if !reserve_undo_entry(deck) {
 		delete(storage, deck.allocator)
-		return {err = .Alloc_Failed, revision = title.revision}
+		return {err = .Alloc_Failed, revision = field.revision}
 	}
 	clear_redo(deck, actor.author)
 	append(
 		&deck.history,
 		Change {
 			actor = actor,
-			object = title.info.id,
-			before_revision = title.revision,
-			after_revision = title.revision + 1,
-			before = title.text,
+			object = field.info.id,
+			before_revision = field.revision,
+			after_revision = field.revision + 1,
+			before = geometry ? nil : field.text,
+			before_rect = field.rect, geometry = geometry,
 		},
 	)
-	title.text = storage
-	title.revision += 1
+	if !geometry {
+		field.text = storage
+	}
+	field.rect = rect
+	field.revision += 1
 	deck.revision += 1
-	owner, _ := field_by_id(deck, title.info.id)
-	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
-	return {revision = title.revision, changed = true}
+	owner, _ := field_by_id(deck, field.info.id)
+	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, field)})
+	return {revision = field.revision, changed = true}
 }
 
 // Every entry in either history can eventually move to redo without allocating.
@@ -1045,12 +1106,13 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 		ordered_remove(&deck.history, index)
 		// Pre-delete targets stay stale. Earlier text edits can still
 		// be undone against the restored incarnation of each field.
-		for field in ([2]^Field{&slide.title, &slide.body}) {
+		for field in ([3]^Field{&slide.title, &slide.body, &slide.notes}) {
 			rebase_history(deck, field.info.id, field.revision, deck.revision)
 			field.revision = deck.revision
 		}
 		append(&deck.redo, Redo_Entry{
 			kind = .Delete_Slide, actor = actor, object = object,
+			expected_notes_hash = text_hash(slide.notes.text), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
 			expected_hash = text_hash(slide.title.text), expected_body_hash = text_hash(slide.body.text),
 		})
 		notify(deck, {kind = .Undo, deck_revision = deck.revision, actor = actor, slide = slide.id, title = snapshot_of(slide)})
@@ -1103,8 +1165,14 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	// The text being undone away is redo's to reapply: ownership moves
 	// to the redo entry, and commit keeps redo's capacity ahead of
 	// history's, so undo still needs no allocation.
-	redo_text := title.text
-	title.text = change.before
+	redo_text: []u8
+	redo_rect := title.rect
+	if change.geometry {
+		title.rect = change.before_rect
+	} else {
+		redo_text = title.text
+		title.text = change.before
+	}
 	title.revision += 1
 	deck.revision += 1
 	ordered_remove(&deck.history, index)
@@ -1116,8 +1184,9 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 			expected_revision = title.revision,
 			before_revision = change.before_revision,
 			after_revision = change.after_revision,
-			expected_text_len = len(change.before),
-			expected_hash = text_hash(change.before),
+			expected_text_len = len(title.text),
+			expected_hash = text_hash(title.text),
+			geometry = change.geometry, rect = redo_rect, expected_rect = title.rect,
 			text = redo_text,
 		},
 	)
@@ -1162,7 +1231,8 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		id := Slide_Id(entry.object)
 		slide := slide_by_id(deck, id)
 		if slide == nil || deck.count == MIN_SLIDES ||
-		   text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
+		   slide.title.rect != entry.expected_rect || slide.body.rect != entry.expected_body_rect ||
+		   text_hash(slide.notes.text) != entry.expected_notes_hash || text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
 			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
 		}
 		err := apply_delete(deck, id, actor, index)
@@ -1173,7 +1243,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Redo_Conflict, object = entry.object}
 	}
 	same_state := title.revision == entry.expected_revision ||
-		(len(title.text) == entry.expected_text_len && text_hash(title.text) == entry.expected_hash)
+		(title.rect == entry.expected_rect && len(title.text) == entry.expected_text_len && text_hash(title.text) == entry.expected_hash)
 	if !same_state {
 		return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
 	}
@@ -1182,9 +1252,15 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			return {err = .Alloc_Failed, object = entry.object, revision = title.revision}
 		}
 	}
-	before := title.text
+	before: []u8
+	before_rect := title.rect
 	before_revision := title.revision
-	title.text = entry.text
+	if entry.geometry {
+		title.rect = entry.rect
+	} else {
+		before = title.text
+		title.text = entry.text
+	}
 	title.revision += 1
 	deck.revision += 1
 	ordered_remove(&deck.redo, index)
@@ -1195,7 +1271,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			object = entry.object,
 			before_revision = before_revision,
 			after_revision = title.revision,
-			before = before,
+			before = before, geometry = entry.geometry, before_rect = before_rect,
 		},
 	)
 	// A redo entry waiting on the state this change originally

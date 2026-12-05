@@ -61,7 +61,7 @@ in [packaging/aur](packaging/aur/).
 
 ## What is here
 
-`deck/` holds one to 200 slides, each with a title and a body. A new
+`deck/` holds one to 200 slides, each with a title box, a body box and plain-text speaker notes. A new
 deck starts with two slides. `add_slide` appends a slide, `duplicate_slide`
 inserts a copy after its source, and `delete_slide` removes a slide by ID.
 Deleting the last slide returns `Last_Slide`.
@@ -69,8 +69,8 @@ Deleting the last slide returns `Last_Slide`.
 - **Identity.** Slides and titles get their IDs once. Reordering slides never
   changes them. A title is discovered by its slide ID and the role
   `slide.title`.
-- **Revisions.** Each title has its own revision. A proposal goes stale only
-  when that same title really changes, and a stale rejection reports the
+- **Revisions.** Each field has its own revision. A proposal goes stale
+  when that field changes, and a stale rejection reports the
   current revision to retry against.
 - **Preview.** A preview is an owned copy of the proposed text. The deck keeps
   no record of it, so discarding it changes nothing.
@@ -82,8 +82,8 @@ Deleting the last slide returns `Last_Slide`.
   Redo reapplies an author's own undone changes in order, with the same
   refusal when the field has since moved on; a new commit by that author
   drops their redo entries, and loading a document clears both histories.
-  Undoing a delete restores the slide, title and body with their original IDs
-  and text. Redo removes that same slide even if its position has changed.
+  Undoing a delete restores the slide and all its fields with their original IDs,
+  text and geometry. Redo removes that same slide even if its position has changed.
   A text redo waits while its slide is deleted. If the deck has since filled
   up, the delete stays in history until there is room to restore it.
 
@@ -96,23 +96,19 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Format version 2 is little-endian binary: the magic `VISIDECK`, the format
-version, the slide count, then one record per slide in presentation order
-(slide ID, title ID, title length, UTF-8 title bytes, body ID, body length,
-UTF-8 body bytes), and a CRC-32 of everything before it. The 32-bit count
-already accommodates 200 slides. Readers with a lower capacity report
-`Unsupported_Slide_Count` for files above their limit. The exact layout is at
-the top of `deck/codec.odin`.
+Saves write format version 3. Each slide record contains the slide ID, its
+title and body fields, their rectangles, and its speaker notes field. Every
+field has a stable ID and length-prefixed UTF-8 text. Rectangles use signed
+32-bit English Metric Units (EMU) measured from the top left of a
+12,192,000 × 6,858,000 slide. The file starts with `VISIDECK`, a version and
+a slide count, and ends with a CRC-32. Integers are little-endian.
 
-Version 1, from before slides had bodies, is the same without the three body
-fields. `save` writes version 2 only. `load` reads both: a version 1 document
-opens with the slide IDs, title IDs, titles and order it holds, and an empty
-body on every slide. Those bodies take the highest IDs the document does not
-use, in presentation order, and saving writes them down. A reader from before
-bodies refuses a version 2 document as an unsupported version.
+Opening a v1 or v2 document preserves its IDs, order and text. Each slide
+receives the default rectangles and empty notes with a fresh ID. V1 slides
+also receive an empty body. Saving records those IDs in v3. Earlier readers
+report `Unsupported_Version` when opening a v3 file.
 
-A document keeps slide order, slide IDs, title IDs, body IDs and the exact
-bytes of every title and body. On reopen:
+On reopen:
 
 - **Revisions restart.** They are not saved. A load counts as one change: the
   deck revision advances by one and every title starts at that revision, so a
@@ -127,7 +123,12 @@ damaged document, a zero or repeated ID, invalid UTF-8, another slide count or
 an unknown format version returns a `Codec_Error` and leaves the open deck
 exactly as it was.
 
-`edit_bridge/` exposes a `replace_text` action for each title and each body through Dagda, a slide's title before its body. Preview checks the field's current revision and text validity. Commit checks again before recording a change.
+`edit_bridge/` advertises `replace_text` for titles, bodies and speaker notes.
+Title and body IDs also advertise `set_rect`. Pass a Dagda `rect` argument
+with whole EMU coordinates and positive width and height. At least part of
+the box must lie on the slide. Text and geometry share the box's revision
+and the author's undo history. Preview checks the proposal without changing
+the deck. Commit checks its base revision again.
 
 `edit_bridge.open` opens a saved document over the bridge's live deck. It is
 `deck.load` followed by re-advertising the loaded titles, so discovery can

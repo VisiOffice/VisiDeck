@@ -1,6 +1,6 @@
 # Fixtures
 
-Saved `.vdeck` documents the tests load. The layout of both format
+Saved `.vdeck` documents the tests load. The layout of all format
 versions is at the top of `deck/codec.odin`. IDs below are decimal;
 `MAX` is 18446744073709551615, the largest u64.
 
@@ -34,7 +34,7 @@ MAX-3.
 
 Format version 2, 173 bytes. This one was not written by the engine. Its
 bytes were laid out by hand from the documented layout, and
-`tests/body_scenario` requires the engine to save exactly these bytes
+`tests/body_scenario` checks the corresponding v3 bytes
 after opening the two-slide version 1 document, writing a body, renaming
 a title and moving the slide to the front.
 
@@ -59,8 +59,8 @@ is `Second line: 日本語`, ending in U+65E5 U+672C U+8A9E, 22 bytes.
 
 Format version 2, 484 bytes. Like the two-slide body fixture, this one
 was not written by the engine: its bytes were laid out from the
-documented layout, and `tests/six_slide_scenario` requires the engine to
-save exactly these bytes. The scenario starts a new deck of two slides,
+documented layout, and `tests/six_slide_scenario` checks the corresponding
+v3 bytes. The scenario starts a new deck of two slides,
 adds four, writes every title and body through the edit bridge, and
 moves the last slide, Risks, to second place. The native acceptance run
 opens the same file in the window.

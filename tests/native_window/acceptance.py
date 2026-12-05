@@ -198,7 +198,7 @@ class Agent:
     def revision(self, title_id: int) -> int:
         code, reply = self.call("edits", str(title_id))
         assert code == 0 and reply["id"] == title_id, (code, reply)
-        assert reply["edits"] == [{"name": EDIT, "argument": "text"}], reply
+        assert reply["edits"] == [{"name": EDIT, "argument": "text"}, {"name": "set_rect", "argument": "rect"}], reply
         return reply["revision"]
 
     def rename(self, op: str, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
@@ -992,7 +992,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2), version
+    assert version in (1, 2, 3), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1000,11 +1000,15 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
         text = raw[at:at + size].decode("utf-8")
         at += size
         body, body_text = 0, ""
-        if version == 2:
+        if version >= 2:
             body, size = struct.unpack_from("<QI", raw, at)
             at += 12
             body_text = raw[at:at + size].decode("utf-8")
             at += size
+        if version == 3:
+            notes_id, size = struct.unpack_from("<QI", raw, at + 32)
+            assert notes_id
+            at += 44 + size
         slides.append((slide, title, text, body, body_text))
     assert at == len(raw) - 4
     return version, slides
@@ -1254,7 +1258,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (2, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (3, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1262,7 +1266,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (2, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (3, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -2104,7 +2108,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (2, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (3, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -3204,7 +3208,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 2 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 3 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3265,11 +3269,74 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 2 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 3 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
+
+
+def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    choice = tmp / "layout-choice"
+    w = Window(binary, sock, capture, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def export_origin(name):
+        pdf = tmp / f"{name}.pdf"
+        choice.write_text(str(pdf))
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        w.settle()
+        assert pdf.is_file()
+        xml = subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"])
+        word, = [el for el in ET.fromstring(xml).iter() if el.tag.endswith("word") and el.text == "Marker"]
+        return float(word.attrib["xMin"]), float(word.attrib["yMin"])
+
+    def present_body():
+        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        el = agent.one(PRESENT_BODY_ROLE)
+        assert el["text"] == "Marker"
+        assert w.screenshot("layout-present").ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8
+        w.key("escape")
+        w.settle()
+        return el["canvas_bounds"]
+
+    def check_move(before, after, sheet_width):
+        assert abs(after["x"] - before["x"] - sheet_width / 8) < 0.02, (before, after)
+        assert abs(after["y"] - before["y"] - sheet_width * 9 / 160) < 0.02, (before, after)
+        assert abs(after["width"] - before["width"] / 2) < 0.02, (before, after)
+        assert abs(after["height"] - before["height"] / 2) < 0.02, (before, after)
+
+    try:
+        body = agent.one(BODY_ROLE)
+        field = body["id"]
+        code, _ = agent.rename("commit", field, agent.revision(field), "Marker")
+        assert code == 0
+        base = str(agent.revision(field))
+        initial_present = present_body()
+        initial_pdf = export_origin("layout-before") if shutil.which("pdftotext") else None
+        # Move 1/8 of the slide right and 1/10 down. Shrink both dimensions.
+        args = (str(field), "set_rect", base, "rect", "2251881", "3051412", "5368120", "1941015")
+        code, reply = agent.call("preview", *args)
+        assert code == 0 and reply["ok"] and agent.revision(field) == int(base)
+        code, reply = agent.call("commit", *args)
+        assert code == 0 and reply["ok"]
+        code, reply = agent.call("commit", *args)
+        assert code != 0 and reply["error"] == "Stale_Revision", reply
+        moved = agent.one(BODY_ROLE)
+        check_move(body["canvas_bounds"], moved["canvas_bounds"], 804)
+        assert w.screenshot("layout-editor").ink_right_edge(moved["bounds"]) > moved["bounds"]["x"] + 8
+        check_move(initial_present, present_body(), 920)
+        if initial_pdf:
+            x, y = export_origin("layout-after")
+            assert abs(x - initial_pdf[0] - 120) < 0.1 and abs(y - initial_pdf[1] - 54) < 0.1
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(BODY_ROLE)["canvas_bounds"] == body["canvas_bounds"]
+        assert agent.one(BODY_ROLE)["text"] == "Marker"
+        print("[layout] driver set_rect moved and resized the painted body in the editor and Present; Ctrl+Z restored it")
+        assert w.quit() == 0
+    finally:
+        w.close()
 
 
 def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
@@ -3755,6 +3822,7 @@ def main() -> int:
             assert code == 0 and not sock.exists(), (code, sock.exists())
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)

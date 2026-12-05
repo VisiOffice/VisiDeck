@@ -8,8 +8,10 @@ import deck "../deck"
 
 EDIT_REPLACE_TEXT :: "replace_text"
 
-// One replace_text per field: a title and a body for every slide.
-MAX_EDITS :: 2 * deck.MAX_SLIDES
+EDIT_SET_RECT :: "set_rect"
+
+// Three text fields and two positionable boxes per slide.
+MAX_EDITS :: 5 * deck.MAX_SLIDES
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -69,25 +71,28 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 	return .Not_Handled
 }
 
-// advertise discovers every slide's title and body through VisiDeck,
-// in presentation order with each slide's title before its body, and
-// builds the replace_text (.Text) entry for each discovered field ID.
-// count is twice the number of slides. Which entry is a title and
-// which a body is the deck's to say: deck.snapshot(id).object.role.
-advertise :: proc(d: ^deck.Deck) -> (edits: [MAX_EDITS]dagda.Advertised_Edit, count: int, err: deck.Error) {
+// Preserve presentation order for title/body text discovery. Additional
+// capabilities follow: title geometry, body geometry, and speaker notes.
+advertise :: proc(d: ^deck.Deck, body_on: deck.Slide_Id = 0) -> (edits: [MAX_EDITS]dagda.Advertised_Edit, count: int, err: deck.Error) {
 	order, n := deck.slide_order(d)
+	// An optional slide restricts body edits to the visible body in the window.
+	boxes := body_on == 0 ? 2 * n : n + 1
+	text_at, extra_at := 0, boxes
 	for slide_id in order[:n] {
-		for role in ([2]string{deck.ROLE_TITLE, deck.ROLE_BODY}) {
-			snap := deck.find_title(d, slide_id, role) or_return
-			edits[count] = {
-				object_id = snap.object.id,
-				edit      = EDIT_REPLACE_TEXT,
-				argument  = .Text,
+		slide := deck.slide_by_id(d, slide_id)
+		for field in ([2]^deck.Field{&slide.title, &slide.body}) {
+			if field == &slide.body && body_on != 0 && slide_id != body_on {
+				continue
 			}
-			count += 1
+			edits[text_at] = {object_id = field.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
+			text_at += 1
+			edits[extra_at] = {object_id = field.info.id, edit = EDIT_SET_RECT, argument = .Rect}
+			extra_at += 1
 		}
+		edits[extra_at] = {object_id = slide.notes.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
+		extra_at += 1
 	}
-	return edits, count, .None
+	return edits, extra_at, .None
 }
 
 // refresh rebuilds the advertised table from the deck. It cannot fail
@@ -175,10 +180,7 @@ open :: proc(b: ^Bridge, data: []u8) -> deck.Codec_Error {
 	return .None
 }
 
-// advertised_edits is one replace_text entry per field, a slide's title
-// then its body, in presentation order as it is now. The slice views
-// the bridge's own table and holds two entries for every slide the deck
-// had when it was taken.
+// The returned slice borrows the bridge table until the next refresh.
 advertised_edits :: proc(b: ^Bridge) -> []dagda.Advertised_Edit {
 	refresh(b)
 	return b.edits[:b.count]
@@ -206,30 +208,21 @@ preview :: proc(
 	if validation != .Applied {
 		return {}, {result = validation}
 	}
-	if edit != EDIT_REPLACE_TEXT {
-		return {}, {result = .Unknown_Edit}
-	}
-	if arg.kind != .Text {
-		return {}, {result = .Wrong_Argument}
-	}
-
-	deck_prev, rev, err := deck.preview(b.d, target, arg.text)
-	if err != .None {
-		return {}, {
-			result           = map_deck_error(err),
-			current_revision = rev,
-			deck_err         = err,
+	check: deck.Commit_Result
+	if edit == EDIT_SET_RECT {
+		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
+	} else {
+		p, revision, err := deck.preview(b.d, target, arg.text)
+		if err == .None {
+			deck.preview_destroy(&p)
 		}
+		check = {revision = revision, err = err}
 	}
-	defer deck.preview_destroy(&deck_prev)
-
-	dagda_prev, res := dagda.preview_edit(
-		b.edits[:b.count],
-		target,
-		edit,
-		dagda.argument_text(deck_prev.text),
-		allocator,
-	)
+	rev := check.revision
+	if check.err != .None {
+		return {}, {result = map_deck_error(check.err), current_revision = rev, deck_err = check.err}
+	}
+	dagda_prev, res := dagda.preview_edit(b.edits[:b.count], target, edit, arg, allocator)
 	if res != .Applied {
 		return {}, {
 			result           = res,
@@ -253,16 +246,12 @@ handle_edit :: proc(
 	ctx := (^Dispatch_Context)(user_data)
 	ctx.dispatched = true
 
-	if edit != EDIT_REPLACE_TEXT {
-		return .Unknown_Edit
+	if edit == EDIT_SET_RECT {
+		ctx.commit_res = deck.set_box_rect(ctx.bridge.d, target, box_rect(arg.rect), ctx.actor)
+	} else {
+		ctx.commit_res = deck.commit(ctx.bridge.d, target, arg.text, ctx.actor)
 	}
-	if arg.kind != .Text {
-		return .Wrong_Argument
-	}
-
-	res := deck.commit(ctx.bridge.d, target, arg.text, ctx.actor)
-	ctx.commit_res = res
-	return map_deck_error(res.err)
+	return map_deck_error(ctx.commit_res.err)
 }
 
 // commit dispatches through dagda.commit_edit so unadvertised edits and
@@ -289,4 +278,15 @@ commit :: proc(
 		deck_err         = ctx.commit_res.err,
 		dispatched       = ctx.dispatched,
 	}
+}
+
+// Dagda carries a rectangle as floats. set_rect takes whole EMU in slide
+// coordinates. An unrepresentable component makes the proposal invalid.
+box_rect :: proc(r: dagda.Rect) -> deck.Box_Rect {
+	for v in ([4]f32{r.x, r.y, r.width, r.height}) {
+		if !(f64(v) >= f64(min(i32)) && f64(v) <= f64(max(i32))) || v != f32(i32(v)) {
+			return {}
+		}
+	}
+	return {i32(r.x), i32(r.y), i32(r.width), i32(r.height)}
 }

@@ -421,10 +421,11 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		w.elements[n] = {info = {id = w.present.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Label, bounds = PRESENT_SHEET}
 		n += 1
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
-		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = PRESENT_TITLE}
+		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, PRESENT_SHEET, PRESENT_TITLE)}
 		n += 1
 		body, _ := deck.find_body(w.doc, w.present.slide)
-		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, PRESENT_BODY.width), bounds = PRESENT_BODY}
+		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
+		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, bounds.width), bounds = bounds}
 		n += 1
 	}
 	if present_controls_visible(w) {

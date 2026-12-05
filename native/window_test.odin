@@ -51,23 +51,15 @@ expect_text :: proc(t: ^testing.T, f: ^Fixture, id: dagda.Object_Id, want: strin
 	testing.expect_value(t, el.text, want, loc = loc)
 }
 
-// offered is the titles an agent is offered replace_text for, each
-// once, in order. The host holds a list as long as the largest deck
-// needs; the entries a smaller deck does not use repeat the first,
-// and Dagda counts only the first declaration of an edit on an object.
+// Both title edits are discoverable, including on off-page slides.
 offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, count: int) {
-	each: for edit in app.edits.edits {
-		if edit.object_id == app.multiline_text_targets[0] {
+	for edit in app.edits.edits {
+		if edit.edit != bridge.EDIT_SET_RECT || edit.object_id == app.multiline_text_targets[0] {
 			continue
 		}
-		for seen in titles[:count] {
-			if seen == edit.object_id {
-				continue each
-			}
-		}
-		out: [1]dagda.Advertised_Edit
+		out: [2]dagda.Advertised_Edit
 		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
-		if written != 1 || total != 1 || out[0].edit != bridge.EDIT_REPLACE_TEXT {
+		if written != 2 || total != 2 || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
 			return {}, -1
 		}
 		titles[count] = edit.object_id
@@ -133,7 +125,16 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 	testing.expect(t, sdlhost.text_edit_is_multiline(app.text_edit, app.editable_text_targets, app.multiline_text_targets, body.object.id))
 	testing.expect(t, !sdlhost.text_edit_is_multiline(app.text_edit, app.editable_text_targets, app.multiline_text_targets, f.a.object.id))
 	for edit in app.edits.edits {
-		testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id || edit.object_id == app.multiline_text_targets[0])
+		if edit.object_id == 0 {
+			continue
+		}
+		field, err := deck.snapshot(&f.doc, edit.object_id)
+		testing.expect_value(t, err, deck.Error.None)
+		if field.object.role == deck.ROLE_NOTES {
+			testing.expect_value(t, edit.edit, bridge.EDIT_REPLACE_TEXT)
+		} else {
+			testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id || edit.object_id == body.object.id)
+		}
 	}
 	_, title_known := window_revision_of(&f.window, f.b.object.id)
 	_, headline_known := window_revision_of(&f.window, headline_id(&f.window, f.b.object.id))

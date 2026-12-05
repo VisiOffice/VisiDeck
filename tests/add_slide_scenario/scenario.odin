@@ -76,7 +76,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	}
 	defer deck.destroy(&d)
 	b: bridge.Bridge
-	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 4 {
+	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 10 {
 		return 0, .Bridge_Failed
 	}
 	// A rename someone has in mind for an original title, not yet sent.
@@ -112,7 +112,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	// the ID discovery gives.
 	advertised := bridge.advertised_edits(&b)
 	// A title and a body are advertised for each slide, the title first.
-	if len(advertised) != 8 || advertised[4].object_id != third.object.id || advertised[6].object_id != fourth.object.id {
+	if len(advertised) != 20 || advertised[4].object_id != third.object.id || advertised[6].object_id != fourth.object.id {
 		return 0, .New_Title_Not_Discovered
 	}
 	discovered, find_err := deck.snapshot(&d, advertised[4].object_id)
@@ -147,12 +147,17 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	if string(doc[:n]) != string(FIXTURE) {
+	expected := codec_scenario.default_v3(FIXTURE, {2,0,1,3})
+	defer delete(expected)
+	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ
 	}
 
 	// What was just saved, and the version 1 fixture, hold the same deck.
 	if outcome := holds_expected(doc[:n]); outcome != .Passed {
+		return outcome
+	}
+	if outcome := holds_expected(FIXTURE); outcome != .Passed {
 		return outcome
 	}
 	if outcome := holds_expected(FIXTURE_V1); outcome != .Passed {

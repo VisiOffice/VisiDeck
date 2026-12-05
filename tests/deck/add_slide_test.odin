@@ -3,6 +3,7 @@ package deck_test
 import "core:mem"
 import "core:testing"
 import "dagda:dagda"
+import scenario "../codec_scenario"
 import deck "../../deck"
 import add_scenario "../add_slide_scenario"
 import six_scenario "../six_slide_scenario"
@@ -307,7 +308,9 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	defer delete(three_v2)
 	defer delete(four_v2)
 	for doc, n in ([2][]u8{three, four}) {
-		want := n == 0 ? three_v2 : four_v2
+		order_of_notes := [4]int{0,1,2,3}
+		want := scenario.default_v3(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
+		defer delete(want)
 		d: deck.Deck
 		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
 		testing.expect_value(t, deck.slide_count(&d), 3 + n)
@@ -320,7 +323,7 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		saved, save_err := deck.save(&d)
 		testing.expect_value(t, save_err, deck.Codec_Error.None)
 		testing.expect_value(t, string(saved), string(want))
-		// The version 2 document opens to the same deck and saves to itself.
+		// The v3 upgrade reopens and saves byte for byte.
 		again: deck.Deck
 		testing.expect_value(t, deck.load(&again, saved), deck.Codec_Error.None)
 		resaved, _ := deck.save(&again)
@@ -340,8 +343,8 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths)
 		return {size, err}
 	}
-	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2), .None})
-	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2), .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2)+3*44, .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2)+4*44, .None})
 	testing.expect_value(t, size_of_slides(nil), Size{0, .Unsupported_Slide_Count})
 	too_many: [deck.MAX_SLIDES + 1]int
 	testing.expect_value(t, size_of_slides(too_many[:]), Size{0, .Unsupported_Slide_Count})

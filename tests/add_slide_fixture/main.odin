@@ -2,8 +2,8 @@
 //
 //	add_slide_fixture <path>
 //
-// The result is checked in as tests/fixtures/four-slides-v2.vdeck,
-// and tests/add_slide_scenario requires every target to produce it.
+// Generates the current format. Keep the historical v1 and v2 fixtures
+// for testing migration.
 package add_slide_fixture
 
 import "core:fmt"

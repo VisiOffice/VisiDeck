@@ -98,8 +98,8 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 
 	found_edits: [4]dagda.Advertised_Edit
 	written, total := dagda.edits_for(bridge.advertised_edits(&b), title_b_id, found_edits[:])
-	testing.expect_value(t, written, 1)
-	testing.expect_value(t, total, 1)
+	testing.expect_value(t, written, 2)
+	testing.expect_value(t, total, 2)
 	testing.expect_value(t, found_edits[0].object_id, title_b_id)
 	testing.expect_value(t, found_edits[0].edit, bridge.EDIT_REPLACE_TEXT)
 	testing.expect_value(t, found_edits[0].argument, dagda.Edit_Argument_Kind.Text)
@@ -396,7 +396,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 4)
+	testing.expect_value(t, len(earlier), 10)
 	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
@@ -409,10 +409,10 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 8)
-	testing.expect_value(t, len(earlier), 4)
+	testing.expect_value(t, len(now), 20)
+	testing.expect_value(t, len(earlier), 10)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
-	for edit, i in now {
+	for edit, i in now[:2*len(want)] {
 		if i % 2 == 0 {
 			testing.expect_value(t, edit.object_id, want[i / 2])
 		} else {
@@ -481,7 +481,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, err, deck.Error.None)
 	testing.expect_value(t, d.revision, revision + 1)
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 6)
+	testing.expect_value(t, len(now), 15)
 	testing.expect_value(t, now[0].object_id, first_title)
 	testing.expect_value(t, now[1].object_id, first_body)
 	testing.expect_value(t, now[2].object_id, copy.object.id)
@@ -508,4 +508,33 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	_, full := bridge.duplicate_slide(&b, slides[0], AGENT)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
 	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+}
+
+@(test)
+preview_and_commit_box_use_the_text_revision :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"A", "B"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	body, _ := deck.find_body(&d, d.order[0])
+	target := deck.target_of(body)
+	arg := dagda.argument_rect({100, 200, 300, 400})
+	p, shown := bridge.preview(&b, target, bridge.EDIT_SET_RECT, arg)
+	testing.expect_value(t, shown.result, dagda.Edit_Result.Applied)
+	testing.expect_value(t, p.argument.rect, arg.rect)
+	dagda.preview_destroy(&p)
+	testing.expect_value(t, deck.history_len(&d), 0)
+	for bad in ([]dagda.Rect{{0.5, 0, 1, 1}, {0, 0, 0, 1}, {3e10, 0, 1, 1}}) {
+		_, rejected := bridge.preview(&b, target, bridge.EDIT_SET_RECT, dagda.argument_rect(bad))
+		testing.expect_value(t, rejected.deck_err, deck.Error.Invalid_Position)
+	}
+	testing.expect(t, bridge.commit(&b, target, bridge.EDIT_REPLACE_TEXT, dagda.argument_text("New"), PERSON).changed)
+	_, stale := bridge.preview(&b, target, bridge.EDIT_SET_RECT, arg)
+	testing.expect_value(t, stale.result, dagda.Edit_Result.Stale_Revision)
+	testing.expect_value(t, bridge.commit(&b, target, bridge.EDIT_SET_RECT, arg, AGENT).result, dagda.Edit_Result.Stale_Revision)
+	target.base_revision = stale.current_revision
+	testing.expect(t, bridge.commit(&b, target, bridge.EDIT_SET_RECT, arg, AGENT).changed)
+	notes, _ := deck.find_notes(&d, body.slide)
+	testing.expect_value(t, bridge.commit(&b, deck.target_of(notes), bridge.EDIT_SET_RECT, arg, AGENT).result, dagda.Edit_Result.Unknown_Edit)
 }

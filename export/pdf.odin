@@ -16,6 +16,7 @@ import "core:strings"
 import "core:sys/posix"
 import "core:unicode/utf8"
 import deck "../deck"
+import "dagda:dagda"
 
 // Standard 16:9 widescreen slide page dimensions in PDF points (13.333" x 7.5").
 PAGE_WIDTH  :: f32(960)
@@ -816,10 +817,25 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
 
+		page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+		// Keep the PDF's original spacing for empty and wrapped titles.
+		// Measure at the stock width so resizing or moving the title does
+		// not move the independently positioned body.
 		clear(&title_lines)
-		clear(&body_lines)
 		wrap_text(fonts[:], title.text, TITLE_FONT_PT, CONTENT_WIDTH, &title_lines)
-		layout_body_lines(fonts[:], body.text, BODY_FONT_PT, CONTENT_WIDTH, &body_lines)
+		title_ascent := TITLE_FONT_PT * primary_ascent_ratio
+		body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
+			MARGIN_TOP + title_ascent + f32(len(title_lines)) * TITLE_LINE_PT - 18 + 24)
+		title_box := deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, page,
+			{MARGIN_X, MARGIN_TOP, CONTENT_WIDTH, max(TITLE_LINE_PT, body_top - MARGIN_TOP)})
+		body_box := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, page,
+			{MARGIN_X, body_top, CONTENT_WIDTH, max(BODY_LINE_PT, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
+		if title_box.width != CONTENT_WIDTH {
+			clear(&title_lines)
+			wrap_text(fonts[:], title.text, TITLE_FONT_PT, title_box.width, &title_lines)
+		}
+		clear(&body_lines)
+		layout_body_lines(fonts[:], body.text, BODY_FONT_PT, body_box.width, &body_lines)
 
 		cb := strings.builder_make(0, 1024, allocator)
 		defer strings.builder_destroy(&cb)
@@ -828,32 +844,32 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		fmt.sbprintf(&cb, "0.98 0.985 0.995 rg 0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
 
 		// Title text.
-		y := PAGE_HEIGHT - MARGIN_TOP - TITLE_FONT_PT * primary_ascent_ratio
+		y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
 		strings.write_string(&cb, "0.09 0.11 0.16 rg\n")
 		for line in title_lines {
-			if y < MARGIN_BOTTOM {
+			if y < PAGE_HEIGHT - title_box.y - title_box.height {
 				break
 			}
-			emit_text_line(&cb, active_fonts[:], line, MARGIN_X, y, TITLE_FONT_PT)
+			emit_text_line(&cb, active_fonts[:], line, title_box.x, y, TITLE_FONT_PT)
 			y -= TITLE_LINE_PT
 		}
 
 		// Subtle horizontal rule separating title and body.
 		rule_y := max(y + 18, MARGIN_BOTTOM + 24)
 		fmt.sbprintf(&cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
-			MARGIN_X, rule_y, PAGE_WIDTH - MARGIN_X, rule_y)
+			title_box.x, rule_y, title_box.x + title_box.width, rule_y)
 
 		// Body text.
-		body_y := rule_y - 24 - BODY_FONT_PT * primary_ascent_ratio
+		body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
 		strings.write_string(&cb, "0.18 0.21 0.27 rg\n")
 		for line in body_lines {
-			if body_y < MARGIN_BOTTOM {
+			if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
 				break
 			}
 			if line.is_bullet {
-				emit_text_line(&cb, active_fonts[:], line.text, line.x, body_y, BODY_FONT_PT, prefix = "• ")
+				emit_text_line(&cb, active_fonts[:], line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT, prefix = "• ")
 			} else if len(line.text) > 0 {
-				emit_text_line(&cb, active_fonts[:], line.text, line.x, body_y, BODY_FONT_PT)
+				emit_text_line(&cb, active_fonts[:], line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT)
 			}
 			body_y -= BODY_LINE_PT
 		}
