@@ -342,7 +342,7 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2), .None})
 	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2), .None})
-	testing.expect_value(t, size_of_slides({4}), Size{0, .Unsupported_Slide_Count})
+	testing.expect_value(t, size_of_slides(nil), Size{0, .Unsupported_Slide_Count})
 	too_many: [deck.MAX_SLIDES + 1]int
 	testing.expect_value(t, size_of_slides(too_many[:]), Size{0, .Unsupported_Slide_Count})
 	full: [deck.MAX_SLIDES]int

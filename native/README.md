@@ -83,7 +83,7 @@ and it finds the title behind a field by looking the field up.
 `build/visideck --open <file>` starts the window on a saved document instead of
 the built-in two slides. There is no file picker yet.
 
-A document holds two to twelve slides (`deck.MAX_SLIDES`). The outline is as
+A document holds one to twelve slides (`deck.MAX_SLIDES`). The outline is as
 tall as twelve rows and does not scroll, so every slide a deck can hold has a
 row on screen whichever slide is selected, and the menu bar and toolbar sit
 above it where a growing outline cannot reach them. A capacity above twelve

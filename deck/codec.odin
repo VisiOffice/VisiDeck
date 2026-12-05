@@ -32,14 +32,10 @@
 // slide; see load for the IDs those bodies get. A reader from before
 // bodies reports a version 2 document as Unsupported_Version.
 //
-// The slide count is between MIN_SLIDES and MAX_SLIDES, which is 2 to
-// 12. The upper bound belongs to the reader, not to the format: nothing
-// in the layout depends on it, and raising it did not change the
-// version. A document of up to four slides is the same bytes it always
-// was. A reader built when the limit was four still opens those, and
-// reports Unsupported_Slide_Count for a document that holds more, once
-// it has found the document whole and its checksum good. It is not
-// offered part of the deck.
+// The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 12).
+// The record layout is independent of those limits. Older readers
+// that require two slides reject a one-slide file with
+// Unsupported_Slide_Count, just as smaller readers reject large decks.
 //
 // What a document keeps: slide order, slide IDs, title IDs, body IDs
 // and the exact bytes of every title and body.
@@ -174,7 +170,8 @@ document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil) ->
 // the deck as it is now, or the reason the deck cannot be saved.
 saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
 	lengths, bodies: [MAX_SLIDES]int
-	for &slide, i in deck.slides[:deck.count] {
+	for id, i in deck.order[:deck.count] {
+		slide := slide_by_id(deck, id)
 		lengths[i] = len(slide.title.text)
 		bodies[i] = len(slide.body.text)
 	}
@@ -424,16 +421,14 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 
 	// Nothing below can fail.
 	if is_open {
-		for &slide in deck.slides[:deck.count] {
+		for &slide in deck.slides {
 			delete(slide.title.text, alloc)
 			delete(slide.body.text, alloc)
 		}
-		for change in deck.history {
-			delete(change.before, alloc)
-		}
-		clear(&deck.history)
+		clear_history(deck)
 	} else {
 		deck.allocator = alloc
+		deck.deleted.allocator = alloc
 		deck.history = make([dynamic]Change, 0, 0, alloc)
 	}
 	deck.revision += 1

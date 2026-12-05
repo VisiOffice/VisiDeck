@@ -462,9 +462,9 @@ test_other_bad_documents_are_refused :: proc(t: ^testing.T) {
 	not_a_deck := [?]u8{'P', 'K', 3, 4, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0}
 	expect_rejected(t, &f, not_a_deck[:], .Not_A_Deck)
 
-	one := build_doc({{1, 2, "Only"}})
-	defer delete(one)
-	expect_rejected(t, &f, one, .Unsupported_Slide_Count)
+	empty := build_doc(nil)
+	defer delete(empty)
+	expect_rejected(t, &f, empty, .Unsupported_Slide_Count)
 	too_many := one_too_many()
 	defer delete(too_many)
 	expect_rejected(t, &f, too_many, .Unsupported_Slide_Count)

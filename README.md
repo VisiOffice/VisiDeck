@@ -5,12 +5,10 @@ The headless document model for VisiDeck, written in Odin on top of
 
 ## What is here
 
-`deck/` is an in-memory deck of two to twelve slides, each owning one title
-and one body. A new deck has two; `add_slide` appends one and
-`duplicate_slide` inserts a copy of one after it, up to `MAX_SLIDES`,
-which `deck/deck.odin` explains. It is the
-model a canvas, an outline and a local driver are meant to share; none of those
-front ends is in this repository yet.
+`deck/` holds one to twelve slides, each with a title and a body. A new
+deck starts with two slides. `add_slide` appends a slide, `duplicate_slide`
+inserts a copy after its source, and `delete_slide` removes a slide by ID.
+Deleting the last slide returns `Last_Slide`.
 
 - **Identity.** Slides and titles get their IDs once. Reordering slides never
   changes them. A title is discovered by its slide ID and the role
@@ -24,7 +22,9 @@ front ends is in this repository yet.
   whether a human or an agent produced it. An agent acting for an author shares
   that author's undo history.
 - **Undo.** Undo is per author. It is refused when another change has since
-  landed on the same title, so it never overwrites someone else's work.
+  landed on the same title. Undoing a delete restores the slide, its title
+  and its body with their original IDs and text. If the deck has since filled
+  up, the delete stays in history until there is room to restore it.
 
 Ownership of every returned string is documented on the type that carries it in
 `deck/deck.odin`.
