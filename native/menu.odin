@@ -29,9 +29,12 @@ Toolbar_Layout :: enum {
 }
 
 Command :: enum {
+	New,
+	Open,
 	Save,
 	Save_As,
 	Undo,
+	Redo,
 	Toggle_Toolbar,
 	Present,
 	Present_First,
@@ -59,9 +62,12 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.New            = .File,
+	.Open           = .File,
 	.Save           = .File,
 	.Save_As        = .File,
 	.Undo           = .Edit,
+	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
 	.Present        = .View,
 	.Present_First  = .View,
@@ -80,9 +86,12 @@ TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.New            = ROLE_NEW,
+	.Open           = ROLE_OPEN,
 	.Save           = ROLE_SAVE,
 	.Save_As        = ROLE_SAVE_AS,
 	.Undo           = ROLE_UNDO,
+	.Redo           = ROLE_REDO,
 	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
 	.Present        = ROLE_PRESENT,
 	.Present_First  = "view.present_first",
@@ -97,10 +106,16 @@ COMMAND_ROLES :: [Command]string {
 TOOLBAR_ROLES :: [4]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present"}
 
 ROLE_UNDO :: "deck.undo"
+ROLE_REDO :: "deck.redo"
+ROLE_NEW :: "file.new"
+ROLE_OPEN :: "file.open"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
 ROLE_PRESENT :: "view.present"
 
 UNDO_LABEL :: "Undo"
+REDO_LABEL :: "Redo"
+NEW_LABEL :: "New"
+OPEN_LABEL :: "Open"
 HIDE_TOOLBAR_LABEL :: "Hide Toolbar"
 SHOW_TOOLBAR_LABEL :: "Show Toolbar"
 
@@ -159,6 +174,12 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .New:
+		return &w.file.view_ids[FILE_ID_NEW]
+	case .Open:
+		return &w.file.view_ids[FILE_ID_OPEN]
+	case .Redo:
+		return &w.file.view_ids[FILE_ID_REDO]
 	case .Save:
 		return &w.save_id
 	case .Save_As:
@@ -190,6 +211,10 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .New, .Open:
+		return true
+	case .Redo:
+		return deck.redo_depth(w.doc, DESKTOP_AUTHOR) > 0
 	case .Save:
 		return window_can_save(w)
 	case .Save_As:
@@ -232,6 +257,12 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .New:
+		return NEW_LABEL
+	case .Open:
+		return OPEN_LABEL
+	case .Redo:
+		return REDO_LABEL
 	case .Save:
 		return SAVE_LABEL
 	case .Save_As:
@@ -265,6 +296,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return false
 	}
 	switch command {
+	case .New:
+		return file_request_new(w)
+	case .Open:
+		return file_request_open(w)
 	case .Save:
 		// Handled whether or not the file was written: a failure is
 		// something to show, in the line under the slide.
@@ -274,6 +309,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return window_save_as(w)
 	case .Undo:
 		return deck.undo(w.doc, action_actor(origin)).err == .None
+	case .Redo:
+		return deck.redo(w.doc, action_actor(origin)).err == .None
 	case .Toggle_Toolbar:
 		// How the person's window is laid out is theirs to change.
 		if origin == .Driver {
@@ -447,6 +484,7 @@ menus_sync :: proc(w: ^Window) {
 		// A free slot's target is no element, so it never opens.
 		w.menus.rows[slot] = {target_id = target, items = w.menus.row_items[slot][:]}
 	}
+	file_sync(w)
 }
 
 // toolbar_elements writes the toolbar's buttons into out and returns how

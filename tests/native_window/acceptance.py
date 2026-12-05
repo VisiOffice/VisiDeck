@@ -45,11 +45,11 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
-        opened = ["--open", str(document)] if document else []
+        opened = [str(document)] if document and positional else (["--open", str(document)] if document else [])
         if add_file:
             opened += ["--test-add-slide", str(add_file)]
         if save_as_file:
@@ -2840,6 +2840,70 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
     print("[multiline body] queued input, join, normalized paste/undo, preedit and driver conflicts, reorder, Save and fresh reopen passed")
 
 
+def check_file_lifecycle(normal: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
+
+    The window is started as `visideck <file>` on a copy of the
+    four-slide fixture. Every result is read back through the driver.
+    """
+    document = tmp / "lifecycle.visideck"
+    shutil.copyfile(FOUR_SLIDES, document)
+    window = Window(normal, sock, capture_dir, document, positional=True)
+    agent = Agent(client, sock)
+    try:
+        for role in ("file.new", "file.open", "deck.redo"):
+            assert len(agent.any(role)) == 1, (role, agent.any(role))
+        titles = agent.elements(TITLE_ROLE)
+        title_id = titles[0]["id"]
+        revision = agent.revision(title_id)
+        code, reply = agent.rename("commit", title_id, revision, "Lifecycle draft")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        # Undo by driver, redo by the Edit menu's Redo command.
+        undo = agent.one(UNDO_ROLE)
+        code, reply = agent.call("invoke", str(undo["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        assert agent.title(title_id)["text"] != "Lifecycle draft"
+        redo = agent.one("deck.redo")
+        assert redo["kind"] == "button", redo
+        code, reply = agent.call("invoke", str(redo["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        assert agent.title(title_id)["text"] == "Lifecycle draft"
+        # Ctrl+S saves through App.menu_shortcuts.
+        window.key("ctrl+s")
+        window.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved", agent.one(SAVE_STATUS_ROLE)
+        # Open (clean deck) shows the in-window path field and recents.
+        opened = agent.one("file.open")
+        code, reply = agent.call("invoke", str(opened["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        assert len(agent.any("file.path")) == 1
+        assert len(agent.any("file.recent")) >= 1
+        cancel = agent.one("file.path_cancel")
+        code, reply = agent.call("invoke", str(cancel["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        assert agent.any("file.path") == []
+        # New (clean deck) replaces it with the built-in two slides.
+        new = agent.one("file.new")
+        code, reply = agent.call("invoke", str(new["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        texts = [el["text"] for el in agent.elements(TITLE_ROLE)]
+        assert texts == [SLIDE_A, SLIDE_B], texts
+        # A dirty deck's close asks; Discard releases the close.
+        first = agent.elements(TITLE_ROLE)[0]
+        code, reply = agent.rename("commit", first["id"], agent.revision(first["id"]), "Unsaved work")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        window.control("close")
+        window.settle()
+        assert window.proc.poll() is None, "the close guard kept the window open"
+        discard = agent.one("file.prompt_discard")
+        code, reply = agent.call("invoke", str(discard["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), (code, reply)
+        assert window.proc.wait(timeout=5) == 0
+        print("[file lifecycle] positional <file> opened it; Redo reapplied an undo; Ctrl+S saved; Open showed the path field and recents; New replaced the deck; a dirty close asked and Discard closed it")
+    finally:
+        window.close()
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -3009,6 +3073,7 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        check_file_lifecycle(normal, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

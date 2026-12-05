@@ -29,7 +29,18 @@ the deck to it and takes finished edits back.
   editing either one leaves the other alone. In a full deck it does nothing.
 - Slide > Move Up and Move Down move the selected slide one place. On a row's
   menu they move that row's slide, and the selection stays.
-- File holds Save and Save As, and Edit holds Undo.
+- File holds New, Open, Save and Save As, and Edit holds Undo and Redo.
+  New replaces the deck with a fresh untitled one and Open opens a document
+  typed into an in-window path field (with the recent files listed beside
+  it); both ask about unsaved changes first, like closing does. Ctrl+S is
+  bound to Save through Dagda's `App.menu_shortcuts`; Dagda v0.3.1 has no
+  standard chord for Ctrl+Shift+S, Ctrl+O or Ctrl+N, so Save As, Open and
+  New stay menu-only in this build rather than collide with Ctrl+S.
+  Ctrl+Shift+Z (Ctrl+Y on Windows) redoes through `App.on_redo`, and a
+  focused field's redo through `App.on_text_redo`; redo is per author in
+  the deck, like undo. Closing a window with unsaved changes is refused
+  through `App.on_close_request` and asks Save, Discard or Cancel in the
+  window; Save or Discard finishes the close with `request_close`.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
 - Present, on the toolbar and in the View menu, presents the deck in the
@@ -80,8 +91,10 @@ headline's ID from the title's. When it starts it gives each headline, the
 slide sheet and the status line the lowest IDs that no title in the deck uses,
 and it finds the title behind a field by looking the field up.
 
-`build/visideck --open <file>` starts the window on a saved document instead of
-the built-in two slides. There is no file picker yet.
+`build/visideck --open <file>` (or `build/visideck <file>`) starts the window
+on a saved document instead of the built-in two slides. The same document
+can be opened later from File > Open's in-window path field; Save As still
+uses the platform file picker.
 
 A document holds one to twelve slides (`deck.MAX_SLIDES`). The outline is as
 tall as twelve rows and does not scroll, so every slide a deck can hold has a
@@ -108,9 +121,12 @@ anything to undo.
 
 | Menu | Command | Role | Available |
 | --- | --- | --- | --- |
+| File | New | `file.new` | always (asks about unsaved changes) |
+| File | Open | `file.open` | always (asks about unsaved changes) |
 | File | Save | `deck.save` | the deck has a file |
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
+| Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |

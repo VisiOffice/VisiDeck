@@ -222,6 +222,10 @@ Window :: struct {
 	save_tried: bool,
 	save_error: Save_Error,
 	saved_revision: dagda.Revision,
+	// New, Open, the close guard, its path field and recent files;
+	// see file_lifecycle.odin.
+	file:       File_State,
+	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Every field the host may edit: each outline row, each headline, and the selected
 	// slide's body. Only the selected slide's headline is on screen.
 	// The host holds the whole array, so the entries a smaller deck
@@ -288,7 +292,7 @@ view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // menu; and what the presentation shows. Present came after the rest, so
 // its menu item, its toolbar button and the presentation's elements are
 // at the end.
-VIEW_ID_COUNT :: 4 + len(Command) + len(TOOLBAR_COMMANDS) + deck.MAX_SLIDES * len(Slide_Command) + PRESENT_ELEMENT_COUNT
+VIEW_ID_COUNT :: 4 + len(Command) + len(TOOLBAR_COMMANDS) + deck.MAX_SLIDES * len(Slide_Command) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -325,6 +329,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	ids[n] = &w.present_first_id
 	n += 1
+	for &id in w.file.view_ids {
+		ids[n] = &id
+		n += 1
+	}
 	return
 }
 
@@ -554,7 +562,12 @@ window_adopt_path :: proc(w: ^Window, path: string) -> bool {
 // save at all.
 window_set_document :: proc(w: ^Window, path: string, save: Save_Proc) -> bool {
 	w.save = save
-	return window_adopt_path(w, path)
+	if !window_adopt_path(w, path) {
+		return false
+	}
+	// The deck as opened is the clean baseline for unsaved changes.
+	w.saved_revision = w.doc.revision
+	return true
 }
 
 // window_set_chooser gives the window a way to ask where to save,
@@ -608,10 +621,10 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 	}
 	if err == .None {
 		window_adopt_path(w, path)
+		w.saved_revision = w.doc.revision
 	}
 	w.save_error = err
 	w.save_tried = true
-	w.saved_revision = w.doc.revision
 	return err
 }
 
@@ -625,7 +638,9 @@ window_save :: proc(w: ^Window) -> Save_Error {
 	}
 	w.save_error = w.save(w.doc, w.path)
 	w.save_tried = true
-	w.saved_revision = w.doc.revision
+	if w.save_error == .None {
+		w.saved_revision = w.doc.revision
+	}
 	return w.save_error
 }
 
@@ -834,6 +849,10 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_pointer            = window_pointer,
 		on_key                = present_key,
 		on_undo               = window_undo,
+		on_redo               = window_redo,
+		on_text_redo          = window_field_redo,
+		menu_shortcuts        = w.shortcuts[:],
+		on_close_request      = window_close_request,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,

@@ -750,14 +750,14 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	// line, the mark, ten menu bar items, four toolbar buttons,
 	// thirty-six row menu items, the presentation's seven elements,
 	// and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(76))
+	testing.expect_value(t, third_headline, dagda.Object_Id(95))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(77))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(96))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
@@ -1465,7 +1465,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
+	want := [4][]Command{{.New, .Open, .Save, .Save_As}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1481,8 +1481,10 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	}
 	// An untitled deck has nowhere to save and nothing to undo; the first
 	// slide is selected, so it cannot move up.
-	testing.expect(t, !app.menus[0].items[0].enabled)
+	testing.expect(t, app.menus[0].items[0].enabled)
+	testing.expect(t, !app.menus[0].items[2].enabled)
 	testing.expect(t, !app.menus[1].items[0].enabled)
+	testing.expect(t, !app.menus[1].items[1].enabled)
 	testing.expect(t, app.menus[3].items[1].enabled)
 	testing.expect(t, !app.menus[3].items[2].enabled)
 	testing.expect(t, app.menus[3].items[3].enabled)

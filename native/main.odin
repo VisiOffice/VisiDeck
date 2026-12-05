@@ -12,42 +12,64 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 } else {
-	USAGE :: "usage: visideck [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 }
 
-run :: proc() -> int {
-	// --open is VisiDeck's; everything else is the host's, which
-	// refuses what it does not know.
-	document := ""
-	add_file := ""
-	save_as_file := ""
-	host_args := make([dynamic]string, 0, len(os.args))
-	defer delete(host_args)
-	for i := 1; i < len(os.args); i += 1 {
+// parse_visideck_args takes VisiDeck's own arguments out of args:
+// --open <document>, a positional <document>, and (in the acceptance
+// build) the test flags. Everything else is the host's, in order.
+parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file: string, host_args: [dynamic]string, ok: bool) {
+	host_args = make([dynamic]string, 0, len(args))
+	for i := 0; i < len(args); i += 1 {
 		value: ^string
-		if os.args[i] == "--open" {
+		if args[i] == "--open" {
 			value = &document
 		}
 		when TEST_ADD_SLIDE {
-			if os.args[i] == ADD_SLIDE_FLAG {
+			if args[i] == ADD_SLIDE_FLAG {
 				value = &add_file
 			}
-			if os.args[i] == SAVE_AS_FLAG {
+			if args[i] == SAVE_AS_FLAG {
 				value = &save_as_file
 			}
 		}
-		if value == nil {
-			append(&host_args, os.args[i])
+		if value == nil && (args[i] == "--size" || args[i] == "--socket") && i + 1 < len(args) {
+			// The host's value-taking flags: their values are not
+			// positional documents.
+			append(&host_args, args[i])
+			append(&host_args, args[i + 1])
+			i += 1
 			continue
 		}
-		if i + 1 >= len(os.args) || value^ != "" {
-			fmt.eprintln(USAGE)
-			return 2
+		if value == nil && len(args[i]) > 0 && args[i][0] != '-' {
+			// A positional document: visideck <file>.
+			if document != "" {
+				return document, add_file, save_as_file, host_args, false
+			}
+			document = args[i]
+			continue
 		}
-		value^ = os.args[i + 1]
+		if value == nil {
+			append(&host_args, args[i])
+			continue
+		}
+		if i + 1 >= len(args) || value^ != "" {
+			return document, add_file, save_as_file, host_args, false
+		}
+		value^ = args[i + 1]
 		i += 1
+	}
+	return document, add_file, save_as_file, host_args, true
+}
+
+run :: proc() -> int {
+	document, add_file, save_as_file, host_args, parsed := parse_visideck_args(os.args[1:])
+	defer delete(host_args)
+	if !parsed {
+		fmt.eprintln(USAGE)
+		return 2
 	}
 	opts, ok := sdlhost.parse_cli_args(host_args[:])
 	if !ok {
@@ -94,8 +116,12 @@ run :: proc() -> int {
 			choose = choose_from_test_file
 		}
 	}
+	if document != "" {
+		file_add_recent(&window, document)
+	}
 	save_as_attach(&app, rawptr(&window), choose)
 	defer save_as_detach()
+	file_attach(&app, rawptr(&window))
 	when TEST_ADD_SLIDE {
 		if add_file != "" {
 			return run_with_add_trigger(app, opts, &window, add_file)

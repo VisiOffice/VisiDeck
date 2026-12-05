@@ -21,8 +21,12 @@ Deleting the last slide returns `Last_Slide`.
 - **Authors and origin.** Every change records an author and, separately,
   whether a human or an agent produced it. An agent acting for an author shares
   that author's undo history.
-- **Undo.** Undo is per author. It is refused when another change has since
-  landed on the same title. Undoing a delete restores the slide, its title
+- **Undo and redo.** Undo is per author. It is refused when another change has since
+  landed on the same title, so it never overwrites someone else's work.
+  Redo reapplies an author's own undone changes in order, with the same
+  refusal when the field has since moved on; a new commit by that author
+  drops their redo entries, and loading a document clears both histories.
+  Undoing a delete restores the slide, its title
   and its body with their original IDs and text. If the deck has since filled
   up, the delete stays in history until there is room to restore it.
 
