@@ -183,6 +183,155 @@ measure_text_pt :: proc(fonts: []Loaded_Font, text: string, font_pt: f32) -> f32
 	return total
 }
 
+// bullet_prefix recognizes plain-text bullet paragraphs matching Present
+// (native/bullets.odin): optional leading ASCII spaces (each pair adds one
+// level) followed by "- " or "• ".
+bullet_prefix :: proc(line: string) -> (level, content_at: int, ok: bool) {
+	spaces := 0
+	for spaces < len(line) && line[spaces] == ' ' {
+		spaces += 1
+	}
+	for marker in ([2]string{"- ", "• "}) {
+		if strings.has_prefix(line[spaces:], marker) {
+			return spaces / 2, spaces + len(marker), true
+		}
+	}
+	return 0, 0, false
+}
+
+// Body_Line describes one laid-out visual line of a slide body for PDF output.
+// x is the PDF point coordinate where the line's first glyph starts, and indent
+// is the equivalent leading space count matching Present (native/bullets.odin).
+Body_Line :: struct {
+	x:         f32,
+	indent:    int,
+	level:     int,
+	is_bullet: bool,
+	text:      string,
+}
+
+// wrap_at_grapheme matches native/bullets.odin's bullet_wrap_at: prefer the
+// last space that fits, falling back to a grapheme boundary for a long word.
+@(private = "file")
+wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width: f32) -> int {
+	it := utf8.decode_grapheme_iterator_make(text)
+	advance: f32
+	end, last_space := 0, 0
+	for {
+		cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+		if !ok {
+			return len(text)
+		}
+		if cluster == " " {
+			last_space = end
+		}
+		advance += measure_text_pt(fonts, cluster, font_pt)
+		if advance > width {
+			if last_space > 0 {
+				return last_space
+			}
+			return end > 0 ? end : len(cluster)
+		}
+		end += len(cluster)
+	}
+}
+
+@(private = "file")
+layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, max_w: f32, out: ^[dynamic]Body_Line) {
+	if len(source) == 0 {
+		return
+	}
+	space := max(f32(1), measure_rune_pt(fonts, ' ', font_pt))
+	marker := measure_text_pt(fonts, "• ", font_pt)
+	hanging := max(1, int(math.round(marker / space)))
+	plain_lines := make([dynamic]string, 0, 8, out.allocator)
+	defer delete(plain_lines)
+
+	start := 0
+	for start < len(source) {
+		end := start
+		for end < len(source) && source[end] != '\n' && source[end] != '\r' {
+			end += 1
+		}
+		line := source[start:end]
+		if level, at, is_bullet := bullet_prefix(line); is_bullet {
+			indent := min(2 * level, max(0, int((max_w - marker - font_pt) / space)))
+			available := max_w - f32(indent) * space
+			remaining := line[at:]
+			if len(remaining) == 0 {
+				append(out, Body_Line{
+					x         = MARGIN_X + f32(indent) * space,
+					indent    = indent,
+					level     = level,
+					is_bullet = true,
+					text      = "",
+				})
+			} else {
+				first := true
+				line_width := available - marker
+				for len(remaining) > 0 {
+					cut := wrap_at_grapheme(fonts, remaining, font_pt, line_width)
+					line_indent := first ? indent : indent + hanging
+					append(out, Body_Line{
+						x         = MARGIN_X + f32(line_indent) * space,
+						indent    = line_indent,
+						level     = level,
+						is_bullet = first,
+						text      = remaining[:cut],
+					})
+					remaining = strings.trim_left(remaining[cut:], " ")
+					if first {
+						first = false
+						line_width = available - f32(hanging) * space
+					}
+				}
+			}
+		} else {
+			clear(&plain_lines)
+			wrap_paragraph(fonts, line, font_pt, max_w, &plain_lines)
+			for pl in plain_lines {
+				append(out, Body_Line{
+					x    = MARGIN_X,
+					text = pl,
+				})
+			}
+		}
+		start = end
+		if start < len(source) {
+			start += 1
+			if source[end] == '\r' && start < len(source) && source[start] == '\n' {
+				start += 1
+			}
+		}
+	}
+}
+
+// layout_body computes the PDF visual lines and space width for a slide body
+// without emitting a full PDF, so headless tests can compare bullet levels and
+// horizontal positions directly with Present (native/bullets.odin).
+layout_body :: proc(
+	text: string,
+	opts: Options = {},
+	max_w := CONTENT_WIDTH,
+	font_pt := BODY_FONT_PT,
+	allocator := context.allocator,
+) -> (lines: []Body_Line, space_pt: f32, err: Error) {
+	fonts, font_err := resolve_fonts(opts, allocator)
+	if font_err != .None {
+		return nil, 0, font_err
+	}
+	defer {
+		for lf in fonts {
+			delete(lf.bytes, allocator)
+		}
+		delete(fonts)
+	}
+	space_pt = max(f32(1), measure_rune_pt(fonts[:], ' ', font_pt))
+	out := make([dynamic]Body_Line, 0, 16, allocator)
+	layout_body_lines(fonts[:], text, font_pt, max_w, &out)
+	return out[:], space_pt, .None
+}
+
 // wrap_paragraph breaks a single paragraph (no '\n') into lines fitting max_w
 // points, preferring word boundaries and falling back to rune boundaries for
 // words wider than max_w. Returned slices borrow text.
@@ -415,35 +564,40 @@ emit_text_line :: proc(
 	line: string,
 	x, baseline_y: f32,
 	font_pt: f32,
+	prefix := "",
 ) {
-	if len(line) == 0 {
+	if len(prefix) == 0 && len(line) == 0 {
 		return
 	}
 	fmt.sbprintf(sb, "BT 1 0 0 1 %.2f %.2f Tm\n", x, baseline_y)
 	cur_font := -1
 	in_hex := false
-	for ch in line {
-		// Find which active subset font owns this rune (primary always owns unmapped fallback runes).
-		fi := 0
-		gid: u16 = 0
-		for &af, idx in active_fonts {
-			if g, ok := af.subset.rune_to_gid[ch]; ok {
-				fi = idx
-				gid = g
-				break
+	emit_part :: proc(sb: ^strings.Builder, active_fonts: []Active_Font, part: string, font_pt: f32, cur_font: ^int, in_hex: ^bool) {
+		for ch in part {
+			// Find which active subset font owns this rune (primary always owns unmapped fallback runes).
+			fi := 0
+			gid: u16 = 0
+			for &af, idx in active_fonts {
+				if g, ok := af.subset.rune_to_gid[ch]; ok {
+					fi = idx
+					gid = g
+					break
+				}
 			}
-		}
-		if fi != cur_font {
-			if in_hex {
-				strings.write_string(sb, "> Tj\n")
-				in_hex = false
+			if fi != cur_font^ {
+				if in_hex^ {
+					strings.write_string(sb, "> Tj\n")
+					in_hex^ = false
+				}
+				fmt.sbprintf(sb, "%s %.2f Tf <", active_fonts[fi].pdf_name, font_pt)
+				cur_font^ = fi
+				in_hex^ = true
 			}
-			fmt.sbprintf(sb, "%s %.2f Tf <", active_fonts[fi].pdf_name, font_pt)
-			cur_font = fi
-			in_hex = true
+			fmt.sbprintf(sb, "%04X", gid)
 		}
-		fmt.sbprintf(sb, "%04X", gid)
 	}
+	emit_part(sb, active_fonts, prefix, font_pt, &cur_font, &in_hex)
+	emit_part(sb, active_fonts, line, font_pt, &cur_font, &in_hex)
 	if in_hex {
 		strings.write_string(sb, "> Tj\n")
 	}
@@ -496,12 +650,40 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		}
 	}
 
+	collect_body :: proc(fonts: []Loaded_Font, per_font: [][dynamic]rune, unmapped: ^[dynamic]rune, text: string) {
+		has_bullet := false
+		start := 0
+		for start < len(text) {
+			end := start
+			for end < len(text) && text[end] != '\n' && text[end] != '\r' {
+				end += 1
+			}
+			line := text[start:end]
+			if _, at, ok := bullet_prefix(line); ok {
+				has_bullet = true
+				collect_text(fonts, per_font, unmapped, line[at:])
+			} else {
+				collect_text(fonts, per_font, unmapped, line)
+			}
+			start = end
+			if start < len(text) {
+				start += 1
+				if text[end] == '\r' && start < len(text) && text[start] == '\n' {
+					start += 1
+				}
+			}
+		}
+		if has_bullet {
+			collect_text(fonts, per_font, unmapped, "• ")
+		}
+	}
+
 	order, count := deck.slide_order(d)
 	for slide_id in order[:count] {
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
 		collect_text(fonts[:], per_font_runes, &unmapped_runes, title.text)
-		collect_text(fonts[:], per_font_runes, &unmapped_runes, body.text)
+		collect_body(fonts[:], per_font_runes, &unmapped_runes, body.text)
 	}
 
 	// 2. Build subset fonts: always build primary (index 0); build fallbacks only if used.
@@ -627,7 +809,7 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 
 	title_lines := make([dynamic]string, 0, 8, allocator)
 	defer delete(title_lines)
-	body_lines := make([dynamic]string, 0, 32, allocator)
+	body_lines := make([dynamic]Body_Line, 0, 32, allocator)
 	defer delete(body_lines)
 
 	for slide_id in order[:count] {
@@ -637,7 +819,7 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		clear(&title_lines)
 		clear(&body_lines)
 		wrap_text(fonts[:], title.text, TITLE_FONT_PT, CONTENT_WIDTH, &title_lines)
-		wrap_text(fonts[:], body.text, BODY_FONT_PT, CONTENT_WIDTH, &body_lines)
+		layout_body_lines(fonts[:], body.text, BODY_FONT_PT, CONTENT_WIDTH, &body_lines)
 
 		cb := strings.builder_make(0, 1024, allocator)
 		defer strings.builder_destroy(&cb)
@@ -668,8 +850,10 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 			if body_y < MARGIN_BOTTOM {
 				break
 			}
-			if len(line) > 0 {
-				emit_text_line(&cb, active_fonts[:], line, MARGIN_X, body_y, BODY_FONT_PT)
+			if line.is_bullet {
+				emit_text_line(&cb, active_fonts[:], line.text, line.x, body_y, BODY_FONT_PT, prefix = "• ")
+			} else if len(line.text) > 0 {
+				emit_text_line(&cb, active_fonts[:], line.text, line.x, body_y, BODY_FONT_PT)
 			}
 			body_y -= BODY_LINE_PT
 		}

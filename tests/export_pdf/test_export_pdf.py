@@ -13,9 +13,12 @@ Builds the CLI exporter, exports fixture decks to PDF, and verifies:
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +113,83 @@ def check_fixture(cli: Path, tmp: Path, fixture_name: str, expected_pages: list[
     print(f"PASS  {fixture_name} ({len(expected_pages)} slides, {size} bytes, 960x540, pdftotext + pdffonts verified)")
 
 
+def write_document_v2(path: Path, slides: list[tuple[int, int, str, int, str]]) -> None:
+    body = b"VISIDECK" + struct.pack("<II", 2, len(slides))
+    for slide_id, title_id, title, body_id, body_text in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def pdf_line_lefts(pdf_path: Path) -> list[tuple[float, str]]:
+    """Return (xMin, line_text) for every visual line on page 1 using pdftotext -bbox."""
+    xml_out = run(["pdftotext", "-bbox", str(pdf_path), "-"])
+    root = ET.fromstring(xml_out)
+    words: list[tuple[float, float, str]] = []
+    for elem in root.iter():
+        if elem.tag.endswith("word"):
+            words.append((float(elem.attrib["yMin"]), float(elem.attrib["xMin"]), elem.text or ""))
+    # Group words into visual lines by yMin proximity.
+    lines: list[list[tuple[float, float, str]]] = []
+    for y, x, text in sorted(words, key=lambda w: (w[0], w[1])):
+        if not lines or abs(y - lines[-1][0][0]) > 4.0:
+            lines.append([(y, x, text)])
+        else:
+            lines[-1].append((y, x, text))
+    result: list[tuple[float, str]] = []
+    for group in lines:
+        group.sort(key=lambda w: w[1])
+        result.append((group[0][1], " ".join(w[2] for w in group)))
+    return result
+
+
+def check_bullets(cli: Path, tmp: Path) -> None:
+    doc = tmp / "bullets.visideck"
+    out_pdf = tmp / "bullets.pdf"
+    long_item = "Width " * 24 + "end"
+    body = f"Ordinary\n- First\n  • Nested\n    - Deep\n- {long_item}"
+    write_document_v2(doc, [(1, 2, "Bullet slide", 3, body)])
+    run([str(cli), str(doc), str(out_pdf)])
+
+    # Selectable text has bullets converted to •, preserving ordinary text and levels.
+    extracted = run(["pdftotext", str(out_pdf), "-"])
+    text_lines = [line.strip() for line in extracted.splitlines() if line.strip()]
+    assert text_lines[0] == "Bullet slide", text_lines
+    assert text_lines[1] == "Ordinary", text_lines
+    assert text_lines[2] == "• First", text_lines
+    assert text_lines[3] == "• Nested", text_lines
+    assert text_lines[4] == "• Deep", text_lines
+    assert text_lines[5].startswith("• Width"), text_lines
+    assert len(text_lines) >= 7, f"expected wrapped continuation lines: {text_lines!r}"
+
+    # Verify visual x positions from pdftotext -bbox:
+    # - level 0 bullet aligns with ordinary line
+    # - level 1 > level 0, level 2 > level 1 with equal step (2 spaces per level)
+    # - wrapped continuation lines use a hanging indent > level 0 bullet x
+    visual = pdf_line_lefts(out_pdf)
+    assert visual[0][1] == "Bullet slide", visual
+    x_ord, t_ord = visual[1]
+    x_lvl0, t_lvl0 = visual[2]
+    x_lvl1, t_lvl1 = visual[3]
+    x_lvl2, t_lvl2 = visual[4]
+    x_wrap0, t_wrap0 = visual[5]
+    assert t_ord == "Ordinary" and t_lvl0 == "• First" and t_lvl1 == "• Nested" and t_lvl2 == "• Deep", visual
+    assert t_wrap0.startswith("• Width"), visual
+    assert abs(x_lvl0 - x_ord) < 2.0, visual
+    step1 = x_lvl1 - x_lvl0
+    step2 = x_lvl2 - x_lvl1
+    assert step1 > 4.0, f"level 1 must be indented right of level 0: {visual}"
+    assert abs(step2 - step1) < 0.5, f"level steps must be equal (step1={step1}, step2={step2}): {visual}"
+    assert abs(x_wrap0 - x_lvl0) < 0.5, visual
+    for x_cont, t_cont in visual[6:]:
+        assert not t_cont.startswith("•"), visual
+        assert x_cont > x_wrap0 + 4.0, f"wrapped continuation must have hanging indent: {visual}"
+
+    print(f"PASS  bullets ({len(visual) - 1} body lines, step={step1:.2f}pt, hanging={visual[6][0] - x_wrap0:.2f}pt)")
+
+
 def main() -> int:
     if not shutil.which("pdftotext"):
         print("pdftotext is required for export PDF test", file=sys.stderr)
@@ -121,6 +201,7 @@ def main() -> int:
         check_fixture(cli, tmp, "six-slides-v2.visideck", EXPECTED_SIX_SLIDES)
         check_fixture(cli, tmp, "two-slides-body-v2.visideck", EXPECTED_TWO_SLIDES)
         check_fixture(cli, tmp, "four-slides-v2.visideck", EXPECTED_FOUR_SLIDES)
+        check_bullets(cli, tmp)
     return 0
 
 

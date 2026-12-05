@@ -4,20 +4,12 @@ import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
 import "dagda:dagda/sdlhost"
+import exporter "../export"
 
 // A bullet is plain paragraph syntax. Each pair of initial ASCII spaces
 // adds one level. All offsets refer to bytes in the original document.
 bullet_prefix :: proc(line: string) -> (level, content_at: int, ok: bool) {
-	spaces := 0
-	for spaces < len(line) && line[spaces] == ' ' {
-		spaces += 1
-	}
-	for marker in ([2]string{"- ", "• "}) {
-		if strings.has_prefix(line[spaces:], marker) {
-			return spaces / 2, spaces + len(marker), true
-		}
-	}
-	return 0, 0, false
+	return exporter.bullet_prefix(line)
 }
 
 Bullet_Layout :: struct {
