@@ -110,6 +110,8 @@ Error :: enum {
 	Invalid_Position,
 	Nothing_To_Undo,
 	Undo_Conflict,
+	Nothing_To_Redo,
+	Redo_Conflict,
 	Alloc_Failed,
 	// The deck already holds MAX_SLIDES slides.
 	Deck_Full,
@@ -150,6 +152,33 @@ Change :: struct {
 	before:          []u8,
 }
 
+// One undone change that redo can reapply. text is the field's text
+// from before the undo, owned by the deck until the change is redone,
+// superseded by a new commit of the same author, or the deck is
+// destroyed. expected_revision is the field's revision right after
+// the undo: redo applies only while the field is still there.
+Redo_Entry :: struct {
+	actor:             Actor,
+	object:            dagda.Object_Id,
+	expected_revision: dagda.Revision,
+	before_revision:   dagda.Revision,
+	after_revision:    dagda.Revision,
+	expected_text_len: int,
+	expected_hash:     u64,
+	text:              []u8,
+}
+
+// text_hash identifies the text an undo left behind, so redo can
+// recognise that state again after its revision has been renumbered
+// by a later undo or redo of the same field.
+text_hash :: proc(text: []u8) -> u64 {
+	h: u64 = 14695981039346656037
+	for b in text {
+		h = (h ~ u64(b)) * 1099511628211
+	}
+	return h
+}
+
 // Change_Info describes one history entry without exposing its text.
 Change_Info :: struct {
 	kind:            Change_Kind,
@@ -162,6 +191,7 @@ Change_Info :: struct {
 Change_Kind :: enum {
 	Commit,
 	Undo,
+	Redo,
 	Reorder,
 	Add_Slide,
 	Duplicate_Slide,
@@ -224,6 +254,7 @@ Deck :: struct {
 	order:     [MAX_SLIDES]Slide_Id,
 	history:   [dynamic]Change,
 	deleted:   [dynamic]Deleted_Slide,
+	redo:      [dynamic]Redo_Entry,
 	observers: [MAX_OBSERVERS]Observer_Slot,
 }
 
@@ -256,6 +287,8 @@ Undo_Result :: struct {
 	object:   dagda.Object_Id,
 	revision: dagda.Revision,
 }
+
+Redo_Result :: Undo_Result
 
 clone_text :: proc(text: string, allocator: mem.Allocator) -> ([]u8, Error) {
 	if !utf8.valid_string(text) {
@@ -291,6 +324,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 	deck.allocator = allocator
 	deck.history = make([dynamic]Change, 0, 0, allocator)
 	deck.deleted.allocator = allocator
+	deck.redo = make([dynamic]Redo_Entry, 0, 0, allocator)
 	next_id: u64 = 1
 	for i in 0 ..< SLIDE_COUNT {
 		slide := &deck.slides[i]
@@ -325,6 +359,10 @@ destroy :: proc(deck: ^Deck) {
 	clear_history(deck)
 	delete(deck.deleted)
 	delete(deck.history)
+	for entry in deck.redo {
+		delete(entry.text, deck.allocator)
+	}
+	delete(deck.redo)
 	deck^ = {}
 }
 
@@ -904,6 +942,16 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 			return {err = .Alloc_Failed, revision = title.revision}
 		}
 	}
+	// Redo entries are born in undo, which must stay allocation-free:
+	// keep redo's capacity ahead of history's here, where a failed
+	// allocation is already a refused commit.
+	if cap(deck.redo) < cap(deck.history) {
+		if reserve(&deck.redo, cap(deck.history)) != nil {
+			delete(storage, deck.allocator)
+			return {err = .Alloc_Failed, revision = title.revision}
+		}
+	}
+	clear_redo(deck, actor.author)
 	append(
 		&deck.history,
 		Change {
@@ -927,6 +975,18 @@ rebase_history :: proc(deck: ^Deck, id: dagda.Object_Id, old_revision, new_revis
 	for &earlier in deck.history {
 		if earlier.object == id && earlier.after_revision == old_revision {
 			earlier.after_revision = new_revision
+		}
+	}
+}
+
+// clear_redo drops one author's redo entries: a new commit of that
+// author supersedes everything they had undone. Other authors' redo
+// entries stay; they conflict on revision if the field moved on.
+clear_redo :: proc(deck: ^Deck, author: Author_Id) {
+	for i := len(deck.redo) - 1; i >= 0; i -= 1 {
+		if deck.redo[i].actor.author == author {
+			delete(deck.redo[i].text, deck.allocator)
+			ordered_remove(&deck.redo, i)
 		}
 	}
 }
@@ -967,6 +1027,13 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 	unreachable()
 }
 
+clear_all_redo :: proc(deck: ^Deck) {
+	for entry in deck.redo {
+		delete(entry.text, deck.allocator)
+	}
+	clear(&deck.redo)
+}
+
 // undo reverts the most recent change still in history that belongs
 // to actor.author, whatever its origin. A delete restores the slide
 // if there is capacity. A text undo advances the field's revision.
@@ -1001,17 +1068,118 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if dagda.check_target(expected, title.info, title.revision) != .None {
 		return {err = .Undo_Conflict, object = change.object, revision = title.revision}
 	}
-	delete(title.text, deck.allocator)
+	// The text being undone away is redo's to reapply: ownership moves
+	// to the redo entry, and commit keeps redo's capacity ahead of
+	// history's, so undo still needs no allocation.
+	redo_text := title.text
 	title.text = change.before
 	title.revision += 1
 	deck.revision += 1
 	ordered_remove(&deck.history, index)
+	append(
+		&deck.redo,
+		Redo_Entry {
+			actor = actor,
+			object = change.object,
+			expected_revision = title.revision,
+			before_revision = change.before_revision,
+			after_revision = change.after_revision,
+			expected_text_len = len(change.before),
+			expected_hash = text_hash(change.before),
+			text = redo_text,
+		},
+	)
+	// A redo entry waiting on the state this undo's change had
+	// overwritten now waits on the restored state instead.
+	for &entry in deck.redo {
+		if entry.object == change.object && entry.expected_revision == change.before_revision {
+			entry.expected_revision = title.revision
+		}
+	}
 	// The title now holds exactly what the preceding change to it
 	// produced, under a new revision. Point that change at the new
 	// revision so its author can still undo it.
 	rebase_history(deck, change.object, change.before_revision, title.revision)
 	notify(deck, Event{kind = .Undo, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
 	return {object = change.object, revision = title.revision}
+}
+
+// redo reapplies the most recent change actor.author undid, and puts
+// it back in the undo history so it can be undone again. It is per
+// author, like undo: another author's undone changes are never
+// reapplied by it. It is refused with Redo_Conflict, changing nothing
+// and keeping the entry, when the field is no longer in the state the
+// undo left it in. A new commit by the same author drops that
+// author's redo entries (see commit), so redo after a fresh edit
+// reports Nothing_To_Redo.
+//
+// actor.origin records who asked for the redo in the emitted event.
+redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
+	index := -1
+	#reverse for entry, i in deck.redo {
+		if entry.actor.author == actor.author {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return {err = .Nothing_To_Redo}
+	}
+	entry := deck.redo[index]
+	owner, title := field_by_id(deck, entry.object)
+	if title == nil {
+		return {err = .Unknown_Object}
+	}
+	same_state := title.revision == entry.expected_revision ||
+		(len(title.text) == entry.expected_text_len && text_hash(title.text) == entry.expected_hash)
+	if !same_state {
+		return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
+	}
+	if len(deck.history) == cap(deck.history) {
+		if reserve(&deck.history, max(8, 2 * cap(deck.history))) != nil {
+			return {err = .Alloc_Failed, object = entry.object, revision = title.revision}
+		}
+	}
+	before := title.text
+	title.text = entry.text
+	title.revision += 1
+	deck.revision += 1
+	ordered_remove(&deck.redo, index)
+	append(
+		&deck.history,
+		Change {
+			actor = actor,
+			object = entry.object,
+			before_revision = entry.expected_revision,
+			after_revision = title.revision,
+			before = before,
+		},
+	)
+	// A redo entry waiting on the state this change originally
+	// produced now waits on the state redo just reproduced.
+	for &other in deck.redo {
+		if other.object == entry.object && other.before_revision == entry.after_revision {
+			other.expected_revision = title.revision
+		}
+	}
+	notify(deck, Event{kind = .Redo, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
+	return {object = entry.object, revision = title.revision}
+}
+
+// redo_len is the number of undone changes that can still be redone,
+// across all authors. redo_depth is one author's share of it.
+redo_len :: proc(deck: ^Deck) -> int {
+	return len(deck.redo)
+}
+
+redo_depth :: proc(deck: ^Deck, author: Author_Id) -> int {
+	n := 0
+	for entry in deck.redo {
+		if entry.actor.author == author {
+			n += 1
+		}
+	}
+	return n
 }
 
 // history_len is the number of changes that can still be undone,

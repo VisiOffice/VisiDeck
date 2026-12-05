@@ -426,10 +426,12 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 			delete(slide.body.text, alloc)
 		}
 		clear_history(deck)
+		clear_all_redo(deck)
 	} else {
 		deck.allocator = alloc
 		deck.deleted.allocator = alloc
 		deck.history = make([dynamic]Change, 0, 0, alloc)
+		deck.redo = make([dynamic]Redo_Entry, 0, 0, alloc)
 	}
 	deck.revision += 1
 	deck.slides = {}
