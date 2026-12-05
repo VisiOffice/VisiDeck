@@ -40,6 +40,7 @@ ROLE_FILE_MESSAGE :: "file.message"
 File_Prompt :: enum {
 	None,
 	Guard,
+	Recovery,
 }
 
 File_Pending :: enum {
@@ -222,6 +223,7 @@ file_do_new :: proc(w: ^Window) {
 	}
 	deck.destroy(w.doc)
 	w.doc^ = fresh
+	recovery_watch(w)
 	w.count = 0
 	_ = bridge.init(&w.bridge, w.doc)
 	order, _ := deck.slide_order(w.doc)
@@ -264,6 +266,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	w.file.pending = .None
 	file_set_message(w, "")
 	window_sync(w)
+	recovery_offer(w)
 	return true
 }
 
@@ -275,6 +278,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 window_close_request :: proc(user_data: rawptr) -> bool {
 	w := (^Window)(user_data)
 	if !window_is_dirty(w) {
+		recovery_clear(w)
 		return true
 	}
 	if w.choosing == .Guard_Save {
@@ -321,6 +325,7 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 		w.file.prompt = .None
 		w.file.pending = .None
 	case .Discard:
+		recovery_clear(w)
 		file_execute_pending(w)
 	case .Save:
 		if w.save == nil {
@@ -344,14 +349,17 @@ PROMPT_DISCARD_BOUNDS :: dagda.Rect{x = 508, y = 484, width = 140, height = 36}
 PROMPT_CANCEL_BOUNDS :: dagda.Rect{x = 656, y = 484, width = 140, height = 36}
 FILE_MESSAGE_BOUNDS :: dagda.Rect{x = 360, y = 528, width = 804, height = 28}
 
-file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
-	add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, kind: dagda.Element_Kind, text: string, bounds: dagda.Rect) {
-		if n^ < len(out) {
-			out[n^] = {info = {id = id, role = role}, kind = kind, text = text, bounds = bounds}
-			n^ += 1
-		}
+file_prompt_add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, kind: dagda.Element_Kind, text: string, bounds: dagda.Rect) {
+	if n^ < len(out) {
+		out[n^] = {info = {id = id, role = role}, kind = kind, text = text, bounds = bounds}
+		n^ += 1
 	}
+}
+
+file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	switch w.file.prompt {
+	case .Recovery:
+		n = recovery_elements(w, out)
 	case .Guard:
 		question := "Save changes before closing?"
 		if w.file.pending == .New {
@@ -359,15 +367,15 @@ file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 		} else if w.file.pending == .Open {
 			question = "Save changes before opening another deck?"
 		}
-		add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, PROMPT_LABEL_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, PROMPT_LABEL_BOUNDS)
 		kind: dagda.Element_Kind = w.choosing == .None ? .Button : .Label
-		add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, PROMPT_SAVE_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", PROMPT_DISCARD_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", PROMPT_CANCEL_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, PROMPT_SAVE_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", PROMPT_DISCARD_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", PROMPT_CANCEL_BOUNDS)
 	case .None:
 	}
 	if file_message(w) != "" {
-		add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), FILE_MESSAGE_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), FILE_MESSAGE_BOUNDS)
 	}
 	return n
 }
@@ -375,6 +383,9 @@ file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 // file_action handles an activation of a guard, path or recent
 // element. handled is false for any other ID.
 file_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handled: bool) {
+	if w.file.prompt == .Recovery {
+		return recovery_action(w, id), true
+	}
 	switch id {
 	case file_id(w, FILE_ID_PROMPT_SAVE):
 		return file_guard_choice(w, .Save), true
@@ -410,7 +421,10 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if w.file.prompt == .None && file_message(w) == "" {
 		return base
 	}
-	n := copy(w.file.combined[:], base.elements)
+	n := 0
+	if w.file.prompt != .Recovery {
+		n = copy(w.file.combined[:], base.elements)
+	}
 	n += file_prompt_elements(w, w.file.combined[n:])
 	return {size = base.size, elements = w.file.combined[:n]}
 }
@@ -430,6 +444,7 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 
 file_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
 	file_attach_state.window.file.handle = handle
+	recovery_start(file_attach_state.window, handle)
 	if file_attach_state.ready != nil {
 		file_attach_state.ready(user_data, handle)
 	}

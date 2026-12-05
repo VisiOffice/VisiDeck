@@ -161,6 +161,7 @@ Field :: struct {
 }
 
 Window :: struct {
+	recovery: ^Recovery,
 	doc:        ^deck.Deck,
 	bridge:     bridge.Bridge,
 	selected:   deck.Slide_Id,
@@ -610,6 +611,7 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 		window_adopt_path(w, path)
 		file_add_recent(w, w.path)
 		w.saved_revision = w.doc.revision
+		recovery_clear(w)
 	}
 	w.save_error = err
 	w.save_tried = true
@@ -628,6 +630,7 @@ window_save :: proc(w: ^Window) -> Save_Error {
 	w.save_tried = true
 	if w.save_error == .None {
 		w.saved_revision = w.doc.revision
+		recovery_clear(w)
 	}
 	return w.save_error
 }
@@ -710,6 +713,7 @@ outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
+	recovery_flush(w)
 	window_sync(w)
 	if w.presenting {
 		return present_canvas(w)
@@ -791,6 +795,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 // revision, as the person at the desk.
 window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: string) -> bool {
 	w := (^Window)(user_data)
+	if w.file.prompt == .Recovery {
+		return false
+	}
 	snapshot, found := field_snapshot(w, field)
 	if !found {
 		return false
@@ -844,6 +851,9 @@ window_agent_edit :: proc(
 	arg: dagda.Edit_Argument,
 ) -> dagda.Edit_Result {
 	w := (^Window)(user_data)
+	if w.file.prompt == .Recovery {
+		return .Not_Handled
+	}
 	revision, found := window_revision_of(w, target.id)
 	if !found {
 		return .Unknown_Object

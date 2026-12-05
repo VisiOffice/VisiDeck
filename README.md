@@ -43,6 +43,13 @@ Its launcher, icon and MIME registration live under `~/.local/share`.
 Run `./scripts/uninstall.sh` from the checkout to remove the app and its
 desktop integration. Your saved decks stay in place.
 
+**Never lose work.** About two seconds after your last edit, VisiDeck writes a
+private recovery copy in `$XDG_STATE_HOME/visideck/recovery/` (by default,
+`~/.local/state/visideck/recovery/`). After a crash, reopen the same file, or
+start without a file for an untitled deck. Choose **Restore** to resume editing,
+**Discard** to delete the copy, or **Decide Later** to keep it for another start.
+Save the restored deck to keep your changes in the document you choose.
+
 Both scripts accept a `PREFIX` environment variable for a different install
 root. Run `./tests/packaging/install.sh` to exercise installation, file launch
 and removal in a temporary prefix. The `visideck-git` Arch package recipe is

@@ -109,6 +109,11 @@ run :: proc() -> int {
 		return 1
 	}
 	defer bullet_layout_destroy(&window.present.bullets)
+	dir := recovery_directory()
+	defer delete(dir)
+	recovery: Recovery
+	recovery_init(&recovery, &window, dir)
+	defer recovery_destroy(&window)
 	app := window_app(&window)
 	choose: Choose_Proc = choose_with_dialog
 	when TEST_ADD_SLIDE {

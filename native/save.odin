@@ -72,7 +72,7 @@ save_inspect :: proc(path: string) -> (exists: bool, perm: os.Permissions, err: 
 	return true, transmute(os.Permissions)bits, .None
 }
 
-// save_document writes the deck to path as a version 1 document.
+// save_document writes the deck to path using the document codec.
 //
 //  1. The destination is inspected, by metadata only (save_inspect).
 //     It must be an ordinary file or not be there. Anything else stops
@@ -107,7 +107,10 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 		return .Encode_Failed
 	}
 	defer delete(data)
+	return save_atomic_bytes(path, data, exists, perm)
+}
 
+save_atomic_bytes :: proc(path: string, data: []u8, set_mode: bool, perm: os.Permissions) -> Save_Error {
 	file, temp, created := save_create_temp(path)
 	if !created {
 		return .Create_Failed
@@ -124,7 +127,7 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 			failed = .Write_Failed
 		}
 	}
-	if failed == .None && exists && os.fchmod(file, perm) != nil {
+	if failed == .None && set_mode && os.fchmod(file, perm) != nil {
 		failed = .Write_Failed
 	}
 	if failed == .None && os.sync(file) != nil {

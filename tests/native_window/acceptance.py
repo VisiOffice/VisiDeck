@@ -16,6 +16,7 @@ import math
 import os
 import select
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -45,7 +46,7 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -60,6 +61,7 @@ class Window:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             bufsize=0,
+            env={**os.environ, "XDG_STATE_HOME": str(state_home or tempfile.mkdtemp(dir=sock.parent))},
             # The window's own umask, when a test wants one.
             preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
         )
@@ -3182,6 +3184,105 @@ def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Pa
         window.close()
 
 
+def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path, tmp: Path) -> None:
+    state = tmp / "crash-state"
+    recovery = state / "visideck" / "recovery"
+    sockets = tmp / "sock"
+    first = tmp / "crash-a.visideck"
+    second = tmp / "crash-b.visideck"
+    for document in (first, second):
+        shutil.copyfile(SIX_SLIDES, document)
+    choice = tmp / "crash-save-choice"
+    windows = []
+
+    def launch(name, document=None, chooser=False):
+        sock = sockets / f"{name}.sock"
+        w = Window(binary if chooser else normal, sock, capture, document,
+                   save_as_file=choice if chooser else None, state_home=state)
+        windows.append(w)
+        return w, Agent(client, sock)
+
+    def type_body(w, agent, value):
+        bounds = agent.one(BODY_ROLE)["bounds"]
+        w.click(bounds["x"] + 8, bounds["y"] + 12)
+        w.key("ctrl+a")
+        w.text(value)
+
+    def wait_for_copy(w, document, body):
+        # Do not send an SDL event while waiting. The worker must wake an idle window.
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            for path in recovery.glob("*.visideck"):
+                meta = json.loads(Path(f"{path}.json").read_text())
+                if meta["pid"] == w.proc.pid and meta["original_path"] == str(document or ""):
+                    if read_document_fields(path)[1][0][4] == body:
+                        return path
+            assert w.proc.poll() is None
+            time.sleep(0.025)
+        raise AssertionError(f"missing recovery copy for {document} with body {body!r}")
+
+    def invoke(w, agent, role):
+        code, reply = agent.call("invoke", str(agent.one(role)["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True), reply
+        w.settle()
+
+    def crash(w):
+        os.kill(w.proc.pid, signal.SIGKILL)
+        assert w.proc.wait(timeout=5) == -signal.SIGKILL
+
+    def restore_and_save(name, document, dest, value):
+        w, agent = launch(name, document, chooser=document is None)
+        invoke(w, agent, "recovery.restore")
+        assert agent.one(BODY_ROLE)["text"] == value
+        w.control("close")
+        w.settle()
+        invoke(w, agent, "file.prompt_cancel")
+        choice.write_text(str(dest))
+        w.key("ctrl+s")
+        w.settle()
+        assert read_document_fields(dest)[1][0][4] == value
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w.quit() == 0
+
+    try:
+        a, aa = launch("crash-a", first)
+        b, ba = launch("crash-b", second)
+        assert not list(recovery.glob("*"))
+        type_body(a, aa, "abcd")
+        a.key("left", 2)
+        type_body(b, ba, "other window")
+        acopy = wait_for_copy(a, first, "abcd")
+        bcopy = wait_for_copy(b, second, "other window")
+        assert acopy != bcopy
+        a.text("X")
+        assert aa.one(BODY_ROLE)["text"] == "abXcd"
+        wait_for_copy(a, first, "abXcd")
+        live, la = launch("live-owner", first)
+        assert not la.any("recovery.prompt")
+        assert live.quit() == 0 and acopy.exists()
+        crash(a)
+        later, agent = launch("later", first)
+        invoke(later, agent, "recovery.later")
+        assert later.quit() == 0 and acopy.exists()
+        restore_and_save("restore-a", first, first, "abXcd")
+        assert set(recovery.iterdir()) == {bcopy, Path(f"{bcopy}.json")}
+        b.control("close")
+        code, reply = ba.call("invoke", str(ba.one("file.prompt_discard")["id"]), "activate")
+        assert (code, reply["ok"]) == (0, True) and b.proc.wait(timeout=5) == 0
+        assert not list(recovery.iterdir())
+
+        untitled, ua = launch("crash-untitled")
+        type_body(untitled, ua, "untitled work")
+        wait_for_copy(untitled, None, "untitled work")
+        crash(untitled)
+        restore_and_save("restore-untitled", None, tmp / "rescued.visideck", "untitled work")
+        assert not list(recovery.iterdir())
+        print("[crash recovery] named and untitled SIGKILL/restart, dirty restore, Ctrl+S, caret, and two independent windows")
+    finally:
+        for window in windows:
+            window.close()
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -3371,6 +3472,7 @@ def main() -> int:
             assert code == 0 and not sock.exists(), (code, sock.exists())
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
+        check_crash_recovery(binary, normal, client, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

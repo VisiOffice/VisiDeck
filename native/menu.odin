@@ -213,7 +213,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 // command_available is the one availability rule for a command,
 // wherever it is shown and whoever asks. Present hides the editor menus.
 command_available :: proc(w: ^Window, command: Command) -> bool {
-	if w.presenting {
+	if w.file.prompt == .Recovery || w.presenting {
 		return false
 	}
 	switch command {
@@ -222,7 +222,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Redo:
 		return deck.redo_depth(w.doc, DESKTOP_AUTHOR) > 0
 	case .Save:
-		return window_can_save(w)
+		return window_can_save(w) || recovery_needs_save_as(w)
 	case .Save_As:
 		return window_can_save_as(w)
 	case .Undo:
@@ -249,7 +249,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 // from where that slide is now.
 slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command) -> bool {
 	index, count, found := slide_position(w, slide)
-	if !found || w.presenting {
+	if !found || w.presenting || w.file.prompt == .Recovery {
 		return false
 	}
 	switch command {
@@ -313,6 +313,9 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Open:
 		return file_request_open(w)
 	case .Save:
+		if recovery_needs_save_as(w) {
+			return window_save_as(w)
+		}
 		// Handled whether or not the file was written: a failure is
 		// something to show, in the line under the slide.
 		window_save(w)
