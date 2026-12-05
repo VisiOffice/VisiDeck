@@ -32,7 +32,7 @@
 // slide; see load for the IDs those bodies get. A reader from before
 // bodies reports a version 2 document as Unsupported_Version.
 //
-// The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 12).
+// The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 200).
 // The record layout is independent of those limits. Older readers
 // that require two slides reject a one-slide file with
 // Unsupported_Slide_Count, just as smaller readers reject large decks.

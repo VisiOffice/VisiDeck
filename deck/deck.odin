@@ -55,22 +55,15 @@ import "dagda:dagda"
 // SLIDE_COUNT is how many slides init creates. MIN_SLIDES and MAX_SLIDES
 // bound how many a deck can hold, in memory and in a saved document.
 //
-// MAX_SLIDES is the deck's capacity, and one number for every front end.
-// Twelve is what the native window's outline shows at once without
-// scrolling, a row for each slide, and it covers a short working deck.
-// Nothing in this package is sized for twelve in particular: storage is
-// a fixed array per slide, the ID searches and the duplicate check on
-// load are quadratic in a few dozen IDs, and the format has no limit of
-// its own. Raising the number means recompiling every reader, and an
-// outline that scrolls. A reader built with a smaller MAX_SLIDES refuses
-// a larger document with Unsupported_Slide_Count; see codec.odin.
+// MAX_SLIDES bounds in-memory storage. The format has a u32 count;
+// readers with a smaller limit return Unsupported_Slide_Count.
 //
 // Arrays this package returns by value (slide_order, the upcoming ID
 // lists, parse) are MAX_SLIDES long; only the first count entries mean
 // anything.
 SLIDE_COUNT :: 2
 MIN_SLIDES :: 1
-MAX_SLIDES :: 12
+MAX_SLIDES :: 200
 MAX_OBSERVERS :: 4
 
 // Semantic role of a slide's title, as reported in dagda.Object_Info.
@@ -454,6 +447,8 @@ Ids :: struct {
 	bodies:     [MAX_SLIDES]u64,
 	body_count: int,
 	deleted:    []Deleted_Slide, // IDs reserved for undo
+	body_cursor: u64, // highest candidate left during a growth forecast
+	gap_cursor:  u64, // lowest candidate left when filling structural gaps
 }
 
 ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
@@ -495,10 +490,11 @@ ids_has :: proc(ids: ^Ids, id: u64) -> bool {
 // numbered from the top of the ID space downward, so that they stay
 // out of the way of slide and title IDs. Undo reserves deleted IDs too.
 fresh_body_id :: proc(ids: ^Ids) -> u64 {
-	id := max(u64)
+	id := ids.body_cursor == 0 ? max(u64) : ids.body_cursor
 	for ids_has(ids, id) {
 		id -= 1
 	}
+	ids.body_cursor = id
 	return id
 }
 
@@ -526,13 +522,14 @@ fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
 	} else {
 		found: [2]u64
 		n := 0
-		for id := u64(1); n < 2; id += 1 {
+		for id := max(u64(1), ids.gap_cursor); n < 2; id += 1 {
 			if !ids_has(ids, id) {
 				found[n] = id
 				n += 1
 			}
 		}
 		slide, title = found[0], found[1]
+		ids.gap_cursor = title
 	}
 	ids.structural[ids.n] = slide
 	ids.structural[ids.n + 1] = title
@@ -546,6 +543,9 @@ fresh_ids_among :: proc(ids: ^Ids) -> (slide: u64, title: u64, body: u64) {
 // reserved_ids includes live IDs, undoable deletions and the exact IDs that
 // subsequent adds or duplicates would allocate up to capacity.
 reserved_ids :: proc(deck: ^Deck) -> (ids: Ids) {
+	if deck.count == 0 {
+		return
+	}
 	ids = ids_in_use(deck)
 	for _ in deck.count ..< MAX_SLIDES {
 		fresh_ids_among(&ids)

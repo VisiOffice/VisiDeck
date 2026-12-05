@@ -5,7 +5,7 @@ The headless document model for VisiDeck, written in Odin on top of
 
 ## What is here
 
-`deck/` holds one to twelve slides, each with a title and a body. A new
+`deck/` holds one to 200 slides, each with a title and a body. A new
 deck starts with two slides. `add_slide` appends a slide, `duplicate_slide`
 inserts a copy after its source, and `delete_slide` removes a slide by ID.
 Deleting the last slide returns `Last_Slide`.
@@ -38,7 +38,9 @@ native build and `js_wasm32`; reading and writing files is the caller's job.
 Format version 2 is little-endian binary: the magic `VISIDECK`, the format
 version, the slide count, then one record per slide in presentation order
 (slide ID, title ID, title length, UTF-8 title bytes, body ID, body length,
-UTF-8 body bytes), and a CRC-32 of everything before it. The exact layout is at
+UTF-8 body bytes), and a CRC-32 of everything before it. The 32-bit count
+already accommodates 200 slides. Readers with a lower capacity report
+`Unsupported_Slide_Count` for files above their limit. The exact layout is at
 the top of `deck/codec.odin`.
 
 Version 1, from before slides had bodies, is the same without the three body

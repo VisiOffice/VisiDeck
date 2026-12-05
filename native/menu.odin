@@ -148,19 +148,13 @@ SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Delete    = "outline.delete_slide",
 }
 
-// Menus is what the host borrows for the whole run. Each context menu
-// slot belongs to one slide from when the slide is first seen until it
-// is gone, so an open row menu, and the IDs of its items, stay with
-// their slide when the order changes.
+// The host borrows these arrays for the run. Only visible rows have a
+// declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
-	rows:       [deck.MAX_SLIDES]sdlhost.Context_Menu,
-	row_items:  [deck.MAX_SLIDES][len(Slide_Command)]sdlhost.Menu_Item,
-	// The slide each slot belongs to, zero for a free slot.
-	row_slide:  [deck.MAX_SLIDES]deck.Slide_Id,
-	// The items' IDs, kept with the window's other view IDs.
-	row_ids:    [deck.MAX_SLIDES][Slide_Command]dagda.Object_Id,
+	rows:       [OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
+	row_items:  [OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
 }
 
 // command_id is where the window keeps the ID of a command's menu item.
@@ -368,14 +362,11 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
-	for slot in 0 ..< deck.MAX_SLIDES {
-		slide := w.menus.row_slide[slot]
-		if slide == 0 {
-			continue
-		}
-		for command in Slide_Command {
-			if id == w.menus.row_ids[slot][command] {
-				return slide_command_run(w, slide, command, origin), true
+	for row in w.menus.rows {
+		for item, i in row.items {
+			if item.info.id == id {
+				title, err := deck.snapshot(w.doc, row.target_id)
+				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
 			}
 		}
 	}
@@ -402,43 +393,9 @@ menus_init :: proc(w: ^Window) {
 	}
 }
 
-// menus_sync gives each slide a row menu, frees the slot of a slide that
-// is gone, and brings every item's ID, text and availability up to date.
-// It runs in the frame builder, the one place the host lets them change.
+// Rebind the host menus to this frame's rows and command availability.
 menus_sync :: proc(w: ^Window) {
-	order, count := deck.slide_order(w.doc)
-	present :: proc(order: []deck.Slide_Id, slide: deck.Slide_Id) -> bool {
-		for s in order {
-			if s == slide {
-				return true
-			}
-		}
-		return false
-	}
-	for &slide in w.menus.row_slide {
-		if slide != 0 && !present(order[:count], slide) {
-			slide = 0
-		}
-	}
-	for slide in order[:count] {
-		bound := false
-		for owner in w.menus.row_slide {
-			if owner == slide {
-				bound = true
-				break
-			}
-		}
-		if bound {
-			continue
-		}
-		for &owner in w.menus.row_slide {
-			if owner == 0 {
-				owner = slide
-				break
-			}
-		}
-	}
-
+	order, _ := deck.slide_order(w.doc)
 	roles := COMMAND_ROLES
 	for command in Command {
 		w.menus.bar_items[int(command)] = {
@@ -449,22 +406,18 @@ menus_sync :: proc(w: ^Window) {
 	}
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
-	for slot in 0 ..< deck.MAX_SLIDES {
-		slide := w.menus.row_slide[slot]
-		target: dagda.Object_Id
-		if slide != 0 {
-			title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
-			target = title.object.id
-		}
+	_, start, end := outline_page(w)
+	w.menus.rows = {}
+	for slide, slot in order[start:end] {
+		field := w.fields[start + slot]
 		for command in Slide_Command {
 			w.menus.row_items[slot][int(command)] = {
-				info    = {id = w.menus.row_ids[slot][command], role = slide_roles[command]},
+				info    = {id = field.row_ids[command], role = slide_roles[command]},
 				text    = labels[command],
-				enabled = slide != 0 && slide_command_available(w, slide, command),
+				enabled = slide_command_available(w, slide, command),
 			}
 		}
-		// A free slot's target is no element, so it never opens.
-		w.menus.rows[slot] = {target_id = target, items = w.menus.row_items[slot][:]}
+		w.menus.rows[slot] = {target_id = field.title, items = w.menus.row_items[slot][:]}
 	}
 }
 

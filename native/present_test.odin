@@ -112,8 +112,8 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 		testing.expect(t, !item.enabled)
 	}
 	testing.expect(t, window_app(w).menus_hidden^)
-	for slot in 0 ..< deck.MAX_SLIDES {
-		for item in w.menus.row_items[slot] {
+	for row in w.menus.rows {
+		for item in row.items {
 			testing.expect(t, !item.enabled)
 		}
 	}

@@ -19,10 +19,10 @@ the deck to it and takes finished edits back.
   keyboard is back where it was, with the caret and any composition.
 - Right-click an outline row, or press Shift+F10 while its title has the
   keyboard, for Duplicate Slide, Move Up, Move Down and Delete Slide.
-  The slide on the canvas stays where it is.
+  Opening the menu leaves the current slide selected.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
   "Untitled slide". It is selected, so its headline is on the slide to click
-  and type in. A deck holds twelve slides; at twelve the toolbar's control
+  and type in. A deck holds 200 slides. At 200 the toolbar's control
   reads "Deck is full" and neither it nor the menu's item does anything.
 - Slide > Duplicate inserts a copy of the selected slide right after it, with
   the same title and body. The copy is selected. It is a slide of its own:
@@ -87,16 +87,12 @@ again after deletion and restoration.
 `build/visideck --open <file>` starts the window on a saved document instead of
 the built-in two slides. There is no file picker yet.
 
-A document holds one to twelve slides (`deck.MAX_SLIDES`). The outline is as
-tall as twelve rows and does not scroll, so every slide a deck can hold has a
-row on screen whichever slide is selected, and the menu bar and toolbar sit
-above it where a growing outline cannot reach them. A capacity above twelve
-needs an outline that scrolls. The window shows a row for each slide, in
-presentation order, and offers every title and the selected body to an agent. The host receives a row
-and a headline per title plus the selected body. Only the body is multiline. A slide added
-to the deck while the window is open is in the next frame: its row, its
-headline, and its title for an agent. A field the person is typing or composing
-in is not disturbed.
+A document holds 1 to 200 slides. The outline shows up to twelve rows in
+presentation order. For larger decks, Page Up and Page Down select the
+corresponding row on the adjacent page, stopping at the last slide on a
+short final page. Each button is disabled at its end of the deck. The page
+follows the selection after adding, moving, deleting or restoring a slide.
+The driver can edit every title by ID across pages and the selected body.
 
 ## The Compact layout
 
@@ -119,8 +115,8 @@ anything to undo.
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
 | Slide | Delete Slide | `deck.delete_slide` | more than one slide |
-| Slide | Add Slide | `deck.add_slide` | under twelve slides |
-| Slide | Duplicate | `deck.duplicate_slide` | under twelve slides |
+| Slide | Add Slide | `deck.add_slide` | fewer than 200 slides |
+| Slide | Duplicate | `deck.duplicate_slide` | fewer than 200 slides |
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
 
@@ -154,16 +150,13 @@ move or end a presentation, which are the person's view and not the deck.
 
 Every outline row has a menu: Duplicate Slide, Move Up, Move Down and Delete Slide (roles
 `outline.duplicate_slide`, `outline.move_up`, `outline.move_down`, `outline.delete_slide`), acting on
-that row's slide. Twelve context menu slots are declared once. A slot is
-given to a slide when the window first sees it and kept until the slide is
-gone, and its `target_id` is that slide's title ID, which is the row's
-element ID. An open row menu therefore stays with its slide when the order
-changes, and an item chosen later acts on the slide wherever it is then,
-with availability read from where it is then.
+that row's slide. The window binds its twelve host menu slots to the visible
+rows. Each menu targets the slide's title ID and its commands keep their IDs
+across reordering and paging. Dagda closes a popup if its row leaves the page.
 
 | Item | One activation | Available |
 | --- | --- | --- |
-| Duplicate Slide | a copy right after the row's slide; the person's activation selects it, a driver's does not | under twelve slides |
+| Duplicate Slide | a copy right after the row's slide; the person's activation selects it, a driver's does not | fewer than 200 slides |
 | Delete Slide | removes this row's slide | more than one slide |
 | Move Up | the row's slide one place earlier; the selection stays | not the first slide |
 | Move Down | the row's slide one place later; the selection stays | not the last slide |
@@ -181,10 +174,10 @@ dispatch. A local activation selects the appended slide. A driver activation
 keeps the current slide, editable field, caret, and any active composition.
 The same reading decides who the add is recorded as: a driver activation is
 the desktop author's agent, a local one is the person, under one author ID.
-At twelve slides the control becomes a label.
+At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 1 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 2 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same
@@ -221,7 +214,7 @@ a driver activation keeps the current slide, its headline and body elements,
 the caret and any active composition, and is recorded as the desktop author's
 agent. One activation advances the deck revision once and adds nothing to
 undo: Ctrl+Z goes on reverting text, in the copy back to what was copied, and
-never removes the copy. At twelve slides the control becomes a label.
+never removes the copy. At 200 slides the control becomes a label.
 
 Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
 selected slide one place with `deck.move_slide`. The selection is a slide ID,
@@ -247,7 +240,7 @@ refuses the flag like any unknown argument.
 
 The host is handed two lists when it starts, the fields it may edit and the
 edits an agent is offered, and reads them again each time it needs them. Both
-are as long as a full twelve-slide deck needs from the start, and the window rewrites
+are as long as a full 200-slide deck needs from the start, and the window rewrites
 their contents before each frame; spare entries repeat the first, which Dagda
 ignores. The host keeps focus, selection and a composition by a field's ID, so
 no field changes its ID while it exists: the window keeps its own elements off
