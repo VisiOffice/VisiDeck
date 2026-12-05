@@ -9,6 +9,7 @@ depends=('glibc' 'sdl3' 'freetype2' 'ttf-liberation' 'hicolor-icon-theme' 'deskt
 makedepends=('git' 'clang' 'python')
 provides=('visideck')
 conflicts=('visideck')
+options=('!debug') # The native release build emits no debug symbols.
 
 # setup-odin.sh verifies this source against the selected Dagda revision's lockfile.
 _odin_version=dev-2026-12
@@ -32,7 +33,7 @@ prepare() {
 
 build() {
   cd "$srcdir/visideck"
-  DAGDA_DIR="$PWD/.deps/dagda" ODIN="$PWD/.deps/dagda/scripts/odin.sh" ./scripts/native.sh build
+  DAGDA_DIR="$PWD/.deps/dagda" ODIN="$PWD/.deps/dagda/scripts/odin.sh" ./scripts/native.sh build "-path-prefix-map:$srcdir=."
 }
 
 package() {

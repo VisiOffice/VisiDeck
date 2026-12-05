@@ -18,6 +18,7 @@ pkgbase = visideck-git
 	provides = visideck
 	conflicts = visideck
 	noextract = odin-linux-amd64-dev-2026-12.tar.gz
+	options = !debug
 	source = visideck::git+https://github.com/VisiOffice/VisiDeck.git
 	source = dagda::git+https://github.com/dagda-framework/dagda.git
 	source = https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz
