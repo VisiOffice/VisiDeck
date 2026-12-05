@@ -363,15 +363,20 @@ title_6_in :: proc(t: ^testing.T, path: string, loc := #caller_location) -> stri
 test_document_picker_names :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(DOCUMENT_FILTERS[0].name), "VisiDeck document")
 	testing.expect_value(t, string(DOCUMENT_FILTERS[0].pattern), "vdeck;visideck")
+	testing.expect_value(t, string(PPTX_EXPORT_FILTERS[0].name), "PowerPoint presentation")
+	testing.expect_value(t, string(PPTX_EXPORT_FILTERS[0].pattern), "pptx")
 	testing.expect_value(t, chooser_suggestion(.Save, ""), "Untitled.vdeck")
 	testing.expect_value(t, chooser_suggestion(.Guard_Save, ""), "Untitled.vdeck")
+	testing.expect_value(t, chooser_suggestion(.Export_PPTX, ""), "")
 	testing.expect_value(t, chooser_suggestion(.Open, "/tmp/talk.visideck"), "/tmp/talk.visideck")
 	for path in ([]string{"/tmp/talk.vdeck", "/tmp/talk.visideck"}) {
 		testing.expect_value(t, chooser_suggestion(.Save, path), "/tmp/talk.vdeck")
 		testing.expect_value(t, chooser_suggestion(.Export_PDF, path), "/tmp/talk.pdf")
+		testing.expect_value(t, chooser_suggestion(.Export_PPTX, path), "/tmp/talk.pptx")
 		testing.expect_value(t, save_as_destination(path), path)
 	}
 	testing.expect_value(t, chooser_suggestion(.Export_PDF, "/tmp/talk.notes"), "/tmp/talk.notes.pdf")
+	testing.expect_value(t, chooser_suggestion(.Export_PPTX, "/tmp/talk.notes"), "/tmp/talk.notes.pptx")
 	testing.expect_value(t, save_as_destination("/tmp/talk.notes"), "/tmp/talk.notes")
 }
 

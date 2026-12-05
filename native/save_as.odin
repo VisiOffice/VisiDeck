@@ -34,6 +34,7 @@ LEGACY_DOCUMENT_EXTENSION :: ".visideck"
 
 DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}}
 PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
+PPTX_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PowerPoint presentation", pattern = "pptx"}}
 
 // save_as_deliver parks an answer for the window: a chosen path
 // (copied), a cancel, or failed = true if the chooser did not open.
@@ -84,6 +85,10 @@ chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
 		if current != "" {
 			return strings.concatenate({stem, ".pdf"}, context.temp_allocator)
 		}
+	case .Export_PPTX:
+		if current != "" {
+			return strings.concatenate({stem, ".pptx"}, context.temp_allocator)
+		}
 	case .Open, .None:
 	}
 	return current
@@ -112,6 +117,8 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start)
 	case .Export_PDF:
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PDF_EXPORT_FILTERS[:]), len(PDF_EXPORT_FILTERS), start)
+	case .Export_PPTX:
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PPTX_EXPORT_FILTERS[:]), len(PPTX_EXPORT_FILTERS), start)
 	case .None:
 		return false
 	}
@@ -120,6 +127,10 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 
 export_pdf_document :: proc(doc: ^deck.Deck, path: string) -> exporter.Error {
 	return exporter.export_pdf_file(doc, path)
+}
+
+export_pptx_document :: proc(doc: ^deck.Deck, path: string) -> exporter.Error {
+	return exporter.export_pptx_file(doc, path)
 }
 
 save_as_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
@@ -180,6 +191,15 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 	case .Export_PDF:
 		_ = window_export_pdf_chosen(w, path, chosen)
 		if failed {
+			w.export_kind = .PDF
+			w.export_error = .Chooser_Failed
+			w.export_tried = true
+			w.status_is_export = true
+		}
+	case .Export_PPTX:
+		_ = window_export_pptx_chosen(w, path, chosen)
+		if failed {
+			w.export_kind = .PPTX
 			w.export_error = .Chooser_Failed
 			w.export_tried = true
 			w.status_is_export = true

@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -224,6 +225,7 @@ COMMAND_MENUS = {
     "deck.save": "File",
     "deck.save_as": "File",
     "deck.export_pdf": "File",
+    "deck.export_pptx": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.present": "View",
@@ -2287,7 +2289,7 @@ class CompactMenu(Duplicate):
         deck_revision, depth = agent.status()
         w.key("f10")
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "file.recent"], open_items(agent)
+        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "deck.export_pptx", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
@@ -2640,7 +2642,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     open_menu(window, agent, "File")
-    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf"], open_items(agent)
+    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "deck.export_pptx"], open_items(agent)
     window.key("down")
     window.key("escape")
     window.settle()
@@ -3362,6 +3364,71 @@ def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, 
     print("[export pdf] shared chooser, disabled in Present, error status, and bullet positions passed")
 
 
+def check_export_pptx(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """File > Export PowerPoint: shared chooser seam, greyed out while
+    presenting, failure status, deterministic valid ZIP, and bullet levels."""
+    doc = tmp / "export-pptx.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "export-pptx-choice"
+    out_pptx = tmp / "exported.pptx"
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+    try:
+        body = agent.one(BODY_ROLE)
+        raw = "Plain intro\n- First Zoë\n  • Nested café\n    - Deep"
+        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
+        assert code == 0 and reply["ok"], reply
+        revision = agent.revision(body["id"])
+
+        exp = agent.one("deck.export_pptx")
+        assert (exp["kind"], exp["text"], exp["actions"]) == ("button", "Export PowerPoint", ["activate"]), exp
+
+        # Greyed out while presenting.
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        exp_present = agent.one("deck.export_pptx")
+        assert exp_present["kind"] == "label" and exp_present["actions"] == [], exp_present
+        w.key("escape")
+        w.settle()
+        exp_after = agent.one("deck.export_pptx")
+        assert (exp_after["kind"], exp_after["actions"]) == ("button", ["activate"]), exp_after
+
+        # Cancelled chooser writes nothing and keeps dirty status.
+        choice.unlink(missing_ok=True)
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        w.settle()
+        assert agent.one("deck.save_status")["text"] == "Unsaved changes"
+        assert not out_pptx.exists()
+
+        # Failed export (destination is a directory) shows its reason.
+        choice.write_text(str(tmp), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Not exported: could not write the PowerPoint file.":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+
+        # Successful export writes a valid .pptx without changing the deck.
+        choice.write_text(str(out_pptx), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Exported PowerPoint":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        assert out_pptx.exists() and agent.revision(body["id"]) == revision
+        if shutil.which("unzip"):
+            subprocess.run(["unzip", "-t", str(out_pptx)], capture_output=True, text=True, check=True)
+        with zipfile.ZipFile(out_pptx, "r") as zf:
+            assert zf.testzip() is None
+            slide1 = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+            assert 'lvl="0"' in slide1 and 'lvl="1"' in slide1 and 'lvl="2"' in slide1, slide1
+            assert "First Zoë" in slide1 and "Nested café" in slide1, slide1
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[export pptx] shared chooser, disabled in Present, error status, and valid PPTX with bullet levels passed")
+
+
 def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
 
@@ -3756,6 +3823,7 @@ def main() -> int:
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
+        check_export_pptx(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)
