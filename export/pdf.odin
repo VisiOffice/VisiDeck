@@ -13,8 +13,8 @@ import "core:math"
 import "core:mem"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:unicode/utf8"
+import aw "../atomic_write"
 import deck "../deck"
 
 // Standard 16:9 widescreen slide page dimensions in PDF points (13.333" x 7.5").
@@ -906,20 +906,9 @@ export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Erro
 	if path == "" {
 		return .Write_Failed
 	}
-	// Refuse directories, FIFOs, devices, etc. before creating any temp file.
-	cpath := strings.clone_to_cstring(path)
-	defer delete(cpath)
-	st: posix.stat_t
-	exists := false
-	perm: os.Permissions
-	if posix.stat(cpath, &st) == .OK {
-		if !posix.S_ISREG(st.st_mode) {
-			return .Write_Failed
-		}
-		exists = true
-		bits := u32(transmute(posix._mode_t)st.st_mode) & 0o777
-		perm = transmute(os.Permissions)bits
-	} else if posix.errno() != .ENOENT {
+	// Refuse directories, FIFOs, devices, etc. before building PDF bytes.
+	exists, perm, inspect_err := aw.inspect(path)
+	if inspect_err != .None {
 		return .Write_Failed
 	}
 
@@ -929,53 +918,7 @@ export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Erro
 	}
 	defer delete(data)
 
-	dir, name := os.split_path(path)
-	file: ^os.File
-	temp: string
-	created := false
-	for attempt in 0 ..< 16 {
-		cand := fmt.aprintf("%s%s.%s.%d.%d.pdf.tmp", dir, dir == "" ? "" : "/", name, os.get_pid(), attempt)
-		f, open_err := os.open(cand, {.Write, .Create, .Excl}, os.Permissions{.Read_User, .Write_User})
-		if open_err == nil {
-			file = f
-			temp = cand
-			created = true
-			break
-		}
-		delete(cand)
-		if open_err != os.General_Error.Exist {
-			break
-		}
-	}
-	if !created {
-		return .Write_Failed
-	}
-	defer delete(temp)
-
-	failed := false
-	written := 0
-	for !failed && written < len(data) {
-		n, werr := os.write(file, data[written:])
-		written += n
-		if werr != nil || n <= 0 {
-			failed = true
-		}
-	}
-	if !failed && exists && os.fchmod(file, perm) != nil {
-		failed = true
-	}
-	if !failed && os.sync(file) != nil {
-		failed = true
-	}
-	if os.close(file) != nil {
-		failed = true
-	}
-	if failed {
-		_ = os.remove(temp)
-		return .Write_Failed
-	}
-	if os.rename(temp, path) != nil {
-		_ = os.remove(temp)
+	if aw.write_bytes(path, data, exists, perm) != .None {
 		return .Write_Failed
 	}
 	return .None
