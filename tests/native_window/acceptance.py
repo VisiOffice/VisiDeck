@@ -212,6 +212,9 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
+    "file.new": "File",
+    "file.open": "File",
+    "deck.redo": "Edit",
     "deck.save": "File",
     "deck.save_as": "File",
     "deck.undo": "Edit",
@@ -266,7 +269,7 @@ def open_menu(window: "Window", agent: "Agent", text: str) -> dict:
 def open_items(agent: "Agent") -> list[dict]:
     """The items of whichever menu is open, top to bottom: none when no
     menu is."""
-    items = [el for el in agent.elements() if el["role"] in COMMAND_MENUS or el["role"] in ROW_ROLES]
+    items = [el for el in agent.elements() if el["role"] in COMMAND_MENUS or el["role"] in ROW_ROLES or el["role"] == "file.recent"]
     return sorted((el for el in items if on_screen(el)), key=lambda el: el["bounds"]["y"])
 
 
@@ -2238,13 +2241,13 @@ class CompactMenu(Duplicate):
         deck_revision, depth = agent.status()
         w.key("f10")
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == ["deck.save", "deck.save_as"], open_items(agent)
+        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -2546,6 +2549,16 @@ def check_delete(window: Window, agent: Agent, metrics: Metrics) -> None:
         window.settle()
         assert rows() == restored and selected() == selection
 
+    # Replaying the deletes selects first the successor, then the predecessor.
+    for remaining, selection in (([2, 6], 6), ([2], 2)):
+        window.key("ctrl+shift+z")
+        window.settle()
+        assert rows() == remaining and selected() == selection
+    for _ in range(2):
+        window.key("ctrl+z")
+        window.settle()
+    assert rows() == [2, 4, 6] and selected() == 4
+
     # Delete A from its own menu while the caret sits inside B's headline.
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "Next"), metrics.mid_y(headline))
@@ -2581,7 +2594,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     open_menu(window, agent, "File")
-    assert [el["role"] for el in open_items(agent)] == ["deck.save", "deck.save_as"], open_items(agent)
+    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as"], open_items(agent)
     window.key("down")
     window.key("escape")
     window.settle()
@@ -2961,7 +2974,7 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
     print("[multiline body] queued input, join, normalized paste/undo, preedit and driver conflicts, reorder, Save and fresh reopen passed")
 
 
-def check_file_lifecycle(normal: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
 
     The window is started as `visideck <file>` on a copy of the
@@ -2969,7 +2982,8 @@ def check_file_lifecycle(normal: Path, client: Path, sock: Path, capture_dir: Pa
     """
     document = tmp / "lifecycle.visideck"
     shutil.copyfile(FOUR_SLIDES, document)
-    window = Window(normal, sock, capture_dir, document, positional=True)
+    answer = tmp / "open-answer"
+    window = Window(binary, sock, capture_dir, document, save_as_file=answer, positional=True)
     agent = Agent(client, sock)
     try:
         for role in ("file.new", "file.open", "deck.redo"):
@@ -2993,16 +3007,22 @@ def check_file_lifecycle(normal: Path, client: Path, sock: Path, capture_dir: Pa
         window.key("ctrl+s")
         window.settle()
         assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved", agent.one(SAVE_STATUS_ROLE)
-        # Open (clean deck) shows the in-window path field and recents.
-        opened = agent.one("file.open")
-        code, reply = agent.call("invoke", str(opened["id"]), "activate")
-        assert (code, reply["ok"]) == (0, True), (code, reply)
-        assert len(agent.any("file.path")) == 1
-        assert len(agent.any("file.recent")) >= 1
-        cancel = agent.one("file.path_cancel")
-        code, reply = agent.call("invoke", str(cancel["id"]), "activate")
-        assert (code, reply["ok"]) == (0, True), (code, reply)
-        assert agent.any("file.path") == []
+        # The same scripted chooser supplies cancel and selection to File > Open.
+        def invoke(item):
+            code, reply = agent.call("invoke", str(item["id"]), "activate")
+            assert (code, reply["ok"]) == (0, True), (code, reply)
+            window.settle()
+
+        invoke(agent.one("file.open"))
+        assert agent.title(title_id)["text"] == "Lifecycle draft"
+        answer.write_text(str(SIX_SLIDES))
+        invoke(agent.one("file.open"))
+        assert len(agent.elements(TITLE_ROLE)) == 6
+        recents = agent.any("file.recent")
+        assert [item["text"] for item in recents] == [str(SIX_SLIDES), str(document)], recents
+        invoke(recents[1])
+        assert len(agent.elements(TITLE_ROLE)) == 4
+        assert agent.title(title_id)["text"] == "Lifecycle draft"
         # New (clean deck) replaces it with the built-in two slides.
         new = agent.one("file.new")
         code, reply = agent.call("invoke", str(new["id"]), "activate")
@@ -3020,7 +3040,7 @@ def check_file_lifecycle(normal: Path, client: Path, sock: Path, capture_dir: Pa
         code, reply = agent.call("invoke", str(discard["id"]), "activate")
         assert (code, reply["ok"]) == (0, True), (code, reply)
         assert window.proc.wait(timeout=5) == 0
-        print("[file lifecycle] positional <file> opened it; Redo reapplied an undo; Ctrl+S saved; Open showed the path field and recents; New replaced the deck; a dirty close asked and Discard closed it")
+        print("[file lifecycle] positional <file> opened it; Redo reapplied an undo; Ctrl+S saved; Open used the chooser and a recent file reopened; New replaced the deck; a dirty close asked and Discard closed it")
     finally:
         window.close()
 
@@ -3211,7 +3231,7 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
-        check_file_lifecycle(normal, client, sock, capture_dir, tmp)
+        check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

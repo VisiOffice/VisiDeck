@@ -7,16 +7,9 @@ import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import sdl "vendor:sdl3"
 
-// Save As asks the platform's own file chooser, through SDL
-// (SDL_ShowSaveFileDialog: the desktop portal or zenity on Linux, the
-// system panels on macOS and Windows). The chooser is the one that
-// asks before an existing file is replaced.
-//
-// SDL answers through a callback, later, and on some platforms from
-// another thread. The answer is parked here and the host is asked to
-// rebuild; the window takes it on its own thread, just before it next
-// describes itself (save_as_canvas). The save, and adopting the path,
-// happen there, in window_save_as_chosen.
+// Open and Save As share one SDL file dialog at a time. SDL may call
+// back on another thread. Park a copy of the answer under the mutex,
+// then let the next canvas rebuild open or save on the window thread.
 Save_As_Answer :: struct {
 	mu:      sync.Mutex,
 	handle:  sdlhost.Rebuild_Handle,
@@ -32,7 +25,7 @@ Save_As_Answer :: struct {
 
 save_as_answer: Save_As_Answer
 
-SAVE_AS_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "visideck"}}
+DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "visideck"}}
 
 // save_as_deliver parks an answer for the window: a chosen path
 // (copied), a cancel, or failed = true if the chooser did not open.
@@ -64,12 +57,21 @@ save_as_dialog_answered :: proc "c" (_: rawptr, files: [^]cstring, _: i32) {
 }
 
 // choose_with_dialog is the window's Choose_Proc in the application.
-choose_with_dialog :: proc(_: ^Window, current: string) -> bool {
+choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	start: cstring
 	if current != "" {
 		start = strings.clone_to_cstring(current, context.temp_allocator)
 	}
-	sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, sdl.GetKeyboardFocus(), raw_data(SAVE_AS_FILTERS[:]), len(SAVE_AS_FILTERS), start)
+	filters := raw_data(DOCUMENT_FILTERS[:])
+	parent := sdl.GetKeyboardFocus()
+	switch w.choosing {
+	case .Open:
+		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start, false)
+	case .Save:
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, filters, len(DOCUMENT_FILTERS), start)
+	case .None:
+		return false
+	}
 	return true
 }
 
@@ -92,15 +94,34 @@ save_as_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	save_as_answer.path = ""
 	sync.unlock(&save_as_answer.mu)
 	if pending {
-		w := save_as_answer.window
+		window_file_chosen(save_as_answer.window, path, chosen, failed)
+		delete(path)
+	}
+	return save_as_answer.canvas(user_data)
+}
+
+window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
+	switch w.choosing {
+	case .Open:
+		w.choosing = .None
+		if failed {
+			file_set_message(w, "Could not show the file chooser.")
+		} else if chosen && w.file.prompt == .None {
+			// A driver can edit the deck while the platform dialog is open.
+			if w.doc.revision != w.chooser_revision && window_is_dirty(w) {
+				file_request_open(w, path)
+			} else {
+				file_do_open_path(w, path)
+			}
+		}
+	case .Save:
 		window_save_as_chosen(w, path, chosen)
 		if failed {
 			w.save_error = .Chooser_Failed
 			w.save_tried = true
 		}
-		delete(path)
+	case .None:
 	}
-	return save_as_answer.canvas(user_data)
 }
 
 // save_as_attach gives the window a chooser and puts the answer's

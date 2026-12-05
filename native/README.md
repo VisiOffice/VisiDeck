@@ -34,9 +34,9 @@ the deck to it and takes finished edits back.
   in the current headline. Ctrl+Z restores and selects the deleted slide.
   Both Delete Slide items are disabled on the last remaining slide.
 - File holds New, Open, Save and Save As, and Edit holds Undo and Redo.
-  New replaces the deck with a fresh untitled one and Open opens a document
-  typed into an in-window path field (with the recent files listed beside
-  it); both ask about unsaved changes first, like closing does. Ctrl+S is
+  New starts a fresh untitled deck. Open shows the platform file picker
+  filtered to VisiDeck documents. The File menu also lists recent paths.
+  All three actions ask about unsaved changes first. Ctrl+S is
   bound to Save through Dagda's `App.menu_shortcuts`; Dagda v0.3.1 has no
   standard chord for Ctrl+Shift+S, Ctrl+O or Ctrl+N, so Save As, Open and
   New stay menu-only in this build rather than collide with Ctrl+S.
@@ -97,8 +97,8 @@ again after deletion and restoration.
 
 `build/visideck --open <file>` (or `build/visideck <file>`) starts the window
 on a saved document instead of the built-in two slides. The same document
-can be opened later from File > Open's in-window path field; Save As still
-uses the platform file picker.
+can be reopened from the recent files in the File menu. Open and Save As
+use the platform file picker.
 
 A document holds 1 to 200 slides. The outline shows up to twelve rows in
 presentation order. For larger decks, Page Up and Page Down select the
@@ -136,8 +136,7 @@ anything to undo.
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
 
-Save, Undo, Add Slide and Present are also on the toolbar. Native Open is
-not built and has no entry. Present mode hides the editor menus.
+Save, Undo, Add Slide and Present are also on the toolbar. Present mode hides the editor menus.
 
 The menus are the host's: `App.menus` for the menu bar and
 `App.context_menus` for the rows. The host draws them over the canvas,
@@ -219,8 +218,8 @@ another thread, so the answer is parked and taken on the window's thread before
 the next frame; one chooser is open at a time.
 
 The acceptance executable has `--test-save-as <file>`, which the tests use in
-place of the chooser: each Save As reads the chosen path from `<file>`, and no
-file is a cancel. The normal build has no such flag.
+place of the chooser. Open and Save As read the chosen path from `<file>`.
+A missing or empty file cancels the dialog. The normal build has no such flag.
 
 Duplicate (role `deck.duplicate_slide`) is a button in the same way and calls
 `deck.duplicate_slide` on the selected slide. The copy takes the committed

@@ -40,7 +40,7 @@ when TEST_ADD_SLIDE {
 	SAVE_AS_FLAG :: "--test-save-as"
 
 	// --test-save-as <file> is for tests, which have no way to operate
-	// the platform's file chooser. With it, Save As does not open one.
+	// the platform's file chooser. Open and Save As both use this scripted reply.
 	// It reads <file> instead: its contents are the path chosen, and a
 	// missing or empty file is the person cancelling. The answer takes
 	// the same route to the window as the real chooser's, and nothing

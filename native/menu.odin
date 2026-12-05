@@ -153,7 +153,7 @@ SLIDE_COMMAND_LABELS :: [Slide_Command]string {
 	.Delete    = DELETE_LABEL,
 }
 
-// Every row's menu has these four items. Twelve rows share each role,
+// Every visible row has these four items. Rows share each role,
 // as they share the title role; a driver acting on a particular slide
 // uses the Slide menu's commands, which act on the selected one.
 SLIDE_COMMAND_ROLES :: [Slide_Command]string {
@@ -163,11 +163,14 @@ SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Delete    = "outline.delete_slide",
 }
 
+FILE_COMMAND_COUNT :: int(Command.Save_As) + 1
+
 // The host borrows these arrays for the run. Only visible rows have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
+	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
 	rows:       [OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
 	row_items:  [OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
 }
@@ -215,7 +218,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	}
 	switch command {
 	case .New, .Open:
-		return true
+		return w.choosing == .None && w.file.prompt == .None
 	case .Redo:
 		return deck.redo_depth(w.doc, DESKTOP_AUTHOR) > 0
 	case .Save:
@@ -319,7 +322,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Undo:
 		return undo_for_author(w, action_actor(origin))
 	case .Redo:
-		return deck.redo(w.doc, action_actor(origin)).err == .None
+		return redo_for_author(w, action_actor(origin))
 	case .Toggle_Toolbar:
 		// How the person's window is laid out is theirs to change.
 		if origin == .Driver {
@@ -441,6 +444,17 @@ menus_sync :: proc(w: ^Window) {
 			enabled = command_available(w, command),
 		}
 	}
+	file := &w.menus.bar[int(Menu.File)]
+	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
+	for i in 0 ..< w.file.recent_count {
+		path, _ := file_recent(w, i)
+		w.menus.file_items[n] = {
+			info = {id = file_id(w, FILE_ID_RECENT_0 + i), role = ROLE_FILE_RECENT},
+			text = path, enabled = command_available(w, .Open),
+		}
+		n += 1
+	}
+	file.items = w.menus.file_items[:n]
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
 	_, start, end := outline_page(w)

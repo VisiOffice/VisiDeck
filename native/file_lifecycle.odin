@@ -60,7 +60,7 @@ File_Pending :: enum {
 	Open,
 }
 
-File_Path_Mode :: enum {
+Chooser_Mode :: enum {
 	None,
 	Open,
 	Save,
@@ -76,7 +76,8 @@ File_State :: struct {
 	view_ids:     [FILE_VIEW_ID_COUNT]dagda.Object_Id,
 	prompt:       File_Prompt,
 	pending:      File_Pending,
-	path_mode:    File_Path_Mode,
+	pending_path: [MAX_PATH]u8,
+	pending_len:  int,
 	path_buf:     [MAX_PATH]u8,
 	path_len:     int,
 	message_buf:  [160]u8,
@@ -167,7 +168,22 @@ file_add_recent :: proc(w: ^Window, path: string) {
 // the change was in, exactly as window_field_undo ignores its field.
 window_redo :: proc(user_data: rawptr) -> bool {
 	w := (^Window)(user_data)
-	return deck.redo(w.doc, PERSON).err == .None
+	return redo_for_author(w, PERSON)
+}
+
+redo_for_author :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	if w.presenting {
+		return false
+	}
+	index := deck.slide_index(w.doc, w.selected)
+	if deck.redo(w.doc, actor).err != .None {
+		return false
+	}
+	if deck.slide_index(w.doc, w.selected) < 0 {
+		order, count := deck.slide_order(w.doc)
+		w.selected = order[clamp(index, 0, count - 1)]
+	}
+	return true
 }
 
 window_field_redo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
@@ -194,19 +210,6 @@ file_sync :: proc(w: ^Window) {
 
 // --- New and Open ---
 
-file_show_path :: proc(w: ^Window, mode: File_Path_Mode) {
-	w.file.prompt = .Path
-	w.file.path_mode = mode
-	file_set_message(w, "")
-	if w.path != "" {
-		file_set_path_text(w, w.path)
-	} else if recent, ok := file_recent(w, 0); ok {
-		file_set_path_text(w, recent)
-	} else {
-		file_set_path_text(w, "")
-	}
-}
-
 file_request_new :: proc(w: ^Window) -> bool {
 	if window_is_dirty(w) {
 		w.file.pending = .New
@@ -217,23 +220,42 @@ file_request_new :: proc(w: ^Window) -> bool {
 	return true
 }
 
-file_request_open :: proc(w: ^Window) -> bool {
+file_request_open :: proc(w: ^Window, path := "") -> bool {
+	if w.choosing != .None || w.file.prompt != .None {
+		return false
+	}
+	if len(path) > len(w.file.pending_path) {
+		file_set_message(w, "That path is too long.")
+		return true
+	}
+	file_set_message(w, "")
 	if window_is_dirty(w) {
+		w.file.pending_len = copy(w.file.pending_path[:], path)
 		w.file.pending = .Open
 		w.file.prompt = .Guard
 		return true
 	}
-	file_show_path(w, .Open)
-	return true
+	return file_start_open(w, path)
+}
+
+file_start_open :: proc(w: ^Window, path: string) -> bool {
+	if path != "" {
+		file_do_open_path(w, path)
+		return true
+	}
+	return window_choose_file(w, .Open)
 }
 
 // file_do_new replaces the deck with a fresh untitled one. The deck
 // struct and the bridge keep their places; only the document goes.
 file_do_new :: proc(w: ^Window) {
-	deck.destroy(w.doc)
-	if deck.init(w.doc, {"Quarterly results", "Next steps"}) != .None {
+	fresh: deck.Deck
+	if deck.init(&fresh, {"Quarterly results", "Next steps"}) != .None {
 		return
 	}
+	deck.destroy(w.doc)
+	w.doc^ = fresh
+	w.count = 0
 	_ = bridge.init(&w.bridge, w.doc)
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[0]
@@ -243,7 +265,7 @@ file_do_new :: proc(w: ^Window) {
 	w.saved_revision = w.doc.revision
 	w.file.prompt = .None
 	w.file.pending = .None
-	w.file.path_mode = .None
+	file_set_message(w, "")
 	window_sync(w)
 }
 
@@ -252,6 +274,10 @@ file_do_new :: proc(w: ^Window) {
 // records the file as most recent. A failure changes nothing but
 // the prompt's message.
 file_do_open_path :: proc(w: ^Window, path: string) -> bool {
+	if len(path) > len(w.path_buf) {
+		file_set_message(w, "That path is too long.")
+		return false
+	}
 	bytes, read_err := os.read_entire_file(path, context.allocator)
 	if read_err != nil {
 		file_set_message(w, "Could not read that file.")
@@ -262,17 +288,13 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		file_set_message(w, "That file is not a VisiDeck document this build can open.")
 		return false
 	}
-	if !window_adopt_path(w, path) {
-		file_set_message(w, "That path is too long.")
-		return false
-	}
+	window_adopt_path(w, path)
 	w.saved_revision = w.doc.revision
 	w.save_tried = false
 	w.save_error = .None
-	file_add_recent(w, path)
+	file_add_recent(w, w.path)
 	w.file.prompt = .None
 	w.file.pending = .None
-	w.file.path_mode = .None
 	file_set_message(w, "")
 	window_sync(w)
 	return true
@@ -296,7 +318,6 @@ window_close_request :: proc(user_data: rawptr) -> bool {
 file_release_close :: proc(w: ^Window) {
 	w.file.prompt = .None
 	w.file.pending = .None
-	w.file.path_mode = .None
 	w.file.close_released = true
 	if w.file.handle.id != 0 {
 		_ = sdlhost.request_close(w.file.handle)
@@ -307,14 +328,13 @@ file_execute_pending :: proc(w: ^Window) {
 	pending := w.file.pending
 	w.file.pending = .None
 	w.file.prompt = .None
-	w.file.path_mode = .None
 	switch pending {
 	case .Close:
 		file_release_close(w)
 	case .New:
 		file_do_new(w)
 	case .Open:
-		file_show_path(w, .Open)
+		file_start_open(w, string(w.file.pending_path[:w.file.pending_len]))
 	case .None:
 	}
 }
@@ -327,7 +347,6 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 	case .Cancel:
 		w.file.prompt = .None
 		w.file.pending = .None
-		w.file.path_mode = .None
 		return true
 	case .Discard:
 		file_execute_pending(w)
@@ -341,7 +360,6 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 		}
 		// No file yet: ask where, in the window, then proceed.
 		w.file.prompt = .Path
-		w.file.path_mode = .Save
 		file_set_path_text(w, w.path)
 		file_set_message(w, "")
 		return true
@@ -349,41 +367,30 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 	return false
 }
 
-// file_path_confirm runs the path field's confirm button: open the
-// typed document, or save to the typed path and then proceed with
-// whatever the guard was holding.
+// Save the untitled deck before completing the pending command.
 file_path_confirm :: proc(w: ^Window) -> bool {
 	path := file_path_text(w)
 	if path == "" {
 		file_set_message(w, "Enter a path.")
 		return false
 	}
-	switch w.file.path_mode {
-	case .Open:
-		return file_do_open_path(w, path)
-	case .Save:
-		if w.save == nil {
-			file_set_message(w, "Saving is not available.")
-			return false
-		}
-		if err := w.save(w.doc, path); err != .None {
-			file_set_message(w, save_error_message(err))
-			return false
-		}
-		window_adopt_path(w, path)
-		w.save_error = .None
-		w.save_tried = true
-		w.saved_revision = w.doc.revision
-		file_add_recent(w, path)
-		w.file.prompt = .None
-		w.file.path_mode = .None
-		file_set_message(w, "")
-		file_execute_pending(w)
-		return true
-	case .None:
+	if w.save == nil {
+		file_set_message(w, "Saving is not available.")
 		return false
 	}
-	return false
+	if err := w.save(w.doc, path); err != .None {
+		file_set_message(w, save_error_message(err))
+		return false
+	}
+	window_adopt_path(w, path)
+	w.save_error = .None
+	w.save_tried = true
+	w.saved_revision = w.doc.revision
+	file_add_recent(w, w.path)
+	w.file.prompt = .None
+	file_set_message(w, "")
+	file_execute_pending(w)
+	return true
 }
 
 // --- Showing the guard and the path field, and reaching them ---
@@ -396,7 +403,6 @@ PATH_FIELD_BOUNDS :: dagda.Rect{x = 360, y = 484, width = 560, height = 36}
 PATH_OK_BOUNDS :: dagda.Rect{x = 928, y = 484, width = 108, height = 36}
 PATH_CANCEL_BOUNDS :: dagda.Rect{x = 1044, y = 484, width = 120, height = 36}
 FILE_MESSAGE_BOUNDS :: dagda.Rect{x = 360, y = 528, width = 804, height = 28}
-RECENT_ROW :: dagda.Rect{x = 16, y = 80, width = 328, height = 36}
 
 file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, kind: dagda.Element_Kind, text: string, bounds: dagda.Rect) {
@@ -418,23 +424,13 @@ file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 		add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, .Button, "Discard", PROMPT_DISCARD_BOUNDS)
 		add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, .Button, "Cancel", PROMPT_CANCEL_BOUNDS)
 	case .Path:
-		label := w.file.path_mode == .Save ? "Save the deck as" : "Open a deck"
-		confirm := w.file.path_mode == .Save ? SAVE_LABEL : OPEN_LABEL
-		add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, label, PROMPT_LABEL_BOUNDS)
+		add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, "Save the deck as", PROMPT_LABEL_BOUNDS)
 		add(out, &n, file_id(w, FILE_ID_PATH_FIELD), ROLE_FILE_PATH, .Label, file_path_text(w), PATH_FIELD_BOUNDS)
-		add(out, &n, file_id(w, FILE_ID_PATH_OK), ROLE_FILE_PATH_OK, .Button, confirm, PATH_OK_BOUNDS)
+		add(out, &n, file_id(w, FILE_ID_PATH_OK), ROLE_FILE_PATH_OK, .Button, SAVE_LABEL, PATH_OK_BOUNDS)
 		add(out, &n, file_id(w, FILE_ID_PATH_CANCEL), ROLE_FILE_PATH_CANCEL, .Button, "Cancel", PATH_CANCEL_BOUNDS)
-		if w.file.path_mode == .Open {
-			for i in 0 ..< w.file.recent_count {
-				recent, _ := file_recent(w, i)
-				row := RECENT_ROW
-				row.y += f32(i) * OUTLINE_ROW_STEP
-				add(out, &n, file_id(w, FILE_ID_RECENT_0 + i), ROLE_FILE_RECENT, .Button, recent, row)
-			}
-		}
 	case .None:
 	}
-	if w.file.prompt != .None && file_message(w) != "" {
+	if file_message(w) != "" {
 		add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), FILE_MESSAGE_BOUNDS)
 	}
 	return n
@@ -455,12 +451,11 @@ file_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handled:
 	case file_id(w, FILE_ID_PATH_CANCEL):
 		return file_path_cancel(w), true
 	}
-	if w.file.prompt == .Path && w.file.path_mode == .Open {
+	if !w.presenting && w.file.prompt == .None && w.choosing == .None {
 		for i in 0 ..< w.file.recent_count {
 			if id == file_id(w, FILE_ID_RECENT_0 + i) {
 				recent, _ := file_recent(w, i)
-				file_set_path_text(w, recent)
-				return file_path_confirm(w), true
+				return file_request_open(w, recent), true
 			}
 		}
 	}
@@ -480,7 +475,7 @@ file_attach_state: File_Attach
 file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	base := file_attach_state.canvas(user_data)
 	w := file_attach_state.window
-	if w.file.prompt == .None {
+	if w.file.prompt == .None && file_message(w) == "" {
 		return base
 	}
 	n := copy(w.file.combined[:], base.elements)
@@ -536,12 +531,11 @@ file_attach :: proc(app: ^sdlhost.App, window: rawptr) {
 }
 
 file_path_cancel :: proc(w: ^Window) -> bool {
-	if w.file.path_mode == .Save && w.file.pending != .None {
+	if w.file.pending != .None {
 		w.file.prompt = .Guard
 	} else {
 		w.file.prompt = .None
 		w.file.pending = .None
 	}
-	w.file.path_mode = .None
 	return true
 }

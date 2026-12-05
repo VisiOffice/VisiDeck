@@ -484,7 +484,7 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	testing.expect_value(t, window_save_as_chosen(w, "", false), Save_Error.None)
 	testing.expect_value(t, w.path, a)
 	testing.expect_value(t, save_status(w), "")
-	testing.expect(t, !w.choosing)
+	testing.expect(t, w.choosing == .None)
 	only_entry(t, dir, "a.visideck")
 
 	// A destination that cannot be written.
@@ -500,7 +500,7 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	// A chooser that cannot open says so and is not left open.
 	window_set_chooser(w, cannot_ask)
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
-	testing.expect(t, !w.choosing)
+	testing.expect(t, w.choosing == .None)
 	testing.expect_value(t, save_status(w), save_error_message(.Chooser_Failed))
 	testing.expect_value(t, w.path, a)
 

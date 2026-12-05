@@ -26,8 +26,9 @@ Deleting the last slide returns `Last_Slide`.
   Redo reapplies an author's own undone changes in order, with the same
   refusal when the field has since moved on; a new commit by that author
   drops their redo entries, and loading a document clears both histories.
-  Undoing a delete restores the slide, its title
-  and its body with their original IDs and text. If the deck has since filled
+  Undoing a delete restores the slide, title and body with their original IDs
+  and text. Redo removes that same slide even if its position has changed.
+  A text redo waits while its slide is deleted. If the deck has since filled
   up, the delete stays in history until there is room to restore it.
 
 Ownership of every returned string is documented on the type that carries it in

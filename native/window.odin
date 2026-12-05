@@ -72,12 +72,8 @@ Save_Error :: enum {
 	Path_Too_Long,
 }
 
-// Choose_Proc asks the person where to save, starting from current
-// (empty for an untitled deck), and reports whether it could ask. It
-// does not wait for the answer. The answer comes later, on the
-// window's thread, as one call to window_save_as_chosen. Confirming
-// that an existing file may be replaced is the chooser's business:
-// a path it hands back is one the person agreed to write.
+// Ask for a path for w.choosing (.Open or .Save), starting at current.
+// The chooser delivers its answer later on the window thread.
 Choose_Proc :: #type proc(w: ^Window, current: string) -> bool
 
 // Save_Proc writes the whole deck to path. It must leave the file at
@@ -216,7 +212,8 @@ Window :: struct {
 	save:       Save_Proc,
 	choose:     Choose_Proc,
 	// A chooser is open and has not answered.
-	choosing:   bool,
+	choosing:   Chooser_Mode,
+	chooser_revision: dagda.Revision,
 	// What the last Save came to, and the deck revision it wrote.
 	save_tried: bool,
 	save_error: Save_Error,
@@ -226,11 +223,11 @@ Window :: struct {
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Every field the host may edit: each outline row, each headline, and the selected
-	// slide's body. Only the selected slide's headline is on screen.
+	// slide's body and the untitled-save path field.
 	// The host holds the whole array, so the entries a smaller deck
 	// does not need repeat the first one, which changes nothing.
 	multiline: [1]dagda.Object_Id,
-	editable:   [2 * deck.MAX_SLIDES + 1]dagda.Object_Id,
+	editable:   [2 * deck.MAX_SLIDES + 2]dagda.Object_Id,
 	// Agent targets include every title and the currently displayed body. The host
 	// holds the whole array here too, and the spare entries repeat the
 	// first: Dagda counts only the first declaration of an edit.
@@ -575,15 +572,18 @@ window_can_save_as :: proc(w: ^Window) -> bool {
 // about the document changes until it answers. While one chooser is
 // open another is not opened.
 window_save_as :: proc(w: ^Window) -> bool {
-	if !window_can_save_as(w) || w.choosing {
+	return window_can_save_as(w) && window_choose_file(w, .Save)
+}
+
+window_choose_file :: proc(w: ^Window, mode: Chooser_Mode) -> bool {
+	if w.choose == nil || w.choosing != .None {
 		return false
 	}
+	w.choosing = mode
+	w.chooser_revision = w.doc.revision
 	if !w.choose(w, w.path) {
-		w.save_error = .Chooser_Failed
-		w.save_tried = true
-		return true
+		window_file_chosen(w, "", false, true)
 	}
-	w.choosing = true
 	return true
 }
 
@@ -598,7 +598,7 @@ window_save_as :: proc(w: ^Window) -> bool {
 // previous path is still the document, the deck is untouched, and the
 // line under the slide says why.
 window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Error {
-	w.choosing = false
+	w.choosing = .None
 	if !chosen || w.save == nil {
 		return .None
 	}
@@ -608,6 +608,7 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 	}
 	if err == .None {
 		window_adopt_path(w, path)
+		file_add_recent(w, w.path)
 		w.saved_revision = w.doc.revision
 	}
 	w.save_error = err

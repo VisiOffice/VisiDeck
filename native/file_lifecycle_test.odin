@@ -9,7 +9,7 @@ import deck "../deck"
 
 // Acceptance checks for the file lifecycle: redo, menu shortcuts,
 // unsaved changes and the close guard, New and Open with the
-// in-window path field, the positional argument and recent files.
+// platform picker, the positional argument and recent files.
 // Each test names the item it checks.
 
 // --- Redo through Dagda's on_redo and on_text_redo ---
@@ -187,7 +187,6 @@ test_close_guard_save_untitled_asks_for_a_path_in_the_window :: proc(t: ^testing
 	testing.expect(t, !window_close_request(w))
 	testing.expect(t, file_guard_choice(w, .Save))
 	testing.expect_value(t, w.file.prompt, File_Prompt.Path)
-	testing.expect_value(t, w.file.path_mode, File_Path_Mode.Save)
 	testing.expect(t, !w.file.close_released)
 	// The path field is editable through the app's text commit.
 	app := window_app(w)
@@ -200,8 +199,7 @@ test_close_guard_save_untitled_asks_for_a_path_in_the_window :: proc(t: ^testing
 	testing.expect_value(t, w.path, path)
 	testing.expect(t, !window_is_dirty(w))
 	testing.expect(t, os.exists(path))
-	// And the prompt and its buttons are in the frame while asking.
-	testing.expect(t, !window_close_request(w) == false || true)
+	testing.expect(t, window_close_request(w))
 }
 
 // --- File > New and File > Open ---
@@ -234,7 +232,7 @@ test_file_new :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_file_open_with_the_path_field :: proc(t: ^testing.T) {
+test_file_open_with_the_platform_chooser :: proc(t: ^testing.T) {
 	dir, ok := scratch(t)
 	if !ok {
 		return
@@ -258,25 +256,31 @@ test_file_open_with_the_path_field :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	testing.expect(t, window_set_document(w, "", save_document))
-	// Clean: Open goes straight to the path field.
+	window_set_chooser(w, ask)
 	changed, handled := menu_action(w, command_id(w, .Open)^, .Local)
 	testing.expect(t, handled && changed)
-	testing.expect_value(t, w.file.prompt, File_Prompt.Path)
-	testing.expect_value(t, w.file.path_mode, File_Path_Mode.Open)
-	// The field is in the host's editable list while it is shown.
-	window_canvas(w)
-	testing.expect_value(t, w.editable[len(w.editable) - 1], file_id(w, FILE_ID_PATH_FIELD))
+	testing.expect_value(t, w.choosing, Chooser_Mode.Open)
+	testing.expect_value(t, f.chooser_calls, 1)
+	testing.expect(t, !window_save_as(w), "only one dialog may be open")
+	window_file_chosen(w, "", false, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect_value(t, w.file.recent_count, 0)
+	expect_text(t, &f, f.a.object.id, FIRST)
 
-	// A bad path keeps the deck and says why in the prompt.
+	window_set_chooser(w, cannot_ask)
+	testing.expect(t, file_request_open(w))
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect(t, file_message(w) != "")
+	window_set_chooser(w, ask)
 	missing := fmt.aprintf("%s/missing.visideck", dir)
 	defer delete(missing)
-	testing.expect(t, file_set_path_text(w, missing))
-	testing.expect(t, !file_path_confirm(w))
+	testing.expect(t, file_request_open(w))
+	window_file_chosen(w, missing, true, false)
 	testing.expect(t, file_message(w) != "")
 	expect_text(t, &f, f.a.object.id, FIRST)
 
-	testing.expect(t, file_set_path_text(w, path))
-	testing.expect(t, file_path_confirm(w))
+	testing.expect(t, file_request_open(w))
+	window_file_chosen(w, path, true, false)
 	testing.expect_value(t, w.file.prompt, File_Prompt.None)
 	testing.expect_value(t, w.path, path)
 	testing.expect(t, !window_is_dirty(w))
@@ -287,13 +291,33 @@ test_file_open_with_the_path_field :: proc(t: ^testing.T) {
 	testing.expect(t, has_recent)
 	testing.expect_value(t, recent, path)
 
-	// A recent-files entry opens it again in one activation.
-	testing.expect(t, window_commit(w, opened.object.id, "Edited"))
-	testing.expect(t, file_request_open(w)) // dirty: guard first
+	testing.expect(t, window_commit(w, opened.object.id, "Unsaved draft"))
+	testing.expect(t, file_request_open(w))
+	testing.expect_value(t, w.file.prompt, File_Prompt.Guard)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
 	testing.expect(t, file_guard_choice(w, .Discard))
-	testing.expect_value(t, w.file.prompt, File_Prompt.Path)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Open)
+	window_file_chosen(w, "", false, false)
+	testing.expect(t, window_is_dirty(w))
+	expect_text(t, &f, opened.object.id, "Unsaved draft")
+
+	// A driver edit arriving after Open launched its dialog needs a fresh guard.
+	testing.expect(t, file_request_open(w))
+	testing.expect(t, file_guard_choice(w, .Discard))
+	testing.expect(t, window_commit(w, opened.object.id, "While choosing"))
+	window_file_chosen(w, path, true, false)
+	testing.expect_value(t, w.file.prompt, File_Prompt.Guard)
+	testing.expect(t, file_guard_choice(w, .Cancel))
+	expect_text(t, &f, opened.object.id, "While choosing")
+
+	// A recent item keeps the unsaved-changes guard and skips the chooser.
+	testing.expect(t, window_commit(w, opened.object.id, "Edited"))
+	calls := f.chooser_calls
 	changed2, handled2 := file_action(w, file_id(w, FILE_ID_RECENT_0))
 	testing.expect(t, handled2 && changed2)
+	testing.expect_value(t, w.file.prompt, File_Prompt.Guard)
+	testing.expect(t, file_guard_choice(w, .Discard))
+	testing.expect_value(t, f.chooser_calls, calls)
 	again, _ := deck.find_title(&f.doc, order[0], deck.ROLE_TITLE)
 	testing.expect_value(t, again.text, "Opened one")
 }
