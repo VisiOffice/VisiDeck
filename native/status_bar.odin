@@ -1,0 +1,56 @@
+package main
+
+import "core:fmt"
+import "dagda:dagda"
+import deck "../deck"
+
+ROLE_POSITION :: "status.position"
+ROLE_STATUS_PRESENT :: "status.present"
+STATUS_BOUNDS :: dagda.Rect{x = 16, y = 568, width = 160, height = 36}
+SAVE_STATUS_BOUNDS :: dagda.Rect{x = 200, y = 568, width = 780, height = 36}
+STATUS_PRESENT_BOUNDS :: dagda.Rect{x = 1060, y = 570, width = 104, height = 32}
+
+// Show the most recent operation while its message applies. A failed
+// operation keeps its reason even if the author continues editing.
+save_status :: proc(w: ^Window) -> string {
+	if w.status_is_export {
+		if w.export_tried && (w.export_error != .None || w.exported_revision == w.doc.revision) {
+			return export_pdf_error_message(w.export_error)
+		}
+	} else if w.save_tried && (w.save_error != .None || !window_is_dirty(w)) {
+		return save_error_message(w.save_error)
+	}
+	if w.recovery != nil && w.recovery.restored {
+		return "Recovered, not saved yet"
+	}
+	if window_is_dirty(w) {
+		return "Unsaved changes"
+	}
+	return ""
+}
+
+status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, count: int) -> int {
+	out[0] = {
+		info = {id = w.status_id, role = ROLE_POSITION}, kind = .Label,
+		text = fmt.bprintf(w.position_buf[:], "Slide %d of %d", position, count), bounds = STATUS_BOUNDS,
+	}
+	out[1] = {
+		info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label,
+		text = save_status(w), bounds = SAVE_STATUS_BOUNDS,
+	}
+	out[2] = {
+		info = {id = w.status_present_id, role = ROLE_STATUS_PRESENT},
+		kind = command_available(w, .Present) ? .Button : .Label,
+		text = command_label(w, .Present), bounds = STATUS_PRESENT_BOUNDS,
+	}
+	when TEST_ADD_SLIDE {
+		out[3] = {
+			info = {id = w.debug_status_id, role = "deck.status"}, kind = .Label,
+			text = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.history_len(w.doc)),
+			bounds = {x = -1024, y = STATUS_BOUNDS.y, width = 256, height = 32},
+		}
+		return 4
+	} else {
+		return 3
+	}
+}

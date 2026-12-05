@@ -115,7 +115,7 @@ test_save_replaces_the_document_and_changes_nothing_else :: proc(t: ^testing.T) 
 
 	// "Saved" stands until the deck next changes.
 	testing.expect(t, window_move_selected(w, -1))
-	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, save_status(w), "Unsaved changes")
 }
 
 // A save that cannot create its temporary file, and one whose
@@ -420,7 +420,7 @@ test_save_as_gives_an_untitled_deck_a_file :: proc(t: ^testing.T) {
 	// Now it has a file: edit, and the ordinary Save goes there.
 	testing.expect_value(t, control_kind(t, w, w.save_id, ROLE_SAVE), dagda.Element_Kind.Button)
 	testing.expect(t, window_commit(w, 6, "edited after Save As"))
-	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, save_status(w), "Unsaved changes")
 	testing.expect_value(t, activate(w, w.save_id), dagda.Invoke_Result.Applied)
 	testing.expect_value(t, title_6_in(t, path), "edited after Save As")
 	// The next Save As starts from it.
@@ -499,7 +499,7 @@ test_save_as_cancel_or_failure_keeps_the_previous_document :: proc(t: ^testing.T
 	testing.expect_value(t, activate(w, w.save_as_id), dagda.Invoke_Result.Applied)
 	testing.expect_value(t, window_save_as_chosen(w, "", false), Save_Error.None)
 	testing.expect_value(t, w.path, a)
-	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, save_status(w), "Unsaved changes")
 	testing.expect(t, w.choosing == .None)
 	only_entry(t, dir, "a.vdeck")
 

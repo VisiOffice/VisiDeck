@@ -1508,8 +1508,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect(t, el.canvas_bounds.x > left)
 		left = el.canvas_bounds.x + el.canvas_bounds.width
 	}
-	// The only buttons on the canvas, and so the only Tab stops besides
-	// the text fields, are the toolbar's. Nothing is kept off screen.
+	// The toolbar and status bar hold the canvas buttons.
 	for el in resolved.elements {
 		testing.expectf(t, in_canvas(el.canvas_bounds), "%v is off the canvas", el.info)
 		if el.kind == .Button {
@@ -1517,7 +1516,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 			for id in w.toolbar_ids {
 				on_toolbar ||= el.info.id == id
 			}
-			testing.expectf(t, on_toolbar, "%v is a button off the toolbar", el.info)
+			testing.expectf(t, on_toolbar || el.info.id == w.status_present_id, "%v is a button outside the toolbar and status bar", el.info)
 		}
 	}
 }
@@ -1933,7 +1932,7 @@ test_export_pdf_from_file_menu :: proc(t: ^testing.T) {
 
 	// An edit clears the "Exported PDF" status line and makes the deck dirty.
 	testing.expect(t, window_commit(w, f.a.object.id, "Edited after export"))
-	testing.expect_value(t, save_status(w), "")
+	testing.expect_value(t, save_status(w), "Unsaved changes")
 	testing.expect(t, window_is_dirty(w))
 
 	// Exporting a dirty deck does not clear its unsaved-changes state.
@@ -2007,4 +2006,58 @@ test_export_pdf_failures_report_reason_like_save :: proc(t: ^testing.T) {
 	testing.expect(t, window_export_pdf(w))
 	window_file_chosen(w, "/tmp/ok.pdf", true, false)
 	testing.expect_value(t, save_status(w), EXPORTED_PDF_MESSAGE)
+}
+
+@(test)
+test_status_bar_tracks_selected_position :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	position :: proc(t: ^testing.T, w: ^Window, want: string, loc := #caller_location) {
+		item := shown(t, w, w.status_id)
+		testing.expect_value(t, item.role, ROLE_POSITION, loc = loc)
+		testing.expect_value(t, item.text, want, loc = loc)
+	}
+	position(t, w, "Slide 1 of 2")
+	testing.expect(t, press(&f, f.b.object.id))
+	position(t, w, "Slide 2 of 2")
+	testing.expect(t, command_run(w, .Add_Slide, .Local))
+	position(t, w, "Slide 3 of 3")
+	testing.expect(t, command_run(w, .Duplicate, .Local))
+	position(t, w, "Slide 4 of 4")
+	testing.expect(t, command_run(w, .Move_Up, .Local))
+	position(t, w, "Slide 3 of 4")
+	testing.expect(t, command_run(w, .Delete, .Local))
+	position(t, w, "Slide 3 of 3")
+	testing.expect(t, window_undo(w))
+	position(t, w, "Slide 3 of 4")
+	testing.expect(t, window_redo(w))
+	position(t, w, "Slide 3 of 3")
+	before := shown(t, w, w.status_id).bounds
+	testing.expect(t, command_run(w, .Toggle_Toolbar, .Local))
+	testing.expect_value(t, shown(t, w, w.status_id).bounds, before)
+}
+
+@(test)
+test_status_bar_dirty_after_undo_to_saved_content :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	ok_save :: proc(_: ^deck.Deck, _: string) -> Save_Error { return .None }
+	window_set_document(w, "slides.vdeck", ok_save)
+	testing.expect_value(t, shown(t, w, w.save_status_id).text, "")
+	testing.expect(t, window_commit(w, f.a.object.id, "saved text"))
+	testing.expect_value(t, shown(t, w, w.save_status_id).text, "Unsaved changes")
+	testing.expect_value(t, window_save(w), Save_Error.None)
+	testing.expect_value(t, shown(t, w, w.save_status_id).text, "Saved")
+	testing.expect(t, window_commit(w, f.a.object.id, "later text"))
+	testing.expect(t, window_undo(w))
+	expect_text(t, &f, f.a.object.id, "saved text")
+	testing.expect_value(t, shown(t, w, w.save_status_id).text, "Unsaved changes")
 }

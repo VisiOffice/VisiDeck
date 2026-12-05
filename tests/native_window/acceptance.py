@@ -30,6 +30,8 @@ from pathlib import Path
 TITLE_ROLE = "slide.title"
 HEADLINE_ROLE = "canvas.headline"
 STATUS_ROLE = "deck.status"
+POSITION_ROLE = "status.position"
+STATUS_PRESENT_ROLE = "status.present"
 EDIT = "replace_text"
 
 SLIDE_A = "Quarterly results"
@@ -830,7 +832,7 @@ class FourSlides:
         assert [el["id"] for el in rows] == self.titles, f"rows are not the document's four, in order: {rows}"
         tops = [el["bounds"]["y"] for el in rows]
         assert tops == sorted(tops) and len(set(tops)) == 4, f"rows are not laid out top to bottom: {tops}"
-        status = self.agent.one(STATUS_ROLE)
+        status = self.agent.one(POSITION_ROLE)
         assert all(el["bounds"]["y"] + el["bounds"]["height"] <= status["bounds"]["y"] for el in rows), "the outline runs into the status line"
         headline = self.agent.one(HEADLINE_ROLE)
         assert headline["id"] not in self.titles, f"the headline shares a title's ID: {headline}"
@@ -1088,7 +1090,7 @@ class SaveDocument(MoveSlide):
         # Still an ordinary session: the rename can be undone, which takes "Saved" down.
         w.key("ctrl+z")
         self.state("save-undone-after", [6, 4, 8, 2], 4, {**texts, 8: "Fourth slide"}, {**ones, 8: 3}, 0)
-        assert self.save_line() == ""
+        assert self.save_line() == "Unsaved changes"
         print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 1 unchanged; the file beside the document untouched and nothing new left there; under umask 0077 the 0660 document is still 0660. Ctrl+Z afterwards still undid the rename in the window, not in the file")
 
     def reopened(self, path: Path) -> None:
@@ -1344,7 +1346,7 @@ class SaveAs(SaveDocument):
         while agent.title(title)["text"] != edited:
             assert time.monotonic() < deadline, agent.title(title)
             time.sleep(0.01)
-        assert self.save_line() == "" and read_document(dest)[0][2] == text
+        assert self.save_line() == "Unsaved changes" and read_document(dest)[0][2] == text
         self.choose(None)  # Save must not ask anything
         self.click_save()
         self.wait_line("Saved")
@@ -1442,7 +1444,7 @@ class SaveAs(SaveDocument):
         self.choose(None)
         self.click_save_as()
         time.sleep(0.3)
-        assert self.save_line() == "" and self.deck() == before and agent.status() == status
+        assert self.save_line() == "Unsaved changes" and self.deck() == before and agent.status() == status
         assert a.read_bytes() == a_bytes and b.read_bytes() == b_bytes
 
         self.choose(missing)
@@ -1530,7 +1532,7 @@ class LiveAdd:
         (a, b), (a_text, b_text) = [el["id"] for el in agent.elements(TITLE_ROLE)], [el["text"] for el in agent.elements(TITLE_ROLE)]
         assert b_text == "Next steps", b_text
         rev = {a: agent.revision(a), b: agent.revision(b)}
-        view_ids = {role: agent.one(role)["id"] for role in (STATUS_ROLE, "canvas.slide")}
+        view_ids = {role: agent.one(role)["id"] for role in (POSITION_ROLE, "canvas.slide")}
 
         # Select the second slide, select "steps" in its headline and compose over it.
         row_b = agent.title(b)
@@ -1631,7 +1633,7 @@ def outline_fits(agent: Agent) -> None:
     the menu bar and whatever the toolbar shows are wholly on screen
     above the outline. Every command is in the frame exactly once."""
     rows = agent.elements(TITLE_ROLE)
-    status = agent.one(STATUS_ROLE)
+    status = agent.one(POSITION_ROLE)
     for el in rows:
         assert el["visible_canvas_bounds"] == el["canvas_bounds"], f"a row is partly off screen: {el}"
     for above, below in zip(rows, rows[1:]):
@@ -1657,7 +1659,7 @@ def outline_fits(agent: Agent) -> None:
 
 
 class AddButton:
-    """The Add Slide button, in the normal executable, from two slides to four.
+    """The Add Slide button, from two slides to four.
 
     The window gets mouse clicks, Ctrl+A, text and Ctrl+Z through
     --control-stdin. Everything is read by a separate dagda-client and
@@ -2225,13 +2227,13 @@ class CompactMenu(Duplicate):
             (item,) = agent.elements(role)
             assert not on_screen(item), item
         buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None]
-        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present"]), buttons
+        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present", STATUS_PRESENT_ROLE]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label", f"{el['text']!r} is not painted ({image.path})"
         for el in titles:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4, f"menu title {el['text']!r} is not painted ({image.path})"
-        print("[compact] closed: the host's menu bar (File, Edit, View, Slide) over a toolbar of Save, Undo and Add Slide; every command is listed once by its role with its menu closed; the only buttons on the canvas are the toolbar's")
+        print("[compact] closed: the host's menu bar (File, Edit, View, Slide) over a toolbar of Save, Undo and Add Slide; every command is listed once by its role with its menu closed; the status bar also offers Present")
 
         # Tab: six rows, the headline, the body, then Save and Add Slide.
         # Nothing invisible is in the way: the ninth Tab from the first
@@ -2743,7 +2745,7 @@ class PresentMode(Duplicate):
         agent = self.agent
         assert self.place() == f"{at + 1} of {len(slides)}", (self.place(), at)
         assert self.shown() == slides[at], (self.shown(), slides[at])
-        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, STATUS_ROLE, *TOOLBAR_ROLES.values()):
+        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
             assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
         kinds = (self.control("previous")["kind"], self.control("next")["kind"], self.control("exit")["kind"])
         assert kinds == ("label" if at == 0 else "button", "label" if at == len(slides) - 1 else "button", "button"), kinds
@@ -2923,6 +2925,8 @@ def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path
     flag = b"--test-add-slide"
     assert flag in acceptance.read_bytes(), "the acceptance executable was built without the flag"
     assert flag not in normal.read_bytes(), "the normal executable contains the test flag"
+    readout = b"revision %d, undo depth %d"
+    assert readout in acceptance.read_bytes() and readout not in normal.read_bytes()
     assert b"--test-save-as" in acceptance.read_bytes() and b"--test-save-as" not in normal.read_bytes(), "--test-save-as is in the wrong executable"
     refused = subprocess.run([str(normal), "--test-save-as", str(tmp / "chosen"), "--control-stdin"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
     assert refused.returncode == 2 and refused.stderr.startswith("usage: visideck") and "test-save-as" not in refused.stderr, (refused.returncode, refused.stderr)
@@ -2948,7 +2952,67 @@ def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path
     print("[normal build] --test-add-slide refused with exit 2 and the usage line; the flag is not in the executable; the file was left as it was")
 
 
-def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Path, path: Path) -> None:
+def check_normal_status_bar(normal: Path, client: Path, sock: Path, capture: Path) -> None:
+    w = Window(normal, sock, capture)
+    try:
+        agent = Agent(client, sock)
+        assert agent.one(POSITION_ROLE)["text"] == "Slide 1 of 2"
+        assert not agent.any(STATUS_ROLE)
+        assert all("revision" not in el["text"].lower() for el in agent.elements())
+        assert w.quit() == 0
+    finally:
+        w.close()
+
+
+def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    chooser = tmp / "status-choice"
+    chooser.write_text(str(tmp / "status.vdeck"))
+    w = Window(binary, sock, capture, save_as_file=chooser)
+    try:
+        agent = Agent(client, sock)
+        assert agent.one(STATUS_ROLE)["visible_canvas_bounds"] is None
+        assert agent.one(POSITION_ROLE)["text"] == "Slide 1 of 2"
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == ""
+        for _ in range(2):
+            w.click(*middle(agent.one("toolbar.add_slide")))
+            w.settle()
+        w.click(*middle(agent.elements(TITLE_ROLE)[2]))
+        w.settle()
+        position = agent.one(POSITION_ROLE)
+        assert position["text"] == "Slide 3 of 4"
+        w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+        w.settle()
+        for role in (POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_PRESENT_ROLE):
+            assert not agent.any(role)
+        w.key("escape")
+        w.settle()
+        assert agent.one(POSITION_ROLE)["text"] == position["text"]
+        w.key("ctrl+shift+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.text("abcd")
+        w.key("left", 2)
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Unsaved changes"
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        state = agent.one(SAVE_STATUS_ROLE)["bounds"]
+        present = agent.one(STATUS_PRESENT_ROLE)["bounds"]
+        left = state["x"] + state["width"]
+        assert left < present["x"]
+        w.click((left + present["x"]) / 2, state["y"] + state["height"] / 2)
+        w.text("X")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "abXcd", "the empty status bar took the field's caret"
+        assert w.quit() == 0
+    finally:
+        w.close()
+
+
+def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Path, path: Path) -> None:
     shutil.copyfile(FOUR_SLIDES, path)
     expected = "Résumé\nSecond line: 日本語"
     body_id = U64_MAX - 3  # fourth slide in the v1 fixture
@@ -2958,7 +3022,7 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
         w.click(box["x"] + 8, box["y"] + box["height"] / 2)
         w.control("window-info")
 
-    w = Window(normal, sock, capture, path)
+    w = Window(binary, sock, capture, path)
     try:
         agent = Agent(client, sock)
         select_title(w, agent, 8)
@@ -3029,7 +3093,7 @@ def check_multiline_document(normal: Path, client: Path, sock: Path, capture: Pa
         assert w.quit() == 0
     finally:
         w.close()
-    w = Window(normal, sock, capture, path)
+    w = Window(binary, sock, capture, path)
     try:
         agent = Agent(client, sock)
         select_title(w, agent, 8)
@@ -3123,11 +3187,11 @@ def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, 
         exp_after = agent.one("deck.export_pdf")
         assert (exp_after["kind"], exp_after["actions"]) == ("button", ["activate"]), exp_after
 
-        # Cancelled chooser writes nothing and leaves the status line blank.
+        # Cancelled export leaves the dirty state visible.
         choice.unlink(missing_ok=True)
         click_command(w, agent, agent.one("deck.export_pdf"))
         w.settle()
-        assert agent.one("deck.save_status")["text"] == ""
+        assert agent.one("deck.save_status")["text"] == "Unsaved changes"
         assert not out_pdf.exists()
 
         # Failed export (destination is a directory) shows its reason like a failed save.
@@ -3331,6 +3395,7 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
         w, agent = launch(name, document, chooser=document is None)
         invoke(w, agent, "recovery.restore")
         assert agent.one(BODY_ROLE)["text"] == value
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Recovered, not saved yet"
         w.control("close")
         w.settle()
         invoke(w, agent, "file.prompt_cancel")
@@ -3425,7 +3490,7 @@ def main() -> int:
         for size in (50, CAPACITY - 1):
             document = tmp / f"deck-{size}.vdeck"
             write_document(document, [(2 * i - 1, 2 * i, f"Slide {i}") for i in range(1, size + 1)])
-            window = Window(normal, sock, capture_dir, document)
+            window = Window(binary, sock, capture_dir, document)
             agent = Agent(client, sock)
             if size == 50:
                 check_fifty_slides(window, agent)
@@ -3440,7 +3505,7 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
-        window = Window(normal, sock, capture_dir, FOUR_SLIDES)
+        window = Window(binary, sock, capture_dir, FOUR_SLIDES)
         MoveSlide(window, Agent(client, sock), Metrics(measure)).run()
         code = window.quit()
         window = None
@@ -3451,7 +3516,7 @@ def main() -> int:
             shutil.copyfile(FOUR_SLIDES, copy)
             copy.chmod(0o660)
             for step in ("edit", "reopened", "failure"):
-                window = Window(normal, sock, capture_dir, copy, umask=0o077)
+                window = Window(binary, sock, capture_dir, copy, umask=0o077)
                 saving = SaveDocument(window, Agent(client, sock), Metrics(measure))
                 getattr(saving, step)(copy)
                 if step != "failure":
@@ -3461,12 +3526,12 @@ def main() -> int:
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
-        check_multiline_document(normal, client, sock, capture_dir, tmp / "multiline.vdeck")
+        check_multiline_document(binary, client, sock, capture_dir, tmp / "multiline.vdeck")
         with tempfile.TemporaryDirectory() as six_dir:
             copy = Path(six_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             for step in ("edit", "reopened"):
-                window = Window(normal, sock, capture_dir, copy)
+                window = Window(binary, sock, capture_dir, copy)
                 getattr(SixSlides(window, Agent(client, sock), Metrics(measure)), step)(copy)
                 code = window.quit()
                 window = None
@@ -3475,7 +3540,7 @@ def main() -> int:
             copy = Path(dup_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
             for step in ("edit", "reopened"):
-                window = Window(normal, sock, capture_dir, copy)
+                window = Window(binary, sock, capture_dir, copy)
                 getattr(Duplicate(window, Agent(client, sock), Metrics(measure)), step)(copy)
                 code = window.quit()
                 window = None
@@ -3483,7 +3548,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as menu_dir:
             copy = Path(menu_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
-            window = Window(normal, sock, capture_dir, copy)
+            window = Window(binary, sock, capture_dir, copy)
             CompactMenu(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
             code = window.quit()
             window = None
@@ -3491,12 +3556,12 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as present_dir:
             copy = Path(present_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
-            window = Window(normal, sock, capture_dir, copy)
+            window = Window(binary, sock, capture_dir, copy)
             PresentMode(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
-        window = Window(normal, sock, capture_dir)
+        window = Window(binary, sock, capture_dir)
         check_delete(window, Agent(client, sock), Metrics(measure))
         code = window.quit()
         window = None
@@ -3548,13 +3613,14 @@ def main() -> int:
         # uses now. The second document's new title comes from a gap.
         add_file = tmp / "add-slide"
         normal_build_has_no_add_slide_flag(normal, binary, tmp)
-        window = Window(normal, sock, capture_dir)
+        check_normal_status_bar(normal, client, sock, capture_dir)
+        window = Window(binary, sock, capture_dir)
         AddButton(window, Agent(client, sock), Metrics(measure)).run()
         code = window.quit()
         window = None
         assert code == 0 and not sock.exists(), (code, sock.exists())
         for case in ("agent_invokes", "person_clicks", "enter", "space"):
-            window = Window(normal, sock, capture_dir)
+            window = Window(binary, sock, capture_dir)
             scenario = ButtonWhileComposing(window, Agent(client, sock), Metrics(measure))
             if case in ("enter", "space"):
                 scenario.keyboard(case)
@@ -3575,6 +3641,7 @@ def main() -> int:
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
+        check_status_bar(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

@@ -49,6 +49,8 @@ the deck to it and takes finished edits back.
   picker returns to the prompt. A failed save shows its reason there and
   leaves the requested action pending. Save or Discard finishes a deferred
   close with `request_close`.
+- The bottom status bar shows the selected slide’s position, the file state and
+  a Present button. A restored deck reads “Recovered, not saved yet” until saved.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
 - Present, on the toolbar and in the View menu, presents the deck in the
@@ -207,8 +209,8 @@ destination's permission bits (a destination that has gone leaves the new file
 owner-only; any other trouble reading them stops the save), flushes and closes
 it, and renames it over the destination, so the file is always the old document or the
 new one. If any step fails the temporary file this save created is removed, and nothing else is, the file and the deck
-are as they were, and the line under the slide (role `deck.save_status`) says
-why; it reads "Saved" after a save until the deck next changes. Saving is not an
+are as they were, and the status bar (role `deck.save_status`) says
+why. It reads "Saved" after a save and "Unsaved changes" after another edit. Saving is not an
 edit: selection, revisions and the undo history do not move. A deck that was not
 opened from a file has nowhere for Save to write until Save As gives it one, and
 until then its Save control is a label with no action.

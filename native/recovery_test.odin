@@ -205,6 +205,7 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.offer, newest)
 	testing.expect(t, recovery_action(w, file_id(w, FILE_ID_PROMPT_SAVE)))
 	testing.expect(t, window_is_dirty(w) && !os.exists(newest) && os.exists(r.owned))
+	testing.expect_value(t, shown(t, w, w.save_status_id).text, "Recovered, not saved yet")
 	testing.expect(t, file_request_new(w))
 	testing.expect(t, file_guard_choice(w, .Cancel))
 	testing.expect(t, os.exists(r.owned))

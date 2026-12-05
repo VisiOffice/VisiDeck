@@ -7,7 +7,6 @@
 // edit, an undo or an agent's proposal reaches the deck.
 package main
 
-import "core:fmt"
 import "dagda:dagda"
 import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
@@ -30,7 +29,7 @@ WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
 // decks the rows are slightly shorter to leave room for the page buttons.
 //
 // These are where things are with the toolbar showing. With it hidden
-// everything under it is TOOLBAR_STEP higher; see content_lift.
+// the outline and slide are TOOLBAR_STEP higher; see content_lift.
 OUTLINE_PAGE_SIZE :: 12
 OUTLINE_ROW :: dagda.Rect{x = 16, y = 80, width = 328, height = 36}
 OUTLINE_ROW_STEP :: f32(40)
@@ -38,12 +37,9 @@ OUTLINE_ROW_STEP :: f32(40)
 // and in a long outline several can read the same, so the row itself
 // cannot say which slide is on the canvas.
 SELECTED_MARK :: dagda.Rect{x = 4, y = 80, width = 8, height = 36}
-STATUS_BOUNDS :: dagda.Rect{x = 16, y = 568, width = 328, height = 36}
 ADD_SLIDE_LABEL :: "Add Slide"
 DUPLICATE_LABEL :: "Duplicate"
 MOVE_UP_LABEL :: "Move Up"
-// What the last save came to is written under the slide.
-SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 568, width = 804, height = 36}
 SAVE_LABEL :: "Save"
 SAVE_AS_LABEL :: "Save As"
 EXPORT_PDF_LABEL :: "Export PDF"
@@ -207,7 +203,6 @@ HEADLINE_BOUNDS :: dagda.Rect{x = 408, y = 140, width = 708, height = 80}
 ROLE_HEADLINE :: "canvas.headline"
 ROLE_SLIDE :: "canvas.slide"
 ROLE_SELECTED :: "outline.selected"
-ROLE_STATUS :: "deck.status"
 ROLE_ADD_SLIDE :: "deck.add_slide"
 ROLE_DUPLICATE :: "deck.duplicate_slide"
 ROLE_MOVE_UP :: "deck.move_up"
@@ -219,10 +214,10 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 
 BODY_BOUNDS :: dagda.Rect{x = 408, y = 236, width = 708, height = 256}
 // Room for one page of outline rows and its buttons, the mark beside the
-// selected one, the status line, the save line, the slide sheet,
+// selected one, the status bar, the acceptance readout, the slide sheet,
 // headline and body; then the toolbar. The menus are not canvas
 // elements: the host draws them.
-ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 6 + len(TOOLBAR_COMMANDS), PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 8 + len(TOOLBAR_COMMANDS), PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -245,6 +240,8 @@ Window :: struct {
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
+	status_present_id: dagda.Object_Id,
+	debug_status_id: dagda.Object_Id,
 	// The menu bar's items: Add Slide, Move Up and Move Down, Save and
 	// Save As, Duplicate, Undo, and the View menu's show and hide of the
 	// toolbar. Each carries its command's role; see command_id.
@@ -314,7 +311,8 @@ Window :: struct {
 	// first: Dagda counts only the first declaration of an edit.
 	advertised: [deck.MAX_SLIDES + 1]dagda.Advertised_Edit,
 	elements:   [ELEMENT_COUNT]dagda.Canvas_Element,
-	status_buf: [64]u8,
+	position_buf: [32]u8,
+	debug_status_buf: [64]u8,
 }
 
 // Match the previous frame by title ID so a reorder keeps the headline
@@ -345,7 +343,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 6 + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: 7 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -384,6 +382,12 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	for &id in w.file.view_ids {
 		ids[n] = &id
+		n += 1
+	}
+	ids[n] = &w.status_present_id
+	n += 1
+	when TEST_ADD_SLIDE {
+		ids[n] = &w.debug_status_id
 		n += 1
 	}
 	return
@@ -758,28 +762,6 @@ window_save :: proc(w: ^Window) -> Save_Error {
 	return w.save_error
 }
 
-// save_status is the line under the slide: nothing until Save or Export PDF
-// is used, then "Saved" / "Exported PDF" until the deck next changes, or why
-// the last operation failed until a later one works.
-save_status :: proc(w: ^Window) -> string {
-	if w.status_is_export {
-		if !w.export_tried {
-			return ""
-		}
-		if w.export_error == .None && w.doc.revision != w.exported_revision {
-			return ""
-		}
-		return export_pdf_error_message(w.export_error)
-	}
-	if !w.save_tried {
-		return ""
-	}
-	if w.save_error == .None && w.doc.revision != w.saved_revision {
-		return ""
-	}
-	return save_error_message(w.save_error)
-}
-
 // window_action is what the host calls when an element or a menu item
 // is activated: a click on it, Enter or Space with the keyboard on it,
 // or a driver's invoke. Everything that can be activated is a toolbar
@@ -877,25 +859,10 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		n += 1
 	}
-	status := fmt.bprintf(
-		w.status_buf[:],
-		"revision %d, undo depth %d",
-		u64(w.doc.revision),
-		deck.history_len(w.doc),
-	)
-	w.elements[n] = {
-		info   = {id = w.status_id, role = ROLE_STATUS},
-		kind   = .Label,
-		text   = status,
-		bounds = STATUS_BOUNDS,
-	}
-	n += 1
 	mark := SELECTED_MARK
 	mark.y += f32(index - start) * step
 	mark.height = step - 4
 	w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
-	n += 1
-	w.elements[n] = {info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label, text = save_status(w), bounds = SAVE_STATUS_BOUNDS}
 	n += 1
 	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
 	n += 1
@@ -919,6 +886,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		el.bounds.y -= lift
 	}
 	n += toolbar_elements(w, w.elements[n:])
+	n += status_bar_elements(w, w.elements[n:], index + 1, count)
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 

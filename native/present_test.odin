@@ -25,7 +25,7 @@ presented :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (p: Pre
 	body_count := 0
 	for el in canvas.elements {
 		switch el.info.role {
-		case deck.ROLE_TITLE, ROLE_HEADLINE, ROLE_STATUS:
+		case deck.ROLE_TITLE, ROLE_HEADLINE, ROLE_POSITION, ROLE_SAVE_STATUS, ROLE_STATUS_PRESENT:
 			p.editor = true
 		case ROLE_PRESENT_TITLE:
 			p.title = el.text

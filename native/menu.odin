@@ -413,6 +413,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 			return command_run(w, command, origin), true
 		}
 	}
+	if id == w.status_present_id {
+		return command_run(w, .Present, origin), true
+	}
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
