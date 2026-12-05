@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 import zlib
 from pathlib import Path
 
@@ -219,6 +220,7 @@ COMMAND_MENUS = {
     "deck.redo": "Edit",
     "deck.save": "File",
     "deck.save_as": "File",
+    "deck.export_pdf": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.present": "View",
@@ -2281,7 +2283,7 @@ class CompactMenu(Duplicate):
         deck_revision, depth = agent.status()
         w.key("f10")
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.recent"], open_items(agent)
+        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
@@ -2634,7 +2636,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     open_menu(window, agent, "File")
-    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as"], open_items(agent)
+    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf"], open_items(agent)
     window.key("down")
     window.key("escape")
     window.settle()
@@ -3088,6 +3090,96 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
 
 
+def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """File > Export PDF: shared chooser seam, greyed out while presenting,
+    failure status, and bullet positions matching Present."""
+    doc = tmp / "export-pdf.visideck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "export-choice"
+    out_pdf = tmp / "exported.pdf"
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+    try:
+        body = agent.one(BODY_ROLE)
+        item = "Width " * 24 + "end"
+        raw = "- " + item + "\n  • Nested\n    - Deep"
+        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
+        assert code == 0 and reply["ok"], reply
+        revision = agent.revision(body["id"])
+
+        exp = agent.one("deck.export_pdf")
+        assert (exp["kind"], exp["text"], exp["actions"]) == ("button", "Export PDF", ["activate"]), exp
+
+        # Greyed out while presenting; capture Present's painted bullet positions.
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        exp_present = agent.one("deck.export_pdf")
+        assert exp_present["kind"] == "label" and exp_present["actions"] == [], exp_present
+        label = agent.one(PRESENT_BODY_ROLE)
+        present_lines = label["text"].splitlines()
+        w.key("escape")
+        w.settle()
+        exp_after = agent.one("deck.export_pdf")
+        assert (exp_after["kind"], exp_after["actions"]) == ("button", ["activate"]), exp_after
+
+        # Cancelled chooser writes nothing and leaves the status line blank.
+        choice.unlink(missing_ok=True)
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        w.settle()
+        assert agent.one("deck.save_status")["text"] == ""
+        assert not out_pdf.exists()
+
+        # Failed export (destination is a directory) shows its reason like a failed save.
+        choice.write_text(str(tmp), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        deadline = time.monotonic() + 5
+        while not agent.one("deck.save_status")["text"].startswith("Not exported:"):
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+
+        # Successful export writes a valid PDF without changing the deck or saved path.
+        choice.write_text(str(out_pdf), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Exported PDF":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        assert out_pdf.exists() and out_pdf.read_bytes().startswith(b"%PDF-1.4\n")
+        assert agent.revision(body["id"]) == revision
+
+        # Compare exported PDF bullet positions with Present when pdftotext is available.
+        if shutil.which("pdftotext"):
+            res = subprocess.run(["pdftotext", "-bbox", str(out_pdf), "-"], capture_output=True, text=True, check=True)
+            root = ET.fromstring(res.stdout)
+            pages = [el for el in root.iter() if el.tag.endswith("page")]
+            assert len(pages) == 4, len(pages)
+            words = [
+                (float(el.attrib["yMin"]), float(el.attrib["xMin"]), el.text or "")
+                for el in pages[0].iter() if el.tag.endswith("word")
+            ]
+            visual: list[list[tuple[float, float, str]]] = []
+            for y, x, text in sorted(words, key=lambda item: (item[0], item[1])):
+                if not visual or abs(y - visual[-1][0][0]) > 4.0:
+                    visual.append([(y, x, text)])
+                else:
+                    visual[-1].append((y, x, text))
+            pdf_lines = [(sorted(g, key=lambda item: item[1])[0][1], " ".join(item[2] for item in sorted(g, key=lambda item: item[1]))) for g in visual]
+            # Line 0 is the slide title; remaining lines are the bullet body.
+            body_pdf = pdf_lines[1:]
+            assert body_pdf[0][1].startswith("• Width"), body_pdf
+            assert body_pdf[-2][1] == "• Nested" and body_pdf[-1][1] == "• Deep", body_pdf
+            x0 = body_pdf[0][0]
+            x_nested = body_pdf[-2][0]
+            x_deep = body_pdf[-1][0]
+            assert all(x > x0 + 4.0 for x, _ in body_pdf[1:]), body_pdf
+            assert abs((x_deep - x_nested) - (x_nested - x0)) < 0.5, (x0, x_nested, x_deep)
+            assert present_lines[-2:] == ["  • Nested", "    • Deep"]
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[export pdf] shared chooser, disabled in Present, error status, and bullet positions passed")
+
+
 def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
 
@@ -3471,6 +3563,7 @@ def main() -> int:
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
+        check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         print("All window acceptance checks passed.")

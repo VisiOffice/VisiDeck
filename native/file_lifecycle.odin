@@ -55,6 +55,7 @@ Chooser_Mode :: enum {
 	Open,
 	Save,
 	Guard_Save,
+	Export_PDF,
 }
 
 Guard_Choice :: enum {
@@ -231,6 +232,9 @@ file_do_new :: proc(w: ^Window) {
 	window_adopt_path(w, "")
 	w.save_tried = false
 	w.save_error = .None
+	w.export_tried = false
+	w.export_error = .None
+	w.status_is_export = false
 	w.saved_revision = w.doc.revision
 	w.file.prompt = .None
 	w.file.pending = .None
@@ -261,6 +265,9 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	w.saved_revision = w.doc.revision
 	w.save_tried = false
 	w.save_error = .None
+	w.export_tried = false
+	w.export_error = .None
+	w.status_is_export = false
 	file_add_recent(w, w.path)
 	w.file.prompt = .None
 	w.file.pending = .None

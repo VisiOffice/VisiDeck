@@ -1,12 +1,16 @@
 package main
 
+import "core:fmt"
 import "core:hash"
+import "core:os"
+import "core:strings"
 import "core:testing"
 import "dagda:dagda"
 import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 import bridge "../edit_bridge"
+import exporter "../export"
 
 FIRST :: "Quarterly results"
 SECOND :: "Next steps"
@@ -1457,7 +1461,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.New, .Open, .Save, .Save_As}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
+	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1839,4 +1843,168 @@ test_delete_refreshes_view_ids_and_undo_reselects :: proc(t: ^testing.T) {
 	window_canvas(w)
 	expect_reserved_ids_clear(t, w)
 	testing.expect_value(t, w.selected, f.b.slide)
+}
+
+// File > Export PDF uses the shared file chooser seam, is greyed out while
+// presenting, writes a valid PDF without changing the deck, its saved path,
+// dirty state, selection, or revisions, shows "Exported PDF" until the next
+// edit, and shows failure reasons the same way Save does.
+@(test)
+test_export_pdf_from_file_menu :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	// Without an exporter and chooser wired, Export PDF is disabled.
+	testing.expect(t, !window_can_export_pdf(w))
+
+	dir, dir_ok := scratch(t)
+	if !dir_ok {
+		return
+	}
+	defer scratch_done(dir)
+	doc_path := fmt.aprintf("%s/deck.visideck", dir)
+	defer delete(doc_path)
+	pdf_path := fmt.aprintf("%s/out.pdf", dir)
+	defer delete(pdf_path)
+
+	testing.expect(t, window_set_document(w, doc_path, save_document))
+	noop_choose :: proc(_: ^Window, _: string) -> bool { return true }
+	window_set_chooser(w, noop_choose)
+	// Still disabled without an exporter.
+	testing.expect(t, !window_can_export_pdf(w))
+
+	window_set_pdf_exporter(w, export_pdf_document)
+	window_canvas(w)
+
+	app := window_app(w)
+	export_idx := int(Command.Export_PDF)
+	testing.expect_value(t, app.menus[0].items[export_idx].text, EXPORT_PDF_LABEL)
+	testing.expect_value(t, app.menus[0].items[export_idx].info.role, ROLE_EXPORT_PDF)
+	testing.expect(t, app.menus[0].items[export_idx].enabled)
+
+	// While presenting, Export PDF is greyed out and cannot run.
+	testing.expect(t, present_enter(w, w.selected))
+	window_canvas(w)
+	testing.expect(t, !window_can_export_pdf(w))
+	testing.expect(t, !command_available(w, .Export_PDF))
+	testing.expect(t, !app.menus[0].items[export_idx].enabled)
+	pres_changed, pres_handled := menu_action(w, w.export_pdf_id, .Local)
+	testing.expect(t, !pres_changed && pres_handled)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect(t, present_exit(w))
+	window_canvas(w)
+	testing.expect(t, app.menus[0].items[export_idx].enabled)
+
+	rev_before := f.doc.revision
+	sel_before := w.selected
+
+	// Trigger File > Export PDF -> opens shared chooser in .Export_PDF mode.
+	changed, handled := menu_action(w, w.export_pdf_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Export_PDF)
+	testing.expect(t, !os.exists(pdf_path))
+
+	// Cancelling leaves deck, path, and status line untouched.
+	window_file_chosen(w, "", false, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect_value(t, save_status(w), "")
+
+	// Choosing a path exports a valid PDF without changing w.path or revisions.
+	changed2, handled2 := menu_action(w, w.export_pdf_id, .Local)
+	testing.expect(t, changed2 && handled2)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Export_PDF)
+	window_file_chosen(w, pdf_path, true, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect(t, os.exists(pdf_path))
+	testing.expect_value(t, w.path, doc_path)
+	testing.expect_value(t, f.doc.revision, rev_before)
+	testing.expect_value(t, w.selected, sel_before)
+	testing.expect_value(t, save_status(w), EXPORTED_PDF_MESSAGE)
+
+	bytes, read_err := os.read_entire_file(pdf_path, context.allocator)
+	testing.expect(t, read_err == nil)
+	defer delete(bytes)
+	testing.expect(t, strings.has_prefix(string(bytes), "%PDF-1.4\n"))
+	testing.expect(t, strings.contains(string(bytes), "%%EOF"))
+
+	// An edit clears the "Exported PDF" status line and makes the deck dirty.
+	testing.expect(t, window_commit(w, f.a.object.id, "Edited after export"))
+	testing.expect_value(t, save_status(w), "")
+	testing.expect(t, window_is_dirty(w))
+
+	// Exporting a dirty deck does not clear its unsaved-changes state.
+	changed3, _ := menu_action(w, w.export_pdf_id, .Local)
+	testing.expect(t, changed3)
+	window_file_chosen(w, pdf_path, true, false)
+	testing.expect_value(t, save_status(w), EXPORTED_PDF_MESSAGE)
+	testing.expect(t, window_is_dirty(w))
+}
+
+// A failed export (chooser failure, path too long, font failure, write failure)
+// reports its reason in save_status the same way a failed save does, persists
+// across edits until a later save or export succeeds, and leaves the deck and
+// its saved path untouched.
+@(test)
+test_export_pdf_failures_report_reason_like_save :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	testing.expect(t, window_set_document(w, "/tmp/orig.visideck", save_document))
+
+	// 1. Chooser could not be opened (Choose_Proc returns false).
+	fail_choose :: proc(_: ^Window, _: string) -> bool { return false }
+	window_set_chooser(w, fail_choose)
+	window_set_pdf_exporter(w, export_pdf_document)
+	changed, handled := menu_action(w, w.export_pdf_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.Chooser_Failed))
+
+	// 2. Chooser callback reports failure asynchronously (files == nil).
+	noop_choose :: proc(_: ^Window, _: string) -> bool { return true }
+	window_set_chooser(w, noop_choose)
+	testing.expect(t, window_export_pdf(w))
+	window_file_chosen(w, "", false, true)
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.Chooser_Failed))
+
+	// 3. Exporter returns a write failure; reason persists across edits.
+	fail_write :: proc(_: ^deck.Deck, _: string) -> exporter.Error { return .Write_Failed }
+	window_set_pdf_exporter(w, fail_write)
+	testing.expect(t, window_export_pdf(w))
+	window_file_chosen(w, "/tmp/denied.pdf", true, false)
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.Write_Failed))
+	testing.expect_value(t, w.path, "/tmp/orig.visideck")
+	testing.expect(t, window_commit(w, f.a.object.id, "Edit after failed export"))
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.Write_Failed))
+
+	// 4. Exporter returns a font failure.
+	fail_font :: proc(_: ^deck.Deck, _: string) -> exporter.Error { return .No_Font }
+	window_set_pdf_exporter(w, fail_font)
+	testing.expect(t, window_export_pdf(w))
+	window_file_chosen(w, "/tmp/nofont.pdf", true, false)
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.No_Font))
+
+	// 5. Chosen path longer than MAX_PATH.
+	too_long: [MAX_PATH + 1]u8
+	for &b in too_long {
+		b = 'a'
+	}
+	testing.expect(t, window_export_pdf(w))
+	window_file_chosen(w, string(too_long[:]), true, false)
+	testing.expect_value(t, save_status(w), export_pdf_error_message(.Path_Too_Long))
+
+	// 6. A later successful export replaces the error with "Exported PDF".
+	ok_export :: proc(_: ^deck.Deck, _: string) -> exporter.Error { return .None }
+	window_set_pdf_exporter(w, ok_export)
+	testing.expect(t, window_export_pdf(w))
+	window_file_chosen(w, "/tmp/ok.pdf", true, false)
+	testing.expect_value(t, save_status(w), EXPORTED_PDF_MESSAGE)
 }

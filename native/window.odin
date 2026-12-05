@@ -13,6 +13,7 @@ import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 import bridge "../edit_bridge"
+import exporter "../export"
 
 DESKTOP_AUTHOR :: deck.Author_Id(1)
 PERSON :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Human}
@@ -44,9 +45,11 @@ MOVE_UP_LABEL :: "Move Up"
 SAVE_STATUS_BOUNDS :: dagda.Rect{x = 360, y = 568, width = 804, height = 36}
 SAVE_LABEL :: "Save"
 SAVE_AS_LABEL :: "Save As"
+EXPORT_PDF_LABEL :: "Export PDF"
 // The longest path the window keeps for its document.
 MAX_PATH :: 4096
 SAVED_MESSAGE :: "Saved"
+EXPORTED_PDF_MESSAGE :: "Exported PDF"
 
 // Save_Error is why a save did not happen. After any of them the
 // document on disk is what it was and the deck is untouched.
@@ -72,13 +75,70 @@ Save_Error :: enum {
 	Path_Too_Long,
 }
 
-// Ask for a path for w.choosing for Open or Save As, starting at current.
-// The chooser delivers its answer later on the window thread.
+// Ask for a path for w.choosing for Open, Save As or Export PDF,
+// starting at current. The chooser delivers its answer later on the
+// window thread.
 Choose_Proc :: #type proc(w: ^Window, current: string) -> bool
 
 // Save_Proc writes the whole deck to path. It must leave the file at
 // path either as it was or complete, and must not change the deck.
 Save_Proc :: #type proc(doc: ^deck.Deck, path: string) -> Save_Error
+
+// Export_Error is why a PDF export did not happen. After any of them
+// the deck and its saved path are untouched.
+Export_Error :: enum {
+	None,
+	Empty_Deck,
+	No_Font,
+	Invalid_Font,
+	Font_Subset_Failed,
+	Alloc_Failed,
+	Write_Failed,
+	Chooser_Failed,
+	Path_Too_Long,
+}
+
+// Export_PDF_Proc writes the deck as a 16:9 PDF to path without changing
+// the deck or the document's save path.
+Export_PDF_Proc :: #type proc(doc: ^deck.Deck, path: string) -> exporter.Error
+
+export_error_from_pdf :: proc(err: exporter.Error) -> Export_Error {
+	switch err {
+	case .None:
+		return .None
+	case .Empty_Deck:
+		return .Empty_Deck
+	case .No_Font:
+		return .No_Font
+	case .Invalid_Font:
+		return .Invalid_Font
+	case .Font_Subset_Failed:
+		return .Font_Subset_Failed
+	case .Alloc_Failed:
+		return .Alloc_Failed
+	case .Write_Failed:
+		return .Write_Failed
+	}
+	return .Write_Failed
+}
+
+export_pdf_error_message :: proc(err: Export_Error) -> string {
+	switch err {
+	case .None:
+		return EXPORTED_PDF_MESSAGE
+	case .Empty_Deck:
+		return "Not exported: the deck has no slides."
+	case .No_Font, .Invalid_Font, .Font_Subset_Failed:
+		return "Not exported: could not prepare a PDF font."
+	case .Alloc_Failed, .Write_Failed:
+		return "Not exported: could not write the PDF file."
+	case .Chooser_Failed:
+		return "Not exported: the file chooser could not be opened."
+	case .Path_Too_Long:
+		return "Not exported: that path is too long."
+	}
+	return ""
+}
 
 save_error_message :: proc(err: Save_Error) -> string {
 	switch err {
@@ -142,6 +202,7 @@ ROLE_DUPLICATE :: "deck.duplicate_slide"
 ROLE_MOVE_UP :: "deck.move_up"
 ROLE_SAVE :: "deck.save"
 ROLE_SAVE_AS :: "deck.save_as"
+ROLE_EXPORT_PDF :: "deck.export_pdf"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
@@ -191,6 +252,7 @@ Window :: struct {
 	present_id: dagda.Object_Id,
 	present_first_id: dagda.Object_Id,
 	delete_id: dagda.Object_Id,
+	export_pdf_id: dagda.Object_Id,
 	page_up_id, page_down_id: dagda.Object_Id,
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
@@ -212,6 +274,8 @@ Window :: struct {
 	// What writes the deck to a path, and what asks for a path.
 	save:       Save_Proc,
 	choose:     Choose_Proc,
+	// What exports the deck to PDF (uses the same chooser seam).
+	export_pdf: Export_PDF_Proc,
 	// A chooser is open and has not answered.
 	choosing:   Chooser_Mode,
 	chooser_revision: dagda.Revision,
@@ -219,6 +283,11 @@ Window :: struct {
 	save_tried: bool,
 	save_error: Save_Error,
 	saved_revision: dagda.Revision,
+	// What the last Export PDF came to, and whether it owns the status line.
+	export_tried:      bool,
+	export_error:      Export_Error,
+	exported_revision: dagda.Revision,
+	status_is_export:  bool,
 	// New, Open, the close guard and recent files;
 	// see file_lifecycle.odin.
 	file:       File_State,
@@ -270,7 +339,7 @@ VIEW_ID_COUNT :: 6 + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUN
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
-		&w.undo_id, &w.toggle_toolbar_id,
+		&w.undo_id, &w.toggle_toolbar_id, &w.export_pdf_id,
 	}
 	for id in first {
 		ids[n] = id
@@ -561,12 +630,52 @@ window_set_chooser :: proc(w: ^Window, choose: Choose_Proc) {
 	w.choose = choose
 }
 
+// window_set_pdf_exporter wires File > Export PDF with an exporter.
+// It uses the window's file chooser (window_set_chooser) and never
+// modifies the deck or its saved path.
+window_set_pdf_exporter :: proc(w: ^Window, export_fn: Export_PDF_Proc) {
+	w.export_pdf = export_fn
+}
+
 window_can_save :: proc(w: ^Window) -> bool {
 	return w.path != "" && w.save != nil
 }
 
 window_can_save_as :: proc(w: ^Window) -> bool {
 	return w.save != nil && w.choose != nil
+}
+
+window_can_export_pdf :: proc(w: ^Window) -> bool {
+	return !w.presenting && w.export_pdf != nil && w.choose != nil && deck.slide_count(w.doc) > 0
+}
+
+window_export_pdf :: proc(w: ^Window) -> bool {
+	return window_can_export_pdf(w) && window_choose_file(w, .Export_PDF)
+}
+
+// window_export_pdf_chosen finishes File > Export PDF on the window's thread
+// after the chooser answers. Cancelling leaves everything untouched; writing
+// a PDF leaves the document path, deck, revisions and undo history unchanged.
+window_export_pdf_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Export_Error {
+	w.choosing = .None
+	if !chosen || w.export_pdf == nil {
+		return .None
+	}
+	err: Export_Error
+	if len(path) == 0 {
+		err = .Write_Failed
+	} else if len(path) > len(w.path_buf) {
+		err = .Path_Too_Long
+	} else {
+		err = export_error_from_pdf(w.export_pdf(w.doc, path))
+	}
+	w.export_error = err
+	w.export_tried = true
+	if err == .None {
+		w.exported_revision = w.doc.revision
+	}
+	w.status_is_export = true
+	return err
 }
 
 // window_save_as opens the chooser. Nothing is written and nothing
@@ -615,6 +724,7 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 	}
 	w.save_error = err
 	w.save_tried = true
+	w.status_is_export = false
 	return err
 }
 
@@ -632,13 +742,23 @@ window_save :: proc(w: ^Window) -> Save_Error {
 		w.saved_revision = w.doc.revision
 		recovery_clear(w)
 	}
+	w.status_is_export = false
 	return w.save_error
 }
 
-// save_status is the line under the slide: nothing until Save is used,
-// then "Saved" until the deck next changes, or why the save failed
-// until a later save works.
+// save_status is the line under the slide: nothing until Save or Export PDF
+// is used, then "Saved" / "Exported PDF" until the deck next changes, or why
+// the last operation failed until a later one works.
 save_status :: proc(w: ^Window) -> string {
+	if w.status_is_export {
+		if !w.export_tried {
+			return ""
+		}
+		if w.export_error == .None && w.doc.revision != w.exported_revision {
+			return ""
+		}
+		return export_pdf_error_message(w.export_error)
+	}
 	if !w.save_tried {
 		return ""
 	}
