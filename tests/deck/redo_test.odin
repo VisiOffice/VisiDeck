@@ -117,3 +117,67 @@ test_load_clears_redo :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.redo_len(&f.d), 0)
 	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.Nothing_To_Redo)
 }
+
+@(test)
+test_redo_delete_follows_slide_id_across_reorder :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d, id := &f.d, f.slides[0]
+	body, _ := deck.find_body(d, id)
+	edit(t, d, body.object.id, "Notes", PERSON)
+	testing.expect_value(t, deck.delete_slide(d, id, PERSON), deck.Error.None)
+	testing.expect_value(t, deck.undo(d, AGENT).restored_slide, id)
+	testing.expect_value(t, deck.move_slide(d, id, 1, PEER), deck.Error.None)
+	testing.expect_value(t, deck.redo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_index(d, id), -1)
+	testing.expect_value(t, deck.slide_count(d), 1)
+	testing.expect_value(t, f.events.seen[f.events.count - 1].kind, deck.Change_Kind.Redo)
+	testing.expect_value(t, deck.undo(d, PERSON).restored_slide, id)
+	testing.expect_value(t, deck.slide_index(d, id), 1)
+	testing.expect_value(t, text_of(t, d, f.first), FIRST)
+	restored, _ := deck.find_body(d, id)
+	testing.expect_value(t, restored.object.id, body.object.id)
+	testing.expect_value(t, restored.text, "Notes")
+}
+
+@(test)
+test_redo_text_on_deleted_slide_refuses_without_changes :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d, id := &f.d, f.slides[0]
+	edit(t, d, f.first, "Draft", PERSON)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.delete_slide(d, id, PEER), deck.Error.None)
+	before, events := shape_of(d), f.events.count
+	result := deck.redo(d, PERSON)
+	testing.expect_value(t, result.err, deck.Error.Redo_Conflict)
+	testing.expect_value(t, result.object, f.first)
+	testing.expect_value(t, shape_of(d), before)
+	testing.expect_value(t, deck.redo_depth(d, DESKTOP), 1)
+	testing.expect_value(t, f.events.count, events)
+	testing.expect_value(t, deck.undo(d, PEER).restored_slide, id)
+	testing.expect_value(t, deck.redo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, text_of(t, d, f.first), "Draft")
+	testing.expect_value(t, deck.redo(d, PEER).err, deck.Error.Redo_Conflict)
+}
+
+@(test)
+test_new_commit_clears_only_authors_text_and_delete_redo :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d := &f.d
+	edit(t, d, f.second, "Peer", PEER)
+	testing.expect_value(t, deck.undo(d, PEER).err, deck.Error.None)
+	edit(t, d, f.first, "Draft", PERSON)
+	testing.expect_value(t, deck.delete_slide(d, f.slides[0], PERSON), deck.Error.None)
+	testing.expect_value(t, deck.undo(d, PERSON).restored_slide, f.slides[0])
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.redo_depth(d, DESKTOP), 2)
+	edit(t, d, f.first, "Replacement", AGENT)
+	testing.expect_value(t, deck.redo(d, PERSON).err, deck.Error.Nothing_To_Redo)
+	testing.expect_value(t, deck.redo(d, PEER).err, deck.Error.None)
+	testing.expect_value(t, text_of(t, d, f.second), "Peer")
+}

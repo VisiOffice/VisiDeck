@@ -136,7 +136,7 @@ test_full_deck_blocks_restore_until_a_slot_opens :: proc(t: ^testing.T) {
 
 @(test)
 test_delete_allocation_failure_is_atomic :: proc(t: ^testing.T) {
-	for allowed in 0 ..< 2 {
+	for allowed in 0 ..< 3 {
 		state := Fail_State{backing = context.allocator, allowed = -1}
 		allocator := mem.Allocator{procedure = fail_allocator_proc, data = &state}
 		d: deck.Deck

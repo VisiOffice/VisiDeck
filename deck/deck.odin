@@ -151,6 +151,8 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	kind:              Change_Kind,
+	expected_body_hash: u64, // for a restored slide awaiting redo
 	actor:             Actor,
 	object:            dagda.Object_Id,
 	expected_revision: dagda.Revision,
@@ -761,12 +763,19 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 // delete_slide transfers the slide and both fields into the author's
 // undo history. Its IDs stay reserved while other slides can be added.
 delete_slide :: proc(deck: ^Deck, id: Slide_Id, actor: Actor) -> Error {
+	return apply_delete(deck, id, actor, -1)
+}
+
+apply_delete :: proc(deck: ^Deck, id: Slide_Id, actor: Actor, redo_index: int) -> Error {
 	slide := slide_by_id(deck, id)
 	if slide == nil {
 		return .Unknown_Slide
 	}
 	if deck.count == MIN_SLIDES {
 		return .Last_Slide
+	}
+	if redo_index < 0 && !reserve_undo_entry(deck) {
+		return .Alloc_Failed
 	}
 	at := slide_index(deck, id)
 	removed := Deleted_Slide{slide = slide^, index = at}
@@ -795,7 +804,14 @@ delete_slide :: proc(deck: ^Deck, id: Slide_Id, actor: Actor) -> Error {
 	copy(deck.order[at:deck.count], deck.order[at + 1:deck.count + 1])
 	deck.order[deck.count] = 0
 	deck.revision += 1
-	notify(deck, {kind = .Delete_Slide, deck_revision = deck.revision, actor = actor, slide = id})
+	kind := Change_Kind.Delete_Slide
+	if redo_index >= 0 {
+		ordered_remove(&deck.redo, redo_index)
+		kind = .Redo
+	} else {
+		clear_redo(deck, actor.author)
+	}
+	notify(deck, {kind = kind, deck_revision = deck.revision, actor = actor, slide = id})
 	return .None
 }
 
@@ -953,14 +969,9 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 			return {err = .Alloc_Failed, revision = title.revision}
 		}
 	}
-	// Redo entries are born in undo, which must stay allocation-free:
-	// keep redo's capacity ahead of history's here, where a failed
-	// allocation is already a refused commit.
-	if cap(deck.redo) < cap(deck.history) {
-		if reserve(&deck.redo, cap(deck.history)) != nil {
-			delete(storage, deck.allocator)
-			return {err = .Alloc_Failed, revision = title.revision}
-		}
+	if !reserve_undo_entry(deck) {
+		delete(storage, deck.allocator)
+		return {err = .Alloc_Failed, revision = title.revision}
 	}
 	clear_redo(deck, actor.author)
 	append(
@@ -979,6 +990,12 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	owner, _ := field_by_id(deck, title.info.id)
 	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, title)})
 	return {revision = title.revision, changed = true}
+}
+
+// Every entry in either history can eventually move to redo without allocating.
+reserve_undo_entry :: proc(deck: ^Deck) -> bool {
+	needed := len(deck.history) + len(deck.redo) + 1
+	return needed <= cap(deck.redo) || reserve(&deck.redo, max(needed, max(8, 2 * cap(deck.redo)))) == nil
 }
 
 // Rebase the last edit to this field after undo has restored its text.
@@ -1032,6 +1049,10 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 			rebase_history(deck, field.info.id, field.revision, deck.revision)
 			field.revision = deck.revision
 		}
+		append(&deck.redo, Redo_Entry{
+			kind = .Delete_Slide, actor = actor, object = object,
+			expected_hash = text_hash(slide.title.text), expected_body_hash = text_hash(slide.body.text),
+		})
 		notify(deck, {kind = .Undo, deck_revision = deck.revision, actor = actor, slide = slide.id, title = snapshot_of(slide)})
 		return {object = object, revision = deck.revision, restored_slide = slide.id}
 	}
@@ -1137,9 +1158,19 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Delete_Slide {
+		id := Slide_Id(entry.object)
+		slide := slide_by_id(deck, id)
+		if slide == nil || deck.count == MIN_SLIDES ||
+		   text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
+			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
+		}
+		err := apply_delete(deck, id, actor, index)
+		return {err = err, object = entry.object, revision = deck.revision}
+	}
 	owner, title := field_by_id(deck, entry.object)
 	if title == nil {
-		return {err = .Unknown_Object}
+		return {err = .Redo_Conflict, object = entry.object}
 	}
 	same_state := title.revision == entry.expected_revision ||
 		(len(title.text) == entry.expected_text_len && text_hash(title.text) == entry.expected_hash)
@@ -1152,6 +1183,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		}
 	}
 	before := title.text
+	before_revision := title.revision
 	title.text = entry.text
 	title.revision += 1
 	deck.revision += 1
@@ -1161,7 +1193,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		Change {
 			actor = actor,
 			object = entry.object,
-			before_revision = entry.expected_revision,
+			before_revision = before_revision,
 			after_revision = title.revision,
 			before = before,
 		},
