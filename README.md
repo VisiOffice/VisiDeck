@@ -77,7 +77,7 @@ nothing. The full list is on `open` in `edit_bridge/edit_bridge.odin`.
 ## Test
 
 The tests need an Odin compiler matching the one Dagda pins (`dagda.lock` in the
-Dagda repository; `dev-2026-11a` for the revision used here).
+Dagda repository; `dev-2026-12` for the revision used here).
 
 ```sh
 ./scripts/test.sh
