@@ -1,56 +1,95 @@
 package main
 
+import "core:math"
 import "core:testing"
-import "dagda:dagda/sdlhost"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 // Presented is what the presentation shows, read from the window's frame
 // the way the host gets it.
 Presented :: struct {
-	editor:   bool,
-	title:    string,
-	body:     string,
-	position: string,
-	previous: dagda.Element_Kind,
-	next:     dagda.Element_Kind,
-	exit:     dagda.Element_Kind,
+	editor:        bool,
+	title:         string,
+	body:          string,
+	end:           string,
+	has_controls:  bool,
+	position:      string,
+	position_kind: dagda.Element_Kind,
+	previous:      dagda.Element_Kind,
+	next:          dagda.Element_Kind,
+	exit:          dagda.Element_Kind,
 }
 
 presented :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (p: Presented) {
 	canvas := window_canvas(w)
-	resolved, ok := dagda.resolve_canvas(canvas, WINDOW_SIZE)
+	viewport := w.presenting ? PRESENT_CANVAS_SIZE : WINDOW_SIZE
+	if w.presenting {
+		testing.expect_value(t, canvas.size, PRESENT_CANVAS_SIZE, loc = loc)
+	}
+	resolved, ok := dagda.resolve_canvas(canvas, viewport)
 	testing.expect(t, ok, "element IDs must be unique within the window", loc = loc)
 	dagda.frame_destroy(&resolved)
 	body_count := 0
+	control_count := 0
 	for el in canvas.elements {
 		switch el.info.role {
 		case deck.ROLE_TITLE, ROLE_HEADLINE, ROLE_STATUS:
 			p.editor = true
+		case ROLE_PRESENT_SLIDE:
+			testing.expect_value(t, el.bounds, PRESENT_SHEET, loc = loc)
 		case ROLE_PRESENT_TITLE:
 			p.title = el.text
 		case ROLE_PRESENT_BODY:
 			body_count += 1
-			testing.expect_value(t, el.kind, dagda.Element_Kind.Label)
+			testing.expect_value(t, el.kind, dagda.Element_Kind.Label, loc = loc)
 			p.body = el.text
+		case ROLE_PRESENT_END:
+			testing.expect_value(t, el.kind, dagda.Element_Kind.Label, loc = loc)
+			p.end = el.text
 		case ROLE_PRESENT_POSITION:
 			p.position = el.text
+			p.position_kind = el.kind
+			control_count += 1
 		case ROLE_PRESENT_PREVIOUS:
 			p.previous = el.kind
+			control_count += 1
 		case ROLE_PRESENT_NEXT:
 			p.next = el.kind
+			control_count += 1
 		case ROLE_PRESENT_EXIT:
 			p.exit = el.kind
+			control_count += 1
 		}
 		for id in w.toolbar_ids {
 			if el.info.id == id {
 				p.editor = true
 			}
 		}
-		testing.expectf(t, el.bounds.y >= MENU_BAR_HEIGHT && el.bounds.y + el.bounds.height <= WINDOW_SIZE.height, "%v is outside the content area", el.info, loc = loc)
+		if w.presenting {
+			testing.expectf(
+				t,
+				el.bounds.x >= 0 && el.bounds.y >= 0 &&
+				el.bounds.x + el.bounds.width <= PRESENT_CANVAS_SIZE.width &&
+				el.bounds.y + el.bounds.height <= PRESENT_CANVAS_SIZE.height,
+				"%v is outside the 16:9 presentation canvas",
+				el.info,
+				loc = loc,
+			)
+		} else {
+			testing.expectf(
+				t,
+				el.bounds.y >= MENU_BAR_HEIGHT && el.bounds.y + el.bounds.height <= WINDOW_SIZE.height,
+				"%v is outside the content area",
+				el.info,
+				loc = loc,
+			)
+		}
 	}
 	if w.presenting {
-		testing.expect_value(t, body_count, 1)
+		testing.expect_value(t, body_count, w.present.at_end ? 0 : 1, loc = loc)
+		testing.expect(t, control_count == 0 || control_count == 4, "all four controls appear or hide together", loc = loc)
+		p.has_controls = control_count == 4
 	}
 	return
 }
@@ -78,8 +117,9 @@ six_slides :: proc(t: ^testing.T, f: ^Fixture) -> (order: [deck.MAX_SLIDES]deck.
 }
 
 // Present starts on the selected slide, keeps its own place while it
-// runs, stops at the ends, and Exit is back in the editor on the slide
-// it ended on. None of it touches the deck's revision or undo history.
+// runs, shows the corner bar in one text size when windowed, advances to
+// the end screen past the last slide, and Exit is back in the editor on
+// the slide it ended on. None of it touches the deck's revision or undo history.
 @(test)
 test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 	f: Fixture
@@ -97,13 +137,27 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 		testing.expect_value(t, deck.history_len(&f.doc), depth, loc = loc)
 	}
 
-	// The toolbar's Present button.
+	// The toolbar's Present button. Without fullscreen, controls stay visible
+	// and all four share .Button (one text size).
 	testing.expect(t, presented(t, w).editor)
 	changed, handled := menu_action(w, w.toolbar_ids[TOOLBAR_PRESENT], .Local)
 	testing.expect(t, changed && handled && w.presenting)
 	p := presented(t, w)
 	testing.expect(t, !p.editor)
-	testing.expect_value(t, p, Presented{title = "Third", body = "three", position = "3 of 6", previous = .Button, next = .Button, exit = .Button})
+	testing.expect_value(
+		t,
+		p,
+		Presented{
+			title = "Third",
+			body = "three",
+			has_controls = true,
+			position = "3 of 6",
+			position_kind = .Button,
+			previous = .Button,
+			next = .Button,
+			exit = .Button,
+		},
+	)
 	unchanged(t, &f, revision, depth)
 
 	// While presenting, the menus are hidden, and nothing
@@ -121,25 +175,43 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 	testing.expect(t, !window_undo(w))
 	unchanged(t, &f, revision, depth)
 
-	// Next to the last slide, where Next stops.
+	// Next through to the last slide; clicking Position changes nothing.
 	want := [6]Presented {
-		{title = FIRST, body = "one", position = "1 of 6", previous = .Label, next = .Button, exit = .Button},
-		{title = SECOND, body = "two\nlines", position = "2 of 6", previous = .Button, next = .Button, exit = .Button},
-		{title = "Third", body = "three", position = "3 of 6", previous = .Button, next = .Button, exit = .Button},
-		{title = "Fourth", body = "four", position = "4 of 6", previous = .Button, next = .Button, exit = .Button},
-		{title = "Fifth", body = LONG_BODY, position = "5 of 6", previous = .Button, next = .Button, exit = .Button},
-		{title = "Sixth", body = "six", position = "6 of 6", previous = .Button, next = .Label, exit = .Button},
+		{title = FIRST, body = "one", has_controls = true, position = "1 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
+		{title = SECOND, body = "two\nlines", has_controls = true, position = "2 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
+		{title = "Third", body = "three", has_controls = true, position = "3 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
+		{title = "Fourth", body = "four", has_controls = true, position = "4 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
+		{title = "Fifth", body = LONG_BODY, has_controls = true, position = "5 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
+		{title = "Sixth", body = "six", has_controls = true, position = "6 of 6", position_kind = .Button, previous = .Button, next = .Button, exit = .Button},
 	}
 	controls := w.present.control_ids
+	changed, handled = menu_action(w, w.present.position_id, .Local)
+	testing.expect(t, !changed && handled)
 	for i in 3 ..< 6 {
 		changed, handled = menu_action(w, controls[.Next], .Local)
 		testing.expect(t, changed && handled)
 		testing.expect_value(t, presented(t, w), want[i])
 		testing.expect_value(t, w.selected, order[2])
 	}
+
+	// Next from the last slide shows the end screen; Previous returns to slide 6.
 	changed, handled = menu_action(w, controls[.Next], .Local)
-	testing.expect(t, !changed && handled)
-	testing.expect_value(t, activate(w, controls[.Next]), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect(t, changed && handled && w.present.at_end)
+	testing.expect_value(
+		t,
+		presented(t, w),
+		Presented{
+			end = END_OF_SHOW_LABEL,
+			has_controls = true,
+			position = END_POSITION_LABEL,
+			position_kind = .Button,
+			previous = .Button,
+			next = .Button,
+			exit = .Button,
+		},
+	)
+	changed, handled = menu_action(w, controls[.Previous], .Local)
+	testing.expect(t, changed && handled && !w.present.at_end)
 	testing.expect_value(t, presented(t, w), want[5])
 
 	// A driver cannot move the person's presentation.
@@ -182,7 +254,8 @@ test_present_keeps_its_place_apart_from_the_selection :: proc(t: ^testing.T) {
 }
 
 // The presentation keys: from slide 3 of 6, Space and Page Down go on,
-// Page Up goes back, Home and End go to the ends, and Escape leaves the
+// Page Up goes back, Home and End go to the ends, forward from the last
+// slide shows the end screen, back returns to it, and Escape leaves the
 // editor on the slide shown. Modified and repeated keys are not taken.
 // None of it changes the deck's revision or history.
 @(test)
@@ -204,31 +277,201 @@ test_present_keys :: proc(t: ^testing.T) {
 		repeat:  bool,
 		changed: bool,
 		at:      int,
+		at_end:  bool,
 	} {
-		{.Space, {}, false, true, 3},
-		{.PageUp, {}, false, true, 2},
-		{.PageDown, {}, false, true, 3},
-		{.Space, {.Shift}, false, false, 3},
-		{.Right, {}, true, false, 3},
-		{.End, {}, false, true, 5},
-		{.End, {}, false, false, 5},
-		{.Space, {}, false, false, 5},
-		{.Home, {}, false, true, 0},
-		{.PageUp, {}, false, false, 0},
-		{.End, {}, false, true, 5},
-		{.Home, {}, false, true, 0},
-		{.PageDown, {}, false, true, 1},
-		{.Space, {}, false, true, 2},
-		{.Space, {}, false, true, 3},
+		{.Space, {}, false, true, 3, false},
+		{.PageUp, {}, false, true, 2, false},
+		{.PageDown, {}, false, true, 3, false},
+		{.Space, {.Shift}, false, false, 3, false},
+		{.Right, {}, true, false, 3, false},
+		{.End, {}, false, true, 5, false},
+		{.End, {}, false, false, 5, false},
+		{.Space, {}, false, true, 5, true},
+		{.Left, {}, false, true, 5, false},
+		{.Home, {}, false, true, 0, false},
+		{.PageUp, {}, false, false, 0, false},
+		{.End, {}, false, true, 5, false},
+		{.Home, {}, false, true, 0, false},
+		{.PageDown, {}, false, true, 1, false},
+		{.Space, {}, false, true, 2, false},
+		{.Space, {}, false, true, 3, false},
 	}
 	for step, i in steps {
 		testing.expectf(t, present_key(w, step.key, step.mods, step.repeat) == step.changed, "step %d", i)
 		testing.expectf(t, w.present.slide == order[step.at], "step %d: wanted slide %d", i, step.at + 1)
+		testing.expectf(t, w.present.at_end == step.at_end, "step %d: wanted at_end=%v", i, step.at_end)
 		testing.expect_value(t, w.selected, order[2])
 	}
 	testing.expect(t, present_key(w, .Escape, {}, false))
 	testing.expect(t, !w.presenting)
 	testing.expect_value(t, w.selected, order[3])
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+}
+
+// The Present canvas is 16:9 and the slide sheet fills it completely, so on
+// a 16:10 display only thin top and bottom letterbox bands appear.
+@(test)
+test_present_canvas_is_16_9_and_fills_screen :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect(t, present_enter(w, w.selected))
+	testing.expect(t, present_fullscreen(w, true))
+
+	canvas := window_canvas(w)
+	testing.expect_value(t, canvas.size, PRESENT_CANVAS_SIZE)
+	testing.expect(t, math.abs(canvas.size.width * 9 - canvas.size.height * 16) < 0.01)
+
+	// On a 16:10 display (1920x1200): full width (1920), 60 px bands top and bottom.
+	frame_16_10, ok_16_10 := dagda.resolve_canvas(canvas, {width = 1920, height = 1200})
+	testing.expect(t, ok_16_10)
+	defer dagda.frame_destroy(&frame_16_10)
+	sheet, found := dagda.find(frame_16_10, w.present.sheet_id)
+	testing.expect(t, found)
+	testing.expect(t, math.abs(sheet.bounds.x) < 0.01)
+	testing.expect(t, math.abs(sheet.bounds.width - 1920) < 0.01)
+	testing.expect(t, math.abs(sheet.bounds.y - 60) < 0.01)
+	testing.expect(t, math.abs(sheet.bounds.height - 1080) < 0.01)
+
+	// On a 16:9 display (1920x1080): fills edge to edge.
+	frame_16_9, ok_16_9 := dagda.resolve_canvas(canvas, {width = 1920, height = 1080})
+	testing.expect(t, ok_16_9)
+	defer dagda.frame_destroy(&frame_16_9)
+	sheet9, found9 := dagda.find(frame_16_9, w.present.sheet_id)
+	testing.expect(t, found9)
+	testing.expect(t, math.abs(sheet9.bounds.x) < 0.01 && math.abs(sheet9.bounds.y) < 0.01)
+	testing.expect(t, math.abs(sheet9.bounds.width - 1920) < 0.01 && math.abs(sheet9.bounds.height - 1080) < 0.01)
+}
+
+@(private = "file")
+test_clock_ms: i64
+
+@(private = "file")
+fake_present_clock :: proc() -> i64 {
+	return test_clock_ms
+}
+
+// In full screen, controls are absent until a pointer move, stay visible
+// while motion continues, disappear after the timeout, and keys navigate
+// whether or not the bar is visible.
+@(test)
+test_present_fullscreen_controls_hide_on_idle_and_keys_still_work :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	order := six_slides(t, &f)
+	w.selected = order[1]
+	revision, depth := f.doc.revision, deck.history_len(&f.doc)
+	test_clock_ms = 1000
+	w.present.clock = fake_present_clock
+
+	testing.expect(t, window_app(w).on_hover != nil)
+	testing.expect(t, present_enter(w, order[1]))
+
+	// Compositor hasn't granted fullscreen yet (or refused it): bar stays visible.
+	testing.expect(t, presented(t, w).has_controls)
+
+	// Entering full screen hides all four controls from the frame.
+	testing.expect(t, present_fullscreen(w, true))
+	p := presented(t, w)
+	testing.expect(t, !p.has_controls)
+	testing.expect_value(t, p.title, SECOND)
+
+	// Keys navigate while the bar is hidden without waking it.
+	testing.expect(t, present_key(w, .Right, {}, false))
+	p = presented(t, w)
+	testing.expect(t, !p.has_controls && p.title == "Third")
+	testing.expect(t, present_key(w, .Left, {}, false))
+	p = presented(t, w)
+	testing.expect(t, !p.has_controls && p.title == SECOND)
+
+	// Window leave (zero point, no target) does not wake the bar.
+	present_hover(w, {})
+	testing.expect(t, !presented(t, w).has_controls)
+
+	// Pointer move reveals all four controls in one text size (.Button).
+	present_hover(w, {point = {400, 300}, has_target = true, target_id = w.present.sheet_id})
+	p = presented(t, w)
+	testing.expect(t, p.has_controls)
+	testing.expect_value(t, p.previous, dagda.Element_Kind.Button)
+	testing.expect_value(t, p.position_kind, dagda.Element_Kind.Button)
+	testing.expect_value(t, p.next, dagda.Element_Kind.Button)
+	testing.expect_value(t, p.exit, dagda.Element_Kind.Button)
+
+	// Still visible just before timeout; another move pushes the deadline out.
+	test_clock_ms += i64(PRESENT_CONTROLS_TIMEOUT_MS) - 1
+	testing.expect(t, presented(t, w).has_controls)
+	present_hover(w, {point = {410, 300}, has_target = true, target_id = w.present.sheet_id})
+	test_clock_ms += i64(PRESENT_CONTROLS_TIMEOUT_MS) - 1
+	testing.expect(t, presented(t, w).has_controls)
+
+	// Once the timeout elapses with no motion, the controls disappear again.
+	test_clock_ms += 1
+	testing.expect(t, !presented(t, w).has_controls)
+
+	// Losing fullscreen restores the persistent bar in the window.
+	testing.expect(t, present_fullscreen(w, false))
+	test_clock_ms += 10_000
+	testing.expect(t, presented(t, w).has_controls)
+
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+}
+
+// Forward from the last slide shows "End of slide show"; one more forward
+// press (or Escape) exits back to the editor on the last slide.
+@(test)
+test_present_end_of_slide_show_screen :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	order := six_slides(t, &f)
+	w.selected = order[5]
+	revision, depth := f.doc.revision, deck.history_len(&f.doc)
+
+	// Forward past last slide in full screen -> end screen -> forward exits.
+	testing.expect(t, present_enter(w, order[5]))
+	testing.expect(t, present_fullscreen(w, true))
+	testing.expect(t, present_key(w, .Space, {}, false))
+	testing.expect(t, w.presenting && w.present.at_end)
+	p := presented(t, w)
+	testing.expect_value(t, p.end, END_OF_SHOW_LABEL)
+	testing.expect_value(t, p.title, "")
+	testing.expect_value(t, p.body, "")
+	testing.expect(t, !p.has_controls)
+
+	// Back from end screen returns to slide 6.
+	testing.expect(t, present_key(w, .PageUp, {}, false))
+	testing.expect(t, w.presenting && !w.present.at_end)
+	testing.expect_value(t, presented(t, w).title, "Sixth")
+
+	// Forward -> end screen -> forward exits.
+	testing.expect(t, present_key(w, .Right, {}, false))
+	testing.expect(t, w.presenting && w.present.at_end)
+	testing.expect(t, present_key(w, .PageDown, {}, false))
+	testing.expect(t, !w.presenting && !w.present.at_end)
+	testing.expect_value(t, w.selected, order[5])
+
+	// Forward -> end screen -> Escape also exits.
+	testing.expect(t, present_enter(w, order[5]))
+	testing.expect(t, present_key(w, .Right, {}, false))
+	testing.expect(t, w.present.at_end)
+	testing.expect(t, present_key(w, .Escape, {}, false))
+	testing.expect(t, !w.presenting)
+	testing.expect_value(t, w.selected, order[5])
+
+	// Deck revision and undo history are untouched throughout.
 	testing.expect_value(t, f.doc.revision, revision)
 	testing.expect_value(t, deck.history_len(&f.doc), depth)
 }
