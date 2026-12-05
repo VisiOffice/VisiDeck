@@ -994,6 +994,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,
+		on_hover              = present_hover,
 		editing_colors        = EDITING_COLORS,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],

@@ -2709,15 +2709,26 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
 PRESENT_TOOLBAR_ROLE = "toolbar.present"
 PRESENT_TITLE_ROLE = "present.title"
 PRESENT_BODY_ROLE = "present.body"
+PRESENT_END_ROLE = "present.end"
+PRESENT_CONTROL_ROLES = ("present.previous", "present.position", "present.next", "present.exit")
+
+
+def window_info_fields(reply: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for token in reply.split():
+        if "=" in token:
+            k, v = token.split("=", 1)
+            fields[k] = v
+    return fields
 
 
 class PresentMode(Duplicate):
     """Present mode on a copy of the six-slide project update, in the
     normal executable: started from the toolbar and from View, moved
-    through with Previous and Next by mouse and keyboard, ended with Exit
-    and with Escape.
+    through with Previous and Next by mouse and keyboard, ended via the
+    end-of-show screen, Exit and Escape.
 
-    The window gets clicks, keys, text and a preedit through
+    The window gets clicks, moves, keys, text and a preedit through
     --control-stdin, and a driver's invoke from a separate dagda-client.
     What each slide shows is read by that client and in the pixels.
     """
@@ -2728,7 +2739,21 @@ class PresentMode(Duplicate):
     def control(self, name: str) -> dict:
         return self.agent.one(f"present.{name}")
 
+    def controls_visible(self) -> bool:
+        present = [bool(self.agent.any(role)) for role in PRESENT_CONTROL_ROLES]
+        assert all(present) or not any(present), present
+        return all(present)
+
+    def reveal_controls(self) -> None:
+        self.window.control("move 400.00 300.00")
+        deadline = time.monotonic() + 3.0
+        while not self.controls_visible():
+            assert time.monotonic() < deadline, "present controls did not appear after pointer move"
+            time.sleep(0.01)
+
     def click(self, name: str) -> None:
+        if not self.controls_visible():
+            self.reveal_controls()
         self.window.click(*middle(self.control(name)))
         self.window.settle()
 
@@ -2738,17 +2763,22 @@ class PresentMode(Duplicate):
         assert body["kind"] == "label" and not body["actions"], body
         return self.agent.one(PRESENT_TITLE_ROLE)["text"], body["text"]
 
-    def expect_slide(self, slides: list[tuple[str, str]], at: int, name: str) -> Image:
+    def expect_slide(self, slides: list[tuple[str, str]], at: int, name: str, controls: bool | None = None) -> Image:
         """The presentation is on slide at (from zero): its title and body,
-        read by the client and painted, the controls available or not, and
-        nothing of the editor."""
+        read by the client and painted, the slide filling the 16:9 canvas,
+        controls hidden or uniform in one text size, and nothing of the editor."""
         agent = self.agent
-        assert self.place() == f"{at + 1} of {len(slides)}", (self.place(), at)
         assert self.shown() == slides[at], (self.shown(), slides[at])
+        assert not agent.any(PRESENT_END_ROLE), agent.any(PRESENT_END_ROLE)
         for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
             assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
-        kinds = (self.control("previous")["kind"], self.control("next")["kind"], self.control("exit")["kind"])
-        assert kinds == ("label" if at == 0 else "button", "label" if at == len(slides) - 1 else "button", "button"), kinds
+        vis = self.controls_visible()
+        if controls is not None:
+            assert vis == controls, (vis, controls)
+        if vis:
+            assert self.place() == f"{at + 1} of {len(slides)}", (self.place(), at)
+            kinds = tuple(self.agent.one(r)["kind"] for r in PRESENT_CONTROL_ROLES)
+            assert kinds == ("button", "button", "button", "button"), kinds
         image = self.window.screenshot(f"present-{name}")
         title = agent.one(PRESENT_TITLE_ROLE)
         assert image.ink_right_edge(title["bounds"]) > title["bounds"]["x"] + 12, f"the title is not painted ({image.path})"
@@ -2756,7 +2786,11 @@ class PresentMode(Duplicate):
         assert image.ink_right_edge(body["bounds"]) > body["bounds"]["x"] + 12, image.path
         assert not agent.any(MENU_TITLE_ROLE) and not open_items(agent)
         sheet = agent.one("present.slide")["bounds"]
-        assert sheet["y"] >= HOST_MENU_BAR and sheet["x"] >= 0 and sheet["x"] + sheet["width"] <= WINDOW_W, sheet
+        assert abs(sheet["width"] / sheet["height"] - 16.0 / 9.0) < 0.02, sheet
+        info = window_info_fields(self.window.control_reply("window-info"))
+        win_w, win_h = (int(v) for v in info["win"].split("x"))
+        assert sheet["x"] >= -0.5 and sheet["y"] >= -0.5, sheet
+        assert abs(sheet["width"] - win_w) <= 2.0 or abs(sheet["height"] - win_h) <= 2.0, (sheet, win_w, win_h)
         return image
 
     def run(self, path: Path, capture_dir: Path) -> None:
@@ -2786,7 +2820,10 @@ class PresentMode(Duplicate):
         # The toolbar's Present.
         w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
         w.settle()
-        self.expect_slide(slides, 2, "start")
+        entered = w.control_reply("window-info")
+        is_fullscreen = "fullscreen=1" in entered
+        print(f"[present] fullscreen on entering: {is_fullscreen} ({os.environ.get('SDL_VIDEODRIVER', '(default)')})")
+        self.expect_slide(slides, 2, "start", controls=not is_fullscreen)
         w.key("f10")
         w.key("alt+v")
         w.settle()
@@ -2795,16 +2832,11 @@ class PresentMode(Duplicate):
         strip = {"x": 4, "y": 2, "width": 260, "height": HOST_MENU_BAR - 4}
         assert w.screenshot("hidden-menu").ink_right_edge(strip) == -1
 
-        # Fullscreen is asked for on entering. The driver may decline it,
-        # so the state is reported, not required.
-        entered = w.control_reply("window-info")
-        print(f"[present] fullscreen on entering: {'fullscreen=1' in entered} ({os.environ.get('SDL_VIDEODRIVER', '(default)')})")
-
-        # Slide 3, Space once: slide 4. Escape: the editor, with slide 4
-        # selected. The deck's revision and undo depth are unchanged.
+        # Slide 3, Space once: slide 4 (with controls still hidden in fullscreen).
+        # Escape: the editor, with slide 4 selected. Revision and undo depth unchanged.
         w.key("space")
         w.settle()
-        self.expect_slide(slides, 3, "key-space")
+        self.expect_slide(slides, 3, "key-space", controls=not is_fullscreen)
         w.key("escape")
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE)
@@ -2812,27 +2844,38 @@ class PresentMode(Duplicate):
         assert agent.status() == status, (agent.status(), status)
         left = w.control_reply("window-info")
         assert "fullscreen=1" not in left, left
-        print("[present] from slide 3, Space showed slide 4 and Escape returned to the editor with slide 4 (Budget) selected; deck revision and undo depth unchanged; not fullscreen after")
+        print("[present] from slide 3, Space showed slide 4 (bar hidden in fullscreen) and Escape returned to the editor with slide 4 (Budget) selected; deck revision and undo depth unchanged; not fullscreen after")
 
-        # Each presentation key from slide 3, with no control focused.
+        # Each presentation key from slide 3, with no control visible in fullscreen.
         self.select(SIX[2][1])
         assert agent.one(BODY_ROLE)["text"] == edited
         w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
         w.settle()
-        self.expect_slide(slides, 2, "keys")
+        self.expect_slide(slides, 2, "keys", controls=not is_fullscreen)
         for key, at in (("pagedown", 3), ("pageup", 2), ("pageup", 1), ("pagedown", 2),
-                        ("end", 5), ("end", 5), ("space", 5), ("home", 0), ("pageup", 0),
-                        ("space", 1), ("space", 2)):
+                        ("end", 5), ("end", 5)):
             w.key(key)
             w.settle()
-            assert self.place() == f"{at + 1} of 6", (key, self.place(), at + 1)
-        self.expect_slide(slides, 2, "keys-back")
-        print("[present] Page Down, Page Up, Home, End and Space moved through the deck and stopped at its ends")
+            assert self.shown() == slides[at], (key, self.shown(), slides[at])
+        # Forward past the last slide shows "End of slide show"; Left returns to slide 6.
+        w.key("space")
+        w.settle()
+        assert agent.one(PRESENT_END_ROLE)["text"] == "End of slide show"
+        assert not agent.any(PRESENT_TITLE_ROLE) and not agent.any(PRESENT_BODY_ROLE)
+        w.key("left")
+        w.settle()
+        assert self.shown() == slides[5]
+        for key, at in (("home", 0), ("pageup", 0), ("space", 1), ("space", 2)):
+            w.key(key)
+            w.settle()
+            assert self.shown() == slides[at], (key, self.shown(), slides[at])
+        self.expect_slide(slides, 2, "keys-back", controls=not is_fullscreen)
+        print("[present] Page Down, Page Up, Home, End and Space moved through the deck, showed the end screen past slide 6, and kept the bar hidden")
 
         for key, at in (("right", 3), ("left", 2)):
             w.key(key)
             w.settle()
-            self.expect_slide(slides, at, f"key-{key}")
+            self.expect_slide(slides, at, f"key-{key}", controls=not is_fullscreen)
         w.key("escape")
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE)
@@ -2840,20 +2883,21 @@ class PresentMode(Duplicate):
         assert agent.one(BODY_ROLE)["text"] == edited and agent.status() == status
         w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
         w.settle()
-        self.expect_slide(slides, 2, "restart")
+        self.reveal_controls()
+        self.expect_slide(slides, 2, "restart", controls=True)
 
-        # Next to the end and Previous to the start, by mouse.
+        # Next to the end, end screen, and Previous back to the start, by mouse.
         for at in (3, 4, 5):
             self.click("next")
-            self.expect_slide(slides, at, f"next-{at + 1}")
+            self.expect_slide(slides, at, f"next-{at + 1}", controls=True)
         self.click("next")
-        self.expect_slide(slides, 5, "next-stops")
-        w.key("right")
-        w.settle()
-        self.expect_slide(slides, 5, "key-right-stops")
+        assert agent.one(PRESENT_END_ROLE)["text"] == "End of slide show"
+        assert self.place() == "End"
+        self.click("previous")
+        self.expect_slide(slides, 5, "back-from-end", controls=True)
         for at in (4, 3, 2, 1, 0):
             self.click("previous")
-            image = self.expect_slide(slides, at, f"previous-{at + 1}")
+            image = self.expect_slide(slides, at, f"previous-{at + 1}", controls=True)
             if at == 1:
                 shutil.copyfile(image.path, capture_dir / "present-risks.png")
         self.click("previous")
@@ -2861,22 +2905,22 @@ class PresentMode(Duplicate):
         w.key("left")
         w.settle()
         self.expect_slide(slides, 0, "key-left-stops")
-        print("[present] Next by mouse showed Schedule, Budget and Next steps with their bodies and stopped at 6 of 6; Previous went back through each to Project update and stopped at 1 of 6")
+        print("[present] Next by mouse reached slide 6 and the end screen; Previous went back to 1 of 6 and stopped")
 
-        # The keyboard the host has: Tab to Next and Enter.
-        w.key("tab")
+        # Keyboard Tab across Previous, Position, Next, then Enter twice -> 2 of 6, 3 of 6.
+        self.reveal_controls()
+        w.key("tab", 3)
         w.key("enter")
         w.settle()
         self.expect_slide(slides, 1, "tab-enter")
         w.key("enter")
         w.settle()
         self.expect_slide(slides, 2, "enter-again")
-        print("[present] Tab put the keyboard on Next (Previous is unavailable on the first slide) and Enter twice went to 2 of 6, then 3 of 6")
+        print("[present] Tab to Next and Enter twice went to 2 of 6, then 3 of 6")
 
         # A driver cannot move the person's presentation, and Ctrl+Z
-        # undoes nothing while presenting. The status line is the
-        # editor's, so the deck's revision and undo depth are read again
-        # after Exit; the revision only ever rises.
+        # undoes nothing while presenting.
+        self.reveal_controls()
         code, reply = agent.call("invoke", str(self.control("next")["id"]), "activate")
         assert code != 0 and reply["ok"] is False, reply
         w.key("ctrl+z")
@@ -2904,7 +2948,7 @@ class PresentMode(Duplicate):
         assert on_screen(item)
         w.click(*middle(item))
         w.settle()
-        self.expect_slide(slides, 0, "view-present-first")
+        self.expect_slide(slides, 0, "view-present-first", controls=not is_fullscreen)
         w.key("escape")
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
@@ -2916,6 +2960,76 @@ class PresentMode(Duplicate):
         w.settle()
         after = agent.status()
         print(f"[present gap] text typed right after Exit: deck {'changed' if after != status else 'unchanged'}; headline {agent.one(HEADLINE_ROLE)['text']!r}, body {agent.one(BODY_ROLE)['text']!r}")
+
+
+def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Acceptance build uses a 250ms Present controls timeout: verify controls
+    are absent in fullscreen until pointer motion, disappear after timeout,
+    keys navigate while hidden, and forward past the last slide shows the end
+    screen and then exits without changing deck revision or undo history."""
+    doc = tmp / "present-timeout.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    w = Window(binary, sock, capture_dir, doc)
+    agent = Agent(client, sock)
+    try:
+        status = agent.status()
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
+        w.settle()
+        info = window_info_fields(w.control_reply("window-info"))
+        assert info.get("fullscreen") == "1", info
+
+        # Slide fills the 16:9 canvas with no editor margins.
+        sheet = agent.one("present.slide")["bounds"]
+        win_w, win_h = (int(v) for v in info["win"].split("x"))
+        assert abs(sheet["width"] / sheet["height"] - 16.0 / 9.0) < 0.02, sheet
+        assert abs(sheet["width"] - win_w) <= 2.0 or abs(sheet["height"] - win_h) <= 2.0, (sheet, win_w, win_h)
+
+        # Controls absent in full screen before any pointer motion.
+        for role in PRESENT_CONTROL_ROLES:
+            assert not agent.any(role), (role, agent.any(role))
+
+        # Keys navigate while the bar is hidden (bar stays hidden).
+        first_title = agent.one(PRESENT_TITLE_ROLE)["text"]
+        w.key("space")
+        w.settle()
+        second_title = agent.one(PRESENT_TITLE_ROLE)["text"]
+        assert second_title != first_title
+        for role in PRESENT_CONTROL_ROLES:
+            assert not agent.any(role), (role, agent.any(role))
+
+        # Pointer move shows all four controls as uniform buttons in a corner.
+        w.control("move 400.00 300.00")
+        deadline = time.monotonic() + 3.0
+        while not all(agent.any(r) for r in PRESENT_CONTROL_ROLES):
+            assert time.monotonic() < deadline, "controls did not appear after pointer move"
+            time.sleep(0.01)
+        kinds = tuple(agent.one(r)["kind"] for r in PRESENT_CONTROL_ROLES)
+        assert kinds == ("button", "button", "button", "button"), kinds
+        assert agent.one("present.position")["text"] == "2 of 4"
+
+        # After the short timeout (250ms) with no motion, controls disappear again.
+        deadline = time.monotonic() + 3.0
+        while any(agent.any(r) for r in PRESENT_CONTROL_ROLES):
+            assert time.monotonic() < deadline, "controls did not hide after timeout"
+            time.sleep(0.02)
+
+        # Forward past the last slide shows "End of slide show"; one more forward exits.
+        w.key("end")
+        w.settle()
+        assert agent.one(PRESENT_TITLE_ROLE)["text"] == "Fourth slide"
+        w.key("right")
+        w.settle()
+        assert agent.one(PRESENT_END_ROLE)["text"] == "End of slide show"
+        assert not agent.any(PRESENT_TITLE_ROLE) and not agent.any(PRESENT_BODY_ROLE)
+        w.key("space")
+        w.settle()
+        assert not agent.any(PRESENT_END_ROLE) and not agent.any(PRESENT_TITLE_ROLE)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Fourth slide"
+        assert agent.status() == status, (agent.status(), status)
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[present polish] 16:9 fill, fullscreen hover show/hide timeout, hidden-bar keys, and end screen -> exit passed")
 
 
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
@@ -3640,6 +3754,7 @@ def main() -> int:
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
+        check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)

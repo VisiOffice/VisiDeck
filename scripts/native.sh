@@ -39,7 +39,8 @@ case "${1:-}" in
     out=build/acceptance
     mkdir -p "$out"
     "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck-acceptance" \
-      -define:VISIDECK_TEST_ADD_SLIDE=true "$@"
+      -define:VISIDECK_TEST_ADD_SLIDE=true \
+      -define:VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS=250 "$@"
     "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "$@"
     "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$out/dagda-client"
     "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"

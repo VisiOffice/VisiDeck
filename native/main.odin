@@ -109,6 +109,7 @@ run :: proc() -> int {
 		return 1
 	}
 	defer bullet_layout_destroy(&window.present.bullets)
+	defer present_timer_cancel()
 	window_set_pdf_exporter(&window, export_pdf_document)
 	dir := recovery_directory()
 	defer delete(dir)
