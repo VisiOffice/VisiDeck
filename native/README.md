@@ -11,7 +11,7 @@ the deck to it and takes finished edits back.
   Backspace at the beginning of a line joins it, and Ctrl+V pastes multiple
   lines in one undo step. The body retains its document ID across moves.
 - The window has a menu bar (File, Edit, View, Slide) over a short toolbar
-  (Save, Undo, Add Slide). Click a menu's title to open it and an item to run
+  (Save, Undo, Add Slide, Present). Click a menu's title to open it and an item to run
   it, or press F10 (the first menu) or Alt and a title's first letter. Up and
   Down move through the items, skipping unavailable ones; Left and Right move
   between menus; Enter runs the item; Escape closes the menu. A click on the
@@ -32,6 +32,8 @@ the deck to it and takes finished edits back.
 - File holds Save and Save As, and Edit holds Undo.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
+- Present, on the toolbar and in the View menu, presents the deck in the
+  window, starting on the selected slide; see Present mode.
 - A bar in the margin marks the row of the slide that is on the canvas.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
@@ -110,13 +112,15 @@ anything to undo.
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
+| View | Present | `view.present` | editing |
+| View | Present from First Slide | `view.present_first` | editing |
 | Slide | Add Slide | `deck.add_slide` | under twelve slides |
 | Slide | Duplicate | `deck.duplicate_slide` | under twelve slides |
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
 
-Save, Undo and Add Slide are also on the toolbar. Native Open and Present
-are not built and have no entry.
+Save, Undo, Add Slide and Present are also on the toolbar. Native Open is
+not built and has no entry. Present mode hides the editor menus.
 
 The menus are the host's: `App.menus` for the menu bar and
 `App.context_menus` for the rows. The host draws them over the canvas,
@@ -134,12 +138,12 @@ the host lists each item with its role, a button with `activate` while it is
 available and a label without it otherwise, and with empty bounds while its
 menu is closed. A command's role is its menu item's. The toolbar's buttons
 have roles of their own (`toolbar.save`, `toolbar.undo`,
-`toolbar.add_slide`), so each command role names exactly one element. The
+`toolbar.add_slide`, `toolbar.present`), so each command role names exactly one element. The
 host also lists each menu title, role `menu.title`, under an ID it makes up.
 
 A driver's activation runs the command and nothing else: it does not open,
-close or move the person's menu, and it cannot hide the toolbar, which is the
-person's view and not the deck.
+close or move the person's menu, and it cannot hide the toolbar or start,
+move or end a presentation, which are the person's view and not the deck.
 
 ### Row menus
 
@@ -248,6 +252,38 @@ During composition, an external rename with an outdated revision returns
 `Busy_Composing` from either field. Previews and edits to other titles remain
 available.
 
+## Present mode
+
+`present.odin` presents the deck in the existing window. Present, on the
+toolbar or in the View menu, starts on the selected slide. View > Present
+from First Slide starts at the beginning of the deck's current order. The
+window sets `App.menus_hidden` while presenting. The canvas shows the
+committed title and the complete body in a single read-only label. Dagda
+renders hard line breaks and clips overflow to the body bounds. Previous,
+Next, the slide position and Exit appear below the slide.
+
+| Element | Role |
+| --- | --- |
+| The slide | `present.slide` |
+| Its title | `present.title` |
+| Its body | `present.body` |
+| Where it is in the deck | `present.position` |
+| Previous, Next, Exit | `present.previous`, `present.next`, `present.exit` |
+
+- Previous and Next stop at the first and last slides: there they are
+  labels and do nothing.
+- The presentation keeps its own place, a slide ID, apart from the editor's
+  selection. Started on slide 3, taken to slide 6 and ended, the editor is
+  on slide 3. If the order changes while presenting, it stays on its slide.
+- Left and Right move one slide per press. Escape or Exit returns to the editor.
+- Entering, moving and ending a presentation never change the deck: its
+  revision and undo history are what they were. While presenting, Ctrl+Z
+  does nothing.
+- A composition left open in a field is not text yet and is not shown; the
+  host drops it when the click on Present lands outside the field.
+- The keyboard reaches the controls as it reaches any button: Tab to one,
+  then Enter or Space.
+
 ## Build and test
 
 Needs SDL3, FreeType and a sans-serif TrueType font, the same as Dagda's SDL
@@ -291,3 +327,32 @@ Run the same checks with the offscreen driver using
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
+- **Presentation keys on Dagda v0.3.1.** Start Present on slide 3 of the
+  six-slide fixture. With no control focused, Space and Page Down should
+  advance to slide 4, Page Up should return to slide 2, and Home and End
+  should jump to slides 1 and 6. Each leaves slide 3 on screen.
+  `sdlhost.Key` and the dispatch to `App.on_key` expose only Left, Right
+  and Escape. Space can also activate a focused button. The smallest
+  host example is an app with an `on_key` callback that logs its key and
+  a single label on its canvas:
+
+  ```odin
+  log_key :: proc(_: rawptr, key: sdlhost.Key, _: sdlhost.Key_Mods, _: bool) -> bool {
+      fmt.println(key)
+      return true
+  }
+  // Set app.on_key = log_key and press Right, then Home.
+  ```
+
+  Right logs a key. None of the five other
+  keys reaches the callback. The stdin driver additionally rejects
+  `key pageup` and `key pagedown`. Dagda needs app-key dispatch for these
+  keys (including Space precedence) and both page-key driver commands.
+- **Full screen.** Start the window at its normal size and click Present.
+  The menu disappears and the OS window keeps its size. A minimal host app
+  with one Present button has the same limitation. Its action can rebuild
+  the canvas, but `sdlhost.App` exposes no full-screen request. Enter and
+  Exit need a reversible host window-mode request.
+- **Focus after Exit.** Click the headline, click Present, press Escape and
+  type Q. Typing resumes after clicking the headline again. Restoring the
+  prior caret needs a host focus-restoration API.

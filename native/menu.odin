@@ -33,6 +33,8 @@ Command :: enum {
 	Save_As,
 	Undo,
 	Toggle_Toolbar,
+	Present,
+	Present_First,
 	Add_Slide,
 	Duplicate,
 	Move_Up,
@@ -61,6 +63,8 @@ COMMAND_MENU :: [Command]Menu {
 	.Save_As        = .File,
 	.Undo           = .Edit,
 	.Toggle_Toolbar = .View,
+	.Present        = .View,
+	.Present_First  = .View,
 	.Add_Slide      = .Slide,
 	.Duplicate      = .Slide,
 	.Move_Up        = .Slide,
@@ -68,7 +72,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [3]Command{.Save, .Undo, .Add_Slide}
+TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -80,6 +84,8 @@ COMMAND_ROLES :: [Command]string {
 	.Save_As        = ROLE_SAVE_AS,
 	.Undo           = ROLE_UNDO,
 	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
+	.Present        = ROLE_PRESENT,
+	.Present_First  = "view.present_first",
 	.Add_Slide      = ROLE_ADD_SLIDE,
 	.Duplicate      = ROLE_DUPLICATE,
 	.Move_Up        = ROLE_MOVE_UP,
@@ -88,10 +94,11 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [3]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide"}
+TOOLBAR_ROLES :: [4]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
+ROLE_PRESENT :: "view.present"
 
 UNDO_LABEL :: "Undo"
 HIDE_TOOLBAR_LABEL :: "Hide Toolbar"
@@ -104,10 +111,11 @@ TOOLBAR_Y :: f32(36)
 TOOLBAR_HEIGHT :: f32(32)
 // How far everything under the toolbar moves up when it is hidden.
 TOOLBAR_STEP :: f32(36)
-TOOLBAR_BOUNDS :: [3]dagda.Rect {
+TOOLBAR_BOUNDS :: [4]dagda.Rect {
 	{x = 16, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
 	{x = 112, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
 	{x = 208, y = TOOLBAR_Y, width = 152, height = TOOLBAR_HEIGHT},
+	{x = 368, y = TOOLBAR_Y, width = 104, height = TOOLBAR_HEIGHT},
 }
 
 // The commands on an outline row's context menu, in its order. They act
@@ -159,6 +167,10 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.undo_id
 	case .Toggle_Toolbar:
 		return &w.toggle_toolbar_id
+	case .Present:
+		return &w.present_id
+	case .Present_First:
+		return &w.present_first_id
 	case .Add_Slide:
 		return &w.add_id
 	case .Duplicate:
@@ -172,8 +184,11 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 }
 
 // command_available is the one availability rule for a command,
-// wherever it is shown and whoever asks.
+// wherever it is shown and whoever asks. Present hides the editor menus.
 command_available :: proc(w: ^Window, command: Command) -> bool {
+	if w.presenting {
+		return false
+	}
 	switch command {
 	case .Save:
 		return window_can_save(w)
@@ -183,6 +198,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return deck.history_len(w.doc) > 0
 	case .Toggle_Toolbar:
 		return true
+	case .Present, .Present_First:
+		return deck.slide_count(w.doc) > 0
 	case .Add_Slide:
 		return deck.slide_count(w.doc) < deck.MAX_SLIDES
 	case .Duplicate:
@@ -199,7 +216,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 // from where that slide is now.
 slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command) -> bool {
 	index, count, found := slide_position(w, slide)
-	if !found {
+	if !found || w.presenting {
 		return false
 	}
 	switch command {
@@ -223,6 +240,10 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return UNDO_LABEL
 	case .Toggle_Toolbar:
 		return w.toolbar_hidden ? SHOW_TOOLBAR_LABEL : HIDE_TOOLBAR_LABEL
+	case .Present:
+		return PRESENT_LABEL
+	case .Present_First:
+		return PRESENT_FIRST_LABEL
 	case .Add_Slide:
 		return ADD_SLIDE_LABEL
 	case .Duplicate:
@@ -260,6 +281,16 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		}
 		w.toolbar_hidden = !w.toolbar_hidden
 		return true
+	case .Present, .Present_First:
+		// Like the toolbar, the presentation is the person's view.
+		if origin == .Driver {
+			return false
+		}
+		if command == .Present_First {
+			order, _ := deck.slide_order(w.doc)
+			return present_enter(w, order[0])
+		}
+		return present_enter(w, w.selected)
 	case .Add_Slide:
 		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
 		if err != .None {
@@ -314,6 +345,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 		if id == w.toolbar_ids[i] {
 			return command_run(w, command, origin), true
 		}
+	}
+	if changed, handled := present_action(w, id, origin); handled {
+		return changed, true
 	}
 	for slot in 0 ..< deck.MAX_SLIDES {
 		slide := w.menus.row_slide[slot]
@@ -418,7 +452,7 @@ menus_sync :: proc(w: ^Window) {
 // toolbar_elements writes the toolbar's buttons into out and returns how
 // many: none while it is hidden.
 toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
-	if w.toolbar_hidden {
+	if w.toolbar_hidden || w.presenting {
 		return 0
 	}
 	bounds := TOOLBAR_BOUNDS

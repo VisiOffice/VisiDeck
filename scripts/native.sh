@@ -3,6 +3,7 @@
 #
 #   scripts/native.sh test    test the window's deck wiring, then drive the
 #                             running window and a separate dagda-client
+#                             (includes Present keys and menu visibility)
 #   scripts/native.sh build   build build/visideck
 #
 # test never writes build/visideck. It builds its own executables under

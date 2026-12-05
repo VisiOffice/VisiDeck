@@ -83,10 +83,13 @@ class Window:
                 assert chunk, f"the window exited during {stage}"
                 self.buf.extend(chunk)
 
-    def control(self, command: str) -> str:
+    def control_reply(self, command: str) -> str:
         self.proc.stdin.write((command + "\n").encode("utf-8"))
         self.proc.stdin.flush()
-        reply = self.read_line(f"control {command!r}")
+        return self.read_line(f"control {command!r}")
+
+    def control(self, command: str) -> str:
+        reply = self.control_reply(command)
         assert reply.startswith("CONTROL_OK"), f"control {command!r} failed: {reply!r}"
         return reply
 
@@ -213,13 +216,16 @@ COMMAND_MENUS = {
     "deck.save_as": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
+    "view.present": "View",
+    "view.present_first": "View",
     "deck.add_slide": "Slide",
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
     "deck.move_down": "Slide",
 }
 # The toolbar's button for a command, which has a role of its own.
-TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide"}
+TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
+PRESENT_ROLE = "view.present"
 # An outline row's menu, in its order. Every row's menu has these.
 ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down")
 ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down")
@@ -1863,7 +1869,7 @@ class ButtonWhileComposing(AddButton):
         # the toolbar, where Add Slide is the only button: an untitled
         # deck with nothing done has nothing to save or undo. Menus are
         # not Tab stops.
-        assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button"]
+        assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button", "button"]
         w.key("tab", 5)
         w.key(key)
         self.wait_rows(3)
@@ -2160,12 +2166,12 @@ class CompactMenu(Duplicate):
         assert self.closed()
         titles = agent.elements(MENU_TITLE_ROLE)
         toolbar = [agent.one(role) for role in TOOLBAR_ROLES.values()]
-        assert [(el["kind"], el["text"]) for el in toolbar] == [("button", "Save"), ("label", "Undo"), ("button", "Add Slide")], toolbar
+        assert [(el["kind"], el["text"]) for el in toolbar] == [("button", "Save"), ("label", "Undo"), ("button", "Add Slide"), ("button", "Present")], toolbar
         for role in COMMAND_MENUS:
             (item,) = agent.elements(role)
             assert not on_screen(item), item
         buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None]
-        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide"]), buttons
+        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present"]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label", f"{el['text']!r} is not painted ({image.path})"
@@ -2242,8 +2248,10 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        (toggle,) = open_items(agent)
+        toggle, present, first = open_items(agent)
+        assert (first["role"], first["text"]) == ("view.present_first", "Present from First Slide")
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
+        assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
         w.settle()
         assert self.closed() and not any(agent.any(role) for role in TOOLBAR_ROLES.values()), "the toolbar is still there"
@@ -2258,11 +2266,11 @@ class CompactMenu(Duplicate):
         w.key("f10")
         w.key("left", 2)
         w.settle()
-        (toggle,) = open_items(agent)
+        toggle, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
         w.key("enter")
         w.settle()
-        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide"]
+        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
         assert agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"] == row_y
         assert agent.status() == (deck_revision + 2, depth + 2), agent.status()
         print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left twice and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
@@ -2518,6 +2526,195 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
           f"A selected, X produced abXcd, B still {other['text']!r}")
 
 
+PRESENT_TOOLBAR_ROLE = "toolbar.present"
+PRESENT_TITLE_ROLE = "present.title"
+PRESENT_BODY_ROLE = "present.body"
+
+
+class PresentMode(Duplicate):
+    """Present mode on a copy of the six-slide project update, in the
+    normal executable: started from the toolbar and from View, moved
+    through with Previous and Next by mouse and keyboard, ended with Exit
+    and with Escape.
+
+    The window gets clicks, keys, text and a preedit through
+    --control-stdin, and a driver's invoke from a separate dagda-client.
+    What each slide shows is read by that client and in the pixels.
+    """
+
+    def place(self) -> str:
+        return self.agent.one("present.position")["text"]
+
+    def control(self, name: str) -> dict:
+        return self.agent.one(f"present.{name}")
+
+    def click(self, name: str) -> None:
+        self.window.click(*middle(self.control(name)))
+        self.window.settle()
+
+    def shown(self) -> tuple[str, str]:
+        """The presented title and body, as a driver reads them."""
+        body = self.agent.one(PRESENT_BODY_ROLE)
+        assert body["kind"] == "label" and not body["actions"], body
+        return self.agent.one(PRESENT_TITLE_ROLE)["text"], body["text"]
+
+    def expect_slide(self, slides: list[tuple[str, str]], at: int, name: str) -> Image:
+        """The presentation is on slide at (from zero): its title and body,
+        read by the client and painted, the controls available or not, and
+        nothing of the editor."""
+        agent = self.agent
+        assert self.place() == f"{at + 1} of {len(slides)}", (self.place(), at)
+        assert self.shown() == slides[at], (self.shown(), slides[at])
+        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, STATUS_ROLE, *TOOLBAR_ROLES.values()):
+            assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
+        kinds = (self.control("previous")["kind"], self.control("next")["kind"], self.control("exit")["kind"])
+        assert kinds == ("label" if at == 0 else "button", "label" if at == len(slides) - 1 else "button", "button"), kinds
+        image = self.window.screenshot(f"present-{name}")
+        title = agent.one(PRESENT_TITLE_ROLE)
+        assert image.ink_right_edge(title["bounds"]) > title["bounds"]["x"] + 12, f"the title is not painted ({image.path})"
+        body = agent.one(PRESENT_BODY_ROLE)
+        assert image.ink_right_edge(body["bounds"]) > body["bounds"]["x"] + 12, image.path
+        assert not agent.any(MENU_TITLE_ROLE) and not open_items(agent)
+        sheet = agent.one("present.slide")["bounds"]
+        assert sheet["y"] >= HOST_MENU_BAR and sheet["x"] >= 0 and sheet["x"] + sheet["width"] <= WINDOW_W, sheet
+        return image
+
+    def run(self, path: Path, capture_dir: Path) -> None:
+        w, agent = self.window, self.agent
+        assert read_document_fields(path) == (2, SIX), "the fixture is not what it is stated to hold"
+
+        # Slide 3, Progress, selected, with an edit in its body so that
+        # there is history to keep, and a composition left open in its
+        # headline when Present is clicked.
+        self.select(SIX[2][1])
+        body = agent.one(BODY_ROLE)
+        w.click(body["bounds"]["x"] + 8, body["bounds"]["y"] + 12)
+        w.key("end")
+        w.text(" ✓")
+        w.settle()
+        edited = SIX[2][4] + " ✓"
+        assert agent.one(BODY_ROLE)["text"] == edited
+        slides = [(title, body) for _, _, title, _, body in SIX]
+        slides[2] = (slides[2][0], edited)
+        status = agent.status()
+        assert status[1] > 0, status
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(*middle(headline))
+        w.preedit("zzz")
+        w.settle()
+
+        # The toolbar's Present.
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
+        w.settle()
+        self.expect_slide(slides, 2, "start")
+        w.key("f10")
+        w.key("alt+v")
+        w.settle()
+        assert not open_items(agent) and not agent.any(MENU_TITLE_ROLE)
+        # The title strip itself is no longer painted.
+        strip = {"x": 4, "y": 2, "width": 260, "height": HOST_MENU_BAR - 4}
+        assert w.screenshot("hidden-menu").ink_right_edge(strip) == -1
+
+        # Pinned Dagda gaps. On an interior slide with no control focused,
+        # each requested key has a distinct observable target or direction.
+        for key, wanted in (("space", 4), ("pageup", 2), ("pagedown", 4), ("home", 1), ("end", 6)):
+            if key in ("pageup", "pagedown"):
+                assert w.control_reply(f"key {key}") == f"CONTROL_ERR invalid key {key}"
+            else:
+                w.key(key)
+            w.settle()
+            assert self.place() == "3 of 6", (key, self.place())
+            print(f"[present gap] {key}: wanted {wanted} of 6; Dagda v0.3.1 leaves slide 3 on screen")
+
+        for key, at in (("right", 3), ("left", 2)):
+            w.key(key)
+            w.settle()
+            self.expect_slide(slides, at, f"key-{key}")
+        w.key("escape")
+        w.settle()
+        assert not agent.any(PRESENT_TITLE_ROLE)
+        assert self.marked_row() == 2 and agent.one(HEADLINE_ROLE)["text"] == "Progress"
+        assert agent.one(BODY_ROLE)["text"] == edited and agent.status() == status
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
+        w.settle()
+        self.expect_slide(slides, 2, "restart")
+
+        # Next to the end and Previous to the start, by mouse.
+        for at in (3, 4, 5):
+            self.click("next")
+            self.expect_slide(slides, at, f"next-{at + 1}")
+        self.click("next")
+        self.expect_slide(slides, 5, "next-stops")
+        w.key("right")
+        w.settle()
+        self.expect_slide(slides, 5, "key-right-stops")
+        for at in (4, 3, 2, 1, 0):
+            self.click("previous")
+            image = self.expect_slide(slides, at, f"previous-{at + 1}")
+            if at == 1:
+                shutil.copyfile(image.path, capture_dir / "present-risks.png")
+        self.click("previous")
+        self.expect_slide(slides, 0, "previous-stops")
+        w.key("left")
+        w.settle()
+        self.expect_slide(slides, 0, "key-left-stops")
+        print("[present] Next by mouse showed Schedule, Budget and Next steps with their bodies and stopped at 6 of 6; Previous went back through each to Project update and stopped at 1 of 6")
+
+        # The keyboard the host has: Tab to Next and Enter.
+        w.key("tab")
+        w.key("enter")
+        w.settle()
+        self.expect_slide(slides, 1, "tab-enter")
+        w.key("enter")
+        w.settle()
+        self.expect_slide(slides, 2, "enter-again")
+        print("[present] Tab put the keyboard on Next (Previous is unavailable on the first slide) and Enter twice went to 2 of 6, then 3 of 6")
+
+        # A driver cannot move the person's presentation, and Ctrl+Z
+        # undoes nothing while presenting. The status line is the
+        # editor's, so the deck's revision and undo depth are read again
+        # after Exit; the revision only ever rises.
+        code, reply = agent.call("invoke", str(self.control("next")["id"]), "activate")
+        assert code != 0 and reply["ok"] is False, reply
+        w.key("ctrl+z")
+        w.settle()
+        assert self.place() == "3 of 6", self.place()
+        print(f"[present] a driver's invoke of Next was refused ({reply['error']}) and Ctrl+Z undid nothing; still 3 of 6")
+
+        # Through to the last slide, then Exit: the editor on Progress.
+        for at in (3, 4, 5):
+            self.click("next")
+        self.click("exit")
+        assert agent.any(PRESENT_TITLE_ROLE) == []
+        assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and agent.one(BODY_ROLE)["text"] == edited
+        assert self.marked_row() == 2, self.marked_row()
+        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
+        assert agent.status() == status, (agent.status(), status)
+        outline_fits(agent)
+        w.screenshot("present-exit")
+        print("[present] presented through to 6 of 6, then Exit: the editor, with Progress selected and on the canvas, its edited body, the toolbar and outline back; deck revision and undo depth as before")
+
+        # Start from the beginning with a different editor slide selected.
+        assert w.screenshot("restored-menu").ink_right_edge(strip) > 0
+        open_menu(w, agent, "View")
+        item = agent.one("view.present_first")
+        assert on_screen(item)
+        w.click(*middle(item))
+        w.settle()
+        self.expect_slide(slides, 0, "view-present-first")
+        w.key("escape")
+        w.settle()
+        assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 2
+        assert agent.status() == status
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide"]
+
+        # Where the keyboard is after Exit.
+        w.text("Q")
+        w.settle()
+        after = agent.status()
+        print(f"[present gap] text typed right after Exit: deck {'changed' if after != status else 'unchanged'}; headline {agent.one(HEADLINE_ROLE)['text']!r}, body {agent.one(BODY_ROLE)['text']!r}")
+
+
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:
     """--test-add-slide exists only in the acceptance executable. The
     normal one refuses it as it refuses any unknown argument, without
@@ -2732,6 +2929,14 @@ def main() -> int:
             shutil.copyfile(SIX_SLIDES, copy)
             window = Window(normal, sock, capture_dir, copy)
             CompactMenu(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
+            code = window.quit()
+            window = None
+            assert code == 0 and not sock.exists(), (code, sock.exists())
+        with tempfile.TemporaryDirectory() as present_dir:
+            copy = Path(present_dir) / "project update.visideck"
+            shutil.copyfile(SIX_SLIDES, copy)
+            window = Window(normal, sock, capture_dir, copy)
+            PresentMode(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())

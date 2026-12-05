@@ -159,7 +159,7 @@ BODY_BOUNDS :: dagda.Rect{x = 408, y = 236, width = 708, height = 256}
 // selected one, the status line, the save line, the slide sheet,
 // headline and body; then the toolbar. The menus are not canvas
 // elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_SLIDES + 6 + len(TOOLBAR_COMMANDS)
+ELEMENT_COUNT :: max(deck.MAX_SLIDES + 6 + len(TOOLBAR_COMMANDS), PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -195,12 +195,17 @@ Window :: struct {
 	dup_id:     dagda.Object_Id,
 	undo_id:    dagda.Object_Id,
 	toggle_toolbar_id: dagda.Object_Id,
+	present_id: dagda.Object_Id,
+	present_first_id: dagda.Object_Id,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
 	toolbar_hidden: bool,
+	// The presentation, while there is one; see present.odin.
+	presenting:  bool,
+	present:     Presentation,
 	layout:     Toolbar_Layout,
 	// Where Save writes: the file the deck was opened from, or the one
 	// the last Save As that worked wrote. Empty for a deck that has
@@ -279,9 +284,11 @@ view_id_free :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 // added to the window goes at the end, so the ones before it keep the
 // IDs they would have had.
 // The sheet, the status line, the save line and the mark; a menu bar item
-// for each command; a toolbar button each; and three items on each row's
-// menu.
-VIEW_ID_COUNT :: 4 + len(Command) + len(TOOLBAR_COMMANDS) + deck.MAX_SLIDES * len(Slide_Command)
+// for each command; a toolbar button each; three items on each row's
+// menu; and what the presentation shows. Present came after the rest, so
+// its menu item, its toolbar button and the presentation's elements are
+// at the end.
+VIEW_ID_COUNT :: 4 + len(Command) + len(TOOLBAR_COMMANDS) + deck.MAX_SLIDES * len(Slide_Command) + PRESENT_ELEMENT_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -292,7 +299,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = id
 		n += 1
 	}
-	for &id in w.toolbar_ids {
+	for &id in w.toolbar_ids[:int(TOOLBAR_PRESENT)] {
 		ids[n] = &id
 		n += 1
 	}
@@ -302,6 +309,22 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 			n += 1
 		}
 	}
+	ids[n] = &w.present_id
+	n += 1
+	ids[n] = &w.toolbar_ids[TOOLBAR_PRESENT]
+	n += 1
+	for id in ([3]^dagda.Object_Id{&w.present.sheet_id, &w.present.title_id, &w.present.position_id}) {
+		ids[n] = id
+		n += 1
+	}
+	for &id in w.present.control_ids {
+		ids[n] = &id
+		n += 1
+	}
+	ids[n] = &w.present.body_id
+	n += 1
+	ids[n] = &w.present_first_id
+	n += 1
 	return
 }
 
@@ -666,6 +689,9 @@ field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapsh
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	window_sync(w)
+	if w.presenting {
+		return present_canvas(w)
+	}
 	n := 0
 	// The order is a copy taken for this frame: a row for each slide the
 	// deck holds now, and none for the unused entries after count.
@@ -736,8 +762,13 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	return res.err == .None && res.changed
 }
 
+// window_undo is Ctrl+Z. While the deck is being presented it does
+// nothing: presenting never changes the deck.
 window_undo :: proc(user_data: rawptr) -> bool {
 	w := (^Window)(user_data)
+	if w.presenting {
+		return false
+	}
 	return deck.undo(w.doc, PERSON).err == .None
 }
 
@@ -801,6 +832,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		canvas                = window_canvas,
 		handle                = window_action,
 		on_pointer            = window_pointer,
+		on_key                = present_key,
 		on_undo               = window_undo,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
@@ -812,6 +844,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
 		menus                 = w.menus.bar[:],
+		menus_hidden          = &w.presenting,
 		context_menus         = w.menus.rows[:],
 	}
 }

@@ -747,16 +747,17 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	// The window's own elements have the odd IDs up to 25, the last
 	// before the deck's upcoming title IDs run out at 24, and every ID
 	// from there: two headlines, the sheet, the status line, the save
-	// line, the mark, eight menu bar items, three toolbar buttons,
-	// thirty-six row menu items, and now this headline.
-	testing.expect_value(t, third_headline, dagda.Object_Id(66))
+	// line, the mark, ten menu bar items, four toolbar buttons,
+	// thirty-six row menu items, the presentation's seven elements,
+	// and now this headline.
+	testing.expect_value(t, third_headline, dagda.Object_Id(76))
 
 	fourth, _ := window_add_slide(&f.window, "Fourth")
 	testing.expect_value(t, fourth.object.id, dagda.Object_Id(8))
 	expect_resolves(t, &f.window, {2, 4, 6, 8})
 	testing.expect(t, ids_of(&f.window, {2, 4}) == before)
 	testing.expect_value(t, headline_id(&f.window, 6), third_headline)
-	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(67))
+	testing.expect_value(t, headline_id(&f.window, 8), dagda.Object_Id(77))
 	testing.expect_value(t, f.window.add_id, dagda.Object_Id(9))
 
 	// Each title's row and headline reach that title and no other.
@@ -1464,7 +1465,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
+	want := [4][]Command{{.Save, .Save_As}, {.Undo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1494,7 +1495,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect_value(t, item.kind == .Button, command_available(w, command))
 	}
 
-	// The toolbar: Save, Undo and Add Slide, under the host's menu bar,
+	// The toolbar: Save, Undo, Add Slide and Present, under the host's menu bar,
 	// above the outline, with roles of their own.
 	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
 	defer dagda.frame_destroy(&resolved)
@@ -1514,7 +1515,11 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	for el in resolved.elements {
 		testing.expectf(t, in_canvas(el.canvas_bounds), "%v is off the canvas", el.info)
 		if el.kind == .Button {
-			testing.expectf(t, el.info.id == w.toolbar_ids[0] || el.info.id == w.toolbar_ids[1] || el.info.id == w.toolbar_ids[2], "%v is a button off the toolbar", el.info)
+			on_toolbar := false
+			for id in w.toolbar_ids {
+				on_toolbar ||= el.info.id == id
+			}
+			testing.expectf(t, on_toolbar, "%v is a button off the toolbar", el.info)
 		}
 	}
 }
