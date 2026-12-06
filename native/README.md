@@ -94,6 +94,16 @@ slide's body uses its document ID and role `slide.body` and advertises its
 own revision-checked `replace_text`. Both document IDs also advertise
 `set_rect` in slide EMU, with the same revision as their text.
 
+Click the title or body border to select its box. Drag the border to move it,
+or drag one of the eight handles to resize it. Escape cancels a drag.
+Releasing the mouse records one undo step. Click the slide background to
+clear the selection. Text inside the box stays editable during a drag.
+
+With a box selected and text editing inactive, Left and Right move the box
+by one pixel at 96 dpi. Hold Shift for ten pixels. Dagda v0.3.7 sends
+arrows to the active text field first and exposes only Left and Right to
+the window's navigation-key callback. Vertical nudges need a host hook.
+
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.

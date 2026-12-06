@@ -262,6 +262,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		file_set_message(w, "That file is not a VisiDeck document this build can open.")
 		return false
 	}
+	w.box.selected, w.box.drag = 0, {}
 	window_adopt_path(w, path)
 	w.saved_revision = w.doc.revision
 	w.save_tried = false

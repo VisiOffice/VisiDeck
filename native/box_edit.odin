@@ -1,0 +1,166 @@
+package main
+
+import "core:math"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
+import deck "../deck"
+
+BOX_HANDLES :: [?]sdlhost.Edge_Region{.NW, .N, .NE, .E, .SE, .S, .SW, .W}
+Box_Edges :: bit_set[sdlhost.Edge_Region]
+BOX_DECORATIONS :: 1 + len(BOX_HANDLES)
+BOX_HANDLE_SIZE :: 6
+// Three handles fit along the shortest edge (18 logical editor pixels).
+BOX_MIN_EMU :: (3 * BOX_HANDLE_SIZE * deck.SLIDE_WIDTH_EMU + i64(SLIDE_BOUNDS.width) - 1) / i64(SLIDE_BOUNDS.width)
+BOX_NUDGE_EMU :: 9_525 // one 96-dpi pixel
+
+Box_Drag :: struct {
+	target: dagda.Action_Target,
+	edge: sdlhost.Edge_Region,
+	press: dagda.Point,
+	original, preview: deck.Box_Rect,
+}
+
+Box_Edit :: struct {
+	selected: dagda.Object_Id, // document field, including for the canvas headline
+	drag: Box_Drag,
+	zones: [2]sdlhost.Edge_Zone,
+	decorations: [BOX_DECORATIONS]sdlhost.Decoration_Color,
+}
+
+// The fixed end of a resize stays fixed. Bounds use i64 because both ends
+// of a valid, partially visible i32 rectangle need not themselves fit i32.
+box_axis :: proc(position, size: i32, delta, limit: i64, low, high: bool) -> (i32, i32) {
+	start, length := i64(position), i64(size)
+	end := start + length
+	if low && high {
+		start = clamp(start + delta, 1 - length, limit - 1)
+	} else if low {
+		start = clamp(start + delta, end - i64(max(i32)), min(limit - 1, end - BOX_MIN_EMU))
+		length = end - start
+	} else if high {
+		length = clamp(length + delta, max(BOX_MIN_EMU, 1 - start), i64(max(i32)))
+	}
+	return i32(start), i32(length)
+}
+
+box_offset :: proc(rect: deck.Box_Rect, edge: sdlhost.Edge_Region, dx, dy: i64) -> deck.Box_Rect {
+	r := rect
+	r.x, r.width = box_axis(r.x, r.width, dx, deck.SLIDE_WIDTH_EMU,
+		edge in Box_Edges{.Border, .NW, .W, .SW}, edge in Box_Edges{.Border, .NE, .E, .SE})
+	r.y, r.height = box_axis(r.y, r.height, dy, deck.SLIDE_HEIGHT_EMU,
+		edge in Box_Edges{.Border, .NW, .N, .NE}, edge in Box_Edges{.Border, .SW, .S, .SE})
+	return r
+}
+
+box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.Object_Id) {
+	b := &w.box
+	b.zones = {{id = headline, band = 3, handle_size = BOX_HANDLE_SIZE},
+	           {id = body.object.id, band = 3, handle_size = BOX_HANDLE_SIZE}}
+	if b.selected != title.object.id && b.selected != body.object.id {
+		b.selected = 0
+	}
+	if b.drag.target.id != 0 {
+		field := b.selected == title.object.id ? title : body
+		if b.selected != b.drag.target.id || field.revision != b.drag.target.base_revision {
+			b.drag = {}
+		}
+	}
+}
+
+box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
+	r := w.box.drag.target.id == field.object.id ? w.box.drag.preview : field.rect
+	return deck.slide_bounds(r, SLIDE_BOUNDS)
+}
+
+box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element) -> int {
+	colors := &w.box.decorations
+	out[0] = {info = {id = colors[0].id, role = "box.frame"}, kind = .Frame, bounds = r}
+	for edge, i in BOX_HANDLES {
+		out[i+1] = {info = {id = colors[i+1].id, role = "box.handle"}, kind = .Handle,
+		            bounds = sdlhost.edge_handle_bounds(r, BOX_HANDLE_SIZE, edge)}
+	}
+	return BOX_DECORATIONS
+}
+
+box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
+	w := (^Window)(data)
+	if w.presenting {
+		return present_pointer_shape(data, ev)
+	}
+	switch ev.region {
+	case .Interior: return .Auto
+	case .Border: return .Move
+	case .N, .S: return .Resize_NS
+	case .E, .W: return .Resize_EW
+	case .NW, .SE: return .Resize_NW_SE
+	case .NE, .SW: return .Resize_NE_SW
+	}
+	return .Auto
+}
+
+box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
+	b := &w.box
+	switch ev.phase {
+	case .Press:
+		if ev.region == .Interior {
+			clear_selection := b.selected != 0 && (ev.target_id == w.slide_id || is_title(w, ev.target_id))
+			if clear_selection {
+				b.selected = 0
+			}
+			return clear_selection
+		}
+		field, ok := field_snapshot(w, ev.target_id)
+		if !ok || field.slide != w.selected {
+			return false
+		}
+		b.selected = field.object.id
+		b.drag = {target = deck.target_of(field), edge = ev.region, press = ev.point,
+		          original = field.rect, preview = field.rect}
+		return true
+	case .Move, .Release:
+		if b.drag.target.id == 0 {
+			return false
+		}
+		d := &b.drag
+		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(SLIDE_BOUNDS.width)))
+		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(SLIDE_BOUNDS.height)))
+		d.preview = box_offset(d.original, d.edge, dx, dy)
+		if ev.phase == .Release {
+			if ev.point != d.press {
+				deck.set_box_rect(w.doc, d.target, d.preview, PERSON)
+			}
+			b.drag = {}
+		}
+		return true
+	case .Cancel:
+		if b.drag.target.id == 0 {
+			return false
+		}
+		b.drag = {}
+		return true
+	}
+	return false
+}
+
+box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool) -> bool {
+	w := (^Window)(data)
+	if w.presenting {
+		return present_key(data, key, mods, repeat)
+	}
+	if w.box.selected == 0 || w.box.drag.target.id != 0 || w.file.prompt != .None ||
+	   (mods != {} && mods != {.Shift}) {
+		return false
+	}
+	step := i64(.Shift in mods ? 10 * BOX_NUDGE_EMU : BOX_NUDGE_EMU)
+	dx: i64
+	#partial switch key {
+	case .Left: dx = -step
+	case .Right: dx = step
+	case: return false
+	}
+	field, err := deck.snapshot(w.doc, w.box.selected)
+	if err != .None || field.slide != w.selected {
+		return false
+	}
+	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, 0), PERSON).changed
+}
