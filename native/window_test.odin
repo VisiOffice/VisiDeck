@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); delete(s.box_spans); free(s)}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; free(s)}, storage)
 	return storage
 }
 
@@ -65,7 +65,7 @@ offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, 
 		}
 		out: [2]dagda.Advertised_Edit
 		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
-		if written != 2 || (total != 4 && total != 5) || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
+		if written != 2 || (total != 7 && total != 8) || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
 			return {}, -1
 		}
 		titles[count] = edit.object_id
@@ -134,7 +134,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		if edit.object_id == 0 {
 			continue
 		}
-		if edit.edit == "insert_text_box" {
+		if edit.edit == "insert_text_box" || edit.edit == "set_default_font" {
 			testing.expect_value(t, edit.object_id, dagda.Object_Id(f.window.selected))
 			testing.expect_value(t, edit.object_id, f.window.slide_id)
 			continue
@@ -142,7 +142,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		field, err := deck.snapshot(&f.doc, edit.object_id)
 		testing.expect_value(t, err, deck.Error.None)
 		if field.object.role == deck.ROLE_NOTES {
-			testing.expect(t, edit.edit == bridge.EDIT_REPLACE_TEXT || edit.edit == bridge.CHAR_STYLE || edit.edit == bridge.PARA_ALIGN)
+			testing.expect(t, edit.edit == bridge.EDIT_REPLACE_TEXT || bridge.is_format_edit(edit.edit))
 		} else {
 			testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id || edit.object_id == body.object.id)
 		}
@@ -1482,7 +1482,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 8)
-	want := [8][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text}, {.Front, .Back, .Forward, .Backward, .Fill_Slide}}
+	want := [8][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide}}
 	titles := [8]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

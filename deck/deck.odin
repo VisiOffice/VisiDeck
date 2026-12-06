@@ -156,6 +156,7 @@ Change :: struct {
 	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
+	font: [2]u8,
 	shape: Shape_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
@@ -179,6 +180,7 @@ Redo_Entry :: struct {
 	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
+	font: [2]u8,
 	expected_slide: Slide_State,
 	shape: Shape_Change,
 	kind:              Change_Kind,
@@ -225,7 +227,7 @@ Change_Kind :: enum {
 	Shape_Edit,
 	Layer_Edit, Box_Size,
 	Layout,
-	Theme,
+	Theme, Default_Font,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -280,6 +282,7 @@ Observer_Slot :: struct {
 // storage slot. Each live slide stays in its slot until removed.
 Deck :: struct {
 	theme: Theme,
+	fonts: Font_Table,
 	pictures: [dynamic]Picture,
 	shape_cursor: u64,
 	shape_ids: map[u64]bool, // reserved for the lifetime of this document
@@ -1102,6 +1105,9 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	if !utf8.valid_string(new_text) {
 		return {err = .Invalid_Text, revision = title.revision}
 	}
+	if h,ok:=splice.?; ok {
+		if style,has:=h.style.?; has && !valid_character(style,deck.fonts.count) { return {err=.Invalid_Text,revision=title.revision} }
+	}
 	same_text := new_text == string(title.text)
 	if same_text && splice == nil { return {revision = title.revision} }
 	format, err := splice_format(title, new_text, splice, deck.allocator)
@@ -1261,6 +1267,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	change := deck.history[index]
 	if is_insert(change.kind) { return undo_insert(deck, index, actor) }
 	if change.kind == .Reorder { return replay_move(deck, index, actor, true) }
+	if change.kind == .Default_Font { return replay_font(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Box_Size { return replay_box_size(deck, index, actor, true) }
@@ -1346,6 +1353,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	entry := deck.redo[index]
 	if is_insert(entry.kind) { return redo_insert(deck, index, actor) }
 	if entry.kind == .Reorder { return replay_move(deck, index, actor, false) }
+	if entry.kind == .Default_Font { return replay_font(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Box_Size { return replay_box_size(deck, index, actor, false) }

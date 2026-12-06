@@ -34,9 +34,9 @@ legacy_objects_and_independent_boxes_round_trip :: proc(t: ^testing.T) {
 	smaller := deck.text_box(s, credit)
 	testing.expect(t, deck.set_box_size(&d, {credit, smaller.field.revision}, 14, PERSON).changed)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
-	testing.expect_value(t, smaller.points, u16(22))
+	testing.expect_value(t, smaller.default_points, u16(22))
 	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
-	testing.expect_value(t, smaller.points, u16(14))
+	testing.expect_value(t, smaller.default_points, u16(14))
 	b = deck.text_box(s, box)
 	stale := b.field.revision
 	testing.expect(t, deck.change_layer(&d, {box, stale}, 1, PERSON).changed)

@@ -319,7 +319,7 @@ write_shape_fill_and_line :: proc(b: ^strings.Builder, sh: deck.Shape, allow_fil
 		write_srgb_clr(b, sh.outline)
 		strings.write_string(b, `</a:solidFill></a:ln>`)
 	} else {
-		strings.write_string(b, `<a:ln><a:noFill/></a:ln>`)
+		fmt.sbprintf(b, `<a:ln w="%d"><a:noFill/></a:ln>`, sh.outline_width)
 	}
 }
 
@@ -603,9 +603,21 @@ build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 }
 
 @(private = "file")
-write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, bullets := false) {
+write_latin :: proc(b:^strings.Builder,name:string) {
+	if name=="" { return }
+	strings.write_string(b,`<a:latin typeface="`)
+	xml_write_escaped(b,name)
+	strings.write_string(b,`"/>`)
+}
+
+write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, fonts:^deck.Font_Table, bullets := false) {
+	fmt.sbprintf(b,`<a:lstStyle><a:lvl1pPr><a:defRPr sz="%d"><a:solidFill>`,size)
+	write_srgb_clr(b,color)
+	strings.write_string(b,"</a:solidFill>")
+	write_latin(b,deck.font_name(fonts,fonts.default_family))
+	strings.write_string(b,"</a:defRPr></a:lvl1pPr></a:lstStyle>")
 	text := string(field.text)
-	start, paragraph, run := 0, 0, 0
+	start, paragraph := 0, 0
 	for {
 		end := start
 		for end<len(text) && text[end]!='\n' && text[end]!='\r' { end+=1 }
@@ -623,20 +635,21 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 		} else { strings.write_string(b,"/>") }
 		if at==end { fmt.sbprintf(b,`<a:endParaRPr lang="en-US" sz="%d"/>`,size) }
 		for at<end {
-			for run<len(field.format.runs) && field.format.runs[run].end<=at { run+=1 }
-			next := end
-			bits: u8
-			if run<len(field.format.runs) {
-				r := field.format.runs[run]
-				if at<r.start { next=min(next,r.start) } else { next=min(next,r.end); bits=deck.style_bits(r.style) }
-			}
-			fmt.sbprintf(b,`<a:r><a:rPr lang="en-US" sz="%d"`,size)
+			style,next := deck.character_segment(field.format,at,end)
+			bits := style.bits
+			strings.write_string(b,`<a:r><a:rPr lang="en-US"`)
+			if style.size!=0 { fmt.sbprintf(b,` sz="%d"`,style.size) }
 			if bits&deck.BOLD!=0 { strings.write_string(b,` b="1"`) }
 			if bits&deck.ITALIC!=0 { strings.write_string(b,` i="1"`) }
 			if bits&deck.UNDERLINE!=0 { strings.write_string(b,` u="sng"`) }
-			strings.write_string(b,"><a:solidFill>")
-			write_srgb_clr(b,color)
-			strings.write_string(b,"</a:solidFill></a:rPr><a:t>")
+			strings.write_string(b,">")
+			if style.ink!=0 {
+				strings.write_string(b,"<a:solidFill>")
+				write_srgb_clr(b,deck.ink_color(style.ink,color))
+				strings.write_string(b,"</a:solidFill>")
+			}
+			write_latin(b,deck.font_name(fonts,style.family))
+			strings.write_string(b,"</a:rPr><a:t>")
 			xml_write_escaped(b,text[at:next])
 			strings.write_string(b,"</a:t></a:r>")
 			at=next
@@ -650,7 +663,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 }
 
 @(private = "file")
-build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field) {
+build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field, fonts:^deck.Font_Table) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
@@ -659,8 +672,8 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field) {
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>` + "\n")
-	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_field_paragraphs(b,notes,1200,{0,0,0,255})
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/>`)
+	write_field_paragraphs(b,notes,1200,{0,0,0,255},fonts)
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
@@ -671,6 +684,7 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field) {
 @(private = "file")
 build_slide_xml :: proc(
 	colors: deck.Palette,
+	fonts:^deck.Font_Table,
 	b: ^strings.Builder,
 	placement: PPTX_Slide_Placement,
 	slide: ^deck.Slide,
@@ -694,22 +708,22 @@ build_slide_xml :: proc(
 		case slide.title.info.id:
 			strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, placement.title)
-			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-			write_field_paragraphs(b, &slide.title, 3600, colors.title)
+			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+			write_field_paragraphs(b, &slide.title, 3600, colors.title,fonts)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case slide.body.info.id:
 			strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, placement.body)
-			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-			write_field_paragraphs(b, &slide.body, 2200, colors.body, true)
+			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+			write_field_paragraphs(b, &slide.body, 2200, colors.body,fonts,true)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case:
 			if box := deck.text_box(slide, id); box != nil {
 				fmt.sbprintf(b,`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>`, 4+len(shapes)+at)
 				r := box.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
-				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/>`)
-				write_field_paragraphs(b, &box.field, int(box.points)*100, colors.body)
+				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>`)
+				write_field_paragraphs(b, &box.field, int(box.default_points)*100, colors.body,fonts)
 				strings.write_string(b,`</p:txBody></p:sp>`)
 			} else {
 				for sh, i in shapes {
@@ -844,7 +858,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(deck.palette(d.theme), &xml, placement, slide, shapes, media[:], slide_media[:])
+		build_slide_xml(deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 
@@ -852,7 +866,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", slide_num)
 		zip_add_string(&z, rels_path, strings.to_string(xml))
 
-		build_notes_slide_xml(&xml, &slide.notes)
+		build_notes_slide_xml(&xml, &slide.notes,&d.fonts)
 		notes_path := fmt.bprintf(path_buf[:], "ppt/notesSlides/notesSlide%d.xml", slide_num)
 		zip_add_string(&z, notes_path, strings.to_string(xml))
 

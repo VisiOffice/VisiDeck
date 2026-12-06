@@ -17,7 +17,7 @@ THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
 Canvas_Storage :: struct {
 	objects: Object_Menus,
 	picture_views: Picture_Views,
-	box_spans: [dynamic]dagda.Text_Style_Span,
+	box_spans: [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	labels: [LAYER_STYLES]dagda.Label_Style_Entry,
 	styled: [LAYER_STYLES]dagda.Styled_Text_Entry,
 	elements: [ELEMENT_COUNT]dagda.Canvas_Element,
@@ -82,7 +82,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 
 	for field, i in ([2]^deck.Field{&s.title, &s.body}) {
 		id := field.info.id ~ mask
-		w.format.styled[3+2*slot+i] = styled_entry(id,field.format)
+		set_styled(w,3+2*slot+i,id,field.format,sheet.width/960)
 		rect := field.rect
 		if field.info.id == w.box.drag.target.id { rect = w.box.drag.preview }
 		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)

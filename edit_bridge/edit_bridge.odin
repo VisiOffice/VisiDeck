@@ -10,7 +10,7 @@ EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: 14 * deck.MAX_SLIDES
+MAX_EDITS :: 24 * deck.MAX_SLIDES
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -97,7 +97,7 @@ advertise_fields :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on:
 		s := deck.slide_by_id(d,id)
 		for f in ([3]^deck.Field{&s.title,&s.body,&s.notes}) {
 			if f==&s.body && body_on!=0 && body_on!=id { continue }
-			for name in ([2]string{CHAR_STYLE, PARA_ALIGN}) {
+			for name in FORMAT_EDITS {
 				edits[extra_at] = {object_id=f.info.id,edit=name,argument=.Text}
 				extra_at+=1
 			}
@@ -119,14 +119,15 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 	for slide_id in d.order[:d.count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
-			for op in ([3]dagda.Advertised_Edit{
+			for op in ([4]dagda.Advertised_Edit{
+				{object_id=dagda.Object_Id(slide.id),edit="set_default_font",argument=.Text},
 				{object_id = dagda.Object_Id(slide.id), edit = "insert_text_box", argument = .Rect},
 				{object_id = slide.title.info.id, edit = "restack", argument = .Text},
 				{object_id = slide.body.info.id, edit = "restack", argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
 			for box in slide.boxes {
 				if !box.live { continue }
-				for op in ([7]Shape_Edit{{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}}) {
+				for op in ([10]Shape_Edit{{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}}) {
 					edits[extra_at] = {object_id = box.field.info.id, edit = op.name, argument = op.argument}
 					extra_at += 1
 				}
@@ -147,8 +148,8 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := 14*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
-	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 7*(deck.layer_count(s)-len(s.shapes)-2) }
+	max_edits := 24*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
+	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*(deck.layer_count(s)-len(s.shapes)-2) }
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
 	} else {
@@ -270,7 +271,7 @@ preview :: proc(
 		check = insert_box_edit(b.d, target, arg.rect, {}, false)
 	} else if edit == EDIT_SET_RECT {
 		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
-	} else if edit == CHAR_STYLE || edit == PARA_ALIGN {
+	} else if is_format_edit(edit) {
 		check = format_edit(b.d,target,edit,arg.text,{},false)
 	} else if edit != EDIT_REPLACE_TEXT {
 		check = shape_edit(b.d, target, edit, arg.text, {}, false)
@@ -313,7 +314,7 @@ handle_edit :: proc(
 		ctx.commit_res = insert_box_edit(ctx.d, target, arg.rect, ctx.actor, true)
 	} else if edit == EDIT_SET_RECT {
 		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
-	} else if edit == CHAR_STYLE || edit == PARA_ALIGN {
+	} else if is_format_edit(edit) {
 		ctx.commit_res = format_edit(ctx.d,target,edit,arg.text,ctx.actor,true)
 	} else if edit != EDIT_REPLACE_TEXT {
 		ctx.commit_res = shape_edit(ctx.d, target, edit, arg.text, ctx.actor, true)

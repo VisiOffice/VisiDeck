@@ -176,7 +176,7 @@ picture_fill_is_one_geometry_edit_in_v8 :: proc(t: ^testing.T) {
 	bytes, e := deck.save(d)
 	defer delete(bytes)
 	testing.expect_value(t, e, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(bytes, 8), u32(8))
+	testing.expect_value(t, deck.get_u32(bytes, 8), u32(9))
 	testing.expect_value(t, deck.load(d, bytes), deck.Codec_Error.None)
 	_, sh, _ = deck.find_shape(d, id)
 	testing.expect_value(t, sh.rect, expected)

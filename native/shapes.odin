@@ -85,7 +85,7 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	if command == .Smaller_Text || command == .Larger_Text {
 		b := deck.text_box(deck.slide_by_id(w.doc, w.selected), id)
 		if b == nil { return false }
-		points := clamp(int(b.points)+(command == .Smaller_Text ? -2 : 2), 1, 400)
+		points := clamp(int(b.default_points)+(command == .Smaller_Text ? -2 : 2), 1, 400)
 		return deck.set_box_size(w.doc, {id, b.field.revision}, points, actor).changed
 	}
 	return run_layer_command(w, id, command, actor)
@@ -119,6 +119,10 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 		g := sdlhost.Graphic{id=id, fill = sh.fill, stroke = sh.outline, stroke_width = f32(sh.outline_width)*scale,
 			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},
 			end = {f32((sh.line_ends>>2)&1), f32((sh.line_ends>>3)&1)}}
+		if preview:=w.appearance.preview; preview.id==sh.id {
+			if preview.property==.Fill { g.fill=preview.color }
+			if preview.property==.Outline { g.stroke=preview.color }
+		}
 		if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
 			visible := deck.visible_picture_rect(rect)

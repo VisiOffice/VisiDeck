@@ -1058,7 +1058,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3, 4, 5, 6, 7, 8), version
+    assert version in (1, 2, 3, 4, 5, 6, 7, 8, 9), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1084,12 +1084,14 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
                 assert version >= 7
                 for _ in range(3):
                     runs, aligns = struct.unpack_from("<II", raw, at)
-                    at += 8 + runs * 9 + aligns * 5
+                    at += 8 + runs * (16 if version >= 9 else 9) + aligns * 5
             if shapes & (1 << 30):
-                assert version == 8
+                assert version >= 8
                 at += 4 + struct.unpack_from("<I", raw, at)[0]
         slides.append((slide, title, text, body, body_text))
     asset_end = len(raw) - 4 - int(version >= 6)
+    if version >= 9 and raw[-5] & 128:
+        asset_end -= 4 + struct.unpack_from("<I", raw, asset_end - 4)[0]
     while version >= 4 and at < asset_end:
         size, = struct.unpack_from("<I", raw, at + 32)
         at += 36 + size
@@ -1339,7 +1341,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (8, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (9, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1347,7 +1349,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (8, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (9, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -2203,7 +2205,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (8, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (9, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -3454,7 +3456,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 8 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 9 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3588,7 +3590,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 8 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 9 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
@@ -4178,7 +4180,7 @@ def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         w.key("ctrl+s")
         w.settle()
         saved = doc.read_bytes()
-        assert struct.unpack_from("<I", saved, 8)[0] == 8 and saved[-5] == 1
+        assert struct.unpack_from("<I", saved, 8)[0] == 9 and saved[-5] == 1
         assert w.quit() == 0
         w = Window(binary, sock, capture, doc, save_as_file=choice)
         check_editor("Office Dark")
@@ -4198,8 +4200,12 @@ def check_theme_exports(tmp: Path) -> None:
         ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
               "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
         assert root.find(".//p:bg/p:bgPr/a:solidFill/a:srgbClr", ns).get("val") == expected[0]
-        runs = {r.find("a:t", ns).text: r.find("a:rPr/a:solidFill/a:srgbClr", ns).get("val")
-                for r in root.findall(".//a:r", ns)}
+        runs = {}
+        for body in root.findall(".//p:txBody", ns):
+            default = body.find("a:lstStyle/a:lvl1pPr/a:defRPr/a:solidFill/a:srgbClr", ns)
+            for run in body.findall(".//a:r", ns):
+                color = run.find("a:rPr/a:solidFill/a:srgbClr", ns)
+                runs[run.findtext("a:t", namespaces=ns)] = (default if color is None else color).get("val")
         assert runs == {"Deck title": expected[1], "Body text": expected[2]}, runs
 
     if not shutil.which("soffice") or not shutil.which("pdftoppm"):
@@ -4410,7 +4416,7 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
             w.key("ctrl+s")
             w.settle()
             assert w.quit() == 0
-            assert struct.unpack_from("<I", doc.read_bytes(), 8)[0] == 8
+            assert struct.unpack_from("<I", doc.read_bytes(), 8)[0] == 9
             w = Window(binary, sock, capture, doc, save_as_file=chooser)
             canvas_pixels(SLIDE_ROLE, background)
             canvas_pixels("thumbnail.background", background)
@@ -4462,6 +4468,88 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
                 return tuple(pixels[i:i+3])
             check_pixels(pdf, pdf_pixel)
     print("[pictures] portrait and landscape crops survive undo, save and reopen in editor, thumbnail, Present, PDF and PPTX")
+
+
+def await_state(predicate, description, timeout=6):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = predicate()
+        if value:
+            return value
+        assert time.monotonic() < deadline, description
+        time.sleep(0.015)
+
+
+def check_caption_appearance(w, agent, doc, tmp, choice):
+    def invoke(element):
+        code, result = agent.call("invoke", str(element["id"]), "activate")
+        assert code == 0 and result["ok"], result
+
+    def edit(element, op, *arg):
+        oid = str(element["id"])
+        code, edits = agent.call("edits", oid)
+        assert code == 0 and any(e["name"] == op for e in edits["edits"]), edits
+        args = (oid, op, str(edits["revision"]), *arg)
+        before = agent.status()
+        assert agent.call("preview", *args)[0] == 0 and agent.status() == before
+        code, result = agent.call("commit", *args)
+        assert code == 0, result
+        await_state(lambda: agent.status() == (before[0]+1, before[1]+1), op)
+        assert agent.call("commit", *args)[1]["error"] == "Stale_Revision"
+
+    credit, caption = agent.elements("slide.text_box")
+    edit(caption, "set_rect", "rect", "550000", "400000", "10000000", "1200000")
+    edit(credit, "set_character_size", "text", f"0,{len(credit['text'])},14")
+    edit(caption, "set_font_family", "text", f"0,{len(caption['text'])},Liberation Serif")
+    caption = next(e for e in agent.elements("slide.text_box") if e["id"] == caption["id"])
+    w.click(*middle(caption))
+    w.key("ctrl+a")
+    for role, name in (("appearance.option", "40"), ("appearance.swatch", "White")):
+        before = agent.status()
+        option = await_state(lambda: next((e for e in agent.any(role) if e["text"] == name and "activate" in e["actions"]), None), name)
+        invoke(option)
+        await_state(lambda: agent.status() == (before[0]+1, before[1]+1), name)
+    invoke(agent.one("insert.rectangle"))
+    shape = await_state(lambda: agent.any("shape.rectangle"), "outlined rectangle")[0]
+    invoke(agent.one("format.shape_fill"))
+    before = agent.status()
+    no_fill = await_state(lambda: next((e for e in agent.any("appearance.swatch") if e["text"] == "No Fill"), None), "No Fill swatch")
+    invoke(no_fill)
+    await_state(lambda: agent.status() == (before[0]+1, before[1]+1), "shape fill undo step")
+    invoke(agent.one("appearance.done"))
+    edit(shape, "set_outline", "text", "#112233FF")
+    before = doc.read_bytes()
+    w.key("ctrl+s")
+    await_state(lambda: doc.read_bytes() != before and agent.one(SAVE_STATUS_ROLE)["text"] == "Saved", "saved v9 appearance")
+    pdf = tmp / "caption-appearance.pdf"
+    choice.write_text(str(pdf))
+    invoke(agent.one("deck.export_pdf"))
+    await_state(lambda: pdf.exists() and pdf.read_bytes().endswith(b"%%EOF\n"), "exported appearance PDF")
+    if shutil.which("pdftohtml"):
+        xml = subprocess.check_output(["pdftohtml", "-xml", "-zoom", "1", "-stdout", str(pdf)], stderr=subprocess.DEVNULL)
+        page = ET.fromstring(xml).find("page")
+        faces = {font.get("id"): font for font in page.findall("fontspec")}
+        caption_text = next(text for text in page.findall("text") if caption["text"] in "".join(text.itertext()))
+        font = faces[caption_text.get("font")]
+        assert font.get("color").lower() == "#ffffff" and int(font.get("size")) == 40, font.attrib
+    pptx = tmp / "caption-appearance.pptx"
+    choice.write_text(str(pptx))
+    invoke(agent.one("deck.export_pptx"))
+    await_state(lambda: pptx.exists() and zipfile.is_zipfile(pptx), "exported caption")
+    ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main", "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    with zipfile.ZipFile(pptx) as pack:
+        root = ET.fromstring(pack.read("ppt/slides/slide1.xml"))
+        spans = {r.findtext("a:t", namespaces=ns): r.find("a:rPr", ns) for r in root.findall(".//a:r", ns)}
+        props = spans[caption["text"]]
+        assert props.get("sz") == "4000" and props.find("a:latin", ns).get("typeface") == "Liberation Serif"
+        assert props.find("a:solidFill/a:srgbClr", ns).get("val") == "FFFFFF"
+        assert spans[credit["text"]].get("sz") == "1400"
+        assert root.find(".//p:spPr[a:noFill]/a:ln/a:solidFill/a:srgbClr", ns).get("val") == "112233"
+    if shutil.which("soffice"):
+        out = tmp / "caption-lo"
+        out.mkdir()
+        done = subprocess.run(["soffice", "-env:UserInstallation=" + (tmp/"caption-profile").as_uri(), "--headless", "--convert-to", "pdf", "--outdir", str(out), str(pptx)], capture_output=True, text=True, timeout=45)
+        assert done.returncode == 0 and "repair" not in (done.stdout + done.stderr).lower() and (out/"caption-appearance.pdf").is_file(), done
 
 
 def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -4562,6 +4650,23 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         w = Window(binary, sock, capture, doc)
         assert stack() == ids
         assert [e["text"] for e in agent.elements("slide.text_box")] == ["Photo by Ada", "Mountains at sunset!"]
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc, save_as_file=choice)
+        check_caption_appearance(w, agent, doc, tmp, choice)
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc)
+        for role, threshold in (("thumbnail.text_box", 2), ("present.text_box", 25)):
+            if role.startswith("present"):
+                w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+            def white_caption():
+                boxes = [e for e in agent.any(role) if e["text"].endswith("!")]
+                if not boxes:
+                    return False
+                image = w.screenshot(role)
+                return image.count(boxes[0]["bounds"], (255, 255, 255)) >= threshold
+            await_state(white_caption, role + " shows white glyphs over the pink photo")
+        w.key("escape")
+        await_state(lambda: agent.any(SLIDE_ROLE), "editor after Present")
         assert w.quit() == 0
     finally:
         w.close()

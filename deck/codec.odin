@@ -34,7 +34,9 @@
 // v2 records end after the body. v1 records end after the title.
 // Older documents acquire default geometry and empty notes when loaded.
 // v1–v4 slides receive the Title and Content preset for Reset.
-// Save always writes v8, including the IDs allocated during migration.
+// v9 stores an optional font table after the image assets. Bit 7 of the theme
+// marks its presence. A trailing u32 length permits validating it before runs.
+// Save always writes v9, including the IDs allocated during migration.
 //
 // The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 200).
 // The record layout is independent of those limits. Older readers
@@ -63,7 +65,7 @@ import "dagda:dagda"
 
 FORMAT_MAGIC :: "VISIDECK"
 // v3 introduced text geometry and notes. v4 added shapes and pictures. v5 adds the layout preset.
-FORMAT_VERSION :: 8
+FORMAT_VERSION :: 9
 FORMAT_THEME_SIZE :: 1
 FORMAT_VERSION_2 :: 2
 FORMAT_VERSION_1 :: 1
@@ -190,7 +192,7 @@ saved_size_with_pictures :: proc(deck: ^Deck, used: map[Image_Hash]bool) -> (siz
 		notes[i] = len(slide.notes.text)
 	}
 	base := document_size(lengths[:deck.count], bodies=bodies[:deck.count], notes=notes[:deck.count]) or_return
-	total := u64(base) + u64(shape_count(deck))*SHAPE_RECORD_SIZE
+	total := u64(base) + u64(font_bytes(&deck.fonts)) + u64(shape_count(deck))*SHAPE_RECORD_SIZE
 	for id in deck.order[:deck.count] {
 		slide := slide_by_id(deck, id)
 		extra := layer_bytes(slide)
@@ -253,7 +255,8 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 			at += copy(dst[at:], pic.bytes)
 		}
 	}
-	dst[at] = u8(deck.theme)
+	at = write_fonts(dst,at,&deck.fonts)
+	dst[at] = u8(deck.theme) | (deck.fonts.count == 0 ? 0 : 128)
 	at += FORMAT_THEME_SIZE
 	at = put_u32(dst, at, hash.crc32(dst[:at]))
 	return at, .None
@@ -280,6 +283,9 @@ save :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: C
 // One slide of a parsed document. body is zero and body_text empty for
 // a slide of a version 1 document, which has no body to name.
 Saved_Slide :: struct {
+	version:u32,
+	family_count:u8,
+	font_data:[]u8,
 	formats: [3][]u8,
 	extension: []u8,
 	layout: Slide_Layout,
@@ -294,7 +300,7 @@ Saved_Slide :: struct {
 	title_rect, body_rect: Box_Rect,
 }
 
-// parse checks a whole document, of version 1 through 6, and returns its
+// parse checks a whole document, of version 1 through 9, and returns its
 // slides in presentation order: the first count entries of slides. The
 // Text and shape records borrow data. Image verification uses temporary storage.
 parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
@@ -380,7 +386,7 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 			if formatted {
 				begin := at
 				for _ in 0..<3 {
-					at,ok = format_end(data,at)
+					at,ok = format_end(data,at,version)
 					if !ok { return {},0,.Truncated }
 				}
 				if at-begin == 24 { return {},0,.Corrupt }
@@ -398,12 +404,23 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 		return {}, 0, .Truncated
 	}
 	assets: []u8
+	font_data: []u8
+	fonts: Font_Table
+	end := len(data)-FORMAT_CHECKSUM_SIZE-theme_size
+	if version >= 9 && data[end]&128 != 0 {
+		if end-at < 4 { return {},0,.Corrupt }
+		length := u64(get_u32(data,end-4))
+		if length > u64(end-4-at) { return {},0,.Corrupt }
+		font_data = data[end-4-int(length):end-4]
+		if !read_fonts(font_data,&fonts) { return {},0,.Corrupt }
+		end -= 4+int(length)
+	}
 	if has_shapes {
-		assets = data[at:len(data)-FORMAT_CHECKSUM_SIZE-theme_size]
-		at += len(assets)
+		assets = data[at:end]
+		at = len(data)-FORMAT_CHECKSUM_SIZE-theme_size
 	}
 	if version >= 6 {
-		if data[at] > u8(Theme.Sand) { return {}, 0, .Corrupt }
+		if (data[at] & (version >= 9 ? 127 : 255)) > u8(Theme.Sand) { return {}, 0, .Corrupt }
 		at += FORMAT_THEME_SIZE
 	}
 	if len(data) - at > FORMAT_CHECKSUM_SIZE || get_u32(data, at) != hash.crc32(data[:at]) {
@@ -416,6 +433,7 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 
 	at = FORMAT_HEADER_SIZE
 	for &saved in slides[:count] {
+		saved.version, saved.family_count = version, fonts.count
 		saved.slide = Slide_Id(get_u64(data, at))
 		saved.title = dagda.Object_Id(get_u64(data, at + 8))
 		text_len := int(get_u32(data, at + 16))
@@ -461,7 +479,7 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 			at += len(saved.shapes)
 			if raw&FORMAT_PRESENT!=0 {
 				for &f in saved.formats {
-					end,_ := format_end(data,at)
+					end,_ := format_end(data,at,version)
 					f = data[at:end]
 					at = end
 				}
@@ -501,12 +519,13 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 	for saved in slides[:count] {
 		for text, i in ([3][]u8{saved.text, saved.body_text, saved.notes_text}) {
 			if !utf8.valid_string(string(text)) { return {}, 0, .Invalid_Text }
-			if e := validate_format(saved.formats[i], string(text)); e != .None { return {}, 0, e }
+			if e := validate_format(saved.formats[i], string(text), version, fonts.count); e != .None { return {}, 0, e }
 		}
 	}
 	if has_shapes {
 		if e := validate_shapes(slides[:count], ids[:n], assets); e != .None { return {}, 0, e }
 	}
+	slides[0].font_data = font_data
 	return slides, count, .None
 }
 
@@ -591,7 +610,7 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 
 	formats: [3*MAX_SLIDES]Formatting
 	for i in 0..<3*count {
-		f, e := read_format(saved[i/3].formats[i%3], alloc)
+		f, e := read_format(saved[i/3].formats[i%3], alloc, saved[i/3].version)
 		if e!=.None {
 			for t in texts { delete(t,alloc) }
 			for prior in formats[:i] { free_format(prior) }
@@ -651,9 +670,11 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 	deck.slides = {}
 	deck.order = {}
 	deck.count = count
+	deck.fonts = {}
+	if len(saved[0].font_data)>0 { read_fonts(saved[0].font_data,&deck.fonts) }
 	deck.theme = .Office_Light
 	if get_u32(data, 8) >= 6 {
-		deck.theme = Theme(data[len(data)-FORMAT_CHECKSUM_SIZE-FORMAT_THEME_SIZE])
+		deck.theme = Theme(data[len(data)-FORMAT_CHECKSUM_SIZE-FORMAT_THEME_SIZE]&127)
 	}
 	deck.pictures = pics
 	deck.shape_ids = shape_ids

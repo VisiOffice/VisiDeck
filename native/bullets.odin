@@ -65,7 +65,7 @@ bullet_copy :: proc(layout: ^Bullet_Layout, text: string, offset: int, format: d
 	for run in format.runs {
 		if run.start >= offset+len(text) { break }
 		lo, hi := max(offset,run.start), min(offset+len(text),run.end)
-		if hi>lo { deck.add_run(&layout.format,at+lo-offset,at+hi-offset,deck.style_bits(run.style)) }
+		if hi>lo { deck.add_character(&layout.format,at+lo-offset,at+hi-offset,run.style) }
 	}
 	strings.write_string(&layout.text,text)
 }

@@ -552,6 +552,9 @@ independent_text_box_pptx_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, e, deck.Error.None)
 		f := &deck.text_box(s, id).field
 		testing.expect(t, deck.commit(&d, {id, f.revision}, text, {}).changed)
+		testing.expect(t,deck.edit_family(&d,{id,f.revision},0,len(text),"Liberation Serif",{}).changed)
+		testing.expect(t,deck.edit_format(&d,{id,f.revision},{start=0,end=len(text),property=.Size,value={size=u16(4000-2600*i)}},{}).changed)
+		testing.expect(t,deck.edit_format(&d,{id,f.revision},{start=0,end=len(text),property=.Ink,value={ink=0x01ffffff}},{}).changed)
 		testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start = 0, end = len(text), bit = deck.ITALIC, enabled = true}, {}).changed)
 	}
 	b := &s.boxes[1]
@@ -568,7 +571,11 @@ independent_text_box_pptx_round_trip :: proc(t: ^testing.T) {
 		b := deck.text_box(s, deck.layer_id(s, ordinal))
 		if !testing.expect(t, b != nil) { return }
 		testing.expect_value(t, string(b.field.text), i == 0 ? "Caption" : "Credit")
-		testing.expect_value(t, b.points, u16(24-10*i))
+		style:=deck.character_at(b.field.format,0)
+		testing.expect_value(t,deck.font_name(&reopened.fonts,style.family),"Liberation Serif")
+		testing.expect_value(t,style.size,u16(4000-2600*i))
+		testing.expect_value(t,style.ink,u32(0x01ffffff))
+		testing.expect_value(t, b.default_points, u16(24-10*i))
 		testing.expect_value(t, b.field.rect.y, 200+i32(i)*1000000)
 		testing.expect_value(t, deck.style_at(b.field.format, 0), deck.ITALIC)
 	}

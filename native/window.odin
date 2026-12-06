@@ -228,7 +228,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline, body, notes pane and placeholder; then the toolbar. The menus
 // are not canvas elements: the host draws them.
-ELEMENT_COUNT :: THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: 6 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -238,10 +238,11 @@ Field :: struct {
 	row_ids:  [Slide_Command]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 7 * deck.MAX_SLIDES + 7 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	format: Format_View,
+	appearance: Appearance_View,
 	shapes: Shape_View,
 	thumbs: Thumbnails,
 	sorter: Sorter,
@@ -249,7 +250,7 @@ Window :: struct {
 	slide_layout: Layout_View,
 	placement: Placement,
 	box_styles_used: int,
-	span_storage: ^[dynamic]dagda.Text_Style_Span,
+	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	placeholders: [2+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
@@ -293,7 +294,7 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [len(TOOLBAR_COMMANDS)]dagda.Tooltip,
+	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)]dagda.Tooltip,
 	notes_toggle: [4]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
@@ -379,7 +380,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
+VIEW_ID_COUNT :: APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -419,6 +420,8 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	ids[n] = &w.page_down_id
 	n += 1
+	for &id in w.appearance.menu_ids { ids[n]=&id; n+=1 }
+	for &id in w.appearance.ids { ids[n]=&id; n+=1 }
 	for &id in w.format.ids { ids[n]=&id; n+=1 }
 	for &id in w.toolbar_ids[TOOLBAR_PRESENT+1:] { ids[n]=&id; n+=1 }
 	for &id in w.file.view_ids {
@@ -916,6 +919,7 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 			return true
 		}
 	}
+	if w.appearance.panel!=nil && id==w.appearance.ids[6] { w.appearance.panel=nil; return true }
 	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
 		return true
 	}
@@ -1017,9 +1021,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	headline := headline_id(w, title.object.id)
 	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
 	s := deck.slide_by_id(w.doc,w.selected)
-	w.format.styled[0] = styled_entry(headline,s.title.format)
-	w.format.styled[1] = styled_entry(s.body.info.id,s.body.format)
-	w.format.styled[2] = styled_entry(s.notes.info.id,s.notes.format)
+	set_styled(w,0,headline,s.title.format,editor_slide_bounds(w).width/960)
+	set_styled(w,1,s.body.info.id,s.body.format,editor_slide_bounds(w).width/960)
+	set_styled(w,2,s.notes.info.id,s.notes.format,editor_slide_bounds(w).width/960)
 	box_sync(w, title, body, headline)
 	for slide, slot in order[start:end] {
 		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, thumbnail_bounds(slot,count), w.elements[n:])
@@ -1030,8 +1034,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += 1
 	w.placeholders = {0 = {id = headline, text = "Click to add title"}, 1 = {id = body.object.id, text = "Click to add text"}}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
-		w.format.typing_entry[0] = {id=w.format.selection.id, style={
-			bold=bits & deck.BOLD != 0, italic=bits & deck.ITALIC != 0, underline=bits & deck.UNDERLINE != 0}}
+		style := canvas_character(bits,slide_bounds.width/960)
+		// Preedit inherits surrounding runs. An explicit off must override that inheritance.
+		style.bold = bits.bits & deck.BOLD != 0
+		style.italic = bits.bits & deck.ITALIC != 0
+		style.underline = bits.bits & deck.UNDERLINE != 0
+		w.format.typing_entry[0] = {id=w.format.selection.id,style=style}
 	}
 	first_layer := n
 	if err == .None && headline != 0 {
@@ -1059,7 +1067,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	for &el in w.elements[:n] {
 		el.bounds.y -= lift
 	}
-	n += toolbar_elements(w, w.elements[n:])
+	if w.appearance.panel==nil { n += toolbar_elements(w,w.elements[n:]) }
+	n += appearance_elements(w,w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
@@ -1079,7 +1088,19 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	splice: Maybe(deck.Text_Splice)
 	if w.format.pending_id == field { splice=w.format.pending }
 	w.format.pending_id=0
+	previous := w.doc.fonts
+	if hint,ok:=splice.?; ok {
+		if name,chosen:=w.appearance.pending_family.?; chosen {
+			style:=hint.style.? or_else deck.Character{}
+			id,accepted:=deck.intern_font(&w.doc.fonts,name)
+			if !accepted { return false }
+			style.family=id
+			hint.style=style
+			splice=hint
+		}
+	}
 	res := deck.commit(w.doc, deck.target_of(snapshot), new_text, PERSON,splice)
+	if !res.changed { w.doc.fonts=previous }
 	return res.err == .None && res.changed
 }
 
@@ -1161,7 +1182,7 @@ window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edi
 	if edit == bridge.EDIT_SET_RECT {
 		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
 	}
-	if edit == bridge.CHAR_STYLE || edit == bridge.PARA_ALIGN {
+	if bridge.is_format_edit(edit) {
 		return bridge.map_deck_error(bridge.format_edit(w.doc, target, edit, arg.text, {}, false).err)
 	}
 	if edit != bridge.EDIT_REPLACE_TEXT {
@@ -1194,6 +1215,8 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,
 		menu_checks           = w.menus.checks[:],
+		dropdowns=w.appearance.dropdowns[:], on_dropdown=appearance_dropdown,
+		color_pickers=w.appearance.pickers[:], on_color=appearance_color,
 		submenus              = w.slide_layout.submenus[:],
 		text_placeholders     = w.placeholders[:],
 		typing_styles         = w.format.typing_entry[:],

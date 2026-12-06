@@ -8,6 +8,15 @@ import deck "../deck"
 CHAR_STYLE :: "set_character_style"
 PARA_ALIGN :: "set_paragraph_alignment"
 
+FAMILY :: "set_font_family"
+SIZE :: "set_character_size"
+INK :: "set_text_color"
+FORMAT_EDITS :: [?]string{CHAR_STYLE,PARA_ALIGN,FAMILY,SIZE,INK}
+is_format_edit :: proc(name:string) -> bool {
+	for candidate in FORMAT_EDITS { if name==candidate { return true } }
+	return false
+}
+
 // UTF-8 byte range followed by bold|italic|underline,on|off or left|center|right.
 format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
 	f, e := deck.resolve(d, target)
@@ -33,6 +42,24 @@ format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: 
 		}
 		if state != "on" && state != "off" { return bad }
 		op.enabled = state == "on"
+	} else if edit==FAMILY {
+		return deck.edit_family(d,target,op.start,op.end,arg,actor,apply)
+	} else if edit==SIZE {
+		op.property = .Size
+		if arg!="inherit" {
+			size,ok := deck.parse_points(arg)
+			if !ok { return bad }
+			op.value.size = size
+		}
+	} else if edit==INK {
+		op.property = .Ink
+		if arg!="inherit" {
+			if len(arg)!=7 || arg[0]!='#' { return bad }
+			read:int
+			value,ok := strconv.parse_uint(arg[1:],16,&read)
+			if !ok || read!=6 { return bad }
+			op.value.ink = deck.INK_PRESENT | u32(value)
+		}
 	} else {
 		switch arg {
 		case "left":   op.align = .Left

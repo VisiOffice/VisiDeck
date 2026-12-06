@@ -72,6 +72,7 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 		return false
 	}
 	if hit.has_target {
+		for id in w.appearance.ids[:7] { if hit.target_id==id { return true } }
 		for id in w.toolbar_ids[4:] { if hit.target_id == id { return true } }
 		return hit.target_id == w.status_id || hit.target_id == w.save_status_id
 	}

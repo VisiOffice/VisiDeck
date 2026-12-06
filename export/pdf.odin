@@ -227,7 +227,7 @@ Body_Line :: struct {
 // wrap_at_grapheme matches native/bullets.odin's bullet_wrap_at: prefer the
 // last space that fits, falling back to a grapheme boundary for a long word.
 @(private = "file")
-wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width: f32) -> int {
+wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width: f32, field:^deck.Field=nil) -> int {
 	it := utf8.decode_grapheme_iterator_make(text)
 	advance: f32
 	end, last_space := 0, 0
@@ -239,7 +239,7 @@ wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width
 		if cluster == " " {
 			last_space = end
 		}
-		advance += measure_text_pt(fonts, cluster, font_pt)
+		advance += measure_text_pt(fonts, cluster, pdf_point_at(field,text,end,font_pt))
 		if advance > width {
 			if last_space > 0 {
 				return last_space
@@ -251,7 +251,7 @@ wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width
 }
 
 @(private = "file")
-layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, max_w: f32, out: ^[dynamic]Body_Line) {
+layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, max_w: f32, out: ^[dynamic]Body_Line, field:^deck.Field=nil) {
 	if len(source) == 0 {
 		return
 	}
@@ -284,7 +284,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 				first := true
 				line_width := available - marker
 				for len(remaining) > 0 {
-					cut := wrap_at_grapheme(fonts, remaining, font_pt, line_width)
+					cut := wrap_at_grapheme(fonts, remaining, font_pt, line_width,field)
 					line_indent := first ? indent : indent + hanging
 					append(out, Body_Line{
 						x         = MARGIN_X + f32(line_indent) * space,
@@ -302,7 +302,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 			}
 		} else {
 			clear(&plain_lines)
-			wrap_paragraph(fonts, line, font_pt, max_w, &plain_lines)
+			wrap_paragraph(fonts, line, font_pt, max_w, &plain_lines,field)
 			for pl in plain_lines {
 				append(out, Body_Line{
 					x    = MARGIN_X,
@@ -350,7 +350,7 @@ layout_body :: proc(
 // points, preferring word boundaries and falling back to rune boundaries for
 // words wider than max_w. Returned slices borrow text.
 @(private = "file")
-wrap_paragraph :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: f32, out: ^[dynamic]string) {
+wrap_paragraph :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: f32, out: ^[dynamic]string, field:^deck.Field=nil) {
 	if len(text) == 0 {
 		append(out, "")
 		return
@@ -375,7 +375,7 @@ wrap_paragraph :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: 
 			if size <= 0 {
 				break
 			}
-			rw := measure_rune_pt(fonts, r, font_pt)
+			rw := measure_rune_pt(fonts, r, pdf_point_at(field,text,i,font_pt))
 			if width + rw > max_w && i > line_start {
 				if last_space_end > line_start {
 					i = last_space_end
@@ -401,7 +401,7 @@ wrap_paragraph :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: 
 }
 
 @(private = "file")
-wrap_text :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: f32, out: ^[dynamic]string) {
+wrap_text :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: f32, out: ^[dynamic]string, field:^deck.Field=nil) {
 	if len(text) == 0 {
 		return
 	}
@@ -412,7 +412,7 @@ wrap_text :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: f32, 
 			if len(para) > 0 && para[len(para) - 1] == '\r' {
 				para = para[:len(para) - 1]
 			}
-			wrap_paragraph(fonts, para, font_pt, max_w, out)
+			wrap_paragraph(fonts, para, font_pt, max_w, out,field)
 			start = i + 1
 		}
 	}
@@ -623,22 +623,52 @@ emit_text_line :: proc(
 @(private = "file")
 // Wrapped lines borrow slices of the source field. Locate each run in the
 // original UTF-8 text even when a bullet prefix or wrap space was omitted.
+pdf_point_at :: proc(field:^deck.Field,text:string,offset:int,base:f32) -> f32 {
+	if field==nil || len(field.format.runs)==0 || len(text)==0 { return base }
+	start:=int(uintptr(raw_data(text))-uintptr(raw_data(field.text)))
+	size:=deck.character_at(field.format,start+offset).size
+	return size==0 ? base : f32(size)/100
+}
+
+line_points :: proc(field:^deck.Field,line:string,base:f32) -> f32 {
+	if len(line)==0 { return base }
+	at:=int(uintptr(raw_data(line))-uintptr(raw_data(field.text)))
+	end:=at+len(line)
+	height:f32
+	for at<end {
+		c,next:=deck.character_segment(field.format,at,end)
+		height=max(height,c.size==0 ? base : f32(c.size)/100)
+		at=next
+	}
+	return height
+}
+
 emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "") {
 	if len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,active,line,x,y,pt,prefix); return }
 	start := len(line)>0 ? int(uintptr(raw_data(line))-uintptr(raw_data(f.text))) : 0
 	a := deck.alignment_at(f.format,deck.paragraph_at(string(f.text),start))
 	prefix_w := measure_text_pt(fonts,prefix,pt)
-	spare := max(0,width-prefix_w-measure_text_pt(fonts,line,pt))
+	advance:f32
+	for at:=0;at<len(line); {
+		c,next:=deck.character_segment(f.format,start+at,start+len(line))
+		advance+=measure_text_pt(fonts,line[at:next-start],c.size==0 ? pt : f32(c.size)/100)
+		at=next-start
+	}
+	spare := max(0,width-prefix_w-advance)
 	pen := x + (a == .Center ? spare/2 : a == .Right ? spare : 0)
 	if prefix!="" { emit_text_line(b,active,prefix,pen,y,pt); pen+=prefix_w }
 	for at:=0; at<len(line); {
-		bits, next := deck.style_segment(f.format, start+at, start+len(line))
+		c, next := deck.character_segment(f.format, start+at, start+len(line))
 		end := next - start
 		part := line[at:end]
-		w := measure_text_pt(fonts,part,pt)
-		fmt.sbprintf(b,"q %.4f %.4f %.4f RG\n",f32(color.r)/255,f32(color.g)/255,f32(color.b)/255)
-		emit_text_line(b,active,part,pen,y,pt,bits=bits)
-		if bits&deck.UNDERLINE!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y-pt*0.12,w,pt*0.055) }
+		bits:=c.bits
+		points:=c.size==0 ? pt : f32(c.size)/100
+		ink:=deck.ink_color(c.ink,color)
+		w := measure_text_pt(fonts,part,points)
+		fmt.sbprintf(b,"q %.4f %.4f %.4f RG\n",f32(ink.r)/255,f32(ink.g)/255,f32(ink.b)/255)
+		write_pdf_color(b,ink)
+		emit_text_line(b,active,part,pen,y,points,bits=bits)
+		if bits&deck.UNDERLINE!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y-points*0.12,w,points*0.055) }
 		strings.write_string(b,"Q\n")
 		pen+=w
 		at=end
@@ -935,7 +965,7 @@ emit_slide_stream :: proc(
 	// Measure at the stock width so resizing or moving the title does
 	// not move the independently positioned body.
 	clear(title_lines)
-	wrap_text(fonts, title.text, TITLE_FONT_PT, CONTENT_WIDTH, title_lines)
+	wrap_text(fonts, title.text, TITLE_FONT_PT, CONTENT_WIDTH, title_lines,&slide.title)
 	title_ascent := TITLE_FONT_PT * primary_ascent_ratio
 	body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
 		MARGIN_TOP + title_ascent + f32(len(title_lines)) * TITLE_LINE_PT - 18 + 24)
@@ -945,10 +975,10 @@ emit_slide_stream :: proc(
 		{MARGIN_X, body_top, CONTENT_WIDTH, max(BODY_LINE_PT, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
 	if title_box.width != CONTENT_WIDTH {
 		clear(title_lines)
-		wrap_text(fonts, title.text, TITLE_FONT_PT, title_box.width, title_lines)
+		wrap_text(fonts, title.text, TITLE_FONT_PT, title_box.width, title_lines,&slide.title)
 	}
 	clear(body_lines)
-	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines)
+	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines,&slide.body)
 
 	// Slide sheet background.
 	write_pdf_color(cb, colors.background)
@@ -968,8 +998,8 @@ emit_slide_stream :: proc(
 				if y < PAGE_HEIGHT - title_box.y - title_box.height {
 					break
 				}
-				emit_field_line(cb, fonts, active_fonts, &slide.title, line, title_box.x, y, TITLE_FONT_PT, title_box.width, colors.title)
-				y -= TITLE_LINE_PT
+				emit_field_line(cb, fonts, active_fonts, &slide.title, line, title_box.x, y-(line_points(&slide.title,line,TITLE_FONT_PT)-TITLE_FONT_PT)*primary_ascent_ratio, TITLE_FONT_PT, title_box.width, colors.title)
+				y -= TITLE_LINE_PT * line_points(&slide.title,line,TITLE_FONT_PT)/TITLE_FONT_PT
 			}
 
 			// Subtle horizontal rule separating title and body.
@@ -986,25 +1016,27 @@ emit_slide_stream :: proc(
 					break
 				}
 				if line.is_bullet {
-					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body, prefix = "• ")
+					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(&slide.body,line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body, prefix = "• ")
 				} else if len(line.text) > 0 {
-					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body)
+					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(&slide.body,line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body)
 				}
-				body_y -= BODY_LINE_PT
+				body_y -= BODY_LINE_PT * line_points(&slide.body,line.text,BODY_FONT_PT)/BODY_FONT_PT
 			}
 		case:
 			if box := deck.text_box(slide, id); box != nil {
 				r := deck.slide_bounds(box.field.rect, page)
-				size := f32(box.points)
+				size := f32(box.default_points)
 				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, colors.body)
 				lines: [dynamic]string
-				wrap_text(fonts, string(box.field.text), size, r.width, &lines)
-				y := PAGE_HEIGHT-r.y-size*primary_ascent_ratio
+				wrap_text(fonts, string(box.field.text), size, r.width, &lines,&box.field)
+				top := PAGE_HEIGHT-r.y
 				for line in lines {
+					height:=line_points(&box.field,line,size)
+					y:=top-height*primary_ascent_ratio
 					if y<PAGE_HEIGHT-r.y-r.height { break }
 					emit_field_line(cb, fonts, active_fonts, &box.field, line, r.x, y, size, r.width, colors.body)
-					y -= size*1.2
+					top -= height*1.2
 				}
 				delete(lines)
 				strings.write_string(cb, "Q\n")
@@ -1340,7 +1372,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			notes, nerr := deck.find_notes(d, slide_id)
 			if nerr == .None && len(notes.text) > 0 {
 				clear(&notes_lines)
-				wrap_text(fonts[:], notes.text, NOTES_FONT_PT, preview_w, &notes_lines)
+				wrap_text(fonts[:], notes.text, NOTES_FONT_PT, preview_w, &notes_lines,&slide.notes)
 				ny := preview_y - NOTES_SLIDE_GAP - NOTES_FONT_PT * primary_ascent_ratio
 				strings.write_string(&cb, "0.14 0.16 0.21 rg\n")
 				for line in notes_lines {

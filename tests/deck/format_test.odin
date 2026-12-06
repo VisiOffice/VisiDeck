@@ -38,7 +38,7 @@ test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	data, saved := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, saved, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(8))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(9))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	again, _ := deck.save(&f.d)
 	defer delete(again)
@@ -64,7 +64,7 @@ test_typing_across_runs_and_paragraphs :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.style_at(f.format, 3), u8(0))
 	testing.expect(t, deck.commit(&d, {id, f.revision}, "aa\naa", PERSON, deck.Text_Splice{2, 2, nil}).changed)
 	testing.expect_value(t, deck.alignment_at(f.format, 1), dagda.Label_H_Align.Center)
-	testing.expect(t, deck.commit(&d, {id, f.revision}, "aa\naa", PERSON, deck.Text_Splice{3, 4, deck.ITALIC}).changed)
+	testing.expect(t, deck.commit(&d, {id, f.revision}, "aa\naa", PERSON, deck.Text_Splice{3, 4, deck.Character{bits=deck.ITALIC}}).changed)
 	testing.expect_value(t, deck.style_at(f.format, 3), deck.ITALIC)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 	testing.expect_value(t, deck.style_at(f.format, 3), deck.BOLD)
@@ -94,4 +94,53 @@ test_corrupt_style_table_is_rejected_before_recovery_or_open :: proc(t: ^testing
 	testing.expect_value(t, deck.load(&d, data), deck.Codec_Error.Corrupt)
 	testing.expect_value(t, d.revision, revision)
 	testing.expect_value(t, deck.style_at(f.format, 4), deck.BOLD)
+}
+
+@(test)
+test_v8_box_defaults_and_v9_appearance_round_trip :: proc(t:^testing.T) {
+	// Generated with the v8 writer at dfe3849, including an italic 14 pt box.
+	legacy:=#load("../fixtures/text-box-v8.vdeck",[]u8)
+	d:deck.Deck
+	defer deck.destroy(&d)
+	if !testing.expect_value(t,deck.load(&d,legacy),deck.Codec_Error.None) { return }
+	s:=deck.slide_by_id(&d,d.order[0])
+	b:=&s.boxes[0]
+	f:=&b.field
+	testing.expect_value(t,b.default_points,u16(14))
+	testing.expect_value(t,deck.character_at(f.format,0),deck.Character{bits=deck.ITALIC})
+	target:=dagda.Action_Target{f.info.id,f.revision}
+	testing.expect_value(t,deck.edit_family(&d,target,0,6,"Liberation Serif",PERSON,false).err,deck.Error.None)
+	testing.expect_value(t,d.fonts.count,u8(0))
+	testing.expect(t,deck.edit_family(&d,target,0,6,"Liberation Serif",PERSON).changed)
+	testing.expect_value(t,deck.edit_family(&d,target,0,6,"Late",PERSON).err,deck.Error.Stale_Revision)
+	testing.expect(t,deck.edit_format(&d,{f.info.id,f.revision},{start=0,end=6,property=.Size,value={size=4000}},PERSON).changed)
+	testing.expect(t,deck.edit_format(&d,{f.info.id,f.revision},{start=0,end=6,property=.Ink,value={ink=0x01ffffff}},PERSON).changed)
+	testing.expect_value(t,deck.undo(&d,PERSON).err,deck.Error.None)
+	testing.expect_value(t,deck.character_at(f.format,0).ink,u32(0))
+	testing.expect_value(t,deck.redo(&d,PERSON).err,deck.Error.None)
+	testing.expect(t,deck.set_default_font(&d,"DejaVu Sans",PERSON).changed)
+	testing.expect_value(t,deck.undo(&d,PERSON).err,deck.Error.None)
+	testing.expect_value(t,d.fonts.default_family,u8(0))
+	testing.expect_value(t,deck.redo(&d,PERSON).err,deck.Error.None)
+	data,err:=deck.save(&d)
+	defer delete(data)
+	if !testing.expect_value(t,err,deck.Codec_Error.None) { return }
+	testing.expect_value(t,deck.get_u32(data,8),u32(9))
+	if !testing.expect_value(t,deck.load(&d,data),deck.Codec_Error.None) { return }
+	field:=&deck.slide_by_id(&d,d.order[0]).boxes[0].field
+	style:=deck.character_at(field.format,0)
+	testing.expect_value(t,style,deck.Character{bits=deck.ITALIC,family=1,size=4000,ink=0x01ffffff})
+	testing.expect_value(t,deck.font_name(&d.fonts,style.family),"Liberation Serif")
+	testing.expect_value(t,deck.font_name(&d.fonts,d.fonts.default_family),"DejaVu Sans")
+	again,e:=deck.save(&d)
+	defer delete(again)
+	testing.expect_value(t,e,deck.Codec_Error.None)
+	testing.expect_value(t,string(again),string(data))
+	// A valid checksum must not mask an out-of-range default font.
+	table_len:=int(deck.get_u32(data,len(data)-9))
+	data[len(data)-9-table_len+1]=255
+	deck.put_u32(data,len(data)-4,hash.crc32(data[:len(data)-4]))
+	revision:=d.revision
+	testing.expect_value(t,deck.load(&d,data),deck.Codec_Error.Corrupt)
+	testing.expect_value(t,d.revision,revision)
 }

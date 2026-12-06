@@ -103,7 +103,7 @@ run :: proc() -> int {
 	storage, storage_err := new(Canvas_Storage)
 	if storage_err != nil { return 1 }
 	defer free(storage)
-	defer delete(storage.box_spans)
+	defer { for spans in storage.box_spans { delete(spans) } }
 	defer release_picture_views(&storage.picture_views)
 	if !window_init(&window, &doc, storage) {
 		fmt.eprintln("could not describe the deck to the window")

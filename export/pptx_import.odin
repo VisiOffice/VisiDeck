@@ -62,28 +62,58 @@ related_part :: proc(rels: ^xml.Document, part, id, kind: string) -> string {
 	return ""
 }
 
-pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: u8) -> u8 {
-	bits := base
+pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character, fonts:^deck.Font_Table) -> (style:deck.Character,ok:bool) {
+	style=base
+	bits := base.bits
 	for name, i in ([3]string{"b", "i", "u"}) {
 		v := xml_attr(d, props, name)
 		if v == "" { continue }
 		flag := u8(1 << uint(i))
 		if v == "0" || v == "false" || v == "none" { bits &~= flag } else { bits |= flag }
 	}
-	return bits
+	style.bits = bits
+	if sz := xml_attr(d,props,"sz"); sz!="" {
+		n,valid := strconv.parse_int(sz)
+		if !valid || n<1 || n>40000 { return {},false }
+		style.size=u16(n)
+	}
+	if fill,found := xml_child(d,props,"solidFill"); found {
+		if rgb,found := xml_child(d,fill,"srgbClr"); found {
+			token:=xml_attr(d,rgb,"val")
+			n,valid:=strconv.parse_uint(token,16)
+			if len(token)!=6 || !valid { return {},false }
+			style.ink=deck.INK_PRESENT|u32(n)
+		}
+	}
+	if latin,found := xml_child(d,props,"latin"); found {
+		style.family,ok=deck.intern_font(fonts,xml_attr(d,latin,"typeface"))
+		if !ok { return {},false }
+	}
+	return style,true
 }
 
-import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator) -> bool {
+import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
 	text := strings.builder_make(allocator = alloc)
 	defer strings.builder_destroy(&text)
 	f.format.runs.allocator, f.format.aligns.allocator = alloc, alloc
+	if ls,found:=xml_child(d,body,"lstStyle");found {
+		if level,found:=xml_child(d,ls,"lvl1pPr");found {
+			if pr,found:=xml_child(d,level,"defRPr");found {
+				if latin,found:=xml_child(d,pr,"latin");found && fonts.default_family==0 {
+					id,ok:=deck.intern_font(fonts,xml_attr(d,latin,"typeface"))
+					if !ok { return false }
+					fonts.default_family=id
+				}
+			}
+		}
+	}
 	paragraph := 0
 	for value in d.elements[body].value {
 		p, ok := value.(xml.Element_ID)
 		if !ok || xml_name(d.elements[p].ident) != "p" { continue }
 		if paragraph > 0 { strings.write_byte(&text, '\n') }
 		alignment := dagda.Label_H_Align.Left
-		default_style: u8
+		default_style: deck.Character
 		if prop, has := xml_child(d, p, "pPr"); has {
 			key := xml_attr(d, prop, "algn")
 			if key == "ctr" || key == "r" {
@@ -95,7 +125,7 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 				for _ in 0..<clamp(level, 0, 8) { strings.write_string(&text, "  ") }
 				strings.write_string(&text, "• ")
 			}
-			if pr, found := xml_child(d, prop, "defRPr"); found { default_style = pptx_style(d, pr, 0) }
+			if pr, found := xml_child(d, prop, "defRPr"); found { valid:bool; default_style,valid = pptx_style(d, pr, {},fonts); if !valid { return false } }
 		}
 		for child in d.elements[p].value {
 			run, is_el := child.(xml.Element_ID)
@@ -111,14 +141,14 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			}
 			if kind != "r" && kind != "fld" { continue }
 			bits := default_style
-			if pr, found := xml_child(d, run, "rPr"); found { bits = pptx_style(d, pr, bits) }
+			if pr, found := xml_child(d, run, "rPr"); found { valid:bool; bits,valid = pptx_style(d,pr,bits,fonts); if !valid { return false } }
 			t, found := xml_child(d, run, "t")
 			if !found { continue }
 			at := strings.builder_len(text)
 			for val in d.elements[t].value {
 				if chars, is_text := val.(string); is_text { strings.write_string(&text, chars) }
 			}
-			if !deck.add_run(&f.format, at, strings.builder_len(text), bits) { return false }
+			if !deck.add_character(&f.format, at, strings.builder_len(text), bits) { return false }
 		}
 		paragraph += 1
 	}
@@ -134,7 +164,7 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			cluster, g, ok := utf8.decode_grapheme_iterate(&it)
 			if !ok { break }
 			at := g.byte_index
-			if !deck.add_run(&f.format, at, at + len(cluster), deck.style_at(raw, at)) { return false }
+			if !deck.add_character(&f.format, at, at + len(cluster), deck.character_at(raw, at)) { return false }
 		}
 	}
 	bytes, e := deck.clone_text(strings.to_string(text), alloc)
@@ -158,6 +188,58 @@ import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (r: deck.Box_Rect
 		switch i { case 0:r.x = i32(v); case 1:r.y = i32(v); case 2:r.width = i32(v); case 3:r.height = i32(v) }
 	}
 	return r, deck.valid_rect(r)
+}
+
+shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
+	fill,ok:=xml_child(doc,parent,"solidFill")
+	if !ok { return {} }
+	rgb,found:=xml_child(doc,fill,"srgbClr")
+	if !found { return {} }
+	c,valid:=strconv.parse_uint(xml_attr(doc,rgb,"val"),16)
+	if !valid { return {} }
+	alpha:=u8(255)
+	if a,found:=xml_child(doc,rgb,"alpha");found {
+		v,ok:=strconv.parse_int(xml_attr(doc,a,"val"))
+		if ok { alpha=u8((clamp(v,0,100000)*255+50000)/100000) }
+	}
+	return {u8(c>>16),u8(c>>8),u8(c),alpha}
+}
+
+import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide) -> bool {
+	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
+	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
+	sh:=deck.Shape{rect=r,fill=shape_paint(doc,props)}
+	switch xml_attr(doc,geom,"prst") {
+	case "rect","roundRect":
+		sh.kind=.Rectangle
+		if av,ok:=xml_child(doc,geom,"avLst");ok {
+			if gd,ok:=xml_child(doc,av,"gd");ok {
+				_,_,v:=strings.partition(xml_attr(doc,gd,"fmla"),"val ")
+				adj,yes:=strconv.parse_int(v)
+				if yes { sh.corner_radius=i32((i64(min(r.width,r.height))*i64(clamp(adj,0,50000))+50000)/100000) }
+			}
+		}
+	case "ellipse": sh.kind=.Ellipse
+	case "line":
+		sh.kind=.Line
+		sh.line_ends=12
+		if xf,ok:=xml_child(doc,props,"xfrm");ok {
+			if xml_attr(doc,xf,"flipH")=="1" { sh.line_ends~=5 }
+			if xml_attr(doc,xf,"flipV")=="1" { sh.line_ends~=10 }
+		}
+		if r.width==0 { sh.rect.width=1;sh.line_ends &~= 5 }
+		if r.height==0 { sh.rect.height=1;sh.line_ends &~= 10 }
+	case: return true
+	}
+	if !deck.valid_rect(sh.rect) { return true }
+	if ln,ok:=xml_child(doc,props,"ln");ok {
+		sh.outline=shape_paint(doc,ln)
+		w,valid:=strconv.parse_int(xml_attr(doc,ln,"w"))
+		if valid && w>=0 && w<=int(max(i32)) { sh.outline_width=i32(w) }
+		else if sh.outline.a>0 { sh.outline_width=12700 }
+	}
+	_,e:=deck.insert_shape(d,s.id,sh,{})
+	return e==.None
 }
 
 import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide) -> bool {
@@ -201,20 +283,24 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 			if kind != "sp" { continue }
 			nv, found := xml_child(doc, id,"nvSpPr"); if !found { continue }
 			nonvisual, has_nv := xml_child(doc, nv,"cNvSpPr"); if !has_nv { continue }
-			tx, has_text := xml_child(doc, id,"txBody"); if !has_text { continue }
+			tx, has_text := xml_child(doc, id,"txBody")
+			if !has_text {
+				if !import_graphic(doc,id,rect,d,s) { return false }
+				continue
+			}
 			flag := xml_attr(doc, nonvisual,"txBox")
 			if flag == "1" || flag == "true" {
 				if !placed { rect = deck.DEFAULT_BODY_RECT }
 				points := u16(22)
-				if p, yes := xml_child(doc, tx,"p"); yes {
-					if r, yes := xml_child(doc, p,"r"); yes {
-						if pr, yes := xml_child(doc, r,"rPr"); yes {
-							if v, yes := strconv.parse_int(xml_attr(doc, pr,"sz")); yes { points = u16(clamp(v/100, 1, 400)) }
+				if ls,yes := xml_child(doc,tx,"lstStyle"); yes {
+					if lvl,yes:=xml_child(doc,ls,"lvl1pPr"); yes {
+						if pr,yes:=xml_child(doc,lvl,"defRPr");yes {
+							if v,yes:=strconv.parse_int(xml_attr(doc,pr,"sz"));yes { points=u16(clamp(v/100,1,400)) }
 						}
 					}
 				}
 				box, e := deck.insert_text_box(d, s.id, rect, {}, points = points)
-				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator) { return false }
+				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
@@ -233,7 +319,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 	if !has_placeholder { s.layout = .Blank }
 	return true
 }
-import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator) -> bool {
+import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
 	seen_title, seen_body := false, false
 	for el, i in d.elements {
 		if xml_name(el.ident) != "sp" { continue }
@@ -259,7 +345,7 @@ import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, a
 		seen := field == &slide.title ? &seen_title : &seen_body
 		if seen^ { continue }
 		seen^ = true
-		if !import_text_body(d, tx, field, alloc) { return false }
+		if !import_text_body(d, tx, field, alloc,fonts) { return false }
 	}
 	return true
 }
@@ -293,14 +379,14 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		defer xml.destroy(doc)
 		if count >= d.count { if _, e := deck.add_slide(&d, "", {}); e != .None { return false } }
 		s := deck.slide_by_id(&d, d.order[count])
-		if !import_placeholders(doc, s, false, d.allocator) || !import_slide_objects(&z, part, doc, &d, s) { return false }
+		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(&z, part, doc, &d, s) { return false }
 		if sr := part_relations(&z, part); sr != nil {
 			defer xml.destroy(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {
 				nd := pptx_xml(&z, np)
 				if nd == nil { return false }
 				defer xml.destroy(nd)
-				if !import_placeholders(nd, s, true, d.allocator) { return false }
+				if !import_placeholders(nd, s, true, d.allocator,&d.fonts) { return false }
 			}
 		}
 		count += 1

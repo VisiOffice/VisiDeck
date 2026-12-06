@@ -185,7 +185,7 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	prior := w.format.selection
 	w.format.selection = selection
 	moved := prior.id!=selection.id || prior.active!=selection.active || prior.anchor!=selection.anchor || prior.caret!=selection.caret
-	if moved { w.format.typing=nil }
+	if moved { w.format.typing=nil; w.appearance.pending_family=nil }
 	if !selection.active { return moved }
 	w.thumbs.navigating = false
 	if w.box.selected == 0 { return moved }
@@ -202,6 +202,7 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
+	if w.appearance.panel!=nil && key==.Escape { w.appearance.panel=nil; return true }
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }

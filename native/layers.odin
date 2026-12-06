@@ -95,13 +95,6 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 	mask := view == .Editor ? dagda.Object_Id(0) : w.thumbs.mask
 	colors := deck.palette(w.doc.theme)
 	j := 0
-	sized_text := false
-	if view == .Editor {
-		clear(w.span_storage)
-		needed := 0
-		for b in s.boxes { if b.live { needed += 1+len(b.field.format.runs) } }
-		sized_text = reserve(w.span_storage, needed) == nil
-	}
 	for &box in s.boxes {
 		if !box.live { continue }
 		f := &box.field
@@ -116,15 +109,9 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		n += 1
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
 		w.box_styles_used += 1
-		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, f32(box.points)*sheet.width/960), valign = .Top, align = .Left}}
-		w.format.styled[at] = styled_entry(id, f.format)
+		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, f32(box.default_points)*sheet.width/960), valign = .Top, align = .Left}}
+		set_styled(w,at,id,f.format,sheet.width/960,w.label_styles[at].style.font_size.? or_else 0,len(f.text))
 		if view == .Editor {
-			start := len(w.span_storage^)
-			if sized_text && len(f.text)>0 {
-				append(w.span_storage, dagda.Text_Style_Span{0, len(f.text), {font_size = w.label_styles[at].style.font_size}})
-				append(w.span_storage, ..f.format.runs[:])
-				w.format.styled[at].spans = w.span_storage^[start:]
-			}
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = 3, handle_size = BOX_HANDLE_SIZE}
 			w.field_colors[3+j] = {id = id, text = sdl.Color{colors.body.r, colors.body.g, colors.body.b, 255}, background = sdl.Color{}}

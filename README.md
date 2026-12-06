@@ -95,6 +95,10 @@ root. Run `./tests/packaging/install.sh` to exercise installation, file launch
 and removal in a temporary prefix. The `visideck-git` Arch package recipe is
 in [packaging/aur](packaging/aur/).
 
+Text can inherit the deck font (Design → Default Font) or use an explicit family, point size and colour. Format controls apply to selected text or the next text typed at the caret. An independent box’s size is the default for its runs. A shape can have a transparent fill or outline. These settings save in document format v9.
+
+PPTX stores typeface names. When a recipient lacks the requested face, their presentation software chooses a locally installed substitute, which can change wrapping. The native editor, thumbnails and Present currently use Dagda’s configured face. PDF embeds subsets of the configured TrueType face and glyph fallbacks, so the recipient sees the exported metrics. Without a configured face the exporter tries Liberation Sans, Noto Sans and DejaVu Sans in that order.
+
 ## What is here
 
 `deck/` holds one to 200 slides, each with a title box, a body box and speaker notes. A new
@@ -139,7 +143,7 @@ scales it until it covers the slide. Moving the picture changes which part is
 visible. Undo restores its previous position and size. The original image stays
 in the deck.
 
-Saves write format version 8. Each slide record contains the slide ID, its title
+Saves write format version 9. Each slide record contains the slide ID, its title
 and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 additional objects. Independent text boxes, pictures, shapes, and
 both placeholders share one back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
 document stores each referenced image once. Every
@@ -157,8 +161,7 @@ Version 6 stores a one-byte deck theme before the CRC-32. Documents from v1
 through v5 open as Office Light. Version 7 stores character styles as UTF-8 byte
 ranges and alignment by paragraph. Documents from v1 through v6 open with plain,
 left-aligned text. Version 8 adds independent formatted text boxes and an optional layer table.
-Slides from v1–v7 keep their placeholders above their shapes. Earlier readers
-report `Unsupported_Version` for v8 files.
+Slides from v1–v7 keep their placeholders above their shapes. Version 9 adds run size, colour, and a family index into a deck font table. V1–v8 documents inherit their existing appearance, including an independent box’s default size. Earlier readers report `Unsupported_Version` for v9 files.
 
 On reopen:
 

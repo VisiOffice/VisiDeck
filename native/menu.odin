@@ -49,8 +49,8 @@ Command :: enum {
 	Move_Down,
 	Delete, Layout, Reset,
 	Rectangle, Ellipse, Line, Picture, Text_Box,
-	Office_Light, Office_Dark, Slate, Ocean, Sand,
-	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text,
+	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
+	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
 	Front, Back, Forward, Backward, Fill_Slide,
 }
 
@@ -76,6 +76,7 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Slide_Sorter = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
@@ -111,6 +112,7 @@ TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Itali
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
 	.Slide_Sorter = "view.slide_sorter",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right",
@@ -219,6 +221,7 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return &w.appearance.menu_ids[appearance_kind(command)]
 	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
@@ -272,6 +275,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
 	case .Cut, .Copy, .Paste:
 		state := sdlhost.current_text_command_state()
 		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
@@ -279,7 +283,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Smaller_Text, .Larger_Text:
 		s := deck.slide_by_id(w.doc, w.selected)
 		b := deck.text_box(s, active_box(w))
-		return w.file.prompt == .None && !w.sorter.active && b != nil && b.live && (command == .Smaller_Text ? b.points>1 : b.points<400)
+		return w.file.prompt == .None && !w.sorter.active && b != nil && b.live && (command == .Smaller_Text ? b.default_points>1 : b.default_points<400)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := format_selection(w)
 		return w.file.prompt == .None && f != nil
@@ -345,6 +349,7 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return APPEARANCE_NAMES[appearance_kind(command)]
 	case .Slide_Sorter: return w.sorter.active ? "Normal View" : "Slide Sorter"
 	case .Cut: return "Cut"
 	case .Copy: return "Copy"
@@ -420,6 +425,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return false
 	}
 	switch command {
+	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: w.appearance.panel=appearance_kind(command); return true
 	case .Cut: return sdlhost.invoke_text_command(.Cut)
 	case .Copy: return sdlhost.invoke_text_command(.Copy)
 	case .Paste: return sdlhost.invoke_text_command(.Paste)

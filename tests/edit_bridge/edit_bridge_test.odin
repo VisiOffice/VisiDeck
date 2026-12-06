@@ -100,7 +100,7 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 	found_edits: [4]dagda.Advertised_Edit
 	written, total := dagda.edits_for(bridge.advertised_edits(&b), title_b_id, found_edits[:])
 	testing.expect_value(t, written, 4)
-	testing.expect_value(t, total, 5)
+	testing.expect_value(t, total, 8)
 	testing.expect_value(t, found_edits[0].object_id, title_b_id)
 	testing.expect_value(t, found_edits[0].edit, bridge.EDIT_REPLACE_TEXT)
 	testing.expect_value(t, found_edits[0].argument, dagda.Edit_Argument_Kind.Text)
@@ -402,7 +402,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 28)
+	testing.expect_value(t, len(earlier), 48)
 	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
@@ -415,8 +415,8 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 56)
-	testing.expect_value(t, len(earlier), 28)
+	testing.expect_value(t, len(now), 96)
+	testing.expect_value(t, len(earlier), 48)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
 	for edit, i in now[:2*len(want)] {
 		if i % 2 == 0 {
@@ -488,7 +488,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, err, deck.Error.None)
 	testing.expect_value(t, d.revision, revision + 1)
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 42)
+	testing.expect_value(t, len(now), 72)
 	testing.expect_value(t, now[0].object_id, first_title)
 	testing.expect_value(t, now[1].object_id, first_body)
 	testing.expect_value(t, now[2].object_id, copy.object.id)
@@ -565,6 +565,12 @@ test_shape_discovery_spans_slides_and_grows_past_the_field_table :: proc(t: ^tes
 	for _ in 1..<deck.MAX_SLIDE_SHAPES {
 		_, e := deck.insert_shape(&d, d.order[1], shape, {})
 		testing.expect_value(t, e, deck.Error.None)
+	}
+	third,e:=deck.add_slide(&d,"Three",{})
+	testing.expect_value(t,e,deck.Error.None)
+	for _ in 0..<deck.MAX_SLIDE_SHAPES {
+		_,e:=deck.insert_shape(&d,third.slide,shape,{})
+		testing.expect_value(t,e,deck.Error.None)
 	}
 	last, err := deck.insert_shape(&d, d.order[1], shape, {})
 	testing.expect_value(t, err, deck.Error.None)

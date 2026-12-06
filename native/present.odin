@@ -499,7 +499,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		first_layer := n
 		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 		s := deck.slide_by_id(w.doc,w.present.slide)
-		w.format.styled[0] = styled_entry(w.present.title_id,s.title.format)
+		set_styled(w,0,w.present.title_id,s.title.format,PRESENT_SHEET.width/960)
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
 		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, PRESENT_SHEET, PRESENT_TITLE)}
 		n += 1
@@ -507,7 +507,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
 		label := bullet_label(&w.present.bullets, body.text, bounds.width, s.body.format)
 		body_format := w.present.bullets.transformed ? w.present.bullets.format : s.body.format
-		w.format.styled[1] = styled_entry(w.present.body_id, body_format)
+		set_styled(w,1,w.present.body_id, body_format,PRESENT_SHEET.width/960)
 		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = label, bounds = bounds}
 		n += 1
 		n = first_layer+finish_layers(w, s, PRESENT_SHEET, w.elements[first_layer:], n-first_layer, w.present.title_id, w.present.body_id, .Present)

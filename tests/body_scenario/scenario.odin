@@ -93,7 +93,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	}
 	// Slide 3's title and body, then slide 1's.
 	advertised := bridge.advertised_edits(&b)
-	if len(advertised) != 28 || advertised[2].object_id != title.object.id || advertised[3].object_id != body.object.id {
+	if len(advertised) != 48 || advertised[2].object_id != title.object.id || advertised[3].object_id != body.object.id {
 		return 0, .Body_Not_Advertised
 	}
 	if advertised[3].edit != bridge.EDIT_REPLACE_TEXT || advertised[3].argument != .Text {
@@ -166,7 +166,7 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v8(FIXTURE, {1, 0})
+	expected := codec_scenario.default_v9(FIXTURE, {1, 0})
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ

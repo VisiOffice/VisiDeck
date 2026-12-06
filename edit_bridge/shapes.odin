@@ -24,6 +24,16 @@ shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
 
 shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
 	switch edit {
+	case "set_default_font":
+		s:=deck.slide_by_id(d,deck.Slide_Id(target.id))
+		if s==nil { return {err=.Unknown_Object} }
+		if s.layer_revision!=target.base_revision { return {err=.Stale_Revision,revision=s.layer_revision} }
+		if !apply {
+			table:=d.fonts
+			_,ok:=deck.intern_font(&table,arg)
+			return {err=ok ? .None : .Invalid_Text,revision=s.layer_revision}
+		}
+		return deck.set_default_font(d,arg,actor)
 	case "set_font_size":
 		read: int
 		size, ok := strconv.parse_int(arg, 10, &read)

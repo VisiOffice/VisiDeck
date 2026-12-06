@@ -13,7 +13,7 @@ layer_bytes :: proc(s: ^Slide) -> u64 {
 	n := u64(8+8*len(s.layers))
 	for b in s.boxes {
 		if !b.live { continue }
-		n += 40+u64(len(b.field.text))+9*u64(len(b.field.format.runs))+5*u64(len(b.field.format.aligns))
+		n += 40+u64(len(b.field.text))+RUN_BYTES*u64(len(b.field.format.runs))+5*u64(len(b.field.format.aligns))
 	}
 	return n
 }
@@ -25,7 +25,7 @@ write_layers :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 		if !b.live { continue }
 		p = put_u64(dst, p, u64(b.field.info.id))
 		for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) { p = put_u32(dst, p, u32(v)) }
-		p = put_u32(dst, p, u32(b.points))
+		p = put_u32(dst, p, u32(b.default_points))
 		p = put_u32(dst, p, u32(len(b.field.text)))
 		p += copy(dst[p:], b.field.text)
 		p = write_format(dst, p, b.field.format)
@@ -63,16 +63,16 @@ decode_layers :: proc(saved: Saved_Slide, all: ^map[u64]bool, dest: ^Slide = nil
 		if length>u64(len(data)-p) { return .Truncated }
 		text := string(data[p: p+int(length)]); p += int(length)
 		if !utf8.valid_string(text) { return .Invalid_Text }
-		end, ok := format_end(data, p)
+		end, ok := format_end(data, p, saved.version)
 		if !ok { return .Truncated }
-		if e := validate_format(data[p: end], text); e != .None { return e }
+		if e := validate_format(data[p: end], text, saved.version, saved.family_count); e != .None { return e }
 		if dest != nil {
 			if reserve(&dest.boxes, len(dest.boxes)+1) != nil { return .Alloc_Failed }
-			f, e := read_format(data[p: end], alloc)
+			f, e := read_format(data[p: end], alloc, saved.version)
 			if e != .None { return e }
 			t, te := clone_text(text, alloc)
 			if te != .None { free_format(f); return .Alloc_Failed }
-			append(&dest.boxes, Text_Box{field = {text = t, rect = rect, format = f, revision = revision, info = {id = dagda.Object_Id(id), role = ROLE_TEXT_BOX}}, live = true, points = u16(points)})
+			append(&dest.boxes, Text_Box{field = {text = t, rect = rect, format = f, revision = revision, info = {id = dagda.Object_Id(id), role = ROLE_TEXT_BOX}}, live = true, default_points = u16(points)})
 		}
 		p = end
 	}
