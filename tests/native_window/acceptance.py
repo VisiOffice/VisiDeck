@@ -239,6 +239,7 @@ COMMAND_MENUS = {
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
     "shape.delete": "Edit", "object.duplicate": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
+    "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
     "file.open": "File",
@@ -4590,6 +4591,36 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         w.click(x, y)
         w.settle()
         caption = agent.one("slide.text_box")
+        # Align the paragraph inside this narrow caption, then independently move the box.
+        w.click(*middle(caption))
+        w.text("Caption")
+        w.key("ctrl+a")
+        w.click(*middle(agent.one("toolbar.align_right")))
+        await_state(lambda: agent.one("toolbar.align_right")["toggle"] == "on", "right-aligned caption")
+        def box():
+            return agent.one("slide.text_box")["bounds"]
+        original = box()
+        assert original == caption["bounds"]
+        for command_role, axis, dimension in (("arrange.center_on_slide", "x", "width"),
+                                               ("arrange.middle_on_slide", "y", "height")):
+            before = agent.status()
+            command(command_role)
+            moved = box()
+            other = "y" if axis == "x" else "x"
+            assert moved[other] == original[other] and moved["width"] == original["width"] and moved["height"] == original["height"]
+            assert abs(moved[axis] - (sheet[axis] + (sheet[dimension] - moved[dimension]) / 2)) < 1
+            assert agent.status() == (before[0]+1, before[1]+1)
+            w.key("ctrl+z")
+            await_state(lambda: box() == original, "undo centered object")
+            w.key("ctrl+shift+z")
+            await_state(lambda: box() == moved, "redo centered object")
+            w.key("ctrl+z")
+            await_state(lambda: box() == original, "restore caption position")
+        w.click(*middle(caption))
+        w.key("ctrl+a")
+        w.click(*middle(agent.one("toolbar.align_left")))
+        w.key("ctrl+a")
+        w.key("backspace")
         code, stale = agent.call("commit", *insertion)
         assert code != 0 and stale["error"] == "Stale_Revision"
         w.click(*middle(caption))

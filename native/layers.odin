@@ -48,6 +48,7 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	i := deck.layer_index(s, id)
 	if i<0 { return false }
 	#partial switch c {
+	case .Center_On_Slide, .Middle_On_Slide: return true
 	case .Fill_Slide:
 		_, sh, _ := deck.find_shape(w.doc, id)
 		return sh != nil && sh.kind == .Picture
@@ -65,6 +66,21 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 	target := dagda.Action_Target{id = id, base_revision = revision}
 	i := deck.layer_index(s, id)
 	#partial switch c {
+	case .Center_On_Slide, .Middle_On_Slide:
+		rect: deck.Box_Rect
+		if _, shape, _ := deck.find_shape(w.doc, id); shape != nil {
+			rect = shape.rect
+		} else {
+			_, field := deck.field_by_id(w.doc, id)
+			if field == nil { return false }
+			rect = field.rect
+		}
+		if c == .Center_On_Slide {
+			rect.x = (deck.SLIDE_WIDTH_EMU - rect.width) / 2
+		} else {
+			rect.y = (deck.SLIDE_HEIGHT_EMU - rect.height) / 2
+		}
+		return deck.set_box_rect(w.doc, target, rect, actor).changed
 	case .Fill_Slide:
 		result := deck.fill_slide(w.doc, target, actor)
 		if result.err == .Invalid_Position {
