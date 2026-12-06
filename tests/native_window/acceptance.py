@@ -5655,12 +5655,34 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
     w = Window(binary, sock, capture, save_as_file=save_as_file, drop_file=drop_file)
 
     def trigger(cmd: str) -> None:
-        drop_file.write_text(cmd)
+        pending = drop_file.with_suffix(".writing")
+        pending.write_text(cmd, encoding="utf-8")
+        pending.rename(drop_file)
         deadline = time.monotonic() + 5.0
         while drop_file.exists():
             assert time.monotonic() < deadline, f"drop trigger not consumed: {cmd}"
             time.sleep(0.01)
-        w.settle()
+
+    def wait_until(probe, what: str, timeout: float = 5.0):
+        deadline = time.monotonic() + timeout
+        last = None
+        while True:
+            result = probe()
+            if result:
+                return result
+            last = result
+            assert time.monotonic() < deadline, f"timed out waiting for {what} (last={last!r})"
+            time.sleep(0.01)
+
+    def pictures_count(want: int) -> list[dict] | None:
+        pics = agent.any("shape.picture")
+        return pics if len(pics) == want else None
+
+    def role_text(role: str, want: str) -> str | None:
+        for el in agent.any(role):
+            if el["text"] == want:
+                return el["text"]
+        return None
 
     def command(role: str) -> None:
         click_command(w, agent, agent.one(role))
@@ -5671,8 +5693,7 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         drop_x = sheet["x"] + 24.0
         drop_y = sheet["y"] + 20.0
         trigger(f"drop {drop_x:.2f} {drop_y:.2f} {png_path}")
-        pics0 = agent.elements("shape.picture")
-        assert len(pics0) == 1, pics0
+        pics0 = wait_until(lambda: pictures_count(1), "1 picture on slide 0")
         b0 = pics0[0]["bounds"]
         assert abs(b0["x"] - sheet["x"]) < 2.0 and abs(b0["y"] - sheet["y"]) < 2.0, (b0, sheet)
         assert b0["x"] + b0["width"] <= sheet["x"] + sheet["width"] + 0.5
@@ -5683,11 +5704,11 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         rows = agent.elements(TITLE_ROLE)
         assert len(rows) == 2
         tx, ty = middle(rows[1])
+        rev_before_thumb = agent.status()[0]
         trigger(f"drop {tx:.2f} {ty:.2f} {jpg_path}")
+        wait_until(lambda: agent.status()[0] == rev_before_thumb + 1, "thumbnail drop revision")
         w.click(*middle(rows[1]))
-        w.settle()
-        pics1 = agent.elements("shape.picture")
-        assert len(pics1) == 1, pics1
+        pics1 = wait_until(lambda: pictures_count(1), "1 picture on slide 1")
         b1 = pics1[0]["bounds"]
         assert abs((b1["x"] + b1["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (b1, sheet)
         assert abs((b1["y"] + b1["height"] / 2) - (sheet["y"] + sheet["height"] / 2)) < 2.0, (b1, sheet)
@@ -5696,38 +5717,37 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         w.click(*middle(rows[0]))
         w.settle()
         command("view.slide_sorter")
+        rev_before_sorter = agent.status()[0]
         trigger(f"drop 10.00 500.00 {png_path}")
+        wait_until(lambda: agent.status()[0] == rev_before_sorter + 1, "sorter drop revision")
         command("view.slide_sorter")
-        assert len(agent.elements("shape.picture")) == 2
+        wait_until(lambda: pictures_count(2), "2 pictures on slide 0 after sorter drop")
 
         # 4. Paste the SAME PNG centred -> 3 pictures on slide 0, Undo/Redo in one step each.
         trigger(f"paste {png_path}")
-        pics_after_paste = agent.elements("shape.picture")
-        assert len(pics_after_paste) == 3
+        pics_after_paste = wait_until(lambda: pictures_count(3), "3 pictures on slide 0 after paste")
         bp = pics_after_paste[2]["bounds"]
         assert abs((bp["x"] + bp["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (bp, sheet)
         w.key("ctrl+z")
-        w.settle()
-        assert len(agent.elements("shape.picture")) == 2
+        wait_until(lambda: pictures_count(2), "2 pictures after undo")
         w.key("ctrl+shift+z")
-        w.settle()
-        assert len(agent.elements("shape.picture")) == 3
+        wait_until(lambda: pictures_count(3), "3 pictures after redo")
 
         # 5. Refuse unsupported file and oversized file with clear messages and no deck change.
         before = agent.status()
         cx, cy = middle(agent.one(SLIDE_ROLE))
         trigger(f"drop {cx:.2f} {cy:.2f} {bad_file}")
-        assert agent.one("file.message")["text"] == "Choose a PNG or JPEG picture."
+        wait_until(lambda: role_text("file.message", "Choose a PNG or JPEG picture."), "unsupported picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
 
         trigger(f"drop {cx:.2f} {cy:.2f} {big_file}")
-        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Picture exceeds the 25 MB limit."
+        wait_until(lambda: role_text(SAVE_STATUS_ROLE, "Picture exceeds the 25 MB limit."), "oversized picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
 
         # 6. Save As and verify repeated PNG is stored ONCE in the .vdeck file.
         save_as_file.write_text(str(saved_vdeck))
         command("deck.save_as")
-        assert saved_vdeck.exists()
+        wait_until(lambda: saved_vdeck.exists() and saved_vdeck.stat().st_size > 0, "saved .vdeck file")
         raw = saved_vdeck.read_bytes()
         assert raw.count(b"\x89PNG\r\n\x1a\n") == 1, f"expected repeated PNG stored once, found {raw.count(b'\\x89PNG\\r\\n\\x1a\\n')}"
         assert raw.count(b"\xff\xd8\xff") == 1, f"expected JPEG stored once, found {raw.count(b'\\xff\\xd8\\xff')}"
