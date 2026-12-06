@@ -156,6 +156,20 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	return false
 }
 
+// A press inside an editable field is handled by Dagda before window_pointer.
+editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -> bool {
+	w := (^Window)(data)
+	if !selection.active { return false }
+	w.thumbs.navigating = false
+	if w.box.selected == 0 { return false }
+	field, ok := field_snapshot(w, selection.id)
+	if ok && field.object.id != w.box.selected {
+		w.box.selected, w.box.drag = 0, {}
+		return true
+	}
+	return false
+}
+
 box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool) -> bool {
 	w := (^Window)(data)
 	if w.presenting {
@@ -171,15 +185,18 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 		return false
 	}
 	step := i64(.Shift in mods ? 10 * BOX_NUDGE_EMU : BOX_NUDGE_EMU)
-	dx: i64
+	dx, dy: i64
 	#partial switch key {
 	case .Left: dx = -step
 	case .Right: dx = step
+	case .Up: dy = -step
+	case .Down: dy = step
+	case .Delete: return mods == {} && command_run(w, .Shape_Delete, .Local)
 	case: return false
 	}
 	field, ok := box_snapshot(w, w.box.selected)
 	if !ok || field.slide != w.selected {
 		return false
 	}
-	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, 0), PERSON).changed
+	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy), PERSON).changed
 }

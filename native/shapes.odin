@@ -29,6 +29,7 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 		return false
 	}
 	if slide == w.selected {
+		w.thumbs.navigating = false
 		w.box.selected = id
 	}
 	return true

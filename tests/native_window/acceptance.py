@@ -391,11 +391,11 @@ class Image:
                     return True
         return False
 
-    def ink_right_edge(self, bounds: dict) -> float:
-        """x of the rightmost near-white glyph pixel inside the field, or -1."""
+    def ink_right_edge(self, bounds: dict, dark: bool = False) -> float:
+        """x of the rightmost glyph pixel, allowing for antialiasing, or -1."""
         edge = -1
         for x, _, p in self.pixels(bounds, inset=4):
-            if min(p) >= 160 and x > edge:
+            if (max(p) <= 130 if dark else min(p) >= 160) and x > edge:
                 edge = x
         return edge
 
@@ -472,7 +472,7 @@ class Acceptance:
             assert_thumbnail_title(self.agent, image, el, text)
             return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
-        got = image.ink_right_edge(el["bounds"])
+        got = image.ink_right_edge(el["bounds"], dark=True)
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def expect_title(self, name: str, text: str, revision: int) -> Image:
@@ -638,7 +638,7 @@ class Acceptance:
         assert self.agent.status() == (deck_revision + 2, undo_depth)
         # The caret is text-coloured since Dagda v0.3.5 and may sit just past
         # the last glyph; the bytes above already prove the text is restored.
-        assert abs(restored.ink_right_edge(headline["bounds"]) - original.ink_right_edge(headline["bounds"])) <= 4, (restored.ink_right_edge(headline["bounds"]), original.ink_right_edge(headline["bounds"]))
+        assert abs(restored.ink_right_edge(headline["bounds"], dark=True) - original.ink_right_edge(headline["bounds"], dark=True)) <= 4, (restored.ink_right_edge(headline["bounds"], dark=True), original.ink_right_edge(headline["bounds"], dark=True))
         print(f"[5] one commit at revision {r + 1}; the agent's commit at {r} was stale; one undo restored the title at {r + 2}")
 
     def conflicting_rename(self) -> None:
@@ -749,7 +749,7 @@ class HighIds:
             assert_thumbnail_title(self.agent, image, el, text)
             return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
-        got = image.ink_right_edge(el["bounds"])
+        got = image.ink_right_edge(el["bounds"], dark=True)
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def revision(self, title_id: int) -> int:
@@ -880,7 +880,7 @@ class FourSlides:
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         if want > el["bounds"]["x"] + el["bounds"]["width"]:
             return  # wider than its field; the host does not clip, so there is no edge to find inside it
-        got = image.ink_right_edge(el["bounds"])
+        got = image.ink_right_edge(el["bounds"], dark=True)
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def expect(self, name: str, selected: int, texts: dict[int, str], revisions: dict[int, int], depth: int) -> Image:
@@ -1583,7 +1583,7 @@ class LiveAdd:
             assert_thumbnail_title(self.agent, image, el, text)
             return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
-        got = image.ink_right_edge(el["bounds"])
+        got = image.ink_right_edge(el["bounds"], dark=True)
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def shot(self, name: str) -> Image:
@@ -1752,7 +1752,7 @@ class AddButton:
             assert_thumbnail_title(self.agent, image, el, text)
             return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
-        got = image.ink_right_edge(el["bounds"])
+        got = image.ink_right_edge(el["bounds"], dark=True)
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
     def click_middle(self, el: dict) -> None:
@@ -3671,6 +3671,83 @@ def check_thumbnails(binary: Path, client: Path, sock: Path, capture: Path, tmp:
     print("[thumbnails] theme and shape pixels, live title and drag, embedded picture, selection, move and keyboard paging across 200 slides")
 
 
+def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    document = tmp / "editor-features.vdeck"
+    shutil.copyfile(SIX_SLIDES, document)
+    w = Window(binary, sock, capture, document)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    try:
+        tiles = agent.elements(TITLE_ROLE)
+        w.click(*middle(tiles[1]))
+        for key, index in (("down", 2), ("up", 1)):
+            w.key(key)
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == tiles[index]["text"]
+            assert agent.one("outline.selected")["bounds"] == tiles[index]["bounds"]
+
+        assert agent.one(STATUS_NOTES_ROLE)["toggle"] == "off"
+        command(STATUS_NOTES_ROLE)
+        assert agent.one(STATUS_NOTES_ROLE)["toggle"] == "on"
+        w.click(*middle(agent.one(NOTES_ROLE)))
+        w.text("Theme notes")
+        for theme in ("Office Dark", "Sand"):
+            command("design." + theme.lower().replace(" ", "_"))
+            image = w.screenshot("editor-" + theme.replace(" ", "-"))
+            bg, title, body = (tuple(bytes.fromhex(c)) for c in THEME_COLORS[theme][:3])
+            for role, ink in ((HEADLINE_ROLE, title), (BODY_ROLE, body), (NOTES_ROLE, body)):
+                b = agent.one(role)["bounds"]
+                assert image.count(b, bg) > b["width"] * b["height"] / 2, (theme, role)
+                assert image.count(b, ink) > 12, (theme, role)
+        command(STATUS_NOTES_ROLE)
+        assert agent.one(STATUS_NOTES_ROLE)["toggle"] == "off"
+
+        command("insert.rectangle")
+        shape = agent.one("shape.rectangle")
+        w.click(*middle(shape))
+        for key, sign in (("down", 1), ("up", -1)):
+            revision, depth = agent.status()
+            w.key(key)
+            w.settle()
+            moved = agent.one("shape.rectangle")["canvas_bounds"]
+            assert abs(moved["y"] - shape["canvas_bounds"]["y"] - sign * 9525 * 804 / 12192000) < 0.02
+            assert agent.status() == (revision + 1, depth + 1)
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one("shape.rectangle")["canvas_bounds"] == shape["canvas_bounds"]
+            assert agent.status() == (revision + 2, depth)
+
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.settle()
+        assert not agent.any("box.frame") and not agent.any("box.handle")
+        w.click(*middle(shape))
+        w.key("delete")
+        w.settle()
+        assert not agent.any("shape.rectangle")
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("shape.rectangle")["id"] == shape["id"]
+
+        for role, name in (("toolbar.save", "Save"), ("toolbar.undo", "Undo"),
+                           ("toolbar.add_slide", "Add Slide"), ("toolbar.present", "Present")):
+            assert agent.one(role)["tooltip"]["text"] == name
+        save = agent.one("toolbar.save")
+        assert save["tooltip"]["shortcut"] == "Ctrl+S"
+        x, y = middle(save)
+        w.control(f"move {x} {y}")
+        deadline = time.monotonic() + 4
+        while not (tip := agent.one("toolbar.save")["tooltip"])["visible"]:
+            assert time.monotonic() < deadline, tip
+            time.sleep(0.03)
+        assert w.screenshot("save-tooltip").count(tip["bounds"], (44, 50, 64)) > 20
+    finally:
+        w.close()
+    print("[editor] themed fields, notes toggle, thumbnail arrows, nudges, focus clearing, shape deletion and hover tooltip passed")
+
+
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "theme-v5.vdeck"
     title, body = b"Deck title", b"Body text"
@@ -4081,10 +4158,11 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
         assert not agent.any("box.frame") and not agent.any("box.handle")
 
         pointer("click", point(1, 25))
-        for key, step in (("right", 1), ("shift+left", -10)):
+        for key, axis, step in (("right", "x", 1), ("shift+left", "x", -10),
+                                ("up", "y", -1), ("shift+down", "y", 10)):
             revision, depth = agent.status()
             w.key(key)
-            close_to(rect()["x"], original["x"] + step * 9525 * 804 / 12192000)
+            close_to(rect()[axis], original[axis] + step * 9525 * 804 / 12192000)
             assert agent.status() == (revision + 1, depth + 1)
             w.key("ctrl+z")
             assert rect() == original
@@ -4223,7 +4301,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         assert code != 0 and reply["error"] == "Stale_Revision", reply
         moved = agent.one(BODY_ROLE)
         check_move(body["canvas_bounds"], moved["canvas_bounds"], 804)
-        assert w.screenshot("layout-editor").ink_right_edge(moved["bounds"]) > moved["bounds"]["x"] + 8
+        assert w.screenshot("layout-editor").ink_right_edge(moved["bounds"], dark=True) > moved["bounds"]["x"] + 8
         check_move(initial_present, present_body(), 920)
         if initial_pdf:
             x, y = export_origin("layout-after")
@@ -4989,6 +5067,7 @@ def main() -> int:
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_thumbnails(binary, client, sock, capture_dir, tmp)
+        check_editor_features(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)

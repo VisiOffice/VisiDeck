@@ -43,6 +43,7 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 		info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label,
 		text = save_status(w), bounds = SAVE_STATUS_BOUNDS,
 	}
+	w.notes_toggle[0] = {id = w.status_notes_id, state = w.notes_shown ? dagda.Toggle_State.On : dagda.Toggle_State.Off}
 	out[2] = {
 		info = {id = w.status_notes_id, role = ROLE_STATUS_NOTES},
 		kind = command_available(w, .Toggle_Notes) ? .Button : .Label,

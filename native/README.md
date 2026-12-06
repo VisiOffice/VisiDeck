@@ -4,7 +4,7 @@ The side panel previews the deck beside the selected slide. Each numbered
 thumbnail shows the theme, text boxes, shapes and embedded pictures. A blue
 frame marks the selection.
 
-- Click a thumbnail to select its slide. Left and Right step through the
+- Click a thumbnail to select its slide. Up/Down and Left/Right step through the
   deck, Home and End select its endpoints, and Page Up and Page Down skip
   twelve slides. Tab to a slide number and press Enter to select it.
 - Click the headline on the slide to edit its title. Its thumbnail updates
@@ -13,7 +13,8 @@ frame marks the selection.
   Backspace at the beginning of a line joins it, and Ctrl+V pastes multiple
   lines in one undo step. The body retains its document ID across moves.
 - The window has a menu bar (File, Edit, View, Slide) over a short toolbar
-  (Save, Undo, Add Slide, Present). Click a menu's title to open it and an item to run
+  (Save, Undo, Add Slide, Present). Hover over a toolbar button for its name.
+  Save also shows its bound shortcut. Click a menu's title to open it and an item to run
   it, or press F10 (the first menu) or Alt and a title's first letter. Up and
   Down move through the items, skipping unavailable ones; Left and Right move
   between menus; Enter runs the item; Escape closes the menu. A click on the
@@ -101,10 +102,10 @@ or drag one of the eight handles to resize it. Escape cancels a drag.
 Releasing the mouse records one undo step. Click the slide background to
 clear the selection. Text inside the box stays editable during a drag.
 
-With a box selected and text editing inactive, Left and Right move the box
-by one pixel at 96 dpi. Hold Shift for ten pixels. Dagda v0.3.7 sends
-arrows to the active text field first and exposes only Left and Right to
-the window's navigation-key callback. Vertical nudges need a host hook.
+With a box selected and text editing inactive, each arrow key moves it by
+one pixel at 96 dpi. Hold Shift for ten pixels. Undo reverses one nudge.
+Clicking into another field clears the selection frame. The title, body and
+speaker notes follow the slide theme as soon as it changes.
 
 The Insert menu adds graphics above the text boxes. Each shape has its own
 stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
@@ -114,8 +115,7 @@ dimensions use decimal EMU. Rectangles also accept `set_corner_radius`.
 For a line, `set_line_points` takes four comma-separated EMU coordinates in
 start-x, start-y, end-x, end-y order. All edits support preview and stale-target
 checks. The native editor and Present draw the stored graphics through Dagda.
-Use **Edit > Delete** for a selected shape. Physical Delete outside text editing
-is tracked in [Dagda issue 112](https://github.com/dagda-framework/dagda/issues/112).
+Press **Delete** or choose **Edit > Delete** to remove a selected shape.
 
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
@@ -386,10 +386,14 @@ Run the same checks with the offscreen driver using
 
 ## Known gaps
 
-- The Design menu updates the editor sheet, shape defaults, Present and exports.
-  Editable title and body fields use Dagda’s window-wide editing colours.
-  Per-field palettes on rebuild are tracked in
-  [Dagda #114](https://github.com/dagda-framework/dagda/issues/114).
+- The Notes button exposes its on/off state. The Design menu identifies its
+  active theme with “(current)” until menu items support a selection mark.
+  [Dagda #126](https://github.com/dagda-framework/dagda/issues/126)
+- Undo uses the host's built-in shortcut. Its toolbar tooltip can show the
+  chord once Dagda exposes that binding. [Dagda #127](https://github.com/dagda-framework/dagda/issues/127)
+- After tabbing to a thumbnail number, press Enter to activate slide navigation.
+  Detecting a focused number before activation needs the button's keyboard
+  focus ID. [Dagda #128](https://github.com/dagda-framework/dagda/issues/128)
 
 - **Clipboard menu commands.** In a focused field, select text and press
   Ctrl+X, then Ctrl+V. Dagda handles the selection, clipboard and edit

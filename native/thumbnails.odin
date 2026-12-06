@@ -109,13 +109,13 @@ thumbnail_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
 	index := deck.slide_index(w.doc, w.selected)
 	count := deck.slide_count(w.doc)
 	switch key {
-	case .Left: index -= 1
-	case .Right: index += 1
+	case .Left, .Up: index -= 1
+	case .Right, .Down: index += 1
 	case .Home: index = 0
 	case .End: index = count-1
 	case .PageUp: index -= OUTLINE_PAGE_SIZE
 	case .PageDown: index += OUTLINE_PAGE_SIZE
-	case .Escape, .Space: return false
+	case .Escape, .Space, .Delete: return false
 	}
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[clamp(index, 0, count-1)]

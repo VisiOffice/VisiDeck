@@ -287,6 +287,9 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
+	tooltips: [len(TOOLBAR_COMMANDS)]dagda.Tooltip,
+	notes_toggle: [1]dagda.Toggle_Button,
+	field_colors: [3]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -965,6 +968,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
+	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
 	box_sync(w, title, body, headline)
 	for slide, slot in order[start:end] {
 		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, count, w.elements[n:])
@@ -1141,6 +1145,10 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		images                = w.shapes.images[:],
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
+		field_editing_colors  = w.field_colors[:],
+		tooltips              = w.tooltips[:],
+		toggle_buttons        = w.notes_toggle[:],
+		on_text_selection     = editor_text_selection,
 		label_styles          = w.label_styles[:],
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],

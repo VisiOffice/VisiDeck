@@ -599,6 +599,7 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	roles := TOOLBAR_ROLES
 	for command, i in TOOLBAR_COMMANDS {
 		text := command_label(w, command)
+		w.tooltips[i] = {id = w.toolbar_ids[i], text = text, command = command_id(w, command)^}
 		available := command_available(w, command)
 		// The toolbar says why there is no adding, as the control did.
 		if command == .Add_Slide && !available {
