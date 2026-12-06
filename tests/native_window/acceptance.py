@@ -3570,6 +3570,19 @@ def check_bullet_editing(binary: Path, client: Path, sock: Path, capture: Path) 
         w.close()
 
 
+def add_last_bullet(w, agent, body, raw):
+    prefix, marker, item = raw.rpartition("- ")
+    assert marker and "\n" not in item
+    code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), prefix + item)
+    assert code == 0 and reply["ok"], reply
+    w.click(*middle(body))
+    w.key("ctrl+a")
+    w.key("right")
+    click_command(w, agent, agent.one("format.bullets"))
+    assert agent.one(BODY_ROLE)["text"] == raw
+    assert agent.elements("thumbnail.body")[0]["text"] == raw
+
+
 def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     path = tmp / "bullet-list.vdeck"
     shutil.copyfile(FOUR_SLIDES, path)
@@ -3579,8 +3592,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         body = agent.one(BODY_ROLE)
         item = "Width " * 24 + "end"
         raw = "- " + item + "\n  • Nested\n    - Deep"
-        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
-        assert code == 0 and reply["ok"], reply
+        add_last_bullet(w, agent, body, raw)
         revision = agent.revision(body["id"])
         click_command(w, agent, agent.one(PRESENT_ROLE))
         label = agent.one(PRESENT_BODY_ROLE)
@@ -5130,8 +5142,7 @@ def check_export_pdf(binary: Path, client: Path, sock: Path, capture_dir: Path, 
         body = agent.one(BODY_ROLE)
         item = "Width " * 24 + "end"
         raw = "- " + item + "\n  • Nested\n    - Deep"
-        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
-        assert code == 0 and reply["ok"], reply
+        add_last_bullet(w, agent, body, raw)
         revision = agent.revision(body["id"])
 
         exp = agent.one("deck.export_pdf")
@@ -5219,8 +5230,7 @@ def check_export_pptx(binary: Path, client: Path, sock: Path, capture_dir: Path,
     try:
         body = agent.one(BODY_ROLE)
         raw = "Plain intro\n- First Zoë\n  • Nested café\n    - Deep"
-        code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
-        assert code == 0 and reply["ok"], reply
+        add_last_bullet(w, agent, body, raw)
         revision = agent.revision(body["id"])
 
         exp = agent.one("deck.export_pptx")
