@@ -72,3 +72,26 @@ test_typing_across_runs_and_paragraphs :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(f.text), "aaaa")
 	testing.expect_value(t, len(f.format.aligns), 1)
 }
+
+@(test)
+test_corrupt_style_table_is_rejected_before_recovery_or_open :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Café", "End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	f := &deck.slide_by_id(&d, d.order[0]).title
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start=0, end=5, bit=deck.BOLD, enabled=true}, PERSON).changed)
+	data, err := deck.save(&d)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	defer delete(data)
+	slides, _, parsed := deck.parse(data)
+	testing.expect_value(t, parsed, deck.Codec_Error.None)
+	table := slides[0].formats[0]
+	deck.put_u32(table, 12, 4) // End in the middle of é, with a valid document checksum.
+	deck.put_u32(data, len(data)-4, hash.crc32(data[:len(data)-4]))
+	_, _, invalid := deck.parse(data)
+	testing.expect_value(t, invalid, deck.Codec_Error.Corrupt)
+	revision := d.revision
+	testing.expect_value(t, deck.load(&d, data), deck.Codec_Error.Corrupt)
+	testing.expect_value(t, d.revision, revision)
+	testing.expect_value(t, deck.style_at(f.format, 4), deck.BOLD)
+}

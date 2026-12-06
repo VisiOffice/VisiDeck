@@ -41,41 +41,54 @@ format_end :: proc(data: []u8, at: int) -> (int, bool) {
 	return at + int(n), true
 }
 
-read_format :: proc(data: []u8, text: string, alloc: mem.Allocator) -> (f: Formatting, err: Codec_Error) {
+// parse checks these tables even when its caller only inspects the document
+// (for example, before offering a recovery copy). No allocation is needed.
+validate_format :: proc(data: []u8, text: string) -> Codec_Error {
+	if len(data) == 0 { return .None }
+	at, boundary, previous_end := 8, 0, -1
+	previous_style: u8
+	it := utf8.decode_grapheme_iterator_make(text)
+	for _ in 0 ..< get_u32(data, 0) {
+		start, end := int(get_u32(data, at)), int(get_u32(data, at + 4))
+		flags := data[at + 8]
+		if start < 0 || start >= end || end > len(text) || flags == 0 || flags > 7 { return .Corrupt }
+		if start < previous_end || (start == previous_end && flags == previous_style) { return .Corrupt }
+		for edge in ([2]int{start, end}) {
+			for boundary < edge {
+				cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+				if !ok { return .Corrupt }
+				boundary += len(cluster)
+			}
+			if boundary != edge { return .Corrupt }
+		}
+		previous_end, previous_style = end, flags
+		at += 9
+	}
+	paragraph_count := paragraph_at(text, len(text)) + 1
+	last := -1
+	for _ in 0 ..< get_u32(data, 4) {
+		index := int(get_u32(data, at))
+		align := dagda.Label_H_Align(data[at + 4])
+		if index <= last || index >= paragraph_count || (align != .Center && align != .Right) { return .Corrupt }
+		last = index
+		at += 5
+	}
+	return .None
+}
+
+read_format :: proc(data: []u8, alloc: mem.Allocator) -> (f: Formatting, err: Codec_Error) {
 	if len(data) == 0 { return }
 	defer if err != .None { free_format(f); f = {} }
 	f.runs.allocator, f.aligns.allocator = alloc, alloc
 	at := 8
-	it := utf8.decode_grapheme_iterator_make(text)
-	boundary := 0
-	for _ in 0..<get_u32(data, 0) {
+	for _ in 0 ..< get_u32(data, 0) {
 		start, end := int(get_u32(data, at)), int(get_u32(data, at + 4))
-		bits := data[at + 8]
-		if start < 0 || start >= end || end > len(text) || bits == 0 || bits > 7 { return f, .Corrupt }
-		if len(f.runs) > 0 {
-			last := f.runs[len(f.runs) - 1]
-			if start < last.end || (start == last.end && style_bits(last.style) == bits) { return f, .Corrupt }
-		}
-		// Both the input runs and the iterator advance monotonically.
-		for edge in ([2]int{start, end}) {
-			for boundary < edge {
-				cluster, _, ok := utf8.decode_grapheme_iterate(&it)
-				if !ok { return f, .Corrupt }
-				boundary += len(cluster)
-			}
-			if boundary != edge { return f, .Corrupt }
-		}
-		if !add_run(&f, start, end, bits) { return f, .Alloc_Failed }
+		if !add_run(&f, start, end, data[at + 8]) { return f, .Alloc_Failed }
 		at += 9
 	}
-	last := -1
-	count := paragraph_at(text, len(text)) + 1
-	for _ in 0..<get_u32(data, 4) {
-		p := int(get_u32(data, at))
-		a := dagda.Label_H_Align(data[at + 4])
-		if p <= last || p >= count || (a != .Center && a != .Right) { return f, .Corrupt }
-		if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{p, a}); e != nil { return f, .Alloc_Failed }
-		last = p
+	for _ in 0 ..< get_u32(data, 4) {
+		entry := dagda.Text_Paragraph_Align{int(get_u32(data, at)), dagda.Label_H_Align(data[at + 4])}
+		if _, e := append(&f.aligns, entry); e != nil { return f, .Alloc_Failed }
 		at += 5
 	}
 	return

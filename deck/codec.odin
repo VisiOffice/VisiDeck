@@ -480,8 +480,9 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 		}
 	}
 	for saved in slides[:count] {
-		if !utf8.valid_string(string(saved.text)) || !utf8.valid_string(string(saved.body_text)) || !utf8.valid_string(string(saved.notes_text)) {
-			return {}, 0, .Invalid_Text
+		for text, i in ([3][]u8{saved.text, saved.body_text, saved.notes_text}) {
+			if !utf8.valid_string(string(text)) { return {}, 0, .Invalid_Text }
+			if e := validate_format(saved.formats[i], string(text)); e != .None { return {}, 0, e }
 		}
 	}
 	if has_shapes {
@@ -571,7 +572,7 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 
 	formats: [3*MAX_SLIDES]Formatting
 	for i in 0..<3*count {
-		f, e := read_format(saved[i/3].formats[i%3],string(texts[i]),alloc)
+		f, e := read_format(saved[i/3].formats[i%3], alloc)
 		if e!=.None {
 			for t in texts { delete(t,alloc) }
 			for prior in formats[:i] { free_format(prior) }
