@@ -98,7 +98,7 @@ appearance_elements :: proc(w:^Window,out:[]dagda.Canvas_Element) -> (n:int) {
 	if w.presenting || w.sorter.active || w.file.prompt!=.None || w.toolbar_hidden && !open { return }
 	p:=deck.palette(w.doc.theme)
 	for k in Appearance {
-		if open && k!=panel || !open && k==.Default { continue }
+		if open && k!=panel || !open && (k==.Default || !appearance_available(w,k)) { continue }
 		c,mixed:=appearance_value(w,k)
 		label:=APPEARANCE_NAMES[k]
 		w.tooltips[len(TOOLBAR_COMMANDS)+int(k)]={id=a.ids[int(k)],text=label,command=a.menu_ids[k]}

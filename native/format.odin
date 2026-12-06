@@ -50,7 +50,7 @@ format_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
 }
 
 format_button_state :: proc(w: ^Window, bit: u8) -> dagda.Toggle_State {
-	f, lo, hi := format_selection(w)
+	f, lo, hi := appearance_selection(w)
 	if f == nil { return .Off }
 	if bits, ok := w.format.typing.?; ok && lo == hi { return bits.bits & bit != 0 ? .On : .Off }
 	return deck.range_state(f.format, lo, hi, bit)
@@ -62,7 +62,7 @@ paragraph_alignment :: proc(command: Command) -> dagda.Label_H_Align {
 }
 
 alignment_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
-	field, lo, hi := format_selection(w)
+	field, lo, hi := appearance_selection(w)
 	if field == nil { return .Off }
 	text := string(field.text)
 	first := deck.paragraph_at(text, lo)
@@ -76,7 +76,7 @@ alignment_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
 }
 
 format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
-	f, lo, hi := format_selection(w)
+	f, lo, hi := appearance_selection(w)
 	if f == nil { return false }
 	op := deck.Format_Edit{start = lo, end = hi}
 	if command <= .Underline {

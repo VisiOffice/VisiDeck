@@ -112,7 +112,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right}
+TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Front, .Back, .Forward, .Backward, .Fill_Slide}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -155,7 +155,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -190,6 +190,11 @@ TOOLBAR_BOUNDS :: [len(TOOLBAR_COMMANDS)]dagda.Rect {
 	{462, TOOLBAR_Y, 38, TOOLBAR_HEIGHT},
 	{504, TOOLBAR_Y, 58, TOOLBAR_HEIGHT},
 	{566, TOOLBAR_Y, 45, TOOLBAR_HEIGHT},
+	{354, TOOLBAR_Y, 126, TOOLBAR_HEIGHT},
+	{484, TOOLBAR_Y, 120, TOOLBAR_HEIGHT},
+	{608, TOOLBAR_Y, 132, TOOLBAR_HEIGHT},
+	{744, TOOLBAR_Y, 143, TOOLBAR_HEIGHT},
+	{891, TOOLBAR_Y, 96, TOOLBAR_HEIGHT},
 }
 
 // The commands on an outline row's context menu, in its order. They act
@@ -308,7 +313,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		b := deck.text_box(s, active_box(w))
 		return w.file.prompt == .None && !w.sorter.active && b != nil && b.live && (command == .Smaller_Text ? b.default_points>1 : b.default_points<400)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
-		f,_,_ := format_selection(w)
+		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil
 	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
@@ -702,9 +707,15 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	if w.toolbar_hidden || w.presenting {
 		return 0
 	}
+	field, _, _ := appearance_selection(w)
+	_, shape, _ := deck.find_shape(w.doc, w.box.selected)
 	bounds := TOOLBAR_BOUNDS
 	roles := TOOLBAR_ROLES
 	for command, i in TOOLBAR_COMMANDS {
+		if command >= .Bold && command <= .Align_Right && field == nil { continue }
+		if command >= .Front && command <= .Fill_Slide {
+			if shape == nil || (command == .Fill_Slide && shape.kind != .Picture) { continue }
+		}
 		text := command_label(w, command)
 		w.tooltips[i] = {id = w.toolbar_ids[i], text = text, command = command_id(w, command)^}
 		available := command_available(w, command)

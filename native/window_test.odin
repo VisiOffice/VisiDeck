@@ -1522,6 +1522,10 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	left := f32(0)
 	for command, i in TOOLBAR_COMMANDS {
 		el, found := dagda.find(resolved, w.toolbar_ids[i])
+		if i >= 4 {
+			testing.expect(t, !found) // no field or object is selected
+			continue
+		}
 		testing.expect(t, found)
 		testing.expect_value(t, el.info.role, toolbar_roles[i])
 		testing.expect_value(t, el.kind == .Button, command_available(w, command))

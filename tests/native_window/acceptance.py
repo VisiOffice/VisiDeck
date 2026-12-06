@@ -4511,6 +4511,8 @@ def check_caption_appearance(w, agent, doc, tmp, choice):
         await_state(lambda: agent.status() == (before[0]+1, before[1]+1), name)
     invoke(agent.one("insert.rectangle"))
     shape = await_state(lambda: agent.any("shape.rectangle"), "outlined rectangle")[0]
+    assert agent.any("toolbar.fill") and agent.any("toolbar.outline") and agent.any("toolbar.front")
+    assert not agent.any("toolbar.point_size") and not agent.any("toolbar.fill_slide")
     invoke(agent.one("format.shape_fill"))
     before = agent.status()
     no_fill = await_state(lambda: next((e for e in agent.any("appearance.swatch") if e["text"] == "No Fill"), None), "No Fill swatch")
@@ -4576,8 +4578,10 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         assert not agent.any(HEADLINE_ROLE) and not agent.any(BODY_ROLE)
         command("insert.picture")
         picture = agent.one("shape.picture")["id"]
-        command("picture.fill_slide")
-        command("arrange.send_to_back")
+        assert agent.any("toolbar.fill_slide") and agent.any("toolbar.back")
+        assert not agent.any("toolbar.font_family") and not agent.any("toolbar.fill")
+        w.click(*middle(agent.one("toolbar.fill_slide")))
+        w.click(*middle(agent.one("toolbar.back")))
         surface = agent.one(SLIDE_ROLE)
         code, capabilities = agent.call("edits", str(surface["id"]))
         assert code == 0 and {"name": "insert_text_box", "argument": "rect"} in capabilities["edits"]
@@ -4625,6 +4629,8 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         assert code != 0 and stale["error"] == "Stale_Revision"
         w.click(*middle(caption))
         w.text("Mountains at sunset")
+        assert agent.any("toolbar.font_family") and agent.any("toolbar.align_left")
+        assert not agent.any("toolbar.fill_slide") and not agent.any("toolbar.back")
         command("insert.text_box")
         w.batch(f"down {x} {y+90}", f"move {x+140} {y+123}", f"up {x+140} {y+123}")
         w.settle()
