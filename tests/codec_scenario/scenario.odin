@@ -183,7 +183,7 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(data)
-	expected := default_v4(GOLDEN[:], {1, 0})
+	expected := default_v5(GOLDEN[:], {1, 0}, true)
 	defer delete(expected)
 	if string(data) != string(expected) {
 		return .Saved_Bytes_Differ
@@ -310,21 +310,27 @@ first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
 
 // Extend a known v2 byte fixture independently of the production codec.
 // note_order is each slide's original allocation index, before reordering.
-default_v4 :: proc(v2: []u8, note_order: []int) -> []u8 {
-	out := make([]u8, len(v2) + 48 * len(note_order))
+default_v5 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
+	out := make([]u8, len(v2) + 49 * len(note_order))
 	dst := copy(out[:16], v2[:16])
-	deck.put_u32(out, 8, 4)
+	deck.put_u32(out, 8, 5)
 	src := 16
 	for index in note_order {
 		body := src + 20 + int(deck.get_u32(v2, src+16))
 		end := body + 12 + int(deck.get_u32(v2, body+8))
 		dst += copy(out[dst:], v2[src:end])
 		src = end
-		for value in ([8]u32{727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030}) {
+		rects := [8]u32{727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030}
+		if index == 0 && first_is_title {
+			rects = {1524000,2000250,9144000,1371600,2286000,3600450,7620000,914400}
+		}
+		for value in rects {
 			dst = deck.put_u32(out, dst, value)
 		}
 		dst = deck.put_u64(out, dst, (u64(1)<<63) - u64(index))
 		dst = deck.put_u32(out, dst, 0)
+		out[dst] = u8(first_is_title && index == 0)
+		dst += 1
 		dst = deck.put_u32(out, dst, 0)
 	}
 	reseal(out)

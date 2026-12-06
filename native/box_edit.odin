@@ -161,6 +161,10 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
+	if key == .Escape && w.slide_layout.slide != 0 {
+		w.slide_layout.slide = 0
+		return true
+	}
 	if w.box.selected == 0 || w.box.drag.target.id != 0 || w.file.prompt != .None ||
 	   (mods != {} && mods != {.Shift}) {
 		return false

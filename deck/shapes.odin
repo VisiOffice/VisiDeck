@@ -7,6 +7,7 @@ import _ "core:image/jpeg"
 import "dagda:dagda"
 
 // The native host borrows fixed-capacity edit and graphics tables.
+MAX_PICTURE_BYTES :: 25_000_000
 MAX_SLIDE_SHAPES :: 200 // per slide; the editor displays one slide at a time
 Shape_Kind :: enum u8 {Rectangle, Ellipse, Line, Picture}
 SHAPE_ROLES :: [Shape_Kind]string{.Rectangle = "shape.rectangle", .Ellipse = "shape.ellipse", .Line = "shape.line", .Picture = "shape.picture"}
@@ -131,6 +132,9 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 		return 0, .Invalid_Position
 	}
 	if next.kind == .Picture && len(bytes) > 0 {
+		if len(bytes) > MAX_PICTURE_BYTES {
+			return 0, .Picture_Too_Large
+		}
 		next.image = picture_hash(bytes)
 		if fit_picture || picture_by_hash(d, next.image) == nil {
 			width, height, ok := picture_dimensions(bytes)

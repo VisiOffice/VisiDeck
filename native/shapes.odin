@@ -11,6 +11,8 @@ Shape_View :: struct {
 	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
 	picture_slide: deck.Slide_Id,
+	picture_too_large: bool,
+	picture_error_revision: dagda.Revision,
 	picture_actor: deck.Actor,
 }
 
@@ -32,12 +34,28 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 }
 
 shape_picture_chosen :: proc(w: ^Window, path: string) {
-	bytes, err := os.read_entire_file(path, context.allocator)
+	f, err := os.open(path)
 	if err != nil {
 		file_set_message(w, "Could not read the picture.")
 		return
 	}
+	defer os.close(f)
+	size, size_err := os.file_size(f)
+	if size_err != nil || size < 0 {
+		file_set_message(w, "Could not read the picture.")
+		return
+	}
+	if size > deck.MAX_PICTURE_BYTES {
+		w.shapes.picture_too_large = true
+		w.shapes.picture_error_revision = w.doc.revision
+		return
+	}
+	bytes := make([]u8, int(size))
 	defer delete(bytes)
+	if n, read_err := os.read_at(f, bytes, 0); n != len(bytes) || read_err != nil {
+		file_set_message(w, "Could not read the picture.")
+		return
+	}
 	if !deck.picture_format_ok(bytes) {
 		file_set_message(w, "Choose a PNG or JPEG picture.")
 		return

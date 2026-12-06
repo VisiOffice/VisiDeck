@@ -36,6 +36,12 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
    Left or Page Up go back; Home and End jump to the ends. Escape returns to
    the editor on the slide you stopped at.
 
+A new deck begins with a Title Slide. Added slides use Title and Content.
+Choose **Slide > Layout…** to apply either preset or Section Header. After
+moving a box, **Slide > Reset Slide** restores both boxes to the slide’s
+preset. Undo reverses either command in one step. Empty fields have grey
+editor hints. Pictures inserted from a file may be up to 25 MB each.
+
 ### Where files go
 
 Decks live wherever you save them. Save As adds `.vdeck` when you enter a name
@@ -102,8 +108,8 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Saves write format version 4. Each slide record contains the slide ID, its title
-and body fields and their rectangles, its speaker notes, and up to 200 shapes
+Saves write format version 5. Each slide record contains the slide ID, its title
+and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 shapes
 in back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
 document stores each referenced image once. Every
 field has a stable ID and length-prefixed UTF-8 text. Rectangles use signed
@@ -114,8 +120,9 @@ a slide count, and ends with a CRC-32. Integers are little-endian.
 Opening a v1 or v2 document preserves its IDs, order and text. Each slide
 receives the default rectangles and empty notes with a fresh ID. V1 slides
 also receive an empty body. A v3 slide keeps its layout and notes and starts with
-an empty shape list. Saving records these fields in v4. Earlier readers
-report `Unsupported_Version` when opening a v4 file.
+an empty shape list. V4 retains its shapes and pictures. V1–v4 slides use
+Title and Content for Reset Slide. Their stored positions are preserved.
+Earlier readers report `Unsupported_Version` when opening a v5 file.
 
 On reopen:
 

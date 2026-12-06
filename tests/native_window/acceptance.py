@@ -249,6 +249,8 @@ COMMAND_MENUS = {
     "deck.move_up": "Slide",
     "deck.move_down": "Slide",
     "deck.delete_slide": "Slide",
+    "slide.layout": "Slide",
+    "slide.reset": "Slide",
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -1008,7 +1010,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3, 4), version
+    assert version in (1, 2, 3, 4, 5), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1025,11 +1027,13 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
             notes_id, size = struct.unpack_from("<QI", raw, at + 32)
             assert notes_id
             at += 44 + size
+        if version >= 5:
+            at += 1  # Reset layout
         if version >= 4:
             shapes, = struct.unpack_from("<I", raw, at)
             at += 4 + shapes * 74
         slides.append((slide, title, text, body, body_text))
-    while version == 4 and at < len(raw) - 4:
+    while version >= 4 and at < len(raw) - 4:
         size, = struct.unpack_from("<I", raw, at + 32)
         at += 36 + size
     assert at == len(raw) - 4
@@ -1280,7 +1284,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (4, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (5, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1288,7 +1292,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (4, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (5, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -2127,7 +2131,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (4, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (5, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -2279,6 +2283,8 @@ class CompactMenu(Duplicate):
             ("Move Up", "button", MOVE_UP_ROLE),
             ("Move Down", "button", MOVE_DOWN_ROLE),
             ("Delete Slide", "button", DELETE_ROLE),
+            ("Layout…", "button", "slide.layout"),
+            ("Reset Slide", "button", "slide.reset"),
         ], items
         below = title["bounds"]["y"] + title["bounds"]["height"]
         for el in items:
@@ -2312,7 +2318,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "deck.export_pptx", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
+        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "shape.delete", "shape.bring_forward", "shape.send_backward"]
@@ -3373,7 +3379,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 4 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 5 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3507,11 +3513,103 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 4 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 5 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
+
+
+def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    # An independent v4 document with two custom rectangles, empty fields and no shapes.
+    doc = tmp / "legacy-layout.vdeck"
+    custom = (600000, 700000, 8000000, 1100000, 1100000, 3000000, 5000000, 1400000)
+    record = struct.pack("<QQIQI8iQII", 1, 2, 0, 3, 0, *custom, 4, 0, 0)
+    raw = b"VISIDECK" + struct.pack("<II", 4, 1) + record
+    doc.write_bytes(raw + struct.pack("<I", zlib.crc32(raw)))
+    choice = tmp / "layout-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def boxes():
+        return [agent.one(role)["canvas_bounds"] for role in (HEADLINE_ROLE, BODY_ROLE)]
+
+    def check_emu(rects):
+        sheet = agent.one("canvas.slide")["canvas_bounds"]
+        for b, rect in zip(boxes(), (rects[:4], rects[4:])):
+            x, y, width, height = rect
+            expected = (sheet["x"] + x * sheet["width"] / 12192000,
+                        sheet["y"] + y * sheet["height"] / 6858000,
+                        width * sheet["width"] / 12192000, height * sheet["height"] / 6858000)
+            assert all(abs(b[k] - v) < 0.02 for k, v in zip(("x", "y", "width", "height"), expected)), (b, expected)
+
+    def undo():
+        w.key("ctrl+z")
+        w.settle()
+
+    try:
+        check_emu(custom)
+        presets = {
+            "title_slide": (1524000, 2000250, 9144000, 1371600, 2286000, 3600450, 7620000, 914400),
+            "title_content": (727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030),
+            "section_header": (727881, 4572000, 10736239, 1143000, 727881, 5829300, 10736239, 685800),
+        }
+        for name, rects in presets.items():
+            rev, depth = agent.status()
+            command("slide.layout")
+            command("layout." + name)
+            check_emu(rects)
+            assert agent.status() == (rev + 1, depth + 1)
+            undo()
+            check_emu(custom)
+            assert agent.status() == (rev + 2, depth)
+        command("slide.reset")
+        check_emu(presets["title_content"])
+        b = agent.one(BODY_ROLE)["bounds"]
+        x, y = b["x"] + 1, b["y"] + 25
+        w.control(f"down {x} {y}")
+        w.control(f"move {x+23} {y+17}")
+        w.control(f"up {x+23} {y+17}")
+        w.settle()
+        dragged = boxes()
+        assert abs(dragged[1]["x"] - dragged[0]["x"]) > 5
+        command("slide.reset")
+        check_emu(presets["title_content"])
+        undo()
+        assert boxes() == dragged
+
+        for role, hint, text in ((HEADLINE_ROLE, "title.placeholder", "Click to add title"),
+                                 (BODY_ROLE, "body.placeholder", "Click to add text")):
+            assert agent.one(hint)["text"] == text and agent.one(role)["text"] == ""
+            w.click(*middle(agent.one(role)))
+            w.text("Example")
+            w.settle()
+            assert agent.one(role)["text"] == "Example" and not agent.any(hint)
+            undo()
+            assert agent.one(role)["text"] == "" and agent.one(hint)["text"] == text
+        command(PRESENT_ROLE)
+        assert not agent.any("title.placeholder") and not agent.any("body.placeholder")
+        w.key("escape")
+        w.settle()
+        pptx = tmp / "empty-layout.pptx"
+        choice.write_text(str(pptx))
+        command("deck.export_pptx")
+        with zipfile.ZipFile(pptx) as ppt:
+            slide = ppt.read("ppt/slides/slide1.xml")
+            assert b"Click to add title" not in slide and b"Click to add text" not in slide
+        large = tmp / "large-picture.png"
+        with large.open("wb") as image:
+            image.truncate(25_000_001)
+        before = agent.status()
+        choice.write_text(str(large))
+        command("insert.picture")
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Picture exceeds the 25 MB limit."
+        assert not agent.any("shape.picture") and agent.status() == before
+    finally:
+        w.close()
 
 
 def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -3854,7 +3952,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         initial_present = present_body()
         initial_pdf = export_origin("layout-before") if shutil.which("pdftotext") else None
         # Move 1/8 of the slide right and 1/10 down. Shrink both dimensions.
-        args = (str(field), "set_rect", base, "rect", "2251881", "3051412", "5368120", "1941015")
+        args = (str(field), "set_rect", base, "rect", "3810000", "4286250", "3810000", "457200")
         code, reply = agent.call("preview", *args)
         assert code == 0 and reply["ok"] and agent.revision(field) == int(base)
         code, reply = agent.call("commit", *args)
@@ -4628,6 +4726,7 @@ def main() -> int:
         check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)

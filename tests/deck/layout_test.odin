@@ -11,7 +11,7 @@ box_move_resize_history_and_save :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.d)
 	body := body_of(t, &f.d, f.slides[0])
 	target := deck.target_of(body)
-	testing.expect_value(t, body.rect, deck.DEFAULT_BODY_RECT)
+	testing.expect_value(t, body.rect, deck.layout_placement(.Title_Slide).body)
 	for invalid in ([]deck.Box_Rect{
 		{}, {0, 0, 1, -1}, {deck.SLIDE_WIDTH_EMU, 0, 1, 1},
 		{0, deck.SLIDE_HEIGHT_EMU, 1, 1}, {-50, 0, 50, 10}, {0, -50, 10, 50},
@@ -34,7 +34,7 @@ box_move_resize_history_and_save :: proc(t: ^testing.T) {
 	data, err := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(4))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(5))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	loaded := body_of(t, &f.d, body.slide)
 	testing.expect_value(t, loaded.rect, moved)
@@ -104,4 +104,44 @@ invalid_v3_layout_or_notes_leave_open_document_intact :: proc(t: ^testing.T) {
 		expect_rejected(t, &f, bad, want)
 		testing.expect_value(t, text_of(t, &f.d, notes.object.id), "A")
 	}
+}
+
+@(test)
+layout_reset_and_history :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	s := deck.slide_by_id(&f.d, f.slides[0])
+	original := deck.layout_placement(.Title_Slide)
+	section := deck.layout_placement(.Section_Header)
+	testing.expect_value(t, deck.placement_of(s), original)
+	testing.expect_value(t, deck.slide_by_id(&f.d, f.slides[1]).layout, deck.Slide_Layout.Title_and_Content)
+	testing.expect(t, deck.apply_layout(&f.d, s.id, .Section_Header, PERSON).changed)
+	testing.expect_value(t, deck.placement_of(s), section)
+	testing.expect_value(t, deck.history_len(&f.d), 1)
+	testing.expect_value(t, f.events.count, 1)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.placement_of(s), original)
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.placement_of(s), section)
+	body := body_of(t, &f.d, s.id)
+	moved := body.rect
+	moved.x += 300_000
+	testing.expect(t, deck.set_box_rect(&f.d, deck.target_of(body), moved, PEER).changed)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Undo_Conflict)
+	testing.expect_value(t, s.title.rect, section.title)
+	testing.expect_value(t, s.body.rect, moved)
+	testing.expect(t, deck.reset_slide(&f.d, s.id, PERSON).changed)
+	testing.expect_value(t, deck.placement_of(s), section)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, s.body.rect, moved)
+	bytes, err := deck.save(&f.d)
+	defer delete(bytes)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	testing.expect_value(t, deck.load(&f.d, bytes), deck.Codec_Error.None)
+	s = deck.slide_by_id(&f.d, f.slides[0])
+	testing.expect_value(t, s.layout, section.layout)
+	testing.expect_value(t, s.body.rect, moved)
+	testing.expect(t, deck.reset_slide(&f.d, s.id, PERSON).changed)
+	testing.expect_value(t, deck.placement_of(s), section)
 }

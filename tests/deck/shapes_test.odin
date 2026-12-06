@@ -100,20 +100,20 @@ shape_free_v3_opens_with_layout_and_notes :: proc(t: ^testing.T) {
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
 	// v3 has the same records through notes, followed immediately by the next slide.
-	v3 := make([]u8, len(data)-4*f.d.count)
+	v3 := make([]u8, len(data)-5*f.d.count)
 	defer delete(v3)
 	at, dst := 16, copy(v3[:16], data[:16])
 	deck.put_u32(v3, 8, 3)
 	for id in f.d.order[:f.d.count] {
 		slide := deck.slide_by_id(&f.d, id)
-		n := deck.FORMAT_SLIDE_FIXED_SIZE - 4 + len(slide.title.text) + len(slide.body.text) + len(slide.notes.text)
+		n := deck.FORMAT_SLIDE_FIXED_SIZE - 5 + len(slide.title.text) + len(slide.body.text) + len(slide.notes.text)
 		dst += copy(v3[dst:], data[at:][:n])
-		at += n+4
+		at += n+5
 	}
 	scenario.reseal(v3)
 	testing.expect_value(t, deck.load(&f.d, v3), deck.Codec_Error.None)
 	testing.expect_value(t, string(s.notes.text), "speaker notes")
-	testing.expect_value(t, s.title.rect, deck.DEFAULT_TITLE_RECT)
+	testing.expect_value(t, s.title.rect, deck.layout_placement(.Title_Slide).title)
 	testing.expect_value(t, len(s.shapes), 0)
 }
 
@@ -137,4 +137,18 @@ abandon_picture_redo_releases_bytes_but_preserves_undoable_deletion :: proc(t: ^
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 	_, restored, _ := deck.find_shape(&d, id)
 	testing.expect_value(t, restored.image, d.pictures[0].hash)
+}
+
+@(test)
+picture_size_limit_precedes_decode :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	bytes := make([]u8, deck.MAX_PICTURE_BYTES + 1)
+	defer delete(bytes)
+	shape := deck.Shape{kind = .Picture, rect = {0,0,1000,1000}}
+	_, err := deck.insert_shape(&f.d, f.slides[0], shape, PERSON, bytes)
+	testing.expect_value(t, err, deck.Error.Picture_Too_Large)
+	testing.expect_value(t, deck.shape_count(&f.d), 0)
+	testing.expect_value(t, deck.history_len(&f.d), 0)
 }
