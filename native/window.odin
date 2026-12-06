@@ -296,7 +296,7 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)]dagda.Tooltip,
-	notes_toggle: [4]dagda.Toggle_Button,
+	notes_toggle: [7]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,

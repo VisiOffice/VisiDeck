@@ -4023,7 +4023,9 @@ def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp
         show_left = w.screenshot("present-formatted-left").ink_right_edge(present, dark=True)
         w.key("escape")
         w.settle()
-        menu("format.align_center")
+        assert agent.one("toolbar.align_left")["toggle"] == "on"
+        w.click(*middle(agent.one("toolbar.align_center")))
+        await_state(lambda: agent.one("toolbar.align_center")["toggle"] == "on", "centered paragraph")
         image = w.screenshot("formatted-center")
         centred = image.ink_right_edge(headline["bounds"], dark=True)
         assert centred > left + headline["bounds"]["width"] / 5, (left, centred, headline)

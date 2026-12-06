@@ -111,7 +111,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline}
+TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -153,7 +153,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [7]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -177,15 +177,17 @@ TOOLBAR_Y :: f32(36)
 TOOLBAR_HEIGHT :: f32(32)
 // How far everything under the toolbar moves up when it is hidden.
 TOOLBAR_STEP :: f32(36)
-TOOLBAR_BOUNDS :: [7]dagda.Rect {
-	{x = 16, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
-	{x = 112, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
-	{x = 208, y = TOOLBAR_Y, width = 152, height = TOOLBAR_HEIGHT},
-	{x = 368, y = TOOLBAR_Y, width = 104, height = TOOLBAR_HEIGHT},
-	{x = 488, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
-	{x = 536, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
-	{x = 584, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
-
+TOOLBAR_BOUNDS :: [len(TOOLBAR_COMMANDS)]dagda.Rect {
+	{12, TOOLBAR_Y, 68, TOOLBAR_HEIGHT},
+	{84, TOOLBAR_Y, 64, TOOLBAR_HEIGHT},
+	{152, TOOLBAR_Y, 108, TOOLBAR_HEIGHT},
+	{264, TOOLBAR_Y, 86, TOOLBAR_HEIGHT},
+	{354, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
+	{390, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
+	{426, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
+	{462, TOOLBAR_Y, 38, TOOLBAR_HEIGHT},
+	{504, TOOLBAR_Y, 58, TOOLBAR_HEIGHT},
+	{566, TOOLBAR_Y, 45, TOOLBAR_HEIGHT},
 }
 
 // The commands on an outline row's context menu, in its order. They act
@@ -707,6 +709,12 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			labels := [3]string{"B","I","U"}
 			text = labels[slot]
 			w.notes_toggle[1+slot] = {id=w.toolbar_ids[i],state=format_button_state(w,1<<uint(slot))}
+		}
+		if command >= .Align_Left && command <= .Align_Right {
+			slot := int(command) - int(Command.Align_Left)
+			labels := [3]string{"Left", "Center", "Right"}
+			text = labels[slot]
+			w.notes_toggle[4+slot] = {id=w.toolbar_ids[i], state=alignment_state(w, command)}
 		}
 		// The toolbar says why there is no adding, as the control did.
 		if command == .Add_Slide && !available {

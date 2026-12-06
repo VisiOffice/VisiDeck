@@ -56,6 +56,25 @@ format_button_state :: proc(w: ^Window, bit: u8) -> dagda.Toggle_State {
 	return deck.range_state(f.format, lo, hi, bit)
 }
 
+paragraph_alignment :: proc(command: Command) -> dagda.Label_H_Align {
+	values := [3]dagda.Label_H_Align{.Left, .Center, .Right}
+	return values[int(command)-int(Command.Align_Left)]
+}
+
+alignment_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
+	field, lo, hi := format_selection(w)
+	if field == nil { return .Off }
+	text := string(field.text)
+	first := deck.paragraph_at(text, lo)
+	last := deck.paragraph_at(text, max(lo, hi-1))
+	matches := 0
+	for i in first ..= last {
+		if deck.alignment_at(field.format, i) == paragraph_alignment(command) { matches += 1 }
+	}
+	if matches == 0 { return .Off }
+	return matches == last-first+1 ? .On : .Mixed
+}
+
 format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	f, lo, hi := format_selection(w)
 	if f == nil { return false }
@@ -70,8 +89,7 @@ format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool 
 			return true
 		}
 	} else {
-		align := [3]dagda.Label_H_Align{.Left, .Center, .Right}
-		op.align = align[int(command) - int(Command.Align_Left)]
+		op.align = paragraph_alignment(command)
 	}
 	return deck.edit_format(w.doc, {id = f.info.id, base_revision = f.revision}, op, actor).changed
 }
