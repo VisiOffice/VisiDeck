@@ -230,6 +230,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
+    **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture")},
     **{f"shape.{cmd}": "Edit" for cmd in ("delete", "bring_forward", "send_backward")},
@@ -337,6 +338,8 @@ def click_command(window: "Window", agent: "Agent", el: dict) -> None:
     assert (item["kind"], item["actions"]) == (el["kind"], el["actions"]), "a command is available in its menu and not outside it, or the reverse"
     window.click(*middle(item))
     window.settle()
+    if role == "slide.layout":
+        return
     if on_screen(agent.one(role)):
         assert item["kind"] == "label", "the menu stayed open after a command"
         window.click(*middle(title))
@@ -1002,17 +1005,17 @@ class MoveSlide(FourSlides):
 
         # Up twice: slides [5, 7, 3, 1].
         self.click_middle(up)
-        self.state("move-up-once", [6, 4, 8, 2], deck_revision + 1, texts, ones, 0)
+        self.state("move-up-once", [6, 4, 8, 2], deck_revision + 1, texts, ones, 1)
         self.available(up=True, down=True)
         self.click_middle(up)
-        self.state("move-up-twice", [6, 8, 4, 2], deck_revision + 2, texts, ones, 0)
+        self.state("move-up-twice", [6, 8, 4, 2], deck_revision + 2, texts, ones, 2)
         self.available(up=True, down=True)
         assert [(el["id"], el["bounds"]) for el in self.controls()] == [(up["id"], up["bounds"]), (down["id"], down["bounds"])], "a control changed its ID or place"
-        print(f"[move] slide 7 selected and moved up twice: titles top to bottom [6, 8, 4, 2] (slides [5, 7, 3, 1]); its headline is the same element {self.headline_id}; every title keeps its ID and revision 1; undo depth 0; deck revision {deck_revision} -> {deck_revision + 2}, one per move; Move Down at the last position was a label and a click and an invoke on it changed nothing")
+        print(f"[move] slide 7 selected and moved up twice: titles top to bottom [6, 8, 4, 2] (slides [5, 7, 3, 1]); its headline is the same element {self.headline_id}; every title keeps its ID and revision 1; undo depth 2; deck revision {deck_revision} -> {deck_revision + 2}, one per move; Move Down at the last position was a label and a click and an invoke on it changed nothing")
 
         # Down once.
         self.click_middle(down)
-        self.state("move-down", [6, 4, 8, 2], deck_revision + 3, texts, ones, 0)
+        self.state("move-down", [6, 4, 8, 2], deck_revision + 3, texts, ones, 3)
 
         # An ordinary caret in the selected headline, then a move from a separate client.
         headline = agent.one(HEADLINE_ROLE)
@@ -1022,24 +1025,24 @@ class MoveSlide(FourSlides):
         assert before.count(box, FOCUS_BORDER) > 50 and before.count(box, PREEDIT_BG) == 0, f"the headline is not focused without a preedit ({before.path})"
         code, reply = agent.call("invoke", str(up["id"]), "activate")
         assert code == 0 and reply["ok"] is True, reply
-        after = self.state("move-by-client", [6, 8, 4, 2], deck_revision + 4, texts, ones, 0)
+        after = self.state("move-by-client", [6, 8, 4, 2], deck_revision + 4, texts, ones, 4)
         assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
         assert list(after.pixels(box)) == list(before.pixels(box)), f"the focused headline changed when the slide moved ({before.path} -> {after.path})"
         w.text("!")
         edited = {**texts, 8: "Fourth! slide"}
-        image = self.state("move-then-typed", [6, 8, 4, 2], deck_revision + 5, edited, {**ones, 8: 2}, 1)
+        image = self.state("move-then-typed", [6, 8, 4, 2], deck_revision + 5, edited, {**ones, 8: 2}, 5)
         assert image.count(box, FOCUS_BORDER) > 50, f"the headline lost the keyboard ({image.path})"
         print(f"[move] Move Down once, then with a caret after 'Fourth' in the headline a separate dagda-client invoked Move Up: order [6, 8, 4, 2], the headline pixel-identical with its caret; the next character typed landed there on title 8 ({edited[8]!r}, revision 2, one undo entry); titles 6, 4 and 2 still at revision 1")
 
         # To the top, where Move Up stops being a button.
         self.click_middle(up)
-        self.state("move-to-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 1)
+        self.state("move-to-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 6)
         self.available(up=False, down=True)
         self.click_middle(up)
         time.sleep(0.2)
         code, reply = agent.call("invoke", str(up["id"]), "activate")
         assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
-        self.state("move-up-at-the-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 1)
+        self.state("move-up-at-the-top", [8, 6, 4, 2], deck_revision + 6, edited, {**ones, 8: 2}, 6)
         print(f"[move] at the first position Move Up is a label: a click and an invoke changed nothing (deck revision still {deck_revision + 6})")
 
 
@@ -1143,14 +1146,14 @@ class SaveDocument(MoveSlide):
         w.click(*middle(row))
         self.headline_id = agent.one(HEADLINE_ROLE)["id"]
         self.click_middle(agent.one(MOVE_UP_ROLE))
-        self.state("save-moved", [6, 4, 8, 2], 2, texts, ones, 0)
+        self.state("save-moved", [6, 4, 8, 2], 2, texts, ones, 1)
         headline = agent.one(HEADLINE_ROLE)
         w.click(self.metrics.boundary_x(headline, "Fourth"), self.metrics.mid_y(headline))
         w.key("ctrl+a")
         w.text(self.RENAMED)
         texts[8] = self.RENAMED
         revisions = {**ones, 8: 2}
-        self.state("save-renamed", [6, 4, 8, 2], 3, texts, revisions, 1)
+        self.state("save-renamed", [6, 4, 8, 2], 3, texts, revisions, 2)
         assert path.read_bytes() == original, "the file changed before Save"
 
         # Save.
@@ -1159,7 +1162,7 @@ class SaveDocument(MoveSlide):
         while self.save_line() != "Saved":
             assert time.monotonic() < deadline, f"the window never said it saved: {self.save_line()!r}"
             time.sleep(0.01)
-        image = self.state("save-saved", [6, 4, 8, 2], 3, texts, revisions, 1)
+        image = self.state("save-saved", [6, 4, 8, 2], 3, texts, revisions, 2)
         self.shown(image, "Saved")
         assert read_document(path) == [(5, 6, texts[6]), (3, 4, texts[4]), (7, 8, self.RENAMED), (1, 2, texts[2])], read_document(path)
         assert sorted(p.name for p in path.parent.iterdir()) == sorted([path.name, neighbour.name]), f"something was left beside the document: {list(path.parent.iterdir())}"
@@ -1168,9 +1171,9 @@ class SaveDocument(MoveSlide):
         neighbour.unlink()
         # Still an ordinary session: the rename can be undone, which takes "Saved" down.
         w.key("ctrl+z")
-        self.state("save-undone-after", [6, 4, 8, 2], 4, {**texts, 8: "Fourth slide"}, {**ones, 8: 3}, 0)
+        self.state("save-undone-after", [6, 4, 8, 2], 4, {**texts, 8: "Fourth slide"}, {**ones, 8: 3}, 1)
         assert self.save_line() == "Unsaved changes"
-        print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 1 unchanged; the file beside the document untouched and nothing new left there; under umask 0077 the 0660 document is still 0660. Ctrl+Z afterwards still undid the rename in the window, not in the file")
+        print(f"[save] slide 7 moved up, title 8 renamed to {self.RENAMED!r}, one click on Save: the line under the slide reads 'Saved'; slide 7 still selected under the same headline element, deck revision 3, title revisions and undo depth 2 unchanged; the file beside the document untouched and nothing new left there; under umask 0077 the 0660 document is still 0660. Ctrl+Z afterwards still undid the rename in the window, not in the file")
 
     def reopened(self, path: Path) -> None:
         agent = self.agent
@@ -1320,9 +1323,9 @@ class SixSlides:
         self.click_middle(agent.one(MOVE_DOWN_ROLE))
         self.shows("moved", self.MOVED, "Next steps")
         # The same slide is selected under the same headline, and a move is
-        # no edit: one deck revision each, no title revision, nothing to undo.
+        # one history entry each, with each title revision preserved.
         assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
-        assert agent.status() == (deck_revision + 4, depth), agent.status()
+        assert agent.status() == (deck_revision + 4, depth + 4), agent.status()
         assert {title: agent.revision(title) for title in revisions} == revisions
         assert (agent.one(MOVE_UP_ROLE), agent.one(MOVE_DOWN_ROLE)) == ({**up}, {**down, "kind": "button", "actions": ["activate"]}), "a move control changed place or ID"
 
@@ -1643,8 +1646,8 @@ class LiveAdd:
         assert rows[2]["text"].encode() == self.ADDED.encode(), rows[2]
         assert rows[2]["bounds"]["y"] > rows[1]["bounds"]["y"], rows
         self.painted(after, rows[2], self.ADDED)
-        # The deck: one structural change, nothing to undo, the new title at the new deck revision.
-        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        # The deck: one structural change, one undo entry, the new title at the new deck revision.
+        assert agent.status() == (deck_revision + 1, undo_depth + 1), agent.status()
         new_revision = agent.revision(new)
         assert new_revision == deck_revision + 1, new_revision
         assert (agent.revision(a), agent.revision(b)) == (rev[a], rev[b])
@@ -1661,13 +1664,13 @@ class LiveAdd:
         for row in rows:
             for colour in (PREEDIT_BG, FOCUS_BORDER, SELECTION_BG):
                 assert after.count(row["bounds"], colour) == 0, f"row {row['id']} shows editing state ({after.path})"
-        print(f"[{self.name}] slide added while composing: row for title {new} appeared; headline element {headline['id']} kept its ID, focus, preedit over the selection and every pixel; deck revision {deck_revision} -> {deck_revision + 1}, undo depth still {undo_depth}")
+        print(f"[{self.name}] slide added while composing: row for title {new} appeared; headline element {headline['id']} kept its ID, focus, preedit over the selection and every pixel; deck revision {deck_revision} -> {deck_revision + 1}, undo depth {undo_depth + 1}")
 
         # Finish the composition, once.
         w.key("enter")
         w.text("stages")
         self.agree("composition-finished", b, "Next stages", rev[b] + 1)
-        assert agent.status() == (deck_revision + 2, undo_depth + 1), agent.status()
+        assert agent.status() == (deck_revision + 2, undo_depth + 2), agent.status()
         assert (agent.revision(a), agent.revision(new)) == (rev[a], new_revision)
         print(f"[{self.name}] composition finished once: title {b} 'Next stages' at revision {rev[b] + 1}, one undo entry; titles {a} and {new} untouched")
 
@@ -1803,31 +1806,35 @@ class AddButton:
         assert rows[:2] == start, rows
         new, text, revision = rows[2]
         assert new == 6 and text == UNTITLED and revision == deck_revision + 1, rows[2]
-        assert agent.status() == (deck_revision + 1, 0), agent.status()
+        assert agent.status() == (deck_revision + 1, 1), agent.status()
         image = self.agree("third-slide", new, UNTITLED, revision)
         headline = agent.one(HEADLINE_ROLE)
         assert headline["id"] not in (2, 4, 6, button["id"]), headline
         assert agent.one(ADD_ROLE) == button, (agent.one(ADD_ROLE), button)
         for row in agent.elements(TITLE_ROLE):
             self.painted(image, row, row["text"])
-        print(f"[add button] one click: third row for title {new} {UNTITLED!r} at revision {revision}; its slide is selected and its headline (element {headline['id']}) is on the canvas; deck revision {deck_revision + 1}, nothing to undo")
+        print(f"[add button] one click: third row for title {new} {UNTITLED!r} at revision {revision}; its slide is selected and its headline (element {headline['id']}) is on the canvas; deck revision {deck_revision + 1}, one undo entry")
 
         # Rename it in its headline, then undo once.
         w.click(self.metrics.boundary_x(headline, UNTITLED), self.metrics.mid_y(headline))
         w.key("ctrl+a")
         w.text("Roadmap")
         self.agree("renamed", new, "Roadmap", revision + 1)
-        assert agent.status() == (deck_revision + 2, 1), agent.status()
+        assert agent.status() == (deck_revision + 2, 2), agent.status()
         w.key("ctrl+z")
         self.agree("rename-undone", new, UNTITLED, revision + 2)
-        assert agent.status() == (deck_revision + 3, 0), agent.status()
+        assert agent.status() == (deck_revision + 3, 1), agent.status()
         assert [(i, t) for i, t, _ in self.titles()] == [(2, start[0][1]), (4, start[1][1]), (new, UNTITLED)]
-        # There is nothing more to undo: the add is not in the history.
+        # Undo the add itself and redo it with the same title ID.
         w.key("ctrl+z")
         time.sleep(0.2)
-        assert agent.status() == (deck_revision + 3, 0) and len(agent.elements(TITLE_ROLE)) == 3
+        assert agent.status() == (deck_revision + 4, 0) and len(agent.elements(TITLE_ROLE)) == 2
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert agent.status() == (deck_revision + 5, 1) and agent.title(new)["text"] == UNTITLED
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
         assert (agent.revision(2), agent.revision(4)) == (0, 0)
-        print(f"[add button] typed 'Roadmap' over the new title (revision {revision + 1}, one undo entry); one Ctrl+Z put back {UNTITLED!r} at revision {revision + 2} and the slide stayed; a second Ctrl+Z changed nothing")
+        print(f"[add button] typed 'Roadmap' over the new title (revision {revision + 1}, one undo entry); one Ctrl+Z put back {UNTITLED!r} at revision {revision + 2} and the slide stayed; a second Ctrl+Z removed the slide and redo restored it")
 
         # Leave an ordinary caret at ab|cd, then invoke from a separate client.
         w.key("ctrl+a")
@@ -1843,12 +1850,12 @@ class AddButton:
         fourth = rows[3][0]
         assert fourth == 8 and rows[3][1] == UNTITLED, rows
         assert rows[:3] == before_add
-        assert agent.status() == (before_revision + 1, before_depth)
+        assert agent.status() == (before_revision + 1, before_depth + 1)
         assert agent.one(HEADLINE_ROLE) == headline
         w.text("X")
         self.agree("driver-kept-caret", new, "abXcd", before_add[2][2] + 1)
         assert self.titles()[3] == rows[3]
-        assert agent.status() == (before_revision + 2, before_depth + 1)
+        assert agent.status() == (before_revision + 2, before_depth + 2)
         still = agent.one(ADD_ROLE)
         assert still == button, (still, button)
         print(f"[add button] a separate dagda-client's invoke added the fourth slide (title {fourth}), preserving the caret at ab|cd; the control is still a button in the same place")
@@ -1957,7 +1964,7 @@ class ButtonWhileComposing(AddButton):
         after = w.screenshot("agent-add-slide-added")
         rows = self.titles()
         assert rows == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], rows
-        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.status() == (deck_revision + 1, undo_depth + 1), agent.status()
         # The person is where they were: same slide, same element, same pixels.
         assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
         box = headline["bounds"]
@@ -1970,7 +1977,7 @@ class ButtonWhileComposing(AddButton):
         self.agree("agent-add-composition-finished", 4, "Next stages", 1)
         time.sleep(0.2)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next stages", 1), (6, UNTITLED, deck_revision + 1)], self.titles()
-        assert agent.status() == (deck_revision + 2, undo_depth + 1), agent.status()
+        assert agent.status() == (deck_revision + 2, undo_depth + 2), agent.status()
         print(f"[composing, agent adds] a separate dagda-client invoked Add Slide: one slide (title 6 {UNTITLED!r}); the person stayed on their slide, headline element {headline['id']} pixel-identical with focus and preedit over the selection; the composition then landed once on title 4 ('Next stages', revision 1, one undo entry) and title 6 still reads {UNTITLED!r}")
 
     def person_clicks(self) -> None:
@@ -1981,7 +1988,7 @@ class ButtonWhileComposing(AddButton):
         self.wait_rows(3)
         want = [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)]
         assert self.titles() == want, self.titles()
-        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.status() == (deck_revision + 1, undo_depth + 1), agent.status()
         # The creator is on the new slide. The old headline is gone from the canvas.
         new_headline = agent.one(HEADLINE_ROLE)
         assert new_headline["text"] == UNTITLED and new_headline["id"] != headline["id"], new_headline
@@ -1994,9 +2001,9 @@ class ButtonWhileComposing(AddButton):
         w.text("stages")
         time.sleep(0.3)
         assert self.titles() == want, f"the old composition's text landed somewhere: {self.titles()}"
-        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.status() == (deck_revision + 1, undo_depth + 1), agent.status()
         assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
-        # Back on the original slide: the committed title, no preedit, nothing to undo.
+        # Back on the original slide: the committed title, no preedit, and the add in history.
         row = agent.title(4)
         w.click(*middle(row))
         back = agent.one(HEADLINE_ROLE)
@@ -2015,13 +2022,13 @@ class ButtonWhileComposing(AddButton):
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
-        assert agent.status() == (deck_revision + 1, undo_depth), agent.status()
+        assert agent.status() == (deck_revision + 1, undo_depth + 1), agent.status()
         assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
         # Clicking a row still selects its slide.
         row = agent.title(2)
         w.click(*middle(row))
         assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
-        assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth)
+        assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth + 1)
         print(f"[keyboard] Shift+Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
 
 
@@ -2100,7 +2107,7 @@ class Duplicate(AddButton):
         _, copy_title, _, copy_body, _ = self.COPY
         want = [(t, text.encode()) for _, t, text, _, _ in (SIX[0], SIX[1], self.COPY, *SIX[2:])]
         assert self.rows() == want, self.rows()
-        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        assert agent.status() == (deck_revision + 1, depth + 1), agent.status()
         assert {field: self.field_revision(field) for field in revisions} == revisions, "the duplicate changed a field that was there before"
         assert agent.revision(copy_title) == deck_revision + 1 and agent.revision(copy_body) == deck_revision + 1
         assert self.on_slide() == (title_text, copy_body, body_text.encode()), self.on_slide()
@@ -2113,7 +2120,7 @@ class Duplicate(AddButton):
         for el in agent.elements(TITLE_ROLE):
             self.painted(image, el, el["text"])
         self.painted(image, copy_headline, title_text)
-        print(f"[duplicate] one click on Duplicate with slide {source_slide} selected: seven rows, the copy (title {copy_title}, body {copy_body}) third, right after its source, selected, its title {title_text!r} and its two-line body byte for byte the source's; deck revision {deck_revision} -> {deck_revision + 1}, undo depth {depth}, no other field's revision moved")
+        print(f"[duplicate] one click on Duplicate with slide {source_slide} selected: seven rows, the copy (title {copy_title}, body {copy_body}) third, right after its source, selected, its title {title_text!r} and its two-line body byte for byte the source's; deck revision {deck_revision} -> {deck_revision + 1}, undo depth {depth + 1}, no other field's revision moved")
 
         # Edit the copy's title and body. The source is as it was.
         w.click(self.metrics.boundary_x(copy_headline, title_text), self.metrics.mid_y(copy_headline))
@@ -2170,7 +2177,7 @@ class Duplicate(AddButton):
         assert [r[0] for r in rows] == [2, 12, 14, 4, driver_title, 6, 8, 10], rows
         # The copy holds the committed title: the preedit is not text yet.
         assert rows[3] == (title, text.encode()) and rows[4] == (driver_title, text.encode()), rows
-        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        assert agent.status() == (deck_revision + 1, depth + 1), agent.status()
         # The person is where they were: same slide, same elements, same pixels.
         assert agent.one(HEADLINE_ROLE) == headline, (agent.one(HEADLINE_ROLE), headline)
         assert self.on_slide() == on_slide and on_slide[1] == body, self.on_slide()
@@ -2181,7 +2188,7 @@ class Duplicate(AddButton):
         w.control("window-info")
         assert agent.title(title)["text"] == self.COMPOSED and agent.one(HEADLINE_ROLE)["text"] == self.COMPOSED
         assert agent.title(driver_title)["text"] == text, "the composition landed in the copy"
-        assert agent.status() == (deck_revision + 2, depth + 1), agent.status()
+        assert agent.status() == (deck_revision + 2, depth + 2), agent.status()
         outline_fits(agent)
         print(f"[duplicate] a separate dagda-client invoked Duplicate while the person was composing in slide {slide}'s headline: the copy (title {driver_title}) is right after it with the committed title {text!r}; the person stayed on slide {slide}, headline element {headline['id']} pixel-identical with focus and preedit, body element unchanged; the composition then finished once as {self.COMPOSED!r} in the original only")
 
@@ -2328,7 +2335,7 @@ class CompactMenu(Duplicate):
         w.key("shift+tab", 4)
         w.key("enter")
         self.wait_rows(7)
-        assert agent.status() == (deck_revision + 1, depth) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
+        assert agent.status() == (deck_revision + 1, depth + 1) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
         print("[compact] keyboard: from the first row, four Shift+Tabs reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
 
         # The Slide menu by mouse, with Risks selected.
@@ -2342,7 +2349,7 @@ class CompactMenu(Duplicate):
             ("Move Up", "button", MOVE_UP_ROLE),
             ("Move Down", "button", MOVE_DOWN_ROLE),
             ("Delete Slide", "button", DELETE_ROLE),
-            ("Layout…", "button", "slide.layout"),
+            ("Layout", "button", "slide.layout"),
             ("Reset Slide", "button", "slide.reset"),
         ], items
         below = title["bounds"]["y"] + title["bounds"]["height"]
@@ -2359,7 +2366,7 @@ class CompactMenu(Duplicate):
         w.settle()
         self.wait_rows(8)
         assert self.closed(), "the menu stayed open after Duplicate"
-        assert agent.status() == (deck_revision + 1, depth)
+        assert agent.status() == (deck_revision + 1, depth + 1)
         rows = self.order()
         source = rows.index(12)
         copy = rows[source + 1]
@@ -2380,7 +2387,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "shape.delete", "shape.bring_forward", "shape.send_backward"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "shape.delete", "shape.bring_forward", "shape.send_backward"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -2481,7 +2488,7 @@ class CompactMenu(Duplicate):
         i = order.index(b_title)
         want = order[:i] + [order[i + 1], b_title] + order[i + 2:]
         assert self.order() == want, (self.order(), want)
-        assert self.closed() and agent.status() == (deck_revision + 1, depth)
+        assert self.closed() and agent.status() == (deck_revision + 1, depth + 1)
         assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and self.on_slide()[1] == a_body_id
         w.text("!")
         w.settle()
@@ -2504,7 +2511,7 @@ class CompactMenu(Duplicate):
         i = order.index(b_title)
         want = order[: i - 1] + [b_title, order[i - 1]] + order[i + 1 :]
         assert self.order() == want, (self.order(), want)
-        assert agent.status() == (deck_revision + 2, depth) and agent.one(HEADLINE_ROLE)["text"] == "Progress"
+        assert agent.status() == (deck_revision + 2, depth + 2) and agent.one(HEADLINE_ROLE)["text"] == "Progress"
         print("[compact] a driver moved Progress up while Schedule's menu was open; the menu stayed open, and its Move Up then moved Schedule from where it was by then")
 
         # A driver duplicates A while B's menu is open: one copy of A,
@@ -2524,7 +2531,7 @@ class CompactMenu(Duplicate):
         a_copy = order[a_at + 1]
         assert agent.title(a_copy)["text"] == "Progress", agent.title(a_copy)
         assert [agent.title(t)["text"] for t in order].count("Progress") == 2, "not exactly one copy of Progress"
-        assert agent.status() == (deck_revision + 1, depth), agent.status()
+        assert agent.status() == (deck_revision + 1, depth + 1), agent.status()
         assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and self.on_slide()[1] == a_body_id
         assert self.row_popup() == popup, "a driver's activation moved or closed the person's menu"
         # The menu is still Schedule's: its Duplicate Slide copies Schedule.
@@ -2536,7 +2543,7 @@ class CompactMenu(Duplicate):
         assert agent.title(b_copy)["text"] == "Schedule" and agent.one(HEADLINE_ROLE)["text"] == "Schedule", (agent.title(b_copy), agent.one(HEADLINE_ROLE))
         assert self.marked_row() == order.index(b_copy)
         assert self.on_slide()[2] == SIX[3][4].encode(), self.on_slide()
-        assert agent.status() == (deck_revision + 2, depth)
+        assert agent.status() == (deck_revision + 2, depth + 2)
         print(f"[compact] a separate dagda-client invoked Duplicate while Schedule's menu was open: one copy of Progress (title {a_copy}) right after it, Progress still selected and on the canvas, one deck revision, the menu still open where it was; its Duplicate Slide then copied Schedule (title {b_copy}) right after it and selected the copy, with Schedule's body")
 
         # Shift+F10 on the focused first row, arrows past the disabled Move
@@ -2642,7 +2649,7 @@ def check_fifty_slides(window: Window, agent: Agent) -> None:
     for first in (37, 25, 13, 1):
         turn("up")
         page(first, first + 11, first + 1)
-    assert agent.status() == (status[0] + 2, status[1])
+    assert agent.status() == (status[0] + 2, status[1] + 2)
 
     # A new local slide takes the selection straight to the last page.
     click_command(window, agent, agent.one(ADD_ROLE))
@@ -3678,6 +3685,84 @@ def check_thumbnails(binary: Path, client: Path, sock: Path, capture: Path, tmp:
     print("[thumbnails] theme and shape pixels, live title and drag, embedded picture, selection, move and keyboard paging across 200 slides")
 
 
+def check_slide_history_and_edit_menu(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def order():
+        return [el["id"] for el in agent.elements(TITLE_ROLE)]
+
+    try:
+        assert all(agent.one("edit." + c)["kind"] == "label" for c in ("cut", "copy", "paste"))
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("shift+tab", 2)
+        w.key("tab")
+        w.key("enter")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == agent.elements(TITLE_ROLE)[1]["text"]
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("ctrl+a")
+        w.text("Alpha Beta")
+        w.key("home")
+        w.key("shift+right", 5)
+        w.settle()
+        command("edit.copy")
+        w.key("end")
+        w.settle()
+        assert agent.one("edit.cut")["kind"] == "label"
+        command("edit.paste")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Alpha BetaAlpha"
+        w.key("shift+left", 5)
+        w.settle()
+        command("edit.cut")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Alpha Beta"
+        w.key("ctrl+v")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Alpha BetaAlpha"
+
+        open_menu(w, agent, "Edit")
+        menu_image = w.screenshot("undo-shortcut-in-edit-menu")
+        undo = agent.one(UNDO_ROLE)["bounds"]
+        # The label sits on the left and the registered chord on the right.
+        assert menu_image.ink_right_edge(undo) > undo["x"] + undo["width"] * 0.75
+        w.key("escape")
+        w.settle()
+
+        before, history = order(), agent.status()
+        command(DUPLICATE_ROLE)
+        added = order()
+        assert len(added) == 3 and added[:2] == before
+        w.key("ctrl+z")
+        w.settle()
+        assert order() == before and agent.status()[1] == history[1]
+        assert agent.one(HEADLINE_ROLE)["text"] == "Alpha BetaAlpha"
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert order() == added and agent.one("status.position")["text"] == "Slide 3 of 3"
+        for sorter in (False, True):
+            if sorter:
+                command("view.slide_sorter")
+            command(MOVE_UP_ROLE)
+            w.settle()
+            assert order() == [added[0], added[2], added[1]]
+            w.key("ctrl+z")
+            w.settle()
+            assert order() == added and agent.status()[1] == history[1] + 1
+            w.key("ctrl+shift+z")
+            w.settle()
+            assert order() == [added[0], added[2], added[1]]
+            command(MOVE_DOWN_ROLE)
+            assert order() == added
+            # Return history to the same baseline for the other view.
+            w.key("ctrl+z", 2)
+            w.settle()
+    finally:
+        w.close()
+
+
 def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     document = tmp / "editor-features.vdeck"
     shutil.copyfile(SIX_SLIDES, document)
@@ -3696,8 +3781,10 @@ def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path,
             assert agent.one(HEADLINE_ROLE)["text"] == tiles[index]["text"]
             assert agent.one("outline.selected")["bounds"] == tiles[index]["bounds"]
 
+        assert not agent.one("view.toggle_notes")["checked"]
         assert agent.one(STATUS_NOTES_ROLE)["toggle"] == "off"
         command(STATUS_NOTES_ROLE)
+        assert agent.one("view.toggle_notes")["checked"]
         assert agent.one(STATUS_NOTES_ROLE)["toggle"] == "on"
         w.click(*middle(agent.one(NOTES_ROLE)))
         w.text("Theme notes")
@@ -3743,6 +3830,7 @@ def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path,
             assert agent.one(role)["tooltip"]["text"] == name
         save = agent.one("toolbar.save")
         assert save["tooltip"]["shortcut"] == "Ctrl+S"
+        assert agent.one("toolbar.undo")["tooltip"]["shortcut"] == "Ctrl+Z"
         x, y = middle(save)
         w.control(f"move {x} {y}")
         deadline = time.monotonic() + 4
@@ -3971,6 +4059,19 @@ def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp
         w.text("!")
         w.settle()
         assert agent.one(HEADLINE_ROLE)["text"] == "Rexd Blue!" and toggle("bold") == "on"
+        # Compare the same uncommitted glyphs at the same caret, toggling
+        # just the typing style. Both snapshots must still have a preedit.
+        w.key("end")
+        w.preedit("WWW")
+        bold = w.screenshot("ime-bold-at-caret")
+        w.key("escape")
+        w.key("ctrl+b")
+        w.preedit("WWW")
+        plain = w.screenshot("ime-plain-at-caret")
+        box = agent.one(HEADLINE_ROLE)["bounds"]
+        assert bold.count(box, PREEDIT_BG) > 30 and plain.count(box, PREEDIT_BG) > 30
+        assert sum(p != q for (_, _, p), (_, _, q) in zip(bold.pixels(box, 3), plain.pixels(box, 3))) > 20
+        assert agent.one(HEADLINE_ROLE)["text"] == "Rexd Blue!"
     finally:
         w.close()
     print("[format] shortcuts, Format menu, mixed selection, centred pixels, IME and PowerPoint reimport passed")
@@ -3995,7 +4096,8 @@ def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         return "design." + name.lower().replace(" ", "_")
 
     def check_editor(name):
-        current = [n for n in THEME_COLORS if agent.one(role(n))["text"] == n + " (current)"]
+        assert all(agent.one(role(n))["text"] == n for n in THEME_COLORS)
+        current = [n for n in THEME_COLORS if agent.one(role(n))["checked"]]
         assert current == [name], current
         check_background(SLIDE_ROLE, name)
 
@@ -4127,7 +4229,11 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
         for name, rects in presets.items():
             rev, depth = agent.status()
             command("slide.layout")
+            item = agent.one("layout." + name)
+            assert on_screen(item)
             command("layout." + name)
+            assert agent.one("layout." + name)["checked"]
+            assert sum(agent.one("layout." + key)["checked"] for key in presets) == 1
             check_emu(rects)
             assert agent.status() == (rev + 1, depth + 1)
             undo()
@@ -4150,13 +4256,27 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
 
         for role, hint, text in ((HEADLINE_ROLE, "title.placeholder", "Click to add title"),
                                  (BODY_ROLE, "body.placeholder", "Click to add text")):
-            assert agent.one(hint)["text"] == text and agent.one(role)["text"] == ""
-            w.click(*middle(agent.one(role)))
-            w.text("Example")
+            field = agent.one(role)
+            assert field["text"] == "" and not agent.any(hint)
+            assert all(el["text"] != text for el in agent.elements())
+            w.click(*middle(field))
+            empty = w.screenshot(role + "-hint")
+            w.text(" ")
             w.settle()
-            assert agent.one(role)["text"] == "Example" and not agent.any(hint)
+            blank = w.screenshot(role + "-space")
+            pixels = lambda img: [p for _, _, p in img.pixels(field["bounds"], inset=5)]
+            assert sum(a != b for a, b in zip(pixels(empty), pixels(blank))) > 50
             undo()
-            assert agent.one(role)["text"] == "" and agent.one(hint)["text"] == text
+            assert agent.one(role)["text"] == ""
+        w.key("ctrl+s")
+        w.settle()
+        for hint in (b"Click to add title", b"Click to add text"):
+            assert hint not in doc.read_bytes()
+        pdf = tmp / "empty-layout.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        pdf_text = subprocess.check_output(["pdftotext", str(pdf), "-"])
+        assert b"Click to add" not in pdf_text
         command(PRESENT_ROLE)
         assert not agent.any("title.placeholder") and not agent.any("body.placeholder")
         w.key("escape")
@@ -5330,6 +5450,7 @@ def main() -> int:
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_thumbnails(binary, client, sock, capture_dir, tmp)
+        check_slide_history_and_edit_menu(binary, client, sock, capture_dir, tmp)
         check_editor_features(binary, client, sock, capture_dir, tmp)
         check_sorter(binary, client, sock, capture_dir, tmp)
         check_text_format(binary, client, sock, capture_dir, tmp)

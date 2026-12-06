@@ -29,7 +29,7 @@ FILE_ID_MESSAGE :: FILE_ID_RECENT_0 + RECENT_MAX
 FILE_ID_PROMPT_LABEL :: FILE_ID_MESSAGE + 1
 FILE_VIEW_ID_COUNT :: FILE_ID_PROMPT_LABEL + 1
 RECENT_MAX :: 8
-FILE_SHORTCUT_SLOTS :: 7
+FILE_SHORTCUT_SLOTS :: 8
 
 ROLE_FILE_PROMPT :: "file.prompt"
 ROLE_FILE_PROMPT_SAVE :: "file.prompt_save"
@@ -157,10 +157,13 @@ redo_for_author :: proc(w: ^Window, actor: deck.Actor) -> bool {
 		return false
 	}
 	index := deck.slide_index(w.doc, w.selected)
-	if deck.redo(w.doc, actor).err != .None {
+	result := deck.redo(w.doc, actor)
+	if result.err != .None {
 		return false
 	}
-	if deck.slide_index(w.doc, w.selected) < 0 {
+	if result.restored_slide != 0 {
+		w.selected = result.restored_slide
+	} else if deck.slide_index(w.doc, w.selected) < 0 {
 		order, count := deck.slide_order(w.doc)
 		w.selected = order[clamp(index, 0, count - 1)]
 	}
@@ -179,6 +182,7 @@ file_sync :: proc(w: ^Window) {
 	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .New}
 	w.shortcuts[4] = {item_id=command_id(w,.Bold)^,shortcut=.Bold}
 	w.shortcuts[5] = {item_id=command_id(w,.Italic)^,shortcut=.Italic}
+	w.shortcuts[7] = {item_id=command_id(w,.Undo)^,shortcut=.Undo}
 	w.shortcuts[6] = {item_id=command_id(w,.Underline)^,shortcut=.Underline}
 }
 

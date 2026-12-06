@@ -146,6 +146,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	inserted: Slide_State,
 	move: Slide_Move,
 	format: Formatting,
 	layout: Layout_Change,
@@ -171,14 +172,11 @@ Redo_Entry :: struct {
 	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
-	expected_layout: Slide_Layout,
+	expected_slide: Slide_State,
 	shape: Shape_Change,
-	shape_hash: u64,
 	kind:              Change_Kind,
 	geometry:          bool,
-	rect, expected_rect, expected_body_rect: Box_Rect,
-	expected_notes_hash: u64,
-	expected_body_hash: u64, // for a restored slide awaiting redo
+	rect, expected_rect: Box_Rect,
 	actor:             Actor,
 	object:            dagda.Object_Id,
 	expected_revision: dagda.Revision,
@@ -277,6 +275,7 @@ Deck :: struct {
 	pictures: [dynamic]Picture,
 	shape_cursor: u64,
 	shape_ids: map[u64]bool, // reserved for the lifetime of this document
+	retired_ids: map[u64]bool, // slide and field IDs retained after undoing an insertion
 	allocator: mem.Allocator,
 	revision:  dagda.Revision,
 	count:     int,
@@ -313,7 +312,7 @@ Commit_Result :: struct {
 // revision (zero if deleted). For delete undo, they name the slide
 // and the deck revision. Both are zero on Nothing_To_Undo.
 Undo_Result :: struct {
-	restored_slide: Slide_Id, // populated only when undo restores a deletion
+	restored_slide: Slide_Id, // populated when replay brings a slide back
 	err:      Error,
 	object:   dagda.Object_Id,
 	revision: dagda.Revision,
@@ -380,11 +379,7 @@ clear_history :: proc(deck: ^Deck) {
 		delete(change.before, deck.allocator)
 	}
 	for removed in deck.deleted {
-		delete(removed.slide.shapes)
-		for field in ([3]Field{removed.slide.title,removed.slide.body,removed.slide.notes}) { free_format(field.format) }
-		delete(removed.slide.title.text, deck.allocator)
-		delete(removed.slide.body.text, deck.allocator)
-		delete(removed.slide.notes.text, deck.allocator)
+		free_removed_slide(deck, removed.slide)
 	}
 	clear(&deck.history)
 	clear(&deck.deleted)
@@ -394,6 +389,7 @@ destroy :: proc(deck: ^Deck) {
 	for asset in deck.pictures { delete(asset.bytes, deck.allocator) }
 	delete(deck.pictures)
 	delete(deck.shape_ids)
+	delete(deck.retired_ids)
 	for &slide in deck.slides {
 		delete(slide.shapes)
 		for field in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(field.format) }
@@ -538,6 +534,7 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 // Ids is every ID a deck uses, apart by kind: slide and title IDs,
 // which new slides and titles are numbered after, and body IDs.
 Ids :: struct {
+	retired: map[u64]bool,
 	shapes: map[u64]bool,
 	structural: [2 * MAX_SLIDES]u64,
 	n:          int,
@@ -553,6 +550,7 @@ Ids :: struct {
 
 ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 	ids.shapes = deck.shape_ids
+	ids.retired = deck.retired_ids
 	ids.deleted = deck.deleted[:]
 	for slide in deck.slides {
 		if slide.id == 0 {
@@ -570,7 +568,7 @@ ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 }
 
 ids_has :: proc(ids: ^Ids, id: u64) -> bool {
-	if ids.shapes[id] { return true }
+	if ids.shapes[id] || ids.retired[id] { return true }
 	for removed in ids.deleted {
 		slide := removed.slide
 		if id == u64(slide.id) || id == u64(slide.title.info.id) || id == u64(slide.body.info.id) || id == u64(slide.notes.info.id) {
@@ -725,24 +723,7 @@ upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id,
 // which they keep for the deck's lifetime, and target_of(snapshot) is
 // ready to rename the title.
 //
-// Nothing that existed before is touched: every slide and title keeps
-// its ID, every title keeps its text and revision, the order of the
-// existing slides is the same, and the undo history is as it was. A
-// target, snapshot or preview taken before the add is exactly as valid
-// afterwards.
-//
-// Like a reorder, an add is a structural change. It advances the deck
-// revision by one and emits one Add_Slide event. The new title starts
-// at that new deck revision, which is higher than any revision this
-// deck has reported, so a target left over from an earlier document
-// that happens to name the new title's ID is stale, never accepted.
-//
-// Undo. An add is not part of any author's undo history, so
-// history_len does not change and undo never removes the slide: an
-// author's undo goes on reverting that author's renames, of old titles
-// and of the new one. A rename of the new title can be undone back to
-// the text it was added with, and no further.
-//
+// The insert has its own per-author undo entry and leaves existing field targets valid.
 // The new IDs are ones no slide or title of the deck uses; see
 // fresh_ids. On an error (Deck_Full at MAX_SLIDES or for a deck that is
 // not open, Invalid_Text, Alloc_Failed) nothing has changed and no
@@ -752,6 +733,7 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
 		return {}, .Deck_Full
 	}
+	if !reserve_insert(deck) { return {}, .Alloc_Failed }
 	text := clone_text(title, deck.allocator) or_return
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
@@ -765,6 +747,7 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	}
 	deck.order[deck.count] = slide.id
 	deck.count += 1
+	record_insert(deck, slide, .Add_Slide, actor)
 	added = snapshot_of(slide)
 	notify(deck, Event{kind = .Add_Slide, deck_revision = deck.revision, actor = actor, slide = slide.id, title = added})
 	return added, .None
@@ -792,13 +775,6 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 // copy's fields start at that new deck revision, whatever the source's
 // revisions were.
 //
-// Undo. The policy is add_slide's. A duplicate is not part of any
-// author's undo history: history_len does not change and undo never
-// removes the copy. The source's history is not copied either, so an
-// undo of a change to the source reverts the source alone, and a change
-// to the copy can be undone back to the text it was copied with and no
-// further.
-//
 // On an error (Deck_Full at MAX_SLIDES or for a deck that is not open,
 // which is checked first; Unknown_Slide; Alloc_Failed) nothing has
 // changed and no event is emitted.
@@ -806,6 +782,7 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
 		return {}, .Deck_Full
 	}
+	if !reserve_insert(deck) { return {}, .Alloc_Failed }
 	from := slide_by_id(deck, source)
 	if from == nil {
 		return {}, .Unknown_Slide
@@ -873,6 +850,7 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	}
 	deck.order[at] = slide.id
 	deck.count += 1
+	record_insert(deck, slide, .Duplicate_Slide, actor)
 	copy = snapshot_of(slide)
 	notify(deck, Event{kind = .Duplicate_Slide, deck_revision = deck.revision, actor = actor, slide = slide.id, title = copy})
 	return copy, .None
@@ -895,33 +873,16 @@ apply_delete :: proc(deck: ^Deck, id: Slide_Id, actor: Actor, redo_index: int) -
 	if redo_index < 0 && !reserve_undo_entry(deck) {
 		return .Alloc_Failed
 	}
-	at := slide_index(deck, id)
-	removed := Deleted_Slide{slide = slide^, index = at}
-	if at > 0 {
-		removed.previous = deck.order[at - 1]
-	}
-	if at + 1 < deck.count {
-		removed.next = deck.order[at + 1]
-	}
-	if _, err := append(&deck.deleted, removed); err != nil {
-		return .Alloc_Failed
-	}
+	if reserve(&deck.history, len(deck.history)+1) != nil { return .Alloc_Failed }
+	if err := detach_slide(deck, slide); err != .None { return err }
 	change := Change{
 		kind = .Delete_Slide,
 		object = dagda.Object_Id(id),
 		actor = actor,
-		before_revision = deck.revision,
-		after_revision = deck.revision + 1,
+		before_revision = deck.revision-1,
+		after_revision = deck.revision,
 	}
-	if _, err := append(&deck.history, change); err != nil {
-		pop(&deck.deleted)
-		return .Alloc_Failed
-	}
-	slide^ = {}
-	deck.count -= 1
-	copy(deck.order[at:deck.count], deck.order[at + 1:deck.count + 1])
-	deck.order[deck.count] = 0
-	deck.revision += 1
+	append(&deck.history, change)
 	kind := Change_Kind.Delete_Slide
 	if redo_index >= 0 {
 		ordered_remove(&deck.redo, redo_index)
@@ -945,8 +906,7 @@ slide_index :: proc(deck: ^Deck, slide: Slide_Id) -> int {
 // move_slide puts a slide at a zero-based position, shifting the
 // slides in between. Field revisions stay valid through a move. Moving
 // a slide to where it already is changes nothing and emits no event.
-// The editor panel leaves moves out of history. Sorter moves opt in.
-move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor, undoable := false) -> Error {
+move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor, undoable := true) -> Error {
 	from := slide_index(deck, slide)
 	if from < 0 {
 		return .Unknown_Slide
@@ -1165,6 +1125,16 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 	check_images := false
 	for i := len(deck.redo) - 1; i >= 0; i -= 1 {
 		if deck.redo[i].actor.author == author {
+			if is_insert(deck.redo[i].kind) {
+				for removed, j in deck.deleted {
+					if removed.slide.id == Slide_Id(deck.redo[i].object) {
+						free_removed_slide(deck, removed.slide)
+						unordered_remove(&deck.deleted, j)
+						check_images = true
+						break
+					}
+				}
+			}
 			check_images = check_images || deck.redo[i].kind == .Shape_Edit
 			free_format(deck.redo[i].format)
 			delete(deck.redo[i].text, deck.allocator)
@@ -1183,32 +1153,10 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 		if removed.slide.id != Slide_Id(object) {
 			continue
 		}
-		// Prefer the original successor, then predecessor. If both
-		// are gone, restore as close to the old index as possible.
-		at := slide_index(deck, removed.next)
-		if at < 0 {
-			prev := slide_index(deck, removed.previous)
-			at = prev >= 0 ? prev + 1 : min(removed.index, deck.count)
-		}
-		copy(deck.order[at + 1:deck.count + 1], deck.order[at:deck.count])
-		deck.order[at] = removed.slide.id
-		slide := free_slide_slot(deck)
-		slide^ = removed.slide
-		deck.count += 1
-		deck.revision += 1
-		unordered_remove(&deck.deleted, i)
+		slide := restore_slide(deck, removed, i)
 		ordered_remove(&deck.history, index)
-		// Pre-delete targets stay stale. Earlier text edits can still
-		// be undone against the restored incarnation of each field.
-		for field in ([3]^Field{&slide.title, &slide.body, &slide.notes}) {
-			rebase_history(deck, field.info.id, field.revision, deck.revision)
-			field.revision = deck.revision
-		}
-		for &sh in slide.shapes { sh.revision = deck.revision }
 		append(&deck.redo, Redo_Entry{
-			expected_layout = slide.layout, shape_hash = shape_list_hash(slide.shapes[:]), kind = .Delete_Slide, actor = actor, object = object,
-			expected_notes_hash = field_hash(&slide.notes), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
-			expected_hash = field_hash(&slide.title), expected_body_hash = field_hash(&slide.body),
+			kind = .Delete_Slide, actor = actor, object = object, expected_slide = slide_state(slide),
 		})
 		notify(deck, {kind = .Undo, deck_revision = deck.revision, actor = actor, slide = slide.id, title = snapshot_of(slide)})
 		return {object = object, revision = deck.revision, restored_slide = slide.id}
@@ -1247,6 +1195,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if is_insert(change.kind) { return undo_insert(deck, index, actor) }
 	if change.kind == .Reorder { return replay_move(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
@@ -1329,6 +1278,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if is_insert(entry.kind) { return redo_insert(deck, index, actor) }
 	if entry.kind == .Reorder { return replay_move(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
@@ -1336,12 +1286,9 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Delete_Slide {
 		id := Slide_Id(entry.object)
 		slide := slide_by_id(deck, id)
-		if slide == nil || deck.count == MIN_SLIDES ||
-		   slide.layout != entry.expected_layout || slide.title.rect != entry.expected_rect || slide.body.rect != entry.expected_body_rect ||
-		   field_hash(&slide.notes) != entry.expected_notes_hash || field_hash(&slide.title) != entry.expected_hash || field_hash(&slide.body) != entry.expected_body_hash {
+		if slide == nil || deck.count == MIN_SLIDES || slide_state(slide) != entry.expected_slide {
 			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
 		}
-		if shape_list_hash(slide.shapes[:]) != entry.shape_hash { return {err=.Redo_Conflict, object=entry.object} }
 		err := apply_delete(deck, id, actor, index)
 		return {err = err, object = entry.object, revision = deck.revision}
 	}

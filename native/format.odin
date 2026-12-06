@@ -8,6 +8,7 @@ Format_View :: struct {
 	ids: [6]dagda.Object_Id,
 	selection: sdlhost.Text_Selection,
 	typing: Maybe(u8),
+	typing_entry: [1]sdlhost.Typing_Style_Entry,
 	pending: deck.Text_Splice,
 	pending_id: dagda.Object_Id,
 	styled: [3 + 2 * OUTLINE_PAGE_SIZE]dagda.Styled_Text_Entry,

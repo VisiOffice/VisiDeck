@@ -73,7 +73,7 @@ test_duplicate_inserts_an_exact_copy_after_its_source :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, deck.Error.None)
 	after := whole_of(&f.d)
 
-	// One structural event, one deck revision, no undo entry.
+	// One structural event, one deck revision, one undo entry.
 	testing.expect_value(t, f.events.count, events + 1)
 	seen := &f.events.seen[events]
 	testing.expect_value(t, seen.kind, deck.Change_Kind.Duplicate_Slide)
@@ -83,7 +83,7 @@ test_duplicate_inserts_an_exact_copy_after_its_source :: proc(t: ^testing.T) {
 	testing.expect_value(t, seen_text(seen), "Edited first — naïve")
 	testing.expect_value(t, seen.deck_revision, before.titles.revision + 1)
 	testing.expect_value(t, after.titles.revision, before.titles.revision + 1)
-	testing.expect_value(t, after.titles.history, before.titles.history)
+	testing.expect_value(t, after.titles.history, before.titles.history+1)
 
 	// It is second, right after its source; the others are as they were
 	// and in the same order around it.
@@ -168,9 +168,6 @@ test_editing_a_copy_or_its_source_leaves_the_other_alone :: proc(t: ^testing.T) 
 	testing.expect_value(t, revision_of(t, &f.d, copy.object.id), copy.revision + 1)
 }
 
-// The undo policy is add_slide's: the duplicate is not undoable, the
-// source's history stays with the source, and the copy's own edits undo
-// back to the copied text.
 @(test)
 test_duplicate_slide_and_undo :: proc(t: ^testing.T) {
 	f: Fixture
@@ -179,31 +176,26 @@ test_duplicate_slide_and_undo :: proc(t: ^testing.T) {
 	edit(t, &f.d, f.first, "Renamed before the copy", PERSON)
 	testing.expect_value(t, deck.history_len(&f.d), 1)
 	copy, _ := deck.duplicate_slide(&f.d, f.slides[0], PERSON)
-	testing.expect_value(t, deck.history_len(&f.d), 1)
-
-	// Undo reverts the rename of the source. The copy keeps what it
-	// copied, and is still there.
-	undone := deck.undo(&f.d, PERSON)
-	testing.expect_value(t, undone.err, deck.Error.None)
-	testing.expect_value(t, undone.object, f.first)
-	testing.expect_value(t, text_of(t, &f.d, f.first), FIRST)
-	testing.expect_value(t, text_of(t, &f.d, copy.object.id), "Renamed before the copy")
-	testing.expect_value(t, revision_of(t, &f.d, copy.object.id), copy.revision)
-	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Nothing_To_Undo)
-	testing.expect_value(t, deck.slide_count(&f.d), 3)
-
-	// The copy's own edits undo to the copied text and no further.
-	copy_body := body_of(t, &f.d, copy.slide).object.id
-	edit(t, &f.d, copy.object.id, "Copy, renamed", PERSON)
-	edit(t, &f.d, copy_body, "a\nb", AGENT)
-	testing.expect_value(t, deck.undo(&f.d, PERSON).object, copy_body)
-	testing.expect_value(t, deck.undo(&f.d, PERSON).object, copy.object.id)
-	testing.expect_value(t, text_of(t, &f.d, copy.object.id), "Renamed before the copy")
-	testing.expect_value(t, text_of(t, &f.d, copy_body), "")
-	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Nothing_To_Undo)
-	testing.expect_value(t, deck.slide_count(&f.d), 3)
-	order, _ := deck.slide_order(&f.d)
-	testing.expect_value(t, order[1], copy.slide)
+	testing.expect_value(t, deck.history_len(&f.d), 2)
+	id := copy.slide
+	before := deck.slide_by_id(&f.d,id)^
+	edit(t, &f.d, f.second, "Independent edit", PEER)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&f.d), 2)
+	testing.expect(t, deck.slide_by_id(&f.d,id) == nil)
+	testing.expect_value(t, text_of(t,&f.d,f.first), "Renamed before the copy")
+	testing.expect_value(t, deck.redo(&f.d, PERSON).restored_slide, id)
+	after := deck.slide_by_id(&f.d,id)
+	testing.expect_value(t, after.title.info.id, before.title.info.id)
+	testing.expect_value(t, after.body.info.id, before.body.info.id)
+	testing.expect_value(t, after.notes.info.id, before.notes.info.id)
+	edit(t,&f.d,after.body.info.id,"Peer contribution",PEER)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Undo_Conflict)
+	testing.expect_value(t, deck.undo(&f.d, PEER).err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	edit(t,&f.d,f.first,"New author edit",PERSON)
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.Nothing_To_Redo)
+	testing.expect_value(t, text_of(t,&f.d,f.second), "Independent edit")
 }
 
 @(test)

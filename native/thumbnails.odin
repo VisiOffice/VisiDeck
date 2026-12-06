@@ -7,7 +7,7 @@ import deck "../deck"
 
 THUMB_ROWS :: 6
 THUMB_COLUMN_WIDTH :: 172
-THUMB_STYLES_START :: 5 // Present labels and editor placeholders precede the previews.
+THUMB_STYLES_START :: 3 // Present labels and the speaker-notes hint precede the previews.
 THUMB_PARTS :: 5 // number, sheet, two text labels and the hit surface
 THUMB_GRAPHICS :: OUTLINE_PAGE_SIZE * (deck.MAX_SLIDE_SHAPES + 1)
 THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1

@@ -71,7 +71,7 @@ test_add_slide_appends_and_leaves_the_rest_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, added.slide, deck.Slide_Id(5))
 	testing.expect_value(t, added.object.id, dagda.Object_Id(6))
 
-	// One structural event, one deck revision, no undo entry.
+	// One structural event, one deck revision, one undo entry.
 	after := shape_of(&f.d)
 	testing.expect_value(t, f.events.count, events + 1)
 	seen := &f.events.seen[events]
@@ -82,7 +82,7 @@ test_add_slide_appends_and_leaves_the_rest_alone :: proc(t: ^testing.T) {
 	testing.expect_value(t, seen_text(seen), "Third — café")
 	testing.expect_value(t, seen.deck_revision, before.revision + 1)
 	testing.expect_value(t, after.revision, before.revision + 1)
-	testing.expect_value(t, after.history, before.history)
+	testing.expect_value(t, after.history, before.history+1)
 	// The new title starts at the new deck revision.
 	testing.expect_value(t, added.revision, after.revision)
 
@@ -167,34 +167,32 @@ test_add_slide_and_undo :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.d)
 	edit(t, &f.d, f.first, "Edited before the add", PERSON)
 	added, _ := deck.add_slide(&f.d, "Added", PERSON)
-	testing.expect_value(t, deck.history_len(&f.d), 1)
-
-	// The author's undo skips the add and reverts their rename. The
-	// slide stays.
-	undone := deck.undo(&f.d, PERSON)
-	testing.expect_value(t, undone.err, deck.Error.None)
-	testing.expect_value(t, undone.object, f.first)
-	testing.expect_value(t, text_of(t, &f.d, f.first), FIRST)
-	testing.expect_value(t, deck.slide_count(&f.d), 3)
-	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Nothing_To_Undo)
-	testing.expect_value(t, deck.slide_count(&f.d), 3)
-
-	// A rename of the new title is undone back to the text it was
-	// added with, and no further.
-	edit(t, &f.d, added.object.id, "Added, renamed", PERSON)
-	back := deck.undo(&f.d, PERSON)
-	testing.expect_value(t, back.err, deck.Error.None)
-	testing.expect_value(t, back.object, added.object.id)
-	testing.expect_value(t, text_of(t, &f.d, added.object.id), "Added")
-	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Nothing_To_Undo)
-	testing.expect_value(t, deck.slide_count(&f.d), 3)
-
-	// A peer's rename of the new title blocks the author's undo of
-	// theirs, as it would on any title.
-	edit(t, &f.d, added.object.id, "Mine", PERSON)
-	edit(t, &f.d, added.object.id, "Theirs", PEER)
+	testing.expect_value(t, deck.history_len(&f.d), 2)
+	id := added.slide
+	before := deck.slide_by_id(&f.d,id)^
+	edit(t, &f.d, f.second, "Independent edit", PEER)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&f.d), 2)
+	testing.expect(t, deck.slide_by_id(&f.d,id) == nil)
+	testing.expect_value(t, text_of(t,&f.d,f.first), "Edited before the add")
+	testing.expect_value(t, deck.redo(&f.d, PERSON).restored_slide, id)
+	after := deck.slide_by_id(&f.d,id)
+	testing.expect_value(t, after.title.info.id, before.title.info.id)
+	testing.expect_value(t, after.body.info.id, before.body.info.id)
+	testing.expect_value(t, after.notes.info.id, before.notes.info.id)
+	edit(t,&f.d,after.body.info.id,"Peer contribution",PEER)
 	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.Undo_Conflict)
-	testing.expect_value(t, text_of(t, &f.d, added.object.id), "Theirs")
+	testing.expect_value(t, deck.undo(&f.d, PEER).err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	edit(t,&f.d,f.first,"New author edit",PERSON)
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.Nothing_To_Redo)
+	testing.expect_value(t, text_of(t,&f.d,f.second), "Independent edit")
+	next, err := deck.add_slide(&f.d, "Added", PERSON)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect(t, next.slide != id)
+	testing.expect(t, next.object.id != before.title.info.id)
+	testing.expect_value(t, deck.redo(&f.d, PEER).err, deck.Error.Redo_Conflict)
+	testing.expect_value(t, text_of(t,&f.d,next.object.id), "Added")
 }
 
 @(test)

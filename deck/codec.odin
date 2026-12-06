@@ -597,6 +597,8 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 		for &pic in deck.pictures { delete(pic.bytes, alloc) }
 		delete(deck.pictures)
 		delete(deck.shape_ids)
+		delete(deck.retired_ids)
+		deck.retired_ids = nil
 		for &slide in deck.slides {
 			delete(slide.shapes)
 			for f in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(f.format) }

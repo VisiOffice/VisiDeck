@@ -29,7 +29,7 @@ test_delete_and_undo_preserve_slide_identity_order_and_author_history :: proc(t:
 	testing.expect_value(t, seen.kind, deck.Change_Kind.Delete_Slide)
 	testing.expect_value(t, seen.actor, AGENT)
 	testing.expect_value(t, seen.slide, c.slide)
-	info, ok := deck.history_at(d, 2)
+	info, ok := deck.history_at(d, 4)
 	testing.expect(t, ok)
 	testing.expect_value(t, info.kind, deck.Change_Kind.Delete_Slide)
 	testing.expect_value(t, info.actor, AGENT)
@@ -41,7 +41,7 @@ test_delete_and_undo_preserve_slide_identity_order_and_author_history :: proc(t:
 		testing.expect_value(t, deck.commit(d, target, "late", PEER).err, deck.Error.Unknown_Object)
 	}
 	testing.expect_value(t, deck.undo(d, PEER).err, deck.Error.Undo_Conflict)
-	testing.expect_value(t, deck.history_len(d), 3)
+	testing.expect_value(t, deck.history_len(d), 5)
 	testing.expect_value(t, d.revision, revision + 1)
 
 	// A new slide can use the freed slot without taking any deleted ID.
@@ -76,6 +76,7 @@ test_delete_and_undo_preserve_slide_identity_order_and_author_history :: proc(t:
 	for target in ([2]dagda.Action_Target{title_target, body_target}) {
 		testing.expect_value(t, deck.commit(d, target, "late", PEER).err, deck.Error.Stale_Revision)
 	}
+	testing.expect_value(t, deck.undo(d, PEER).object, dagda.Object_Id(added.slide))
 	testing.expect_value(t, deck.undo(d, PEER).object, body.object.id)
 	testing.expect_value(t, text_of(t, d, body.object.id), "")
 	testing.expect_value(t, deck.undo(d, PEER).object, c.object.id)
@@ -125,7 +126,7 @@ test_full_deck_blocks_restore_until_a_slot_opens :: proc(t: ^testing.T) {
 	revision := d.revision
 	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.Undo_Conflict)
 	testing.expect_value(t, d.revision, revision)
-	testing.expect_value(t, deck.history_len(d), 1)
+	testing.expect_value(t, deck.history_len(d), deck.MAX_SLIDES)
 	order, count := deck.slide_order(d)
 	testing.expect_value(t, deck.delete_slide(d, order[count - 1], PEER), deck.Error.None)
 	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)

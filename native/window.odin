@@ -247,6 +247,7 @@ Window :: struct {
 	sorter: Sorter,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
+	placeholders: [2]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -375,13 +376,13 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 8 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: 8 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.sorter.command, &w.sorter.open, &w.sorter.marker,
 		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
-		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.slide_layout.hints[0], &w.slide_layout.hints[1],
+		&w.slide_layout.choices[2], &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2],
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
@@ -454,6 +455,7 @@ reserve_document_ids :: proc(ids: ^deck.Ids, occupied: ^map[dagda.Object_Id]bool
 	for id in ids.structural[:ids.n] { occupied^[dagda.Object_Id(id)] = true }
 	for id in ids.notes[:ids.note_count] { occupied^[dagda.Object_Id(id)] = true }
 	for id in ids.bodies[:ids.body_count] { occupied^[dagda.Object_Id(id)] = true }
+	for id in ids.retired { occupied^[dagda.Object_Id(id)] = true }
 	for id in ids.shapes { occupied^[dagda.Object_Id(id)] = true }
 	for &removed in ids.deleted {
 		s := &removed.slide
@@ -667,7 +669,7 @@ window_move :: proc(w: ^Window, slide: deck.Slide_Id, step: int, actor := PERSON
 	if !found || to < 0 || to >= count {
 		return false
 	}
-	return deck.move_slide(w.doc, slide, to, actor, undoable=w.sorter.active) == .None
+	return deck.move_slide(w.doc, slide, to, actor, undoable=true) == .None
 }
 
 window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
@@ -956,6 +958,8 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	w.format.styled={}
+	w.format.typing_entry = {}
+	w.placeholders = {}
 	recovery_flush(w)
 	for i in 0 ..< THUMB_GRAPHIC_START + w.thumbs.graphics_used {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
@@ -965,7 +969,6 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	for &style in w.label_styles[THUMB_STYLES_START:] { style = {} }
 	window_sync(w)
 	if w.presenting {
-		w.slide_layout.slide = 0
 		w.box.selected, w.box.drag = 0, {}
 		return present_canvas(w)
 	}
@@ -999,7 +1002,11 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	slide_bounds := editor_slide_bounds(w)
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
-	n += layout_hints(w, title, body, w.elements[n:])
+	w.placeholders = {{id=headline, text="Click to add title"}, {id=body.object.id, text="Click to add text"}}
+	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
+		w.format.typing_entry[0] = {id=w.format.selection.id, style={
+			bold=bits & deck.BOLD != 0, italic=bits & deck.ITALIC != 0, underline=bits & deck.UNDERLINE != 0}}
+	}
 	if err == .None && headline != 0 {
 		w.elements[n] = {
 			info   = {id = headline, role = ROLE_HEADLINE},
@@ -1025,7 +1032,6 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
-	n += layout_choices(w, w.elements[n:])
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 
@@ -1059,9 +1065,13 @@ window_undo :: proc(user_data: rawptr) -> bool {
 }
 
 undo_for_author :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	index := deck.slide_index(w.doc, w.selected)
 	result := deck.undo(w.doc, actor)
 	if result.restored_slide != 0 {
 		w.selected = result.restored_slide
+	} else if result.err == .None && deck.slide_index(w.doc, w.selected) < 0 {
+		order, _ := deck.slide_order(w.doc)
+		w.selected = order[max(0, index-1)]
 	}
 	return result.err == .None
 }
@@ -1151,6 +1161,10 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_undo               = window_undo,
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,
+		menu_checks           = w.menus.checks[:],
+		submenus              = w.slide_layout.submenus[:],
+		text_placeholders     = w.placeholders[:],
+		typing_styles         = w.format.typing_entry[:],
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,

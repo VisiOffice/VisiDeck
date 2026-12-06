@@ -648,9 +648,9 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	added, err := window_add_slide(&f.window, "Third slide")
 	testing.expect_value(t, err, deck.Error.None)
 	c := added.object.id
-	// The selection did not move, and the add is not something to undo.
+	// The selection stays put and the add is undoable.
 	testing.expect_value(t, f.window.selected, f.a.slide)
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	testing.expect_value(t, deck.history_len(&f.doc), 1)
 
 	// The next frame has the row, and every ID from before is the same.
 	expect_resolves(t, &f.window, {a, b, c})
@@ -922,7 +922,7 @@ test_add_slide_button_appends_and_stops_when_full :: proc(t: ^testing.T) {
 	third, _ := deck.find_title(&f.doc, order[2], deck.ROLE_TITLE)
 	testing.expect_value(t, third.text, NEW_SLIDE_TITLE)
 	testing.expect_value(t, f.doc.revision, revision + 1)
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	testing.expect_value(t, deck.history_len(&f.doc), 1)
 	expect_resolves(t, &f.window, {a, b, third.object.id})
 	expect_text(t, &f, third.object.id, NEW_SLIDE_TITLE)
 	testing.expect(t, ids_of(&f.window, {a, b}) == before)
@@ -1004,8 +1004,8 @@ test_add_slide_is_recorded_as_person_or_agent_of_the_desktop_author :: proc(t: ^
 	testing.expect_value(t, adds_seen, 2)
 	testing.expect_value(t, last_add.actor, PERSON)
 	testing.expect_value(t, last_add.title.object.id, fourth.object.id)
-	// Neither is something to undo.
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	// Both activations belong to the desktop author.
+	testing.expect_value(t, deck.history_len(&f.doc), 2)
 }
 
 // --- Move Up and Move Down ---
@@ -1084,7 +1084,7 @@ test_move_up_and_down_follow_the_selected_slide :: proc(t: ^testing.T) {
 	testing.expect(t, ids_of(w, {6, 4, 2, 8}) == ids)
 	testing.expect_value(t, w.up_id, up)
 	testing.expect_value(t, w.down_id, down)
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	testing.expect_value(t, deck.history_len(&f.doc), 2)
 	for title in ([]dagda.Object_Id{6, 4, 2, 8}) {
 		snap, _ := deck.snapshot(&f.doc, title)
 		testing.expect_value(t, snap.revision, revision)
@@ -1273,7 +1273,7 @@ test_duplicate_copies_the_selected_slide_and_selects_the_copy :: proc(t: ^testin
 
 	testing.expect(t, window_duplicate_selected(w, .Local))
 	testing.expect_value(t, f.doc.revision, revision + 1)
-	testing.expect_value(t, deck.history_len(&f.doc), depth)
+	testing.expect_value(t, deck.history_len(&f.doc), depth + 1)
 	testing.expect_value(t, dups.seen, 1)
 	testing.expect_value(t, dups.last.actor, PERSON)
 	order, count := deck.slide_order(&f.doc)
@@ -1306,18 +1306,18 @@ test_duplicate_copies_the_selected_slide_and_selects_the_copy :: proc(t: ^testin
 	testing.expect_value(t, field_text(t, &f.doc, a), "Quarterly — résultats")
 	testing.expect_value(t, field_text(t, &f.doc, source_body), BODY_TWO_LINES)
 	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "The copy")
-	// Undo takes the copy's edits back to what was copied, then the
-	// source's own, and never the copy itself.
+	// Undo the copy’s edits, then the insertion itself.
 	testing.expect(t, window_undo(w))
 	testing.expect(t, window_undo(w))
 	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "Quarterly — résultats")
 	testing.expect_value(t, field_text(t, &f.doc, copy_body.object.id), BODY_TWO_LINES)
 	testing.expect(t, window_undo(w))
-	testing.expect(t, window_undo(w))
-	testing.expect(t, !window_undo(w))
-	testing.expect_value(t, field_text(t, &f.doc, a), FIRST)
+	testing.expect_value(t, w.selected, source)
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+	testing.expect_value(t, field_text(t, &f.doc, a), "Quarterly — résultats")
+	testing.expect(t, window_redo(w))
+	testing.expect_value(t, w.selected, copy_title.slide)
 	testing.expect_value(t, field_text(t, &f.doc, copy_title.object.id), "Quarterly — résultats")
-	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 }
 
 // A driver's activation, and one with no hosted origin: the copy is
@@ -1404,7 +1404,7 @@ test_duplicate_stops_when_the_deck_is_full :: proc(t: ^testing.T) {
 	testing.expect(t, now == order)
 	testing.expect_value(t, f.doc.revision, revision)
 	testing.expect_value(t, w.selected, source)
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	testing.expect_value(t, deck.history_len(&f.doc), deck.MAX_SLIDES-deck.SLIDE_COUNT)
 }
 
 // --- The Compact layout: the host's menu bar, the toolbar, row menus ---
@@ -1476,7 +1476,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 7)
-	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
+	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
 	titles := [7]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1662,7 +1662,7 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	}
 	// Hiding and showing is not an edit.
 	testing.expect_value(t, f.doc.revision, revision + 1)
-	testing.expect_value(t, deck.history_len(&f.doc), 0)
+	testing.expect_value(t, deck.history_len(&f.doc), 1)
 }
 
 // Each outline row has a menu bound to its slide: Duplicate Slide, Move

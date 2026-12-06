@@ -127,7 +127,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 	}
 	deck_revision := d.revision
 
-	// One duplicate: one deck revision, no history, a new slide after
+	// One duplicate: one deck revision, one history entry, a new slide after
 	// the source.
 	copy, err := bridge.duplicate_slide(b, SOURCE, PERSON)
 	if err != .None {
@@ -136,7 +136,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 	if d.revision != deck_revision + 1 {
 		return 0, .Revision_Not_Advanced_Once
 	}
-	if deck.history_len(d) != 0 {
+	if deck.history_len(d) != 1 {
 		return 0, .History_Changed
 	}
 	made, made_ok := both(d, copy.slide)
@@ -191,7 +191,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 
 	// The author's undo takes those three edits back, newest first: the
 	// source's title, then the copy's body and title to the text they
-	// were copied with. It goes no further and the copy stays.
+	// were copied with. The next undo removes the copy and redo restores it.
 	for _ in 0 ..< 3 {
 		if deck.undo(d, PERSON).err != .None {
 			return 0, .Undo_Did_Not_Restore_Copied_Text
@@ -203,7 +203,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 	if now, _ := both(d, SOURCE); now[0].text != SOURCE_TEXT || now[1].text != SOURCE_BODY_TEXT {
 		return 0, .Undo_Did_Not_Restore_Copied_Text
 	}
-	if deck.undo(d, PERSON).err != .Nothing_To_Undo || deck.slide_count(d) != COUNT || deck.history_len(d) != 0 {
+	if deck.undo(d, PERSON).err != .None || deck.slide_count(d) != COUNT-1 || deck.redo(d, PERSON).restored_slide != COPY {
 		return 0, .Undo_Removed_Or_Went_Past_The_Copy
 	}
 
@@ -284,7 +284,7 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(full)
-	revision := d.revision
+	revision, depth := d.revision, deck.history_len(&d)
 	refused, err := bridge.duplicate_slide(&b, COPY, PERSON)
 	if err != .Deck_Full || refused != {} {
 		return .Full_Deck_Not_Refused
@@ -294,7 +294,7 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(again)
-	if d.revision != revision || deck.slide_count(&d) != deck.MAX_SLIDES || deck.history_len(&d) != 2 || string(again) != string(full) {
+	if d.revision != revision || deck.slide_count(&d) != deck.MAX_SLIDES || deck.history_len(&d) != depth || string(again) != string(full) {
 		return .Refusal_Changed_The_Deck
 	}
 	return .Passed

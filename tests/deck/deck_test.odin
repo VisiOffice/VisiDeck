@@ -170,8 +170,8 @@ test_reorder_events_and_errors :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.events.seen[0].actor, PEER)
 	testing.expect_value(t, f.events.seen[0].deck_revision, dagda.Revision(1))
 	// A reorder is not an undoable title change.
-	testing.expect_value(t, deck.history_len(&f.d), 0)
-	testing.expect_value(t, deck.undo(&f.d, PEER).err, deck.Error.Nothing_To_Undo)
+	testing.expect_value(t, deck.history_len(&f.d), 1)
+	testing.expect_value(t, deck.undo(&f.d, PEER).err, deck.Error.None)
 }
 
 // --- 2. Preview is independent and leaves no trace ---

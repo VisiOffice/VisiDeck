@@ -111,6 +111,8 @@ Deleting the last slide returns `Last_Slide`.
   Redo reapplies an author's own undone changes in order, with the same
   refusal when the field has since moved on; a new commit by that author
   drops their redo entries, and loading a document clears both histories.
+  Add Slide, Duplicate and Move each take one undo step. Redo restores an
+  inserted slide with the same IDs.
   Undoing a delete restores the slide and all its fields with their original IDs,
   text and geometry. Redo removes that same slide even if its position has changed.
   A text redo waits while its slide is deleted. If the deck has since filled

@@ -159,6 +159,8 @@ anything to undo.
 | File | Save | `deck.save` | the deck has a file |
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
+| Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text |
+| Edit | Paste | `edit.paste` | the focused field can paste clipboard text |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
@@ -260,25 +262,21 @@ title and body; a composition still open in a field is not text yet and is not
 copied. Selection follows Add Slide: a local activation selects the copy, and
 a driver activation keeps the current slide, its headline and body elements,
 the caret and any active composition, and is recorded as the desktop author's
-agent. One activation advances the deck revision once and adds nothing to
-undo: Ctrl+Z goes on reverting text, in the copy back to what was copied, and
-never removes the copy. At 200 slides the control becomes a label.
+agent. Each duplicate adds one undo step. Undo removes the copy and redo
+restores it with its original slide and field IDs. At 200 slides the control becomes a label.
 
 Move Up and Move Down (roles `deck.move_up`, `deck.move_down`) move the
 selected slide one place with `deck.move_slide`. The selection is a slide ID,
 so it goes with the slide: the same headline stays on the canvas under the same
 element ID, with its caret. A direction with nowhere to go, up at the first
 position or down at the last, is the same element as a label and offers no
-action. A panel move advances the deck revision and keeps title revisions
-and undo history intact. In Slide Sorter, dragging a thumbnail or choosing
-Move Up or Move Down adds one undo entry. A driver's move is recorded as the desktop author's agent,
-a local one as the person.
+action. Panel and sorter moves each add one undo entry for the desktop author.
+A driver move is recorded with agent origin.
  A person who clicks the button
 while composing gives up the
 composition: the host cancels the preedit when the press lands outside the
 field, and text the input method commits afterwards has no field to land in.
-An add is not in the undo history:
-Ctrl+Z undoes a rename of the new title and leaves the slide.
+Add Slide can also be undone. Undo reverses a later rename first, then the insertion.
 
 The tests also add a slide the way another participant would, without input,
 through `--test-add-slide <file>`: while the window is open, writing a title to that
@@ -386,24 +384,6 @@ Run the same checks with the offscreen driver using
 `SDL_VIDEODRIVER=offscreen ./scripts/native.sh test`.
 
 ## Known gaps
-
-- The Notes button exposes its on/off state. The Design menu identifies its
-  active theme with “(current)” until menu items support a selection mark.
-  [Dagda #126](https://github.com/dagda-framework/dagda/issues/126)
-- Undo uses the host's built-in shortcut. Its toolbar tooltip can show the
-  chord once Dagda exposes that binding. [Dagda #127](https://github.com/dagda-framework/dagda/issues/127)
-- After tabbing to a thumbnail number, press Enter to activate slide navigation.
-  Detecting a focused number before activation needs the button's keyboard
-  focus ID. [Dagda #128](https://github.com/dagda-framework/dagda/issues/128)
-
-- **Clipboard menu commands.** In a focused field, select text and press
-  Ctrl+X, then Ctrl+V. Dagda handles the selection, clipboard and edit
-  history. To offer those operations in Edit, VisiDeck needs a host call
-  for Cut, Copy and Paste and a query for the currently focused text field.
-  The saved-focus query can also return the last field after it loses focus.
-- **Empty text fields.** Title and body hints use the notes pane’s grey
-  caption above the field. An in-field hint needs host painting that
-  preserves the empty value, caret placement and IME preedit.
 
 - **Drawing editable bullets.** Type `- a` and open Present. The slide shows
   `• a`; returning to edit shows the two original marker bytes. The host

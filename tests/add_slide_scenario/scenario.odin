@@ -105,7 +105,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 			return 0, .Existing_Slides_Changed
 		}
 	}
-	if deck.history_len(&d) != 0 {
+	if deck.history_len(&d) != 2 {
 		return 0, .Existing_Slides_Changed
 	}
 

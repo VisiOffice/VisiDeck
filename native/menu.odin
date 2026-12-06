@@ -36,7 +36,7 @@ Command :: enum {
 	Export_PDF,
 	Export_PPTX,
 	Undo,
-	Redo,
+	Redo, Cut, Copy, Paste,
 	Shape_Delete, Forward, Backward,
 	Toggle_Toolbar,
 	Toggle_Notes,
@@ -87,6 +87,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Export_PDF     = .File,
 	.Export_PPTX    = .File,
 	.Undo           = .Edit,
+	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit,
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
 	.Toggle_Notes   = .View,
@@ -109,6 +110,7 @@ TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Itali
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
 	.Slide_Sorter = "view.slide_sorter",
 	.Bold="format.bold", .Italic="format.italic", .Underline="format.underline", .Align_Left="format.align_left", .Align_Center="format.align_center", .Align_Right="format.align_right",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
@@ -202,6 +204,8 @@ FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
 // The host borrows these arrays for the run. Only visible rows have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
+	clipboard_ids: [3]dagda.Object_Id,
+	checks: [len(deck.Theme)+1+len(LAYOUT_PRESETS)]dagda.Menu_Check,
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
 	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
@@ -212,6 +216,7 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
@@ -264,6 +269,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Cut, .Copy, .Paste:
+		state := sdlhost.current_text_command_state()
+		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := format_selection(w)
@@ -333,6 +341,9 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
 	case .Slide_Sorter: return w.sorter.active ? "Normal View" : "Slide Sorter"
+	case .Cut: return "Cut"
+	case .Copy: return "Copy"
+	case .Paste: return "Paste"
 	case .Bold: return "Bold"
 	case .Italic: return "Italic"
 	case .Underline: return "Underline"
@@ -340,8 +351,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Align_Center: return "Align Center"
 	case .Align_Right: return "Align Right"
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
-		return theme_label(w, command_theme(command))
-	case .Layout: return "Layout…"
+		return theme_label(command_theme(command))
+	case .Layout: return "Layout"
 	case .Reset: return "Reset Slide"
 	case .Rectangle: return "Rectangle"
 	case .Ellipse: return "Ellipse"
@@ -396,8 +407,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	if !command_available(w, command) {
 		return false
 	}
-	w.slide_layout.slide = 0
 	switch command {
+	case .Cut: return sdlhost.invoke_text_command(.Cut)
+	case .Copy: return sdlhost.invoke_text_command(.Copy)
+	case .Paste: return sdlhost.invoke_text_command(.Paste)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
@@ -405,8 +418,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Layout:
-		w.slide_layout.slide = w.selected
-		return true
+		return false // The host opens the submenu.
 	case .Reset:
 		return deck.reset_slide(w.doc, w.selected, action_actor(origin)).changed
 	case .New:
@@ -576,6 +588,11 @@ menus_sync :: proc(w: ^Window) {
 			enabled = command_available(w, command),
 		}
 	}
+	for id, theme in w.theme_ids {
+		w.menus.checks[int(theme)] = {id=id, checked=w.doc.theme == theme}
+	}
+	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
+	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+1:])
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
 	for i in 0 ..< w.file.recent_count {
