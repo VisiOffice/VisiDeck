@@ -398,8 +398,14 @@ write_slide_shapes :: proc(
 				continue
 			}
 			fmt.sbprintf(b, `      <p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, sp_id, i + 1)
-			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>`, rid)
-			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			visible := deck.visible_picture_rect(sh.rect)
+			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/>`, rid)
+			if visible != sh.rect {
+				c := picture_src_rect(sh.rect, visible)
+				fmt.sbprintf(b, `<a:srcRect l="%d" t="%d" r="%d" b="%d"/>`, c[0], c[1], c[2], c[3])
+			}
+			strings.write_string(b, `<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>`)
+			write_xfrm(b, {x=i64(visible.x), y=i64(visible.y), cx=i64(visible.width), cy=i64(visible.height)})
 			strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` + "\n")
 		}
 	}

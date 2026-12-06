@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); delete(s.box_spans); free(s)}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); delete(s.box_spans); free(s)}, storage)
 	return storage
 }
 
@@ -1482,7 +1482,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 8)
-	want := [8][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text}, {.Front, .Back, .Forward, .Backward}}
+	want := [8][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text}, {.Front, .Back, .Forward, .Backward, .Fill_Slide}}
 	titles := [8]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

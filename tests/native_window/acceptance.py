@@ -235,7 +235,7 @@ COMMAND_MENUS = {
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
     "shape.delete": "Edit", "object.duplicate": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
-    "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
+    "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
     "file.open": "File",
     "deck.redo": "Edit",
@@ -4333,6 +4333,137 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
         w.close()
 
 
+def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    quadrants = [(197, 40, 62), (25, 156, 70), (29, 61, 190), (221, 167, 30)]
+    probes = [(0.03, 0.25, 0), (0.30, 0.03, 0), (0.97, 0.25, 1),
+              (0.03, 0.75, 2), (0.70, 0.97, 3), (0.97, 0.75, 3)]
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    def check_pixels(label, sample):
+        for x, y, region in probes:
+            actual = sample(x, y)
+            assert close(actual, quadrants[region]), (label, x, y, actual, quadrants[region])
+
+    for name, width, height, left, top in (("portrait", 160, 180, 0, 45), ("landscape", 320, 90, 80, 0)):
+        root = tmp / ("fill-" + name)
+        root.mkdir()
+        source = root / "source.png"
+        scanlines = bytearray()
+        for y in range(height):
+            scanlines.append(0)
+            for x in range(width):
+                i, j = x-left, y-top
+                color = (33, 33, 33)
+                if 0 <= i < 160 and 0 <= j < 90:
+                    color = quadrants[int(i >= 80) + 2*int(j >= 45)]
+                scanlines.extend(color)
+        source.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                           chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
+        doc, chooser = root / "photo.vdeck", root / "choice"
+        chooser.write_text(str(source))
+        write_document(doc, [(1, 2, "")])
+        agent = Agent(client, sock)
+        w = Window(binary, sock, capture, doc, save_as_file=chooser)
+
+        def command(role):
+            click_command(w, agent, agent.one(role))
+
+        def canvas_pixels(role, baseline=None):
+            bounds = agent.one(role)["bounds"]
+            shot = w.screenshot(name + "-" + role)
+            def sample(x, y):
+                row = shot.rows[int(bounds["y"] + y*bounds["height"])]
+                i = shot.bpp * int(bounds["x"] + x*bounds["width"])
+                return tuple(row[i:i+3])
+            check_pixels(role, sample)
+            if baseline:
+                # The area outside the slide or thumbnail keeps its original pixels.
+                for u, v in ((-4, bounds["height"]/2), (bounds["width"]+4, bounds["height"]/2),
+                             (bounds["width"]/2, -4), (bounds["width"]/2, bounds["height"]+4)):
+                    x, y = round(bounds["x"] + u), round(bounds["y"] + v)
+                    if 0 <= x < shot.width and 0 <= y < shot.height:
+                        i = x*shot.bpp
+                        assert shot.rows[y][i:i+3] == baseline.rows[y][i:i+3], (name, role, x, y)
+
+
+        try:
+            command("slide.layout")
+            command("layout.blank")
+            background = w.screenshot(name + "-empty-slide")
+            command("insert.picture")
+            original = agent.one("shape.picture")["bounds"]
+            x, y = (round(original[k] + original[d] - 2) for k, d in (("x", "width"), ("y", "height")))
+            w.batch(f"down {x} {y}", f"move {x+45} {y+3}", f"up {x+45} {y+3}")
+            w.settle()
+            resized = agent.one("shape.picture")["bounds"]
+            assert resized["width"] > original["width"] + 5, (original, resized)
+            assert abs(resized["width"] - resized["height"]*width/height) < 2, resized
+            before = agent.status()
+            command("picture.fill_slide")
+            assert agent.status() == (before[0]+1, before[1]+1)
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one("shape.picture")["bounds"] == resized
+            w.key("ctrl+shift+z")
+            w.key("ctrl+s")
+            w.settle()
+            assert w.quit() == 0
+            assert struct.unpack_from("<I", doc.read_bytes(), 8)[0] == 8
+            w = Window(binary, sock, capture, doc, save_as_file=chooser)
+            canvas_pixels(SLIDE_ROLE, background)
+            canvas_pixels("thumbnail.background", background)
+            command(STATUS_PRESENT_ROLE)
+            canvas_pixels("present.slide")
+            w.key("escape")
+            w.settle()
+            for ext in ("pdf", "pptx"):
+                chooser.write_text(str(root / ("photo." + ext)))
+                command("deck.export_" + ext)
+            assert w.quit() == 0
+            w = Window(binary, sock, capture, root / "photo.pptx")
+            canvas_pixels(SLIDE_ROLE)
+            canvas_pixels("thumbnail.background")
+            # Moving the full picture back to the origin reveals the dark
+            # source pixels that were outside the slide in the centered view.
+            picture = agent.one("shape.picture")["id"]
+            full_w, full_h = (12192000, 13716000) if top else (24384000, 6858000)
+            code, edits = agent.call("edits", str(picture))
+            assert code == 0
+            assert agent.call("commit", str(picture), "set_rect", str(edits["revision"]),
+                              "rect", "0", "0", str(full_w), str(full_h))[0] == 0
+            w.settle()
+            shot = w.screenshot(name + "-panned")
+            for role in (SLIDE_ROLE, "thumbnail.background"):
+                b = agent.one(role)["bounds"]
+                x, y = int(b["x"] + b["width"]*0.08), int(b["y"] + b["height"]*0.08)
+                assert close(tuple(shot.rows[y][x*shot.bpp:][:3]), (33, 33, 33)), role
+            assert w.quit() == 0
+        finally:
+            w.close()
+        with zipfile.ZipFile(root / "photo.pptx") as ppt:
+            assert ppt.read("ppt/media/image1.png") == source.read_bytes()
+            crop = ET.fromstring(ppt.read("ppt/slides/slide1.xml")).find(".//{*}srcRect")
+            assert crop is not None
+            assert tuple(int(crop.get(k)) for k in "ltrb") == ((0, 25000, 0, 25000) if top else (25000, 0, 25000, 0))
+        render = root / "libreoffice"
+        render.mkdir()
+        subprocess.run(["soffice", "-env:UserInstallation=" + (render/"profile").as_uri(),
+                        "--headless", "--convert-to", "pdf", "--outdir", str(render), str(root/"photo.pptx")],
+                       capture_output=True, check=True, timeout=60)
+        for pdf in (root / "photo.pdf", render / "photo.pdf"):
+            ppm = subprocess.check_output(["pdftoppm", "-singlefile", "-r", "72", str(pdf)])
+            magic, size, limit, pixels = ppm.split(b"\n", 3)
+            assert magic == b"P6" and limit == b"255"
+            pw, ph = map(int, size.split())
+            def pdf_pixel(x, y):
+                i = 3*(int(y*ph)*pw + int(x*pw))
+                return tuple(pixels[i:i+3])
+            check_pixels(pdf, pdf_pixel)
+    print("[pictures] portrait and landscape crops survive undo, save and reopen in editor, thumbnail, Present, PDF and PPTX")
+
+
 def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "captioned-photo.vdeck"
     write_document(doc, [(1, 2, "")])
@@ -4357,10 +4488,7 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         assert not agent.any(HEADLINE_ROLE) and not agent.any(BODY_ROLE)
         command("insert.picture")
         picture = agent.one("shape.picture")["id"]
-        code, edits = agent.call("edits", str(picture))
-        assert code == 0
-        assert agent.call("commit", str(picture), "set_rect", str(edits["revision"]), "rect",
-                          "0", "0", "12192000", "6858000")[0] == 0
+        command("picture.fill_slide")
         command("arrange.send_to_back")
         surface = agent.one(SLIDE_ROLE)
         code, capabilities = agent.call("edits", str(surface["id"]))
@@ -5599,6 +5727,7 @@ def main() -> int:
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
+        check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)

@@ -59,7 +59,7 @@ check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) ->
 	if sh != nil {
 		err: Error
 		if sh.revision != box.base_revision { err = .Stale_Revision }
-		else if !valid_rect(rect) { err = .Invalid_Position }
+		else if !valid_rect(rect) || (sh.kind == .Picture && !valid_rect(picture_size(sh.rect, rect))) { err = .Invalid_Position }
 		return {revision=sh.revision, err=err}
 	}
 	field, err := resolve(deck, box)
@@ -95,7 +95,7 @@ write_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, ac
 	}
 	if _, sh, i := find_shape(deck, box.id); sh != nil {
 		next := sh^
-		next.rect = rect
+		next.rect = sh.kind == .Picture ? picture_size(sh.rect, rect) : rect
 		return modify_shape(deck, box, next, i, actor)
 	}
 	_, field := field_by_id(deck, box.id)

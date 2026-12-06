@@ -16,6 +16,7 @@ THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
 // page; neither changing page nor dragging resizes these buffers.
 Canvas_Storage :: struct {
 	objects: Object_Menus,
+	picture_views: Picture_Views,
 	box_spans: [dynamic]dagda.Text_Style_Span,
 	labels: [LAYER_STYLES]dagda.Label_Style_Entry,
 	styled: [LAYER_STYLES]dagda.Styled_Text_Entry,

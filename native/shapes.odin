@@ -7,6 +7,7 @@ import deck "../deck"
 
 Shape_View :: struct {
 	graphics: []sdlhost.Graphic,
+	picture_views: ^Picture_Views,
 	images: []sdlhost.Image_Source,
 	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
@@ -120,8 +121,12 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			end = {f32((sh.line_ends>>2)&1), f32((sh.line_ends>>3)&1)}}
 		if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
-			g.image_id = deck.get_u64(pic.hash[:], 0)
-			w.shapes.images[at] = {id = g.image_id, bytes = pic.bytes, format = pic.bytes[0]==0x89 ? .PNG : .JPEG}
+			visible := deck.visible_picture_rect(rect)
+			bounds = deck.slide_bounds(visible, sheet)
+			out[i].bounds = bounds
+			source := picture_view(w.shapes.picture_views, pic, rect, visible, bounds)
+			w.shapes.images[at] = source
+			g.image_id = source.id
 		}
 		w.shapes.graphics[at] = g
 		if editor {

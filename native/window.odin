@@ -435,7 +435,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
+	for command in ([?]Command{.Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -594,6 +594,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.format.styled = storage.styled[:]
 	w.shapes.graphics = storage.graphics[:]
 	w.shapes.images = storage.images[:]
+	w.shapes.picture_views = &storage.picture_views
 	order, count := deck.slide_order(doc)
 	if count == 0 {
 		return false
@@ -980,6 +981,8 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	for &entry in w.format.styled { entry = {} }
+	w.shapes.picture_views.frame += 1
+	defer prune_picture_views(w.shapes.picture_views)
 	w.box_styles_used = 0
 	w.format.typing_entry = {}
 	w.placeholders = {}

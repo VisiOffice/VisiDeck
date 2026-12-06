@@ -51,7 +51,7 @@ Command :: enum {
 	Rectangle, Ellipse, Line, Picture, Text_Box,
 	Office_Light, Office_Dark, Slate, Ocean, Sand,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text,
-	Front, Back, Forward, Backward,
+	Front, Back, Forward, Backward, Fill_Slide,
 }
 
 Menu :: enum {
@@ -80,7 +80,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
-	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange,
+	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -117,7 +117,7 @@ COMMAND_ROLES :: [Command]string {
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
-	.Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
+	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
 	.Save           = ROLE_SAVE,
@@ -222,7 +222,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
-	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
@@ -286,7 +286,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
 		return s != nil && w.file.prompt == .None && w.choosing == .None && deck.layer_count(s) < deck.MAX_LAYERS && !w.sorter.active && (command != .Picture || w.choose != nil)
-	case .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back:
+	case .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back, .Fill_Slide:
 		return layer_command_available(w, active_box(w), command)
 	case .Layout: return !w.sorter.active && w.file.prompt == .None && w.choosing == .None
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
@@ -368,6 +368,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Text_Box: return "Text Box"
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Front: return "Bring to Front"
+	case .Fill_Slide: return "Fill Slide"
 	case .Back: return "Send to Back"
 	case .Shape_Delete: return "Delete"
 	case .Forward: return "Bring Forward"
@@ -424,7 +425,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Paste: return sdlhost.invoke_text_command(.Paste)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
-	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed

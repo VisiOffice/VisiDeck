@@ -52,6 +52,23 @@ box_offset :: proc(rect: deck.Box_Rect, edge: sdlhost.Edge_Region, dx, dy: i64) 
 	return r
 }
 
+// Hold the opposite corner fixed. Side handles expand around the center
+// on the perpendicular axis, just as a uniformly scaled photo does.
+picture_drag_rect :: proc(original, requested: deck.Box_Rect, edge: sdlhost.Edge_Region) -> deck.Box_Rect {
+	if edge == .Border { return requested }
+	r := deck.picture_size(original, requested, i32(BOX_MIN_EMU))
+	dw := i64(original.width)-i64(r.width)
+	dh := i64(original.height)-i64(r.height)
+	x, y := i64(original.x), i64(original.y)
+	if (edge in Box_Edges{.W, .NW, .SW}) { x += dw }
+	if (edge in Box_Edges{.N, .S}) { x += dw/2 }
+	if (edge in Box_Edges{.N, .NE, .NW}) { y += dh }
+	if (edge in Box_Edges{.W, .E}) { y += dh/2 }
+	r.x = i32(clamp(x, 1-i64(r.width), deck.SLIDE_WIDTH_EMU-1))
+	r.y = i32(clamp(y, 1-i64(r.height), deck.SLIDE_HEIGHT_EMU-1))
+	return r
+}
+
 box_snapshot :: proc(w: ^Window, id: dagda.Object_Id) -> (deck.Field_Snapshot, bool) {
 	if id == 0 { return {}, false }
 	if s, sh, _ := deck.find_shape(w.doc, id); sh != nil {
@@ -78,6 +95,9 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
 	r := w.box.drag.target.id == field.object.id ? w.box.drag.preview : field.rect
+	if _, sh, _ := deck.find_shape(w.doc, field.object.id); sh != nil && sh.kind == .Picture {
+		r = deck.visible_picture_rect(r)
+	}
 	return deck.slide_bounds(r, editor_slide_bounds(w))
 }
 
@@ -139,6 +159,9 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(sheet.width)))
 		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height)))
 		d.preview = box_offset(d.original, d.edge, dx, dy)
+		if _, sh, _ := deck.find_shape(w.doc, d.target.id); sh != nil && sh.kind == .Picture {
+			d.preview = picture_drag_rect(d.original, d.preview, d.edge)
+		}
 		if ev.phase == .Release {
 			if ev.point != d.press {
 				deck.set_box_rect(w.doc, d.target, d.preview, PERSON)

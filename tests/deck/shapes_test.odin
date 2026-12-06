@@ -152,3 +152,39 @@ picture_size_limit_precedes_decode :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.shape_count(&f.d), 0)
 	testing.expect_value(t, deck.history_len(&f.d), 0)
 }
+
+@(test)
+picture_fill_is_one_geometry_edit_in_v8 :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d := &f.d
+	src := #load("../fixtures/shape-tile.png", []u8) // 8 by 4
+	original := deck.Box_Rect{250,650,4000,3000}
+	id, err := deck.insert_shape(d, d.order[0], {kind=.Picture, rect=original}, PERSON, src)
+	testing.expect_value(t, err, deck.Error.None)
+	_, sh, _ := deck.find_shape(d, id)
+	expected := deck.Box_Rect{-762000,0,13716000,6858000}
+	initial := deck.history_len(d)
+	testing.expect(t, deck.fill_slide(d, {id, sh.revision}, PERSON).changed)
+	testing.expect_value(t, deck.history_len(d), initial+1)
+	testing.expect_value(t, sh.rect, expected)
+	testing.expect(t, !deck.fill_slide(d, {id, sh.revision}, PERSON).changed)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, sh.rect, original)
+	testing.expect_value(t, deck.redo(d, PERSON).err, deck.Error.None)
+	bytes, e := deck.save(d)
+	defer delete(bytes)
+	testing.expect_value(t, e, deck.Codec_Error.None)
+	testing.expect_value(t, deck.get_u32(bytes, 8), u32(8))
+	testing.expect_value(t, deck.load(d, bytes), deck.Codec_Error.None)
+	_, sh, _ = deck.find_shape(d, id)
+	testing.expect_value(t, sh.rect, expected)
+	testing.expect_value(t, deck.visible_picture_rect(sh.rect), deck.SLIDE_RECT)
+	testing.expect_value(t, string(d.pictures[0].bytes), string(src))
+	again, _ := deck.save(d)
+	defer delete(again)
+	testing.expect_value(t, string(again), string(bytes))
+	_, fits := deck.cover_rect(int(max(i32)), 1)
+	testing.expect(t, !fits)
+}

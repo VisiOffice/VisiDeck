@@ -134,6 +134,11 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
+Pictures resize proportionally. Arrange > Fill Slide centers the full picture and
+scales it until it covers the slide. Moving the picture changes which part is
+visible. Undo restores its previous position and size. The original image stays
+in the deck.
+
 Saves write format version 8. Each slide record contains the slide ID, its title
 and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 additional objects. Independent text boxes, pictures, shapes, and
 both placeholders share one back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The

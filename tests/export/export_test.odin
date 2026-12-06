@@ -573,3 +573,26 @@ independent_text_box_pptx_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, deck.style_at(b.field.format, 0), deck.ITALIC)
 	}
 }
+
+@(test)
+picture_overflow_round_trips_through_pptx :: proc(t: ^testing.T) {
+	d, imported: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Photo", "End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	defer deck.destroy(&imported)
+	source := #load("../fixtures/shape-tile.jpg", []u8)
+	// Asymmetric overflow on different edges of two uses of the same image.
+	rects := [2]deck.Box_Rect{{-1000000,200000,4000000,2000000},{100000,5858000,6000000,4000000}}
+	for r in rects {
+		_, e := deck.insert_shape(&d, d.order[0], {kind=.Picture, rect=r}, {}, source)
+		testing.expect_value(t, e, deck.Error.None)
+	}
+	pptx, e := exporter.export_pptx_bytes(&d)
+	defer delete(pptx)
+	if !testing.expect_value(t,e,exporter.Error.None) || !testing.expect(t,exporter.import_pptx(&imported,pptx)) { return }
+	s := deck.slide_by_id(&imported, imported.order[0])
+	if !testing.expect_value(t,len(s.shapes),2) { return }
+	for sh,i in s.shapes { testing.expect_value(t, sh.rect, rects[i]) }
+	testing.expect_value(t, len(imported.pictures), 1)
+	testing.expect_value(t, string(imported.pictures[0].bytes), string(source))
+}

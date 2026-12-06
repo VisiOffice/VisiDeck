@@ -183,7 +183,19 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 				defer delete(data)
 				if zip.extract(z, entry.handle, &data) != nil { return false }
 				if !deck.picture_format_ok(data[:]) { continue }
-				if _, err := deck.insert_shape(d, s.id, {kind = .Picture, rect = rect}, {}, data[:]); err != .None { return false }
+				shape := deck.Shape{kind=.Picture, rect=rect}
+				if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
+					sides: [4]int
+					for side, i in ([4]string{"l","t","r","b"}) {
+						value := xml_attr(doc, crop, side)
+						if value == "" { continue }
+						n, ok := strconv.parse_int(value)
+						if !ok { sides[i] = -1; break }
+						sides[i] = n
+					}
+					if full, ok := expand_picture_rect(rect, sides); ok { shape.rect = full }
+				}
+				if _, err := deck.insert_shape(d, s.id, shape, {}, data[:]); err != .None { return false }
 				continue
 			}
 			if kind != "sp" { continue }

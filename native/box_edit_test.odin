@@ -79,3 +79,45 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 	testing.expect_value(t, saved.rect.y - f.a.rect.y, want_dy)
 	testing.expect_value(t, saved.rect.width, f.a.rect.width)
 }
+
+@(test)
+picture_handles_keep_aspect_and_opposite_anchor :: proc(t: ^testing.T) {
+	for original in ([2]deck.Box_Rect{{2000000,2000000,2000000,1000000}, {2000000,2000000,1000000,2000000}}) {
+		for edge in BOX_HANDLES {
+			requested := box_offset(original, edge, 95000, -210000)
+			r := picture_drag_rect(original, requested, edge)
+			testing.expect(t, deck.valid_rect(r))
+			testing.expect(t, abs(i64(r.width)*i64(original.height)-i64(r.height)*i64(original.width)) <= i64(original.width))
+			if (edge in Box_Edges{.W, .NW, .SW}) { testing.expect_value(t, r.x+r.width, original.x+original.width) }
+			if (edge in Box_Edges{.N, .NW, .NE}) { testing.expect_value(t, r.y+r.height, original.y+original.height) }
+			if (edge in Box_Edges{.E, .SE, .NE}) { testing.expect_value(t, r.x, original.x) }
+			if (edge in Box_Edges{.S, .SE, .SW}) { testing.expect_value(t, r.y, original.y) }
+		}
+	}
+}
+
+
+@(test)
+clipped_picture_views_share_original_bytes_and_expire_after_use :: proc(t: ^testing.T) {
+	cache: Picture_Views
+	defer release_picture_views(&cache)
+	for bytes in ([2][]u8{#load("../tests/fixtures/shape-tile.jpg", []u8), #load("../tests/fixtures/shape-tile.png", []u8)}) {
+		pic := deck.Picture{hash=deck.picture_hash(bytes), bytes=bytes}
+		full := deck.Box_Rect{-1524000, 0, 15240000, deck.SLIDE_HEIGHT_EMU}
+		cache.frame += 1
+		bounds := deck.slide_bounds(deck.SLIDE_RECT, SLIDE_BOUNDS_WITH_NOTES)
+		source := picture_view(&cache, &pic, full, deck.SLIDE_RECT, bounds)
+		if !testing.expect_value(t, len(source.bytes), 4*source.width*source.height) || len(source.bytes) == 0 { return }
+		rgb := source.bytes[4*((source.height/2)*source.width+source.width/2):]
+		testing.expect(t, abs(int(rgb[0])-226) <= 2 && abs(int(rgb[1])-52) <= 2 && abs(int(rgb[2])-131) <= 2)
+		next := picture_view(&cache, &pic, full, deck.SLIDE_RECT, bounds)
+		testing.expect(t, raw_data(source.bytes) == raw_data(next.bytes))
+		prune_picture_views(&cache)
+		testing.expect_value(t, len(cache.views), 1)
+		testing.expect_value(t, len(cache.decoded), 1)
+	}
+	cache.frame += 1
+	prune_picture_views(&cache)
+	testing.expect_value(t, len(cache.views), 0)
+	testing.expect_value(t, len(cache.decoded), 0)
+}

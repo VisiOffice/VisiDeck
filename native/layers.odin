@@ -48,6 +48,9 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	i := deck.layer_index(s, id)
 	if i<0 { return false }
 	#partial switch c {
+	case .Fill_Slide:
+		_, sh, _ := deck.find_shape(w.doc, id)
+		return sh != nil && sh.kind == .Picture
 	case .Forward, .Front: return i+1<deck.layer_count(s)
 	case .Backward, .Back: return i>0
 	case .Duplicate_Box: return deck.text_box(s, id) != nil && deck.layer_count(s)<deck.MAX_LAYERS
@@ -62,6 +65,13 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 	target := dagda.Action_Target{id = id, base_revision = revision}
 	i := deck.layer_index(s, id)
 	#partial switch c {
+	case .Fill_Slide:
+		result := deck.fill_slide(w.doc, target, actor)
+		if result.err == .Invalid_Position {
+			file_set_message(w, "This picture is too wide or tall to fill the slide at its original proportions.")
+			return true
+		}
+		return result.changed
 	case .Front: i = deck.layer_count(s)-1
 	case .Back: i = 0
 	case .Forward: i += 1
@@ -137,7 +147,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 	return k
 }
 
-ARRANGE_COMMANDS :: [?]Command{.Front, .Back, .Forward, .Backward}
+ARRANGE_COMMANDS :: [?]Command{.Front, .Back, .Forward, .Backward, .Fill_Slide}
 Object_Menus :: struct {
 	rows: [2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS]sdlhost.Context_Menu,
 	items: [deck.MAX_LAYERS][len(ARRANGE_COMMANDS)]sdlhost.Menu_Item,
@@ -152,12 +162,15 @@ object_menu_sync :: proc(w: ^Window) {
 		if !deck.layer_visible(s, id) { continue }
 		items := &w.menus.objects.items[slot]
 		for c, i in ARRANGE_COMMANDS {
-			roles := [4]string{"object.bring_to_front","object.send_to_back","object.bring_forward","object.send_backward"}
+			roles := [?]string{"object.bring_to_front","object.send_to_back","object.bring_forward","object.send_backward","object.fill_slide"}
 			items[i].info.role = roles[i]
 			items[i].text = command_label(w, c)
 			items[i].enabled = layer_command_available(w, id, c)
 		}
+		_, shape, _ := deck.find_shape(w.doc, id)
+		n := len(items)
+		if shape == nil || shape.kind != .Picture { n -= 1 }
 		target := id == s.title.info.id ? headline_id(w, id) : id
-		w.menus.rows[2*OUTLINE_PAGE_SIZE+slot] = {target_id = target, items = items[:]}
+		w.menus.rows[2*OUTLINE_PAGE_SIZE+slot] = {target_id = target, items = items[:n]}
 	}
 }

@@ -844,7 +844,11 @@ emit_pdf_shapes :: proc(
 		switch sh.kind {
 		case .Picture:
 			if name, ok := find_pdf_image(pdf_images, sh.image); ok {
-				fmt.sbprintf(cb, "q %.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", w, h, x, y, name)
+				strings.write_string(cb, "q ")
+				if deck.visible_picture_rect(sh.rect) != sh.rect {
+					fmt.sbprintf(cb, "0 0 %.2f %.2f re W n ", f32(PAGE_WIDTH), f32(PAGE_HEIGHT))
+				}
+				fmt.sbprintf(cb, "%.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", w, h, x, y, name)
 			}
 		case .Line:
 			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
