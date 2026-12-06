@@ -391,13 +391,17 @@ present_key :: proc(user_data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods,
 	}
 	// Dagda offers Space only when no button or field has it, so a focused
 	// Previous or Next still activates on Space as any button does.
-	switch key {
-	case .Left, .PageUp:            return present_step(w, -1)
-	case .Right, .PageDown, .Space: return present_step(w, 1)
-	case .Home:                     return present_jump(w, false)
-	case .End:                      return present_jump(w, true)
-	case .Escape:                   return present_exit(w)
-	case .Up, .Down, .Delete, .Enter: return false
+	for bind in PRESENT_KEY_BINDINGS {
+		if bind.key != key {
+			continue
+		}
+		switch bind.action {
+		case .Prev:  return present_step(w, -1)
+		case .Next:  return present_step(w, 1)
+		case .First: return present_jump(w, false)
+		case .Last:  return present_jump(w, true)
+		case .Exit:  return present_exit(w)
+		}
 	}
 	return false
 }

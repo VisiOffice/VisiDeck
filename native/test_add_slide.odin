@@ -44,6 +44,19 @@ when TEST_ADD_SLIDE {
 	SAVE_AS_FLAG :: "--test-save-as"
 	DROP_FLAG :: "--test-drop"
 	test_drop_file: string
+	URL_LOG_FLAG :: "--test-url-log"
+	test_url_log_file: string
+
+	log_test_url :: proc(url: string) -> bool {
+		if test_url_log_file == "" {
+			return false
+		}
+		existing, _ := os.read_entire_file(test_url_log_file, context.allocator)
+		defer delete(existing)
+		out := fmt.aprintf("%s%s\n", string(existing), url)
+		defer delete(out)
+		return os.write_entire_file(test_url_log_file, transmute([]u8)out) == nil
+	}
 
 	// --test-save-as <file> is for tests, which have no way to operate
 	// the platform's file chooser. Open and Save As both use this scripted reply.

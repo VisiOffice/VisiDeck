@@ -203,6 +203,9 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 		return present_key(data, key, mods, repeat)
 	}
 	if w.appearance.panel!=nil && key==.Escape { w.appearance.panel=nil; return true }
+	if help_key(w, key, mods) {
+		return true
+	}
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
@@ -212,13 +215,25 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	}
 	step := i64(.Shift in mods ? 10 * BOX_NUDGE_EMU : BOX_NUDGE_EMU)
 	dx, dy: i64
-	#partial switch key {
-	case .Left: dx = -step
-	case .Right: dx = step
-	case .Up: dy = -step
-	case .Down: dy = step
-	case .Delete: return mods == {} && command_run(w, .Shape_Delete, .Local)
-	case: return false
+	matched := false
+	for bind in BOX_KEY_BINDINGS {
+		if bind.key != key {
+			continue
+		}
+		if mods != {} && (!bind.allow_shift || mods != {.Shift}) {
+			return false
+		}
+		switch bind.action {
+		case .Nudge_Left:  dx = -step; matched = true
+		case .Nudge_Right: dx = step; matched = true
+		case .Nudge_Up:    dy = -step; matched = true
+		case .Nudge_Down:  dy = step; matched = true
+		case .Delete:      return command_run(w, .Shape_Delete, .Local)
+		}
+		break
+	}
+	if !matched {
+		return false
 	}
 	field, ok := box_snapshot(w, w.box.selected)
 	if !ok || field.slide != w.selected {

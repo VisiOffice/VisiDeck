@@ -13,7 +13,7 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-drop <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-drop <file>] [--test-url-log <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 } else {
 	USAGE :: "usage: visideck [<document>] [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 }
@@ -25,6 +25,7 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 	host_args = make([dynamic]string, 0, len(args))
 	when TEST_ADD_SLIDE {
 		test_drop_file = ""
+		test_url_log_file = ""
 	}
 	for i := 0; i < len(args); i += 1 {
 		value: ^string
@@ -40,6 +41,9 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 			}
 			if args[i] == DROP_FLAG {
 				value = &test_drop_file
+			}
+			if args[i] == URL_LOG_FLAG {
+				value = &test_url_log_file
 			}
 		}
 		if value == nil && (args[i] == "--size" || args[i] == "--socket") && i + 1 < len(args) {
@@ -137,6 +141,9 @@ run :: proc() -> int {
 		if save_as_file != "" {
 			test_chooser_file = save_as_file
 			choose = choose_from_test_file
+		}
+		if test_url_log_file != "" {
+			window.help.open_url = log_test_url
 		}
 	}
 	if document != "" {

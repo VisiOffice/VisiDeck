@@ -56,7 +56,7 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, drop_file: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, drop_file: Path | None = None, url_log_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -67,6 +67,8 @@ class Window:
             opened += ["--test-save-as", str(save_as_file)]
         if drop_file:
             opened += ["--test-drop", str(drop_file)]
+        if url_log_file:
+            opened += ["--test-url-log", str(url_log_file)]
         self.add_file = add_file
         self.proc = subprocess.Popen(
             [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
@@ -258,6 +260,10 @@ COMMAND_MENUS = {
     "deck.delete_slide": "Slide",
     "slide.layout": "Slide",
     "slide.reset": "Slide",
+    "help.getting_started": "Help",
+    "help.keyboard_shortcuts": "Help",
+    "help.report_problem": "Help",
+    "help.about": "Help",
     **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text")},
 }
 # The toolbar's button for a command, which has a role of its own.
@@ -1744,7 +1750,7 @@ def outline_fits(agent: Agent) -> None:
     assert mark["kind"] == "frame", mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
-    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"], titles
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"], titles
     for title in titles:
         assert on_screen(title) and title["bounds"]["y"] + title["bounds"]["height"] <= HOST_MENU_BAR, title
     for role in COMMAND_MENUS:
@@ -3156,7 +3162,7 @@ class PresentMode(Duplicate):
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
-        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"]
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"]
 
         # A different slide was focused before that show. Its caret must
         # not be applied to the first slide that is now on the canvas.
@@ -5769,6 +5775,62 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
     print("[picture-drop] slide drop, thumbnail drop, sorter drop, centred paste, undo/redo, refusals, deduped save/reopen passed")
 
 
+def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    url_log = tmp / "help-urls.log"
+    # Production binary must reject --test-url-log.
+    bad_cli = subprocess.run([str(normal), "--test-url-log", str(url_log)], capture_output=True, text=True)
+    assert bad_cli.returncode == 2, bad_cli
+
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, url_log_file=url_log)
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    try:
+        # 1. Getting Started and Report a Problem open their exact Linux / issue URLs.
+        command("help.getting_started")
+        command("help.report_problem")
+        urls = [line.strip() for line in url_log.read_text().splitlines() if line.strip()]
+        assert urls == [
+            "https://github.com/VisiOffice/VisiDeck#using-visideck",
+            "https://github.com/VisiOffice/VisiDeck/issues/new",
+        ], urls
+
+        # 2. Keyboard Shortcuts opens generated list and closes on Escape.
+        command("help.keyboard_shortcuts")
+        assert agent.one("help.dialog_title")["text"] == "Keyboard Shortcuts"
+        body = agent.one("help.dialog_body")["text"]
+        assert "Ctrl+S — Save" in body and "Ctrl+Shift+S — Save As" in body, body
+        assert "Nudge selected box left" in body and "Next slide" in body and "Return to editor" in body, body
+        w.key("escape")
+        w.settle()
+        assert not agent.any("help.dialog_title")
+
+        # 3. About VisiDeck shows baked-in version + commit + Dagda version and Copy Build ID copies it.
+        command("help.about")
+        assert agent.one("help.dialog_title")["text"] == "About VisiDeck"
+        build_id = agent.one("help.about_build_id")["text"]
+        desc = subprocess.run(["git", "-C", str(Path(__file__).resolve().parents[2]), "describe", "--tags"], capture_output=True, text=True)
+        want_version = desc.stdout.strip() if desc.returncode == 0 and desc.stdout.strip() else "0.1.0-alpha"
+        assert f"VisiDeck {want_version}" in build_id, (want_version, build_id)
+        assert "0.1.0-beta" not in build_id, build_id
+        assert "commit " in build_id and "Dagda " in build_id and "format v8" in build_id, build_id
+        assert "commit dev" not in build_id and "commit unknown" not in build_id, build_id
+        copy_btn = agent.one("help.copy_build_id")
+        assert copy_btn["text"] == "Copy Build ID"
+        w.click(*middle(copy_btn))
+        w.settle()
+        assert agent.one("help.copy_build_id")["text"] == "Copied Build ID"
+        close_btn = agent.one("help.close")
+        w.click(*middle(close_btn))
+        w.settle()
+        assert not agent.any("help.dialog_title")
+    finally:
+        w.close()
+    print(f"[help-menu] Getting Started, Report a Problem, generated Keyboard Shortcuts, and About ({build_id}) passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -5980,6 +6042,7 @@ def main() -> int:
         check_status_bar(binary, client, sock, capture_dir, tmp)
         check_notes_pane(binary, normal, client, sock, capture_dir, tmp)
         check_picture_drop(binary, normal, client, sock, capture_dir, tmp)
+        check_help_menu(binary, normal, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

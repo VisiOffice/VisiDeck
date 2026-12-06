@@ -68,6 +68,48 @@ for doc in "${docs[@]}"; do
   cp -- "$fixture" "$doc"
   SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software visideck "$doc" --control-stdin <<< quit
 done
+
+# Verify the installed binary's About VisiDeck build ID carries the real git commit and Dagda version.
+if [[ -z "${DAGDA_DIR:-}" ]]; then
+  DAGDA_DIR="$root/.deps/dagda"
+fi
+if [[ -z "${ODIN:-}" ]]; then
+  ODIN="$DAGDA_DIR/scripts/odin.sh"
+fi
+"$ODIN" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$scratch/dagda-client"
+want_version=$(git -C "$root" describe --tags 2>/dev/null || echo 0.1.0-alpha)
+want_commit=$(git -C "$root" rev-parse --short HEAD)
+want_dagda=$(git -C "$DAGDA_DIR" rev-parse --short HEAD)
+python3 - "$PREFIX/bin/visideck" "$scratch/dagda-client" "$scratch/about.sock" "$want_version" "$want_commit" "$want_dagda" <<'PYABOUT'
+import json, os, subprocess, sys
+binary, client, sock, want_version, want_commit, want_dagda = sys.argv[1:7]
+env = {**os.environ, "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}
+proc = subprocess.Popen([binary, "--socket", sock, "--control-stdin"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+try:
+    ready = proc.stdout.readline().strip()
+    assert ready == f"Listening {sock}", ready
+    def inspect():
+        out = subprocess.check_output([client, sock, "inspect"], text=True, timeout=15).strip().splitlines()[-1]
+        return json.loads(out)["elements"]
+    def one(role):
+        found = [e for e in inspect() if e["role"] == role]
+        assert len(found) == 1, (role, found)
+        return found[0]
+    about_cmd = one("help.about")
+    subprocess.check_output([client, sock, "invoke", str(about_cmd["id"]), "activate"], text=True, timeout=15)
+    build_id = one("help.about_build_id")["text"]
+    assert f"VisiDeck {want_version}" in build_id, (want_version, build_id)
+    assert "0.1.0-beta" not in build_id, build_id
+    assert want_commit in build_id, (want_commit, build_id)
+    assert want_dagda in build_id, (want_dagda, build_id)
+    assert "format v8" in build_id, build_id
+    print(f"Verified installed About build ID: {build_id}")
+    proc.stdin.write("quit\n"); proc.stdin.flush()
+    assert proc.wait(timeout=10) == 0
+finally:
+    if proc.poll() is None:
+        proc.kill()
+PYABOUT
 touch "$PREFIX/bin/keep"
 "$root/scripts/uninstall.sh"
 for file in "$PREFIX/bin/visideck" "$desktop" "$icon" "$definition"; do

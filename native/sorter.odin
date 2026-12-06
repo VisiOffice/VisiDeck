@@ -81,21 +81,26 @@ sorter_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
 		}
 	}
 	at := deck.slide_index(w.doc, w.selected)
-	switch key {
-	case .Left: at -= 1
-	case .Right: at += 1
-	case .Up: if at >= SORTER_COLUMNS { at -= SORTER_COLUMNS }
-	case .Down: if (at/SORTER_COLUMNS+1)*SORTER_COLUMNS < w.doc.count { at = min(w.doc.count-1, at+SORTER_COLUMNS) }
-	case .Home: at = 0
-	case .End: at = w.doc.count-1
-	case .PageUp: at -= OUTLINE_PAGE_SIZE
-	case .PageDown: at += OUTLINE_PAGE_SIZE
-	case .Delete: return command_run(w, .Delete, .Local)
-	case .Escape: return sorter_toggle(w)
-	case .Space, .Enter: return false
+	for bind in SORTER_KEY_BINDINGS {
+		if bind.key != key {
+			continue
+		}
+		switch bind.action {
+		case .Left:      at -= 1
+		case .Right:     at += 1
+		case .Up:        if at >= SORTER_COLUMNS { at -= SORTER_COLUMNS }
+		case .Down:      if (at/SORTER_COLUMNS+1)*SORTER_COLUMNS < w.doc.count { at = min(w.doc.count-1, at+SORTER_COLUMNS) }
+		case .First:     at = 0
+		case .Last:      at = w.doc.count-1
+		case .Page_Up:   at -= OUTLINE_PAGE_SIZE
+		case .Page_Down: at += OUTLINE_PAGE_SIZE
+		case .Delete:    return command_run(w, .Delete, .Local)
+		case .Close:     return sorter_toggle(w)
+		}
+		w.selected = w.doc.order[clamp(at, 0, w.doc.count-1)]
+		return true
 	}
-	w.selected = w.doc.order[clamp(at,0,w.doc.count-1)]
-	return true
+	return false
 }
 
 sorter_drop :: proc(w: ^Window, p: dagda.Point) -> (gap: int, marker: dagda.Rect) {

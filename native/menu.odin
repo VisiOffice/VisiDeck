@@ -52,6 +52,7 @@ Command :: enum {
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
 	Front, Back, Forward, Backward, Fill_Slide,
+	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
 Menu :: enum {
@@ -61,6 +62,7 @@ Menu :: enum {
 	Slide,
 	Insert,
 	Design, Format, Arrange,
+	Help,
 }
 
 MENU_TITLES :: [Menu]string {
@@ -70,6 +72,7 @@ MENU_TITLES :: [Menu]string {
 	.Edit  = "Edit",
 	.View  = "View",
 	.Slide = "Slide",
+	.Help  = "Help",
 }
 
 // Which menu a command is in. Every command is in exactly one, and the
@@ -101,6 +104,10 @@ COMMAND_MENU :: [Command]Menu {
 	.Move_Down      = .Slide,
 	.Delete         = .Slide,
 	.Layout = .Slide, .Reset = .Slide,
+	.Getting_Started = .Help,
+	.Keyboard_Shortcuts = .Help,
+	.Report_Problem = .Help,
+	.About = .Help,
 }
 
 // The toolbar's commands, left to right.
@@ -138,6 +145,10 @@ COMMAND_ROLES :: [Command]string {
 	.Move_Down      = ROLE_MOVE_DOWN,
 	.Delete         = "deck.delete_slide",
 	.Layout = "slide.layout", .Reset = "slide.reset",
+	.Getting_Started = "help.getting_started",
+	.Keyboard_Shortcuts = "help.keyboard_shortcuts",
+	.Report_Problem = "help.report_problem",
+	.About = "help.about",
 }
 
 // A toolbar button is a second place to reach a command, with a role of
@@ -264,6 +275,14 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.down_id
 	case .Delete:
 		return &w.delete_id
+	case .Getting_Started:
+		return &w.help.view_ids[HELP_ID_GETTING_STARTED]
+	case .Keyboard_Shortcuts:
+		return &w.help.view_ids[HELP_ID_SHORTCUTS]
+	case .Report_Problem:
+		return &w.help.view_ids[HELP_ID_REPORT_PROBLEM]
+	case .About:
+		return &w.help.view_ids[HELP_ID_ABOUT]
 	}
 	return nil
 }
@@ -323,6 +342,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return slide_command_available(w, w.selected, .Move_Down)
 	case .Delete:
 		return slide_command_available(w, w.selected, .Delete)
+	case .Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About:
+		return w.file.prompt == .None && w.choosing == .None
 	}
 	return false
 }
@@ -412,6 +433,14 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return MOVE_DOWN_LABEL
 	case .Delete:
 		return DELETE_LABEL
+	case .Getting_Started:
+		return "Getting Started"
+	case .Keyboard_Shortcuts:
+		return "Keyboard Shortcuts"
+	case .Report_Problem:
+		return "Report a Problem"
+	case .About:
+		return "About VisiDeck"
 	}
 	return ""
 }
@@ -513,6 +542,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return slide_command_run(w, w.selected, .Move_Down, origin)
 	case .Delete:
 		return slide_command_run(w, w.selected, .Delete, origin)
+	case .Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About:
+		return help_command(w, command)
 	}
 	return false
 }

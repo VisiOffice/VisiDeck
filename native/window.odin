@@ -246,6 +246,7 @@ Window :: struct {
 	shapes: Shape_View,
 	thumbs: Thumbnails,
 	sorter: Sorter,
+	help:   Help_State,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
@@ -380,7 +381,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
+VIEW_ID_COUNT :: APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -425,6 +426,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	for &id in w.format.ids { ids[n]=&id; n+=1 }
 	for &id in w.toolbar_ids[TOOLBAR_PRESENT+1:] { ids[n]=&id; n+=1 }
 	for &id in w.file.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.help.view_ids {
 		ids[n] = &id
 		n += 1
 	}

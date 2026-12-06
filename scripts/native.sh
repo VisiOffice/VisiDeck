@@ -31,17 +31,32 @@ odin=${ODIN:-odin}
 mkdir -p "$root/build"
 cd "$root"
 
+version=$(git -C "$root" describe --tags 2>/dev/null || echo 0.1.0-alpha)
+commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
+dagda_tag=$(git -C "$DAGDA_DIR" describe --tags --exact-match 2>/dev/null || true)
+dagda_sha=$(git -C "$DAGDA_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)
+if [[ -n "$dagda_tag" ]]; then
+  dagda_ver="${dagda_tag} (${dagda_sha})"
+else
+  dagda_ver="$dagda_sha"
+fi
+build_defines=(
+  "-define:VISIDECK_VERSION=$version"
+  "-define:VISIDECK_COMMIT=$commit"
+  "-define:VISIDECK_DAGDA_VERSION=$dagda_ver"
+)
+
 case "${1:-}" in
   test)
     shift
     "$odin" test native -collection:dagda="$DAGDA_DIR" -out:build/native_test \
-      -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "$@"
+      -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "${build_defines[@]}" "$@"
     out=build/acceptance
     mkdir -p "$out"
     "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck-acceptance" \
       -define:VISIDECK_TEST_ADD_SLIDE=true \
-      -define:VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS=1500 "$@"
-    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "$@"
+      -define:VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS=1500 "${build_defines[@]}" "$@"
+    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "${build_defines[@]}" "$@"
     "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$out/dagda-client"
     "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"
     export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
@@ -54,7 +69,7 @@ case "${1:-}" in
     ;;
   build)
     shift
-    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "$@"
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "${build_defines[@]}" "$@"
     ;;
   *)
     echo "usage: scripts/native.sh test|build [odin flags]" >&2

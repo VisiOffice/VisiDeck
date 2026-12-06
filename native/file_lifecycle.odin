@@ -453,7 +453,7 @@ file_attach_state: File_Attach
 file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	base := file_attach_state.canvas(user_data)
 	w := file_attach_state.window
-	if w.file.prompt == .None && file_message(w) == "" {
+	if w.file.prompt == .None && file_message(w) == "" && w.help.dialog == .None {
 		return base
 	}
 	n := 0
@@ -461,12 +461,16 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		n = copy(w.file.combined[:], base.elements)
 	}
 	n += file_prompt_elements(w, w.file.combined[n:])
+	n += help_elements(w, w.file.combined[n:])
 	return {size = base.size, elements = w.file.combined[:n]}
 }
 
 file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
 	if action == .Activate {
+		if changed, handled := help_action(w, id); handled {
+			return changed
+		}
 		if changed, handled := file_action(w, id); handled {
 			return changed
 		}
