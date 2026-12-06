@@ -73,7 +73,7 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		points: [4]i32
 		rest := arg
 		for &v, j in points {
-			token, sep, tail := strings.partition(rest, ", ")
+			token, sep, tail := strings.partition(rest, ",")
 			if (j < 3) != (sep != "") {
 				return bad
 			}
