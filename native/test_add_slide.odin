@@ -5,6 +5,8 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -26,8 +28,10 @@ when TEST_ADD_SLIDE {
 	// taken; the new row tells it the slide is there.
 	Add_Trigger :: struct {
 		path:    string,
+		drop_path: string,
 		mu:      sync.Mutex,
 		titles:  [dynamic]string,
+		drops:   [dynamic]string,
 		handle:  sdlhost.Rebuild_Handle,
 		live:    bool,
 		closing: bool,
@@ -38,6 +42,8 @@ when TEST_ADD_SLIDE {
 	}
 
 	SAVE_AS_FLAG :: "--test-save-as"
+	DROP_FLAG :: "--test-drop"
+	test_drop_file: string
 
 	// --test-save-as <file> is for tests, which have no way to operate
 	// the platform's file chooser. Open and Save As both use this scripted reply.
@@ -58,16 +64,30 @@ when TEST_ADD_SLIDE {
 
 	trigger_watch :: proc() {
 		for !sync.atomic_load(&trigger.closing) {
-			if title, err := os.read_entire_file(trigger.path, context.allocator); err == nil {
-				sync.lock(&trigger.mu)
-				append(&trigger.titles, string(title))
-				handle, live := trigger.handle, trigger.live
-				sync.unlock(&trigger.mu)
-				// The title is queued before the file goes and before the
-				// host is asked.
-				_ = os.remove(trigger.path)
-				if live {
-					_ = sdlhost.request_rebuild(handle)
+			if trigger.path != "" {
+				if title, err := os.read_entire_file(trigger.path, context.allocator); err == nil {
+					sync.lock(&trigger.mu)
+					append(&trigger.titles, string(title))
+					handle, live := trigger.handle, trigger.live
+					sync.unlock(&trigger.mu)
+					// The title is queued before the file goes and before the
+					// host is asked.
+					_ = os.remove(trigger.path)
+					if live {
+						_ = sdlhost.request_rebuild(handle)
+					}
+				}
+			}
+			if trigger.drop_path != "" {
+				if cmd, err := os.read_entire_file(trigger.drop_path, context.allocator); err == nil {
+					sync.lock(&trigger.mu)
+					append(&trigger.drops, string(cmd))
+					handle, live := trigger.handle, trigger.live
+					sync.unlock(&trigger.mu)
+					_ = os.remove(trigger.drop_path)
+					if live {
+						_ = sdlhost.request_rebuild(handle)
+					}
 				}
 			}
 			time.sleep(2 * time.Millisecond)
@@ -92,6 +112,8 @@ when TEST_ADD_SLIDE {
 		sync.lock(&trigger.mu)
 		titles := trigger.titles
 		trigger.titles = nil
+		drops := trigger.drops
+		trigger.drops = nil
 		sync.unlock(&trigger.mu)
 		for title in titles {
 			if _, err := window_add_slide(trigger.window, title); err != .None {
@@ -100,13 +122,42 @@ when TEST_ADD_SLIDE {
 			delete(title)
 		}
 		delete(titles)
+		for raw_cmd in drops {
+			cmd := strings.trim_space(raw_cmd)
+			if strings.has_prefix(cmd, "paste ") {
+				path := strings.trim_space(cmd[len("paste "):])
+				if data, err := os.read_entire_file(path, context.allocator); err == nil {
+					_ = picture_paste_bytes(trigger.window, data, PERSON)
+					delete(data)
+				}
+			} else if strings.has_prefix(cmd, "drop ") {
+				rest := strings.trim_space(cmd[len("drop "):])
+				sp1 := strings.index_byte(rest, ' ')
+				if sp1 > 0 {
+					x, ok_x := strconv.parse_f32(rest[:sp1])
+					rem := strings.trim_left_space(rest[sp1 + 1:])
+					sp2 := strings.index_byte(rem, ' ')
+					if ok_x && sp2 > 0 {
+						y, ok_y := strconv.parse_f32(rem[:sp2])
+						path := strings.trim_space(rem[sp2 + 1:])
+						if ok_y && len(path) > 0 {
+							paths := [1]string{path}
+							_ = window_file_drop(trigger.window, {paths = paths[:], point = {x, y}, in_canvas = true})
+						}
+					}
+				}
+			}
+			delete(raw_cmd)
+		}
+		delete(drops)
 		return trigger.canvas(user_data)
 	}
 
 	// run_with_add_trigger runs the window with the watcher beside it.
-	run_with_add_trigger :: proc(app: sdlhost.App, opts: sdlhost.Run_Options, window: ^Window, path: string) -> int {
+	run_with_add_trigger :: proc(app: sdlhost.App, opts: sdlhost.Run_Options, window: ^Window, path: string, drop_path := "") -> int {
 		app := app
 		trigger.path = path
+		trigger.drop_path = drop_path
 		trigger.window = window
 		defer trigger.window = nil
 		trigger.canvas = app.canvas
@@ -127,6 +178,10 @@ when TEST_ADD_SLIDE {
 			delete(title)
 		}
 		delete(trigger.titles)
+		for d in trigger.drops {
+			delete(d)
+		}
+		delete(trigger.drops)
 		return code
 	}
 }

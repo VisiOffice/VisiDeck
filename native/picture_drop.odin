@@ -1,0 +1,212 @@
+// Picture insertion from OS file drops (Dagda App.on_file_drop) and image
+// payloads (shared by Insert > Picture…, file drops, and future clipboard
+// image paste once dagda-framework/dagda#214 adds host image clipboard access).
+package main
+
+import "core:os"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
+import deck "../deck"
+
+PICTURE_DROP_STAGGER_EMU :: i32(152_400)
+
+// picture_fit_rect computes an aspect-ratio-preserving EMU rectangle for a
+// valid PNG or JPEG payload. Centered inserts place it in the middle of the
+// slide; drops centre it on (drop_x, drop_y) and clamp it inside the slide.
+picture_fit_rect :: proc(bytes: []u8, centered: bool, drop_x, drop_y: i32) -> (deck.Box_Rect, bool) {
+	w_px, h_px, ok := deck.picture_dimensions(bytes)
+	if !ok || w_px <= 0 || h_px <= 0 {
+		return {}, false
+	}
+	base := default_shape(.Picture).rect
+	scale := min(f64(base.width) / f64(w_px), f64(base.height) / f64(h_px))
+	rw := clamp(i32(f64(w_px) * scale), 1, deck.SLIDE_WIDTH_EMU)
+	rh := clamp(i32(f64(h_px) * scale), 1, deck.SLIDE_HEIGHT_EMU)
+	rx, ry: i32
+	if centered {
+		rx = (deck.SLIDE_WIDTH_EMU - rw) / 2
+		ry = (deck.SLIDE_HEIGHT_EMU - rh) / 2
+	} else {
+		rx = clamp(drop_x - rw / 2, 0, deck.SLIDE_WIDTH_EMU - rw)
+		ry = clamp(drop_y - rh / 2, 0, deck.SLIDE_HEIGHT_EMU - rh)
+	}
+	return {x = rx, y = ry, width = rw, height = rh}, true
+}
+
+// insert_picture_bytes validates and inserts a PNG/JPEG payload onto slide in
+// one undo step, reusing an existing asset when its SHA-256 hash matches.
+// Returns true when the deck changed; on refusal sets a clear message and
+// leaves the deck untouched.
+insert_picture_bytes :: proc(
+	w: ^Window,
+	slide: deck.Slide_Id,
+	bytes: []u8,
+	centered: bool,
+	drop_x, drop_y: i32,
+	actor := PERSON,
+) -> (changed: bool, reported: bool) {
+	if len(bytes) > deck.MAX_PICTURE_BYTES {
+		w.shapes.picture_too_large = true
+		w.shapes.picture_error_revision = w.doc.revision
+		file_set_message(w, "")
+		return false, true
+	}
+	if !deck.picture_format_ok(bytes) {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Choose a PNG or JPEG picture.")
+		return false, true
+	}
+	rect, dim_ok := picture_fit_rect(bytes, centered, drop_x, drop_y)
+	if !dim_ok {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Choose a PNG or JPEG picture.")
+		return false, true
+	}
+	sh := default_shape(.Picture, w.doc.theme)
+	sh.rect = rect
+	if !shape_insert(w, slide, sh, actor, bytes) {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not insert the picture on its slide.")
+		return false, true
+	}
+	w.shapes.picture_too_large = false
+	file_set_message(w, "")
+	return true, true
+}
+
+// insert_picture_file reads a file from disk, refusing unreadable, oversized
+// (> MAX_PICTURE_BYTES) or non-PNG/JPEG files without changing the deck.
+insert_picture_file :: proc(
+	w: ^Window,
+	slide: deck.Slide_Id,
+	path: string,
+	centered: bool,
+	drop_x, drop_y: i32,
+	actor := PERSON,
+) -> (changed: bool, reported: bool) {
+	f, err := os.open(path)
+	if err != nil {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return false, true
+	}
+	defer os.close(f)
+	size, size_err := os.file_size(f)
+	if size_err != nil || size < 0 {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return false, true
+	}
+	if size > deck.MAX_PICTURE_BYTES {
+		w.shapes.picture_too_large = true
+		w.shapes.picture_error_revision = w.doc.revision
+		file_set_message(w, "")
+		return false, true
+	}
+	bytes := make([]u8, int(size))
+	defer delete(bytes)
+	if n, read_err := os.read_at(f, bytes, 0); n != len(bytes) || read_err != nil {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return false, true
+	}
+	return insert_picture_bytes(w, slide, bytes, centered, drop_x, drop_y, actor)
+}
+
+// picture_paste_bytes inserts a PNG/JPEG image payload centred on the active
+// slide (normal view or slide sorter) in one undo step.
+picture_paste_bytes :: proc(w: ^Window, bytes: []u8, actor := PERSON) -> bool {
+	if w.presenting || w.file.prompt != .None || w.choosing != .None || w.selected == 0 {
+		return false
+	}
+	_, reported := insert_picture_bytes(w, w.selected, bytes, true, 0, 0, actor)
+	return reported
+}
+
+// drop_thumbnail_slide finds a visible outline or sorter thumbnail slide under
+// ev.target_id or ev.point.
+drop_thumbnail_slide :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (deck.Slide_Id, bool) {
+	order, count := deck.slide_order(w.doc)
+	_, first, end := outline_page(w)
+	if ev.has_target {
+		if s, f := deck.field_by_id(w.doc, ev.target_id); f != nil && f == &s.title {
+			return s.id, true
+		}
+		unmasked := ev.target_id ~ w.thumbs.mask
+		if s, f := deck.field_by_id(w.doc, unmasked); f != nil && f == &s.notes {
+			return s.id, true
+		}
+		if s := deck.slide_by_id(w.doc, deck.Slide_Id(unmasked)); s != nil {
+			return s.id, true
+		}
+	}
+	lift := content_lift(w)
+	for id, slot in order[first:end] {
+		r: dagda.Rect
+		if w.sorter.active {
+			r = sorter_tile(w, slot)
+		} else {
+			r = thumbnail_bounds(slot, count)
+			r.y -= lift
+		}
+		hit := dagda.Rect{x = r.x - 48, y = r.y, width = r.width + 48, height = r.height}
+		if dagda.contains(hit, ev.point) {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// picture_drop_target maps a file-drop event to the destination slide and
+// placement (drop point on the editor slide sheet, or centred on a thumbnail
+// or in the Slide Sorter).
+picture_drop_target :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (slide: deck.Slide_Id, centered: bool, drop_x, drop_y: i32, ok: bool) {
+	if !ev.in_canvas || w.presenting || w.file.prompt != .None || w.choosing != .None {
+		return 0, false, 0, 0, false
+	}
+	if w.sorter.active {
+		if target, hit := drop_thumbnail_slide(w, ev); hit {
+			return target, true, 0, 0, true
+		}
+		if w.selected != 0 {
+			return w.selected, true, 0, 0, true
+		}
+		return 0, false, 0, 0, false
+	}
+	if target, hit := drop_thumbnail_slide(w, ev); hit {
+		return target, true, 0, 0, true
+	}
+	sheet := editor_slide_bounds(w)
+	sheet.y -= content_lift(w)
+	if dagda.contains(sheet, ev.point) && w.selected != 0 {
+		ex := i32(f64(ev.point.x - sheet.x) * f64(deck.SLIDE_WIDTH_EMU) / f64(sheet.width))
+		ey := i32(f64(ev.point.y - sheet.y) * f64(deck.SLIDE_HEIGHT_EMU) / f64(sheet.height))
+		return w.selected, false, ex, ey, true
+	}
+	return 0, false, 0, 0, false
+}
+
+// window_file_drop handles Dagda sdlhost.App.on_file_drop events.
+window_file_drop :: proc(user_data: rawptr, ev: sdlhost.File_Drop_Event) -> bool {
+	w := (^Window)(user_data)
+	if len(ev.paths) == 0 {
+		return false
+	}
+	slide, centered, drop_x, drop_y, ok := picture_drop_target(w, ev)
+	if !ok {
+		return false
+	}
+	rebuild := false
+	inserted := 0
+	for path in ev.paths {
+		offset := i32(inserted) * PICTURE_DROP_STAGGER_EMU
+		ch, rep := insert_picture_file(w, slide, path, centered, drop_x + offset, drop_y + offset, PERSON)
+		if ch {
+			inserted += 1
+		}
+		if rep {
+			rebuild = true
+		}
+	}
+	return rebuild
+}

@@ -13,7 +13,7 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-drop <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 } else {
 	USAGE :: "usage: visideck [<document>] [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 }
@@ -23,6 +23,9 @@ when TEST_ADD_SLIDE {
 // build) the test flags. Everything else is the host's, in order.
 parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file: string, host_args: [dynamic]string, ok: bool) {
 	host_args = make([dynamic]string, 0, len(args))
+	when TEST_ADD_SLIDE {
+		test_drop_file = ""
+	}
 	for i := 0; i < len(args); i += 1 {
 		value: ^string
 		if args[i] == "--open" {
@@ -34,6 +37,9 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 			}
 			if args[i] == SAVE_AS_FLAG {
 				value = &save_as_file
+			}
+			if args[i] == DROP_FLAG {
+				value = &test_drop_file
 			}
 		}
 		if value == nil && (args[i] == "--size" || args[i] == "--socket") && i + 1 < len(args) {
@@ -140,8 +146,8 @@ run :: proc() -> int {
 	defer save_as_detach()
 	file_attach(&app, rawptr(&window))
 	when TEST_ADD_SLIDE {
-		if add_file != "" {
-			return run_with_add_trigger(app, opts, &window, add_file)
+		if add_file != "" || test_drop_file != "" {
+			return run_with_add_trigger(app, opts, &window, add_file, test_drop_file)
 		}
 	}
 	return sdlhost.run(app, opts)

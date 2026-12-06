@@ -56,7 +56,7 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, drop_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -65,6 +65,8 @@ class Window:
             opened += ["--test-add-slide", str(add_file)]
         if save_as_file:
             opened += ["--test-save-as", str(save_as_file)]
+        if drop_file:
+            opened += ["--test-drop", str(drop_file)]
         self.add_file = add_file
         self.proc = subprocess.Popen(
             [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
@@ -5632,6 +5634,121 @@ def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, captu
     print("[notes pane] toggle (status bar + View > Notes), 16:9 shrink, placeholder, typing/undo/redo, Present hide, PPTX export, save/reopen, and crash recovery passed")
 
 
+def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    png_path = fixtures / "shape-tile.png"
+    jpg_path = fixtures / "shape-tile.jpg"
+    drop_file = tmp / "drop-trigger"
+    save_as_file = tmp / "drop-save-as"
+    saved_vdeck = tmp / "dropped-pictures.vdeck"
+    bad_file = tmp / "unsupported.txt"
+    bad_file.write_text("not a picture\n")
+    big_file = tmp / "oversized.png"
+    with big_file.open("wb") as fh:
+        fh.truncate(25_000_001)
+
+    # Confirm the production binary rejects --test-drop.
+    bad_cli = subprocess.run([str(normal), "--test-drop", str(drop_file)], capture_output=True, text=True)
+    assert bad_cli.returncode == 2, bad_cli
+
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, save_as_file=save_as_file, drop_file=drop_file)
+
+    def trigger(cmd: str) -> None:
+        drop_file.write_text(cmd)
+        deadline = time.monotonic() + 5.0
+        while drop_file.exists():
+            assert time.monotonic() < deadline, f"drop trigger not consumed: {cmd}"
+            time.sleep(0.01)
+        w.settle()
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    try:
+        sheet = agent.one(SLIDE_ROLE)["bounds"]
+        # 1. Drop PNG near top-left of slide 0 -> inserted at drop point, clamped inside slide.
+        drop_x = sheet["x"] + 24.0
+        drop_y = sheet["y"] + 20.0
+        trigger(f"drop {drop_x:.2f} {drop_y:.2f} {png_path}")
+        pics0 = agent.elements("shape.picture")
+        assert len(pics0) == 1, pics0
+        b0 = pics0[0]["bounds"]
+        assert abs(b0["x"] - sheet["x"]) < 2.0 and abs(b0["y"] - sheet["y"]) < 2.0, (b0, sheet)
+        assert b0["x"] + b0["width"] <= sheet["x"] + sheet["width"] + 0.5
+        assert b0["y"] + b0["height"] <= sheet["y"] + sheet["height"] + 0.5
+        assert w.screenshot("drop-slide0-png").count(b0, (226, 52, 131)) > 0
+
+        # 2. Drop JPEG onto slide 1's thumbnail in the outline panel -> centred on slide 1.
+        rows = agent.elements(TITLE_ROLE)
+        assert len(rows) == 2
+        tx, ty = middle(rows[1])
+        trigger(f"drop {tx:.2f} {ty:.2f} {jpg_path}")
+        w.click(*middle(rows[1]))
+        w.settle()
+        pics1 = agent.elements("shape.picture")
+        assert len(pics1) == 1, pics1
+        b1 = pics1[0]["bounds"]
+        assert abs((b1["x"] + b1["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (b1, sheet)
+        assert abs((b1["y"] + b1["height"] / 2) - (sheet["y"] + sheet["height"] / 2)) < 2.0, (b1, sheet)
+
+        # 3. Switch to Slide Sorter, select slide 0, drop the SAME PNG into the sorter.
+        w.click(*middle(rows[0]))
+        w.settle()
+        command("view.slide_sorter")
+        trigger(f"drop 10.00 500.00 {png_path}")
+        command("view.slide_sorter")
+        assert len(agent.elements("shape.picture")) == 2
+
+        # 4. Paste the SAME PNG centred -> 3 pictures on slide 0, Undo/Redo in one step each.
+        trigger(f"paste {png_path}")
+        pics_after_paste = agent.elements("shape.picture")
+        assert len(pics_after_paste) == 3
+        bp = pics_after_paste[2]["bounds"]
+        assert abs((bp["x"] + bp["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (bp, sheet)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 2
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 3
+
+        # 5. Refuse unsupported file and oversized file with clear messages and no deck change.
+        before = agent.status()
+        cx, cy = middle(agent.one(SLIDE_ROLE))
+        trigger(f"drop {cx:.2f} {cy:.2f} {bad_file}")
+        assert agent.one("file.message")["text"] == "Choose a PNG or JPEG picture."
+        assert agent.status() == before and len(agent.elements("shape.picture")) == 3
+
+        trigger(f"drop {cx:.2f} {cy:.2f} {big_file}")
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Picture exceeds the 25 MB limit."
+        assert agent.status() == before and len(agent.elements("shape.picture")) == 3
+
+        # 6. Save As and verify repeated PNG is stored ONCE in the .vdeck file.
+        save_as_file.write_text(str(saved_vdeck))
+        command("deck.save_as")
+        assert saved_vdeck.exists()
+        raw = saved_vdeck.read_bytes()
+        assert raw.count(b"\x89PNG\r\n\x1a\n") == 1, f"expected repeated PNG stored once, found {raw.count(b'\\x89PNG\\r\\n\\x1a\\n')}"
+        assert raw.count(b"\xff\xd8\xff") == 1, f"expected JPEG stored once, found {raw.count(b'\\xff\\xd8\\xff')}"
+    finally:
+        w.close()
+
+    # 7. Reopen in the normal production window and verify all pictures survived.
+    reopen_sock = tmp / "drop-reopen.sock"
+    w2 = Window(normal, reopen_sock, capture, saved_vdeck)
+    agent2 = Agent(client, reopen_sock)
+    try:
+        assert len(agent2.elements("shape.picture")) == 3
+        rows2 = agent2.elements(TITLE_ROLE)
+        w2.click(*middle(rows2[1]))
+        w2.settle()
+        assert len(agent2.elements("shape.picture")) == 1
+    finally:
+        w2.close()
+    print("[picture-drop] slide drop, thumbnail drop, sorter drop, centred paste, undo/redo, refusals, deduped save/reopen passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -5842,6 +5959,7 @@ def main() -> int:
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)
         check_notes_pane(binary, normal, client, sock, capture_dir, tmp)
+        check_picture_drop(binary, normal, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

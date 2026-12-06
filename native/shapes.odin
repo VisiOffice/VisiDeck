@@ -1,6 +1,5 @@
 package main
 
-import "core:os"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -37,38 +36,7 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 }
 
 shape_picture_chosen :: proc(w: ^Window, path: string) {
-	f, err := os.open(path)
-	if err != nil {
-		file_set_message(w, "Could not read the picture.")
-		return
-	}
-	defer os.close(f)
-	size, size_err := os.file_size(f)
-	if size_err != nil || size < 0 {
-		file_set_message(w, "Could not read the picture.")
-		return
-	}
-	if size > deck.MAX_PICTURE_BYTES {
-		w.shapes.picture_too_large = true
-		w.shapes.picture_error_revision = w.doc.revision
-		return
-	}
-	bytes := make([]u8, int(size))
-	defer delete(bytes)
-	if n, read_err := os.read_at(f, bytes, 0); n != len(bytes) || read_err != nil {
-		file_set_message(w, "Could not read the picture.")
-		return
-	}
-	if !deck.picture_format_ok(bytes) {
-		file_set_message(w, "Choose a PNG or JPEG picture.")
-		return
-	}
-	sh := default_shape(.Picture, w.doc.theme)
-	if !shape_insert(w, w.shapes.picture_slide, sh, w.shapes.picture_actor, bytes) {
-		file_set_message(w, "Could not insert the picture on its slide.")
-	} else {
-		file_set_message(w, "")
-	}
+	_, _ = insert_picture_file(w, w.shapes.picture_slide, path, true, 0, 0, w.shapes.picture_actor)
 }
 
 shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {

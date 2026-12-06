@@ -1210,6 +1210,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		canvas                = window_canvas,
 		handle                = window_action,
 		on_pointer            = window_pointer,
+		on_file_drop          = window_file_drop,
 		on_key                = box_key,
 		on_undo               = window_undo,
 		on_redo               = window_redo,
