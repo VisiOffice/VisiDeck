@@ -2771,25 +2771,31 @@ def wait_for_cursor(w: Window, want: str, timeout: float = 3.0) -> dict[str, str
     raise AssertionError(f"expected cursor={want!r}, last window-info={info}")
 
 
-def check_present_end_screen_pixels(image: Image, end_el: dict) -> None:
-    """Verify the end screen has no slide-box or border pixels, a uniform dark
-    canvas fill, and centred grey text."""
+def check_present_end_screen_pixels(image: Image, end_el: dict, end_bg: dict) -> None:
+    """Verify the end screen has a pure black (#000000) .Rectangle backdrop
+    with no slide-box or border pixels and centred grey text."""
+    assert end_bg["kind"] == "rectangle", end_bg
     style = end_el.get("style") or {}
     assert style.get("box") == "none", end_el
     assert style.get("align") == "center", end_el
     assert style.get("valign") == "middle", end_el
     eb = end_el["bounds"]
+    bg = end_bg["bounds"]
     ex0, ey0 = math.floor(eb["x"]), math.floor(eb["y"])
     ex1, ey1 = math.ceil(eb["x"] + eb["width"]), math.ceil(eb["y"] + eb["height"])
+    bx0, by0 = math.ceil(bg["x"]) + 1, math.ceil(bg["y"]) + 1
+    bx1, by1 = math.floor(bg["x"] + bg["width"]) - 1, math.floor(bg["y"] + bg["height"]) - 1
 
     assert border_pixel_count(image, eb, LABEL_BORDER, tolerance=2) == 0, f"end screen label has border pixels ({image.path})"
     border_px = 0
     sheet_fill_px = 0
-    non_dark_outside = 0
+    non_black_canvas = 0
+    black_canvas = 0
     grey_xs: list[int] = []
     for y in range(image.height):
         row = image.rows[y]
         in_end_y = ey0 <= y < ey1
+        in_bg_y = by0 <= y < by1
         for x in range(image.width):
             i = x * image.bpp
             p = (row[i], row[i + 1], row[i + 2])
@@ -2801,11 +2807,16 @@ def check_present_end_screen_pixels(image: Image, end_el: dict) -> None:
                     border_px += 1
                 if close(p, LABEL_FILL, tolerance=2):
                     sheet_fill_px += 1
-                if max(p) > 45:
-                    non_dark_outside += 1
+                if in_bg_y and bx0 <= x < bx1:
+                    if p == (0, 0, 0):
+                        black_canvas += 1
+                    else:
+                        non_black_canvas += 1
     assert border_px == 0, f"end screen must not draw border pixels: got {border_px} ({image.path})"
     assert sheet_fill_px == 0, f"end screen must not draw a slide sheet box: got {sheet_fill_px} ({image.path})"
-    assert non_dark_outside == 0, f"end screen background must be uniformly dark outside text: {non_dark_outside} bright px ({image.path})"
+    assert black_canvas > 1000 and non_black_canvas == 0, (
+        f"end screen must be pure black (0,0,0) across the slide canvas: black={black_canvas}, non_black={non_black_canvas} ({image.path})"
+    )
     assert len(grey_xs) > 20, f"end screen missing grey text pixels ({image.path})"
     ink_mid = (min(grey_xs) + max(grey_xs)) / 2.0
     box_mid = eb["x"] + eb["width"] / 2.0
@@ -3164,10 +3175,11 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert agent.one(PRESENT_TITLE_ROLE)["text"] == "Fourth slide"
         w.key("right")
         w.settle()
+        end_bg = agent.one("present.end_bg")
         end_el = agent.one(PRESENT_END_ROLE)
         assert end_el["text"] == "End of slide show"
         assert not agent.any(PRESENT_TITLE_ROLE) and not agent.any(PRESENT_BODY_ROLE)
-        check_present_end_screen_pixels(w.screenshot("present-v037-end"), end_el)
+        check_present_end_screen_pixels(w.screenshot("present-v037-end"), end_el, end_bg)
         w.key("space")
         w.settle()
         assert not agent.any(PRESENT_END_ROLE) and not agent.any(PRESENT_TITLE_ROLE)
@@ -3618,7 +3630,15 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         assert after == before, (before, after)
         coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
         command(STATUS_PRESENT_ROLE)
+        present_els = agent.elements()
+        present_roles = [e["role"] for e in present_els]
+        shape_positions = [i for i, e in enumerate(present_els) if e["id"] in ids]
+        title_pos = present_roles.index(PRESENT_TITLE_ROLE)
+        body_pos = present_roles.index(PRESENT_BODY_ROLE)
+        assert shape_positions and max(shape_positions) < title_pos < body_pos, (shape_positions, title_pos, body_pos)
+        assert [present_els[i]["id"] for i in shape_positions] == ids, (shape_positions, ids)
         coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
+        coloured(agent.one("shape.rectangle"), (57, 137, 81))
         w.key("escape")
         assert w.quit() == 0
     finally:

@@ -14,12 +14,12 @@
 // declines or exits full screen, the bar and pointer stay visible in the
 // window. Keys navigate regardless of bar visibility.
 //
-// Slide titles, slide bodies and the "End of slide show" text use Dagda
-// v0.3.7's App.label_styles with box = .None so slide text renders without
-// widget boxes or borders, sized relative to the 16:9 canvas. Dagda v0.3.7
-// does not yet expose a custom canvas/label background color, so the end screen
-// omits the slide sheet to show Dagda's darkest canvas fill with centred grey
-// text.
+// Slide titles, slide bodies and the "End of slide show" text use Dagda's
+// App.label_styles with box = .None so slide text renders without widget boxes
+// or borders, sized relative to the 16:9 canvas. Slide shapes and pictures
+// render in back-to-front slide order behind and around the text. The end
+// screen fills the canvas pure black using a full-screen .Rectangle behind
+// centred grey text.
 package main
 
 import "base:runtime"
@@ -41,6 +41,7 @@ END_POSITION_LABEL :: "End"
 ROLE_PRESENT_SLIDE :: "present.slide"
 ROLE_PRESENT_TITLE :: "present.title"
 ROLE_PRESENT_BODY :: "present.body"
+ROLE_PRESENT_END_BG :: "present.end_bg"
 ROLE_PRESENT_END :: "present.end"
 ROLE_PRESENT_POSITION :: "present.position"
 ROLE_PRESENT_PREVIOUS :: "present.previous"
@@ -457,6 +458,13 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 			},
 			{},
 		}
+		w.shapes.graphics[0] = {id = w.present.sheet_id, fill = {0, 0, 0, 255}}
+		w.elements[n] = {
+			info   = {id = w.present.sheet_id, role = ROLE_PRESENT_END_BG},
+			kind   = .Rectangle,
+			bounds = PRESENT_SHEET,
+		}
+		n += 1
 		w.elements[n] = {
 			info   = {id = w.present.title_id, role = ROLE_PRESENT_END},
 			kind   = .Label,
@@ -489,6 +497,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		}
 		w.elements[n] = {info = {id = w.present.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Label, bounds = PRESENT_SHEET}
 		n += 1
+		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
 		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, PRESENT_SHEET, PRESENT_TITLE)}
 		n += 1
@@ -496,7 +505,6 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
 		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, bounds.width), bounds = bounds}
 		n += 1
-		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 	}
 	w.label_styles[0] = w.present.label_styles[0]
 	w.label_styles[1] = w.present.label_styles[1]

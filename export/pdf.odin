@@ -9,6 +9,9 @@ package export
 
 import "core:compress/deflate"
 import "core:fmt"
+import "core:image"
+import _ "core:image/jpeg"
+import _ "core:image/png"
 import "core:math"
 import "core:mem"
 import "core:os"
@@ -616,6 +619,267 @@ emit_text_line :: proc(
 }
 
 @(private = "file")
+PDF_EMU_PER_PT :: f32(12700)
+
+// Cubic Bezier control-point factor for a quarter-circle arc: 4*(sqrt(2)-1)/3.
+@(private = "file")
+PDF_BEZIER_KAPPA :: f32(0.55228475)
+
+@(private = "file")
+PDF_Image :: struct {
+	hash:     deck.Image_Hash,
+	pdf_name: string, // "/Im1", "/Im2", ...
+	xobj_id:  int,
+}
+
+@(private = "file")
+PDF_Alpha_State :: struct {
+	fill_a:   u8,
+	stroke_a: u8,
+	pdf_name: string, // "/GS1", "/GS2", ...
+	obj_id:   int,
+}
+
+@(private = "file")
+find_pdf_image :: proc(images: []PDF_Image, hash: deck.Image_Hash) -> (string, bool) {
+	for im in images {
+		if im.hash == hash {
+			return im.pdf_name, true
+		}
+	}
+	return "", false
+}
+
+@(private = "file")
+find_pdf_alpha :: proc(states: []PDF_Alpha_State, fill_a, stroke_a: u8) -> (string, bool) {
+	for st in states {
+		if st.fill_a == fill_a && st.stroke_a == stroke_a {
+			return st.pdf_name, true
+		}
+	}
+	return "", false
+}
+
+@(private = "file")
+emit_pdf_image_xobject :: proc(pdf: ^PDF_Builder, pic: ^deck.Picture, allocator: mem.Allocator) -> (xobj_id: int, ok: bool) {
+	if pic == nil || len(pic.bytes) == 0 {
+		return 0, false
+	}
+	kind := image.which_bytes(pic.bytes)
+	if kind == .JPEG {
+		img, err := image.load_from_bytes(pic.bytes)
+		defer image.destroy(img)
+		if err != nil || img == nil || img.width <= 0 || img.height <= 0 {
+			return 0, false
+		}
+		if img.channels == 3 || img.channels == 1 {
+			xobj_id = pdf_reserve_obj(pdf)
+			cs := img.channels == 1 ? "/DeviceGray" : "/DeviceRGB"
+			extra := fmt.aprintf(
+				"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode",
+				img.width, img.height, cs,
+				allocator = allocator,
+			)
+			defer delete(extra, allocator)
+			pdf_write_stream_obj(pdf, xobj_id, pic.bytes, extra, compress = false)
+			return xobj_id, true
+		}
+	}
+
+	img, err := image.load_from_bytes(pic.bytes, {.alpha_add_if_missing})
+	defer image.destroy(img)
+	if err != nil || img == nil || img.width <= 0 || img.height <= 0 || img.channels != 4 {
+		return 0, false
+	}
+	pixel_count := img.width * img.height
+	rgb := make([]u8, pixel_count * 3, allocator)
+	defer delete(rgb, allocator)
+	alpha := make([]u8, pixel_count, allocator)
+	defer delete(alpha, allocator)
+	has_alpha := false
+
+	if img.depth == 16 {
+		rgba16, conv_ok := image.to_rgba16(img)
+		if !conv_ok {
+			return 0, false
+		}
+		for px, i in rgba16 {
+			rgb[3 * i + 0] = u8(px[0] >> 8)
+			rgb[3 * i + 1] = u8(px[1] >> 8)
+			rgb[3 * i + 2] = u8(px[2] >> 8)
+			a := u8(px[3] >> 8)
+			alpha[i] = a
+			if a < 255 {
+				has_alpha = true
+			}
+		}
+	} else if img.depth == 8 {
+		src := img.pixels[:]
+		if len(src) < pixel_count * 4 {
+			return 0, false
+		}
+		for i in 0 ..< pixel_count {
+			rgb[3 * i + 0] = src[4 * i + 0]
+			rgb[3 * i + 1] = src[4 * i + 1]
+			rgb[3 * i + 2] = src[4 * i + 2]
+			a := src[4 * i + 3]
+			alpha[i] = a
+			if a < 255 {
+				has_alpha = true
+			}
+		}
+	} else {
+		return 0, false
+	}
+
+	smask_id := 0
+	if has_alpha {
+		smask_id = pdf_reserve_obj(pdf)
+		smask_extra := fmt.aprintf(
+			"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8",
+			img.width, img.height,
+			allocator = allocator,
+		)
+		defer delete(smask_extra, allocator)
+		pdf_write_stream_obj(pdf, smask_id, alpha, smask_extra)
+	}
+
+	xobj_id = pdf_reserve_obj(pdf)
+	extra: string
+	if smask_id != 0 {
+		extra = fmt.aprintf(
+			"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask %d 0 R",
+			img.width, img.height, smask_id,
+			allocator = allocator,
+		)
+	} else {
+		extra = fmt.aprintf(
+			"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8",
+			img.width, img.height,
+			allocator = allocator,
+		)
+	}
+	defer delete(extra, allocator)
+	pdf_write_stream_obj(pdf, xobj_id, rgb, extra)
+	return xobj_id, true
+}
+
+@(private = "file")
+emit_pdf_rounded_rect_path :: proc(cb: ^strings.Builder, x, y, w, h, r: f32) {
+	if r <= 0.01 {
+		fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f re\n", x, y, w, h)
+		return
+	}
+	rad := min(r, min(w, h) * 0.5)
+	c := rad * PDF_BEZIER_KAPPA
+	fmt.sbprintf(cb, "%.2f %.2f m\n", x + rad, y)
+	fmt.sbprintf(cb, "%.2f %.2f l\n", x + w - rad, y)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", x + w - rad + c, y, x + w, y + rad - c, x + w, y + rad)
+	fmt.sbprintf(cb, "%.2f %.2f l\n", x + w, y + h - rad)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", x + w, y + h - rad + c, x + w - rad + c, y + h, x + w - rad, y + h)
+	fmt.sbprintf(cb, "%.2f %.2f l\n", x + rad, y + h)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", x + rad - c, y + h, x, y + h - rad + c, x, y + h - rad)
+	fmt.sbprintf(cb, "%.2f %.2f l\n", x, y + rad)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c h\n", x, y + rad - c, x + rad - c, y, x + rad, y)
+}
+
+@(private = "file")
+emit_pdf_ellipse_path :: proc(cb: ^strings.Builder, x, y, w, h: f32) {
+	rx := w * 0.5
+	ry := h * 0.5
+	cx := x + rx
+	cy := y + ry
+	kx := rx * PDF_BEZIER_KAPPA
+	ky := ry * PDF_BEZIER_KAPPA
+	fmt.sbprintf(cb, "%.2f %.2f m\n", cx + rx, cy)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c\n", cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
+	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c h\n", cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+}
+
+@(private = "file")
+emit_pdf_shapes :: proc(
+	cb: ^strings.Builder,
+	shapes: []deck.Shape,
+	pdf_images: []PDF_Image,
+	alpha_states: []PDF_Alpha_State,
+) {
+	for sh in shapes {
+		x := f32(sh.rect.x) / PDF_EMU_PER_PT
+		w := f32(sh.rect.width) / PDF_EMU_PER_PT
+		h := f32(sh.rect.height) / PDF_EMU_PER_PT
+		top_y := PAGE_HEIGHT - f32(sh.rect.y) / PDF_EMU_PER_PT
+		y := top_y - h
+		if !(w > 0 && h > 0) {
+			continue
+		}
+
+		switch sh.kind {
+		case .Picture:
+			if name, ok := find_pdf_image(pdf_images, sh.image); ok {
+				fmt.sbprintf(cb, "q %.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", w, h, x, y, name)
+			}
+		case .Line:
+			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
+			if sh.outline.a == 0 || !(stroke_w > 0) {
+				continue
+			}
+			sx := (sh.line_ends & 1) != 0 ? x + w : x
+			sy := ((sh.line_ends >> 1) & 1) != 0 ? y : top_y
+			ex := ((sh.line_ends >> 2) & 1) != 0 ? x + w : x
+			ey := ((sh.line_ends >> 3) & 1) != 0 ? y : top_y
+			strings.write_string(cb, "q ")
+			if sh.outline.a < 255 {
+				if gs, ok := find_pdf_alpha(alpha_states, 255, sh.outline.a); ok {
+					fmt.sbprintf(cb, "%s gs ", gs)
+				}
+			}
+			fmt.sbprintf(
+				cb,
+				"%.4f %.4f %.4f RG %.2f w 2 J %.2f %.2f m %.2f %.2f l S Q\n",
+				f32(sh.outline.r) / 255.0, f32(sh.outline.g) / 255.0, f32(sh.outline.b) / 255.0,
+				stroke_w, sx, sy, ex, ey,
+			)
+		case .Rectangle, .Ellipse:
+			has_fill := sh.fill.a > 0
+			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
+			has_stroke := sh.outline.a > 0 && stroke_w > 0
+			if !has_fill && !has_stroke {
+				continue
+			}
+			strings.write_string(cb, "q\n")
+			fa := has_fill ? sh.fill.a : u8(255)
+			sa := has_stroke ? sh.outline.a : u8(255)
+			if fa < 255 || sa < 255 {
+				if gs, ok := find_pdf_alpha(alpha_states, fa, sa); ok {
+					fmt.sbprintf(cb, "%s gs\n", gs)
+				}
+			}
+			if has_fill {
+				fmt.sbprintf(cb, "%.4f %.4f %.4f rg\n", f32(sh.fill.r) / 255.0, f32(sh.fill.g) / 255.0, f32(sh.fill.b) / 255.0)
+			}
+			if has_stroke {
+				fmt.sbprintf(cb, "%.4f %.4f %.4f RG %.2f w\n", f32(sh.outline.r) / 255.0, f32(sh.outline.g) / 255.0, f32(sh.outline.b) / 255.0, stroke_w)
+			}
+			if sh.kind == .Rectangle {
+				emit_pdf_rounded_rect_path(cb, x, y, w, h, f32(sh.corner_radius) / PDF_EMU_PER_PT)
+			} else {
+				emit_pdf_ellipse_path(cb, x, y, w, h)
+			}
+			if has_fill && has_stroke {
+				strings.write_string(cb, "B\n")
+			} else if has_fill {
+				strings.write_string(cb, "f\n")
+			} else {
+				strings.write_string(cb, "S\n")
+			}
+			strings.write_string(cb, "Q\n")
+		}
+	}
+}
+
+@(private = "file")
 emit_slide_stream :: proc(
 	cb: ^strings.Builder,
 	fonts: []Loaded_Font,
@@ -623,6 +887,9 @@ emit_slide_stream :: proc(
 	primary_ascent_ratio: f32,
 	title: deck.Field_Snapshot,
 	body: deck.Field_Snapshot,
+	shapes: []deck.Shape,
+	pdf_images: []PDF_Image,
+	alpha_states: []PDF_Alpha_State,
 	title_lines: ^[dynamic]string,
 	body_lines: ^[dynamic]Body_Line,
 ) {
@@ -648,6 +915,9 @@ emit_slide_stream :: proc(
 
 	// Slide sheet background.
 	fmt.sbprintf(cb, "0.98 0.985 0.995 rg 0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+
+	// Shapes and embedded pictures in slide order, behind and around text.
+	emit_pdf_shapes(cb, shapes, pdf_images, alpha_states)
 
 	// Title text.
 	y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
@@ -872,15 +1142,89 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		pdf_end_obj(&pdf)
 	}
 
-	// Build shared font resources dictionary snippet.
-	font_res_b := strings.builder_make(0, 128, allocator)
-	defer strings.builder_destroy(&font_res_b)
-	strings.write_string(&font_res_b, "<< ")
-	for af in active_fonts {
-		fmt.sbprintf(&font_res_b, "%s %d 0 R ", af.pdf_name, af.font_obj)
+	// Build shared font, image XObject, and alpha ExtGState resources.
+	pdf_images := make([dynamic]PDF_Image, 0, 8, allocator)
+	defer {
+		for im in pdf_images {
+			delete(im.pdf_name, allocator)
+		}
+		delete(pdf_images)
 	}
-	strings.write_string(&font_res_b, ">>")
-	font_res := strings.to_string(font_res_b)
+	alpha_states := make([dynamic]PDF_Alpha_State, 0, 8, allocator)
+	defer {
+		for st in alpha_states {
+			delete(st.pdf_name, allocator)
+		}
+		delete(alpha_states)
+	}
+	for slide_id in order[:count] {
+		slide := deck.slide_by_id(d, slide_id)
+		if slide == nil {
+			continue
+		}
+		for sh in slide.shapes {
+			if sh.kind == .Picture {
+				if _, seen := find_pdf_image(pdf_images[:], sh.image); !seen {
+					if xobj_id, ok := emit_pdf_image_xobject(&pdf, deck.picture_by_hash(d, sh.image), allocator); ok {
+						name := fmt.aprintf("/Im%d", len(pdf_images) + 1, allocator = allocator)
+						append(&pdf_images, PDF_Image{hash = sh.image, pdf_name = name, xobj_id = xobj_id})
+					}
+				}
+			} else if sh.kind == .Line {
+				if sh.outline.a > 0 && sh.outline.a < 255 && sh.outline_width > 0 {
+					if _, seen := find_pdf_alpha(alpha_states[:], 255, sh.outline.a); !seen {
+						obj_id := pdf_reserve_obj(&pdf)
+						name := fmt.aprintf("/GS%d", len(alpha_states) + 1, allocator = allocator)
+						gs_str := fmt.aprintf("<< /Type /ExtGState /ca 1.0000 /CA %.4f >>\n", f32(sh.outline.a) / 255.0, allocator = allocator)
+						defer delete(gs_str, allocator)
+						pdf_begin_obj(&pdf, obj_id)
+						pdf_write_str(&pdf, gs_str)
+						pdf_end_obj(&pdf)
+						append(&alpha_states, PDF_Alpha_State{fill_a = 255, stroke_a = sh.outline.a, pdf_name = name, obj_id = obj_id})
+					}
+				}
+			} else {
+				fa := sh.fill.a > 0 ? sh.fill.a : u8(255)
+				sa := (sh.outline.a > 0 && sh.outline_width > 0) ? sh.outline.a : u8(255)
+				if fa < 255 || sa < 255 {
+					if _, seen := find_pdf_alpha(alpha_states[:], fa, sa); !seen {
+						obj_id := pdf_reserve_obj(&pdf)
+						name := fmt.aprintf("/GS%d", len(alpha_states) + 1, allocator = allocator)
+						gs_str := fmt.aprintf("<< /Type /ExtGState /ca %.4f /CA %.4f >>\n", f32(fa) / 255.0, f32(sa) / 255.0, allocator = allocator)
+						defer delete(gs_str, allocator)
+						pdf_begin_obj(&pdf, obj_id)
+						pdf_write_str(&pdf, gs_str)
+						pdf_end_obj(&pdf)
+						append(&alpha_states, PDF_Alpha_State{fill_a = fa, stroke_a = sa, pdf_name = name, obj_id = obj_id})
+					}
+				}
+			}
+		}
+	}
+
+	res_b := strings.builder_make(0, 256, allocator)
+	defer strings.builder_destroy(&res_b)
+	strings.write_string(&res_b, "<< /Font << ")
+	for af in active_fonts {
+		fmt.sbprintf(&res_b, "%s %d 0 R ", af.pdf_name, af.font_obj)
+	}
+	strings.write_string(&res_b, ">>")
+	if len(pdf_images) > 0 {
+		strings.write_string(&res_b, " /XObject << ")
+		for im in pdf_images {
+			fmt.sbprintf(&res_b, "%s %d 0 R ", im.pdf_name, im.xobj_id)
+		}
+		strings.write_string(&res_b, ">>")
+	}
+	if len(alpha_states) > 0 {
+		strings.write_string(&res_b, " /ExtGState << ")
+		for st in alpha_states {
+			fmt.sbprintf(&res_b, "%s %d 0 R ", st.pdf_name, st.obj_id)
+		}
+		strings.write_string(&res_b, ">>")
+	}
+	strings.write_string(&res_b, " >>")
+	page_res := strings.to_string(res_b)
 
 	// Emit one page per slide in presentation order.
 	page_ids := make([dynamic]int, 0, count, allocator)
@@ -901,12 +1245,14 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	for slide_id in order[:count] {
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
+		slide := deck.slide_by_id(d, slide_id)
+		shapes := slide != nil ? slide.shapes[:] : nil
 
 		cb := strings.builder_make(0, 1024, allocator)
 		defer strings.builder_destroy(&cb)
 
 		if !include_notes {
-			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, &title_lines, &body_lines)
+			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 		} else {
 			// Portrait notes page: white sheet, scaled 16:9 slide preview in
 			// the upper half with a light frame, speaker notes below.
@@ -918,7 +1264,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
 			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
-			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, &title_lines, &body_lines)
+			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 			strings.write_string(&cb, "Q\n")
 			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 
@@ -947,11 +1293,11 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		pdf_write_stream_obj(&pdf, contents_id, transmute([]u8)strings.to_string(cb))
 
 		page_str := fmt.aprintf(
-			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /Font %s >> /Contents %d 0 R >>\n",
+			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>\n",
 			pages_id,
 			page_w,
 			page_h,
-			font_res,
+			page_res,
 			contents_id,
 			allocator = allocator,
 		)

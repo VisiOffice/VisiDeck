@@ -8,10 +8,12 @@ package export
 
 import "core:fmt"
 import "core:hash"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import aw "../atomic_write"
 import deck "../deck"
+import "dagda:dagda"
 
 // Standard 16:9 widescreen slide dimensions in EMU (1 pt = 12700 EMU):
 // 960 x 540 pt = 13.3333" x 7.5" = 12192000 x 6858000 EMU.
@@ -269,13 +271,150 @@ PPTX_NOTES_MASTER_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 `
 
 @(private = "file")
-build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, has_notes: bool) {
+PPTX_Media :: struct {
+	hash:   deck.Image_Hash,
+	target: string, // "media/image1.png"
+	zip_path: string, // "ppt/media/image1.png"
+	bytes:  []u8,
+	is_png: bool,
+}
+
+@(private = "file")
+PPTX_Slide_Media :: struct {
+	media_idx: int,
+	rid:       int,
+}
+
+@(private = "file")
+find_pptx_media :: proc(media: []PPTX_Media, hash: deck.Image_Hash) -> (idx: int, ok: bool) {
+	for m, i in media {
+		if m.hash == hash {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+@(private = "file")
+write_srgb_clr :: proc(b: ^strings.Builder, c: dagda.Color) {
+	if c.a == 255 {
+		fmt.sbprintf(b, `<a:srgbClr val="%02X%02X%02X"/>`, c.r, c.g, c.b)
+	} else {
+		alpha := clamp(int(math.round(f64(c.a) * 100000.0 / 255.0)), 0, 100000)
+		fmt.sbprintf(b, `<a:srgbClr val="%02X%02X%02X"><a:alpha val="%d"/></a:srgbClr>`, c.r, c.g, c.b, alpha)
+	}
+}
+
+@(private = "file")
+write_shape_fill_and_line :: proc(b: ^strings.Builder, sh: deck.Shape, allow_fill: bool) {
+	if allow_fill && sh.fill.a > 0 {
+		strings.write_string(b, `<a:solidFill>`)
+		write_srgb_clr(b, sh.fill)
+		strings.write_string(b, `</a:solidFill>`)
+	} else {
+		strings.write_string(b, `<a:noFill/>`)
+	}
+	if sh.outline.a > 0 && sh.outline_width > 0 {
+		fmt.sbprintf(b, `<a:ln w="%d"><a:solidFill>`, sh.outline_width)
+		write_srgb_clr(b, sh.outline)
+		strings.write_string(b, `</a:solidFill></a:ln>`)
+	} else {
+		strings.write_string(b, `<a:ln><a:noFill/></a:ln>`)
+	}
+}
+
+@(private = "file")
+write_slide_shapes :: proc(
+	b: ^strings.Builder,
+	shapes: []deck.Shape,
+	media: []PPTX_Media,
+	slide_media: []PPTX_Slide_Media,
+) {
+	for sh, i in shapes {
+		sp_id := 4 + i
+		switch sh.kind {
+		case .Rectangle:
+			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Rectangle %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>`, sp_id, i + 1)
+			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			if sh.corner_radius > 0 {
+				min_dim := max(i64(1), min(i64(sh.rect.width), i64(sh.rect.height)))
+				adj := clamp(int(math.round(f64(sh.corner_radius) * 100000.0 / f64(min_dim))), 0, 50000)
+				fmt.sbprintf(b, `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val %d"/></a:avLst></a:prstGeom>`, adj)
+			} else {
+				strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`)
+			}
+			write_shape_fill_and_line(b, sh, true)
+			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+		case .Ellipse:
+			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Ellipse %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>`, sp_id, i + 1)
+			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			strings.write_string(b, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`)
+			write_shape_fill_and_line(b, sh, true)
+			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+		case .Line:
+			sx := sh.line_ends & 1
+			sy := (sh.line_ends >> 1) & 1
+			ex := (sh.line_ends >> 2) & 1
+			ey := (sh.line_ends >> 3) & 1
+			box := PPTX_Box{x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)}
+			if sx == ex {
+				if sx != 0 {
+					box.x += box.cx
+				}
+				box.cx = 0
+			}
+			if sy == ey {
+				if sy != 0 {
+					box.y += box.cy
+				}
+				box.cy = 0
+			}
+			flip_h := sx > ex
+			flip_v := sy > ey
+			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Line %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm`, sp_id, i + 1)
+			if flip_h {
+				strings.write_string(b, ` flipH="1"`)
+			}
+			if flip_v {
+				strings.write_string(b, ` flipV="1"`)
+			}
+			fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>`, box.x, box.y, box.cx, box.cy)
+			write_shape_fill_and_line(b, sh, false)
+			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+		case .Picture:
+			midx, found := find_pptx_media(media, sh.image)
+			if !found {
+				continue
+			}
+			rid := 0
+			for sm in slide_media {
+				if sm.media_idx == midx {
+					rid = sm.rid
+					break
+				}
+			}
+			if rid == 0 {
+				continue
+			}
+			fmt.sbprintf(b, `      <p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, sp_id, i + 1)
+			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>`, rid)
+			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` + "\n")
+		}
+	}
+}
+
+@(private = "file")
+build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, has_notes: bool, media: []PPTX_Media, slide_media: []PPTX_Slide_Media) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
 	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` + "\n")
 	if has_notes {
 		fmt.sbprintf(b, `  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide%d.xml"/>` + "\n", slide_num)
+	}
+	for sm in slide_media {
+		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../%s"/>` + "\n", sm.rid, media[sm.media_idx].target)
 	}
 	strings.write_string(b, `</Relationships>` + "\n")
 }
@@ -347,12 +486,18 @@ PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 `
 
 @(private = "file")
-build_content_types :: proc(b: ^strings.Builder, slide_count: int, slide_has_notes: []bool, any_notes: bool) {
+build_content_types :: proc(b: ^strings.Builder, slide_count: int, slide_has_notes: []bool, any_notes, has_png, has_jpg: bool) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` + "\n")
 	strings.write_string(b, `  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` + "\n")
 	strings.write_string(b, `  <Default Extension="xml" ContentType="application/xml"/>` + "\n")
+	if has_png {
+		strings.write_string(b, `  <Default Extension="png" ContentType="image/png"/>` + "\n")
+	}
+	if has_jpg {
+		strings.write_string(b, `  <Default Extension="jpg" ContentType="image/jpeg"/>` + "\n")
+	}
 	strings.write_string(b, `  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` + "\n")
 	strings.write_string(b, `  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` + "\n")
 	strings.write_string(b, `  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` + "\n")
@@ -591,7 +736,14 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes_text: string) {
 }
 
 @(private = "file")
-build_slide_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, title_text, body_text: string) {
+build_slide_xml :: proc(
+	b: ^strings.Builder,
+	placement: PPTX_Slide_Placement,
+	title_text, body_text: string,
+	shapes: []deck.Shape,
+	media: []PPTX_Media,
+	slide_media: []PPTX_Slide_Media,
+) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
@@ -599,6 +751,7 @@ build_slide_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, ti
 	strings.write_string(b, `    <p:spTree>` + "\n")
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	write_slide_shapes(b, shapes, media, slide_media)
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.title)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
@@ -635,15 +788,53 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 
 	slide_has_notes: [deck.MAX_SLIDES]bool
 	any_notes := false
+	has_png, has_jpg := false, false
+	media := make([dynamic]PPTX_Media, 0, 8, allocator)
+	defer {
+		for m in media {
+			delete(m.target, allocator)
+			delete(m.zip_path, allocator)
+		}
+		delete(media)
+	}
 	for slide_id, i in order[:count] {
 		notes, nerr := deck.find_notes(d, slide_id)
 		if nerr == .None && len(notes.text) > 0 {
 			slide_has_notes[i] = true
 			any_notes = true
 		}
+		if slide := deck.slide_by_id(d, slide_id); slide != nil {
+			for sh in slide.shapes {
+				if sh.kind != .Picture {
+					continue
+				}
+				if _, seen := find_pptx_media(media[:], sh.image); seen {
+					continue
+				}
+				pic := deck.picture_by_hash(d, sh.image)
+				if pic == nil || len(pic.bytes) == 0 {
+					continue
+				}
+				is_png := pic.bytes[0] == 0x89
+				ext := is_png ? "png" : "jpg"
+				if is_png {
+					has_png = true
+				} else {
+					has_jpg = true
+				}
+				num := len(media) + 1
+				append(&media, PPTX_Media{
+					hash     = sh.image,
+					target   = fmt.aprintf("media/image%d.%s", num, ext, allocator = allocator),
+					zip_path = fmt.aprintf("ppt/media/image%d.%s", num, ext, allocator = allocator),
+					bytes    = pic.bytes,
+					is_png   = is_png,
+				})
+			}
+		}
 	}
 
-	build_content_types(&xml, count, slide_has_notes[:count], any_notes)
+	build_content_types(&xml, count, slide_has_notes[:count], any_notes, has_png, has_jpg)
 	zip_add_string(&z, "[Content_Types].xml", strings.to_string(xml))
 
 	zip_add_string(&z, "_rels/.rels", PPTX_ROOT_RELS)
@@ -669,18 +860,50 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 		zip_add_string(&z, "ppt/notesMasters/_rels/notesMaster1.xml.rels", PPTX_NOTES_MASTER_RELS)
 	}
 
+	for m in media {
+		zip_add_stored(&z, m.zip_path, m.bytes)
+	}
+
+	slide_media := make([dynamic]PPTX_Slide_Media, 0, 8, allocator)
+	defer delete(slide_media)
+
 	path_buf: [64]u8
 	for slide_id, i in order[:count] {
 		slide_num := i + 1
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
 		placement := pptx_slide_placement(d, slide_id)
+		slide := deck.slide_by_id(d, slide_id)
+		shapes := slide != nil ? slide.shapes[:] : nil
 
-		build_slide_xml(&xml, placement, title.text, body.text)
+		clear(&slide_media)
+		next_rid := slide_has_notes[i] ? 3 : 2
+		for sh in shapes {
+			if sh.kind != .Picture {
+				continue
+			}
+			midx, found := find_pptx_media(media[:], sh.image)
+			if !found {
+				continue
+			}
+			already := false
+			for sm in slide_media {
+				if sm.media_idx == midx {
+					already = true
+					break
+				}
+			}
+			if !already {
+				append(&slide_media, PPTX_Slide_Media{media_idx = midx, rid = next_rid})
+				next_rid += 1
+			}
+		}
+
+		build_slide_xml(&xml, placement, title.text, body.text, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 
-		build_slide_rels(&xml, slide_num, slide_has_notes[i])
+		build_slide_rels(&xml, slide_num, slide_has_notes[i], media[:], slide_media[:])
 		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", slide_num)
 		zip_add_string(&z, rels_path, strings.to_string(xml))
 

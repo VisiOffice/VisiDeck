@@ -618,3 +618,60 @@ test_present_idle_pointer_shape :: proc(t: ^testing.T) {
 	testing.expect(t, present_exit(w))
 	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
 }
+
+// Present draws a slide's shapes and pictures in back-to-front order behind
+// and around the text, and draws the end-of-show screen over a pure black
+// full-screen .Rectangle.
+@(test)
+test_present_shapes_order_and_black_end_screen :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	order, count := deck.slide_order(&f.doc)
+	testing.expect_value(t, count, 2)
+
+	rect_id, rerr := deck.insert_shape(&f.doc, order[0], default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	ell_id, eerr := deck.insert_shape(&f.doc, order[0], default_shape(.Ellipse), PERSON)
+	testing.expect_value(t, eerr, deck.Error.None)
+	line_id, lerr := deck.insert_shape(&f.doc, order[0], default_shape(.Line), PERSON)
+	testing.expect_value(t, lerr, deck.Error.None)
+
+	testing.expect(t, present_enter(w, order[0]))
+	canvas := window_canvas(w)
+
+	sheet_idx, rect_idx, ell_idx, line_idx, title_idx, body_idx := -1, -1, -1, -1, -1, -1
+	for el, i in canvas.elements {
+		if el.info.role == ROLE_PRESENT_SLIDE { sheet_idx = i }
+		if el.info.id == rect_id { rect_idx = i }
+		if el.info.id == ell_id { ell_idx = i }
+		if el.info.id == line_id { line_idx = i }
+		if el.info.role == ROLE_PRESENT_TITLE { title_idx = i }
+		if el.info.role == ROLE_PRESENT_BODY { body_idx = i }
+	}
+	testing.expect(t, sheet_idx >= 0 && rect_idx > sheet_idx)
+	testing.expect(t, ell_idx > rect_idx && line_idx > ell_idx)
+	testing.expect(t, title_idx > line_idx && body_idx > title_idx)
+
+	// Step to the end screen: full-screen pure black .Rectangle behind centred grey text.
+	testing.expect(t, present_jump(w, true))
+	testing.expect(t, present_step(w, 1))
+	end_canvas := window_canvas(w)
+	bg_idx, end_idx := -1, -1
+	for el, i in end_canvas.elements {
+		if el.info.role == ROLE_PRESENT_END_BG {
+			bg_idx = i
+			testing.expect_value(t, el.kind, dagda.Element_Kind.Rectangle)
+			testing.expect_value(t, el.bounds, PRESENT_SHEET)
+		}
+		if el.info.role == ROLE_PRESENT_END {
+			end_idx = i
+		}
+	}
+	testing.expect(t, bg_idx >= 0 && end_idx > bg_idx)
+	testing.expect_value(t, w.shapes.graphics[0].id, w.present.sheet_id)
+	testing.expect_value(t, w.shapes.graphics[0].fill, dagda.Color{0, 0, 0, 255})
+}

@@ -373,3 +373,138 @@ test_export_pdf_notes_pages_opt_in :: proc(t: ^testing.T) {
 	defer delete(disk)
 	testing.expect(t, strings.has_prefix(string(disk), "%PDF-1.4\n"))
 }
+
+@(test)
+test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"Visuals", "Second"}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&d)
+	order, _ := deck.slide_order(&d)
+	actor := deck.Actor{author = 1, origin = .Human}
+
+	// 1. Sharp rectangle (corner_radius = 0) with semi-transparent fill.
+	_, err := deck.insert_shape(&d, order[0], {
+		kind          = .Rectangle,
+		rect          = {600_000, 1_800_000, 2_400_000, 1_200_000},
+		fill          = {57, 137, 81, 200},
+		outline       = {20, 60, 35, 255},
+		outline_width = 25_400,
+		corner_radius = 0,
+	}, actor)
+	testing.expect_value(t, err, deck.Error.None)
+
+	// 2. Rounded rectangle (corner_radius > 0).
+	_, err = deck.insert_shape(&d, order[0], {
+		kind          = .Rectangle,
+		rect          = {3_400_000, 1_800_000, 2_400_000, 1_200_000},
+		fill          = {220, 120, 40, 255},
+		outline       = {120, 60, 15, 255},
+		outline_width = 25_400,
+		corner_radius = 180_000,
+	}, actor)
+	testing.expect_value(t, err, deck.Error.None)
+
+	// 3. Ellipse.
+	_, err = deck.insert_shape(&d, order[0], {
+		kind          = .Ellipse,
+		rect          = {6_200_000, 1_800_000, 2_200_000, 1_200_000},
+		fill          = {45, 115, 210, 255},
+		outline       = {20, 50, 110, 255},
+		outline_width = 25_400,
+	}, actor)
+	testing.expect_value(t, err, deck.Error.None)
+
+	// 4. Reversed diagonal line (top-right -> bottom-left: bits 0 and 3 set = 9).
+	_, err = deck.insert_shape(&d, order[0], {
+		kind          = .Line,
+		rect          = {600_000, 3_400_000, 3_000_000, 1_000_000},
+		outline       = {200, 30, 50, 255},
+		outline_width = 38_100,
+		line_ends     = 0b1001,
+	}, actor)
+	testing.expect_value(t, err, deck.Error.None)
+
+	// 5. Embedded PNG and JPEG pictures.
+	png_bytes, perr := os.read_entire_file("tests/fixtures/shape-tile.png", context.allocator)
+	if !testing.expect(t, perr == nil) {
+		return
+	}
+	defer delete(png_bytes)
+	jpg_bytes, jerr := os.read_entire_file("tests/fixtures/shape-tile.jpg", context.allocator)
+	if !testing.expect(t, jerr == nil) {
+		return
+	}
+	defer delete(jpg_bytes)
+
+	_, err = deck.insert_shape(&d, order[0], {
+		kind = .Picture,
+		rect = {4_000_000, 3_400_000, 2_000_000, 1_500_000},
+	}, actor, png_bytes, true)
+	testing.expect_value(t, err, deck.Error.None)
+
+	_, err = deck.insert_shape(&d, order[0], {
+		kind = .Picture,
+		rect = {6_400_000, 3_400_000, 2_000_000, 1_500_000},
+	}, actor, jpg_bytes, true)
+	testing.expect_value(t, err, deck.Error.None)
+
+	// PDF export (slides-only + notes-pages) embeds images and alpha ExtGState.
+	pdf, pdf_err := exporter.export_pdf_bytes(&d)
+	if !testing.expect_value(t, pdf_err, exporter.Error.None) {
+		return
+	}
+	defer delete(pdf)
+	pdf_raw := string(pdf)
+	testing.expect(t, strings.has_prefix(pdf_raw, "%PDF-1.4\n"))
+	testing.expect(t, strings.contains(pdf_raw, "/XObject << /Im1 "))
+	testing.expect(t, strings.contains(pdf_raw, "/Im2 "))
+	testing.expect(t, strings.contains(pdf_raw, "/Subtype /Image"))
+	testing.expect(t, strings.contains(pdf_raw, "/Filter /DCTDecode"))
+	testing.expect(t, strings.contains(pdf_raw, "/ExtGState << /GS1 "))
+
+	notes_pdf, np_err := exporter.export_pdf_notes_bytes(&d)
+	if !testing.expect_value(t, np_err, exporter.Error.None) {
+		return
+	}
+	defer delete(notes_pdf)
+	testing.expect(t, strings.contains(string(notes_pdf), "/XObject << /Im1 "))
+
+	// PPTX export writes deterministic p:sp shapes (rect, roundRect, ellipse, line)
+	// and p:pic pictures with deduplicated media parts behind title & body.
+	pptx_a, ea := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, ea, exporter.Error.None) {
+		return
+	}
+	defer delete(pptx_a)
+	pptx_b, eb := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, eb, exporter.Error.None) {
+		return
+	}
+	defer delete(pptx_b)
+	testing.expect(t, slice.equal(pptx_a, pptx_b), "PPTX with shapes and pictures must be deterministic")
+
+	raw := string(pptx_a)
+	for want in ([]string{
+		`Extension="png" ContentType="image/png"`,
+		`Extension="jpg" ContentType="image/jpeg"`,
+		"ppt/media/image1.png",
+		"ppt/media/image2.jpg",
+		`<a:prstGeom prst="rect">`,
+		`<a:prstGeom prst="roundRect">`,
+		`<a:prstGeom prst="ellipse">`,
+		`<a:prstGeom prst="line">`,
+		`flipH="1"`,
+		`<p:pic>`,
+		`Target="../media/image1.png"`,
+		`Target="../media/image2.jpg"`,
+	}) {
+		testing.expectf(t, strings.contains(raw, want), "PPTX missing %q", want)
+	}
+	// Shapes/pictures must precede the Title placeholder in slide1.xml.
+	slide_start := strings.index(raw, `<p:sld `)
+	pic_pos := strings.index(raw[slide_start:], `<p:pic>`)
+	title_pos := strings.index(raw[slide_start:], `<p:ph type="title"/>`)
+	testing.expect(t, slide_start >= 0 && pic_pos >= 0 && title_pos > pic_pos)
+}

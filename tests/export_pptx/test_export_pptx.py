@@ -13,6 +13,7 @@ Builds the CLI exporter, exports fixture decks and a bullet/escaping deck to
    not installed).
 """
 
+import hashlib
 import os
 import shutil
 import struct
@@ -332,6 +333,100 @@ def check_speaker_notes(cli: Path, tmp: Path) -> None:
     print("PASS  speaker-notes (notesMaster + notesSlides + LibreOffice ODP notes round-trip + deterministic verified)")
 
 
+def write_document_v4(
+    path: Path,
+    slides: list[tuple[int, int, str, int, str, int, str, list[tuple]]],
+    assets: list[bytes],
+) -> None:
+    default_title_rect = (727_881, 909_851, 10_736_239, 1_213_134)
+    default_body_rect = (727_881, 2_365_612, 10_736_239, 3_882_030)
+    body = b"VISIDECK" + struct.pack("<II", 4, len(slides))
+    for slide_id, title_id, title, body_id, body_text, notes_id, notes_text, shapes in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        nb = notes_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+        body += struct.pack("<8i", *default_title_rect, *default_body_rect)
+        body += struct.pack("<QI", notes_id, len(nb)) + nb
+        body += struct.pack("<I", len(shapes))
+        for sid, kind, line_ends, rect, fill, outline, outline_w, corner_r, img_hash in shapes:
+            body += struct.pack(
+                "<QBB4i4B4Bii",
+                sid, kind, line_ends,
+                *rect, *fill, *outline, outline_w, corner_r,
+            ) + img_hash
+    for raw in assets:
+        body += hashlib.sha256(raw).digest() + struct.pack("<I", len(raw)) + raw
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def check_shapes_and_pictures(cli: Path, tmp: Path) -> None:
+    png_bytes = (FIXTURES / "shape-tile.png").read_bytes()
+    jpg_bytes = (FIXTURES / "shape-tile.jpg").read_bytes()
+    png_hash = hashlib.sha256(png_bytes).digest()
+    jpg_hash = hashlib.sha256(jpg_bytes).digest()
+    zero_hash = b"\x00" * 32
+
+    doc = tmp / "shapes-pptx-v4.vdeck"
+    out1 = tmp / "shapes-pptx.pptx"
+    out2 = tmp / "shapes-pptx-2.pptx"
+    shapes = [
+        (100, 0, 0, (600_000, 2_000_000, 2_400_000, 1_400_000), (57, 137, 81, 255), (20, 60, 35, 255), 25_400, 0, zero_hash),
+        (101, 0, 0, (3_400_000, 2_000_000, 2_400_000, 1_400_000), (220, 120, 40, 255), (120, 60, 15, 255), 25_400, 200_000, zero_hash),
+        (102, 1, 0, (6_200_000, 2_000_000, 2_400_000, 1_400_000), (45, 115, 210, 255), (20, 50, 110, 255), 25_400, 0, zero_hash),
+        (103, 2, 9, (600_000, 3_800_000, 2_600_000, 1_000_000), (0, 0, 0, 0), (200, 30, 50, 255), 50_800, 0, zero_hash),
+        (104, 3, 0, (3_800_000, 3_800_000, 2_000_000, 1_600_000), (0, 0, 0, 0), (0, 0, 0, 0), 0, 0, png_hash),
+        (105, 3, 0, (6_400_000, 3_800_000, 2_000_000, 1_600_000), (0, 0, 0, 0), (0, 0, 0, 0), 0, 0, jpg_hash),
+    ]
+    write_document_v4(
+        doc,
+        [(1, 2, "Shapes & Pictures PPTX", 3, "- With media", 10, "Visual slide note", shapes)],
+        [png_bytes, jpg_bytes],
+    )
+    run([str(cli), str(doc), str(out1)])
+    run([str(cli), str(doc), str(out2)])
+    assert out1.read_bytes() == out2.read_bytes(), "shapes PPTX is not deterministic"
+    verify_zip_and_xml(out1, 1)
+
+    with zipfile.ZipFile(out1, "r") as zf:
+        names = zf.namelist()
+        assert "ppt/media/image1.png" in names and zf.read("ppt/media/image1.png") == png_bytes, names
+        assert "ppt/media/image2.jpg" in names and zf.read("ppt/media/image2.jpg") == jpg_bytes, names
+        slide_xml = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+        for prst in ('prst="rect"', 'prst="roundRect"', 'prst="ellipse"', 'prst="line"'):
+            assert prst in slide_xml, f"missing {prst} in slide1.xml"
+        assert slide_xml.count("<p:pic>") == 2, slide_xml
+        assert 'flipH="1"' in slide_xml, slide_xml
+
+    verify_libreoffice_pdf(out1, tmp, [["Shapes & Pictures PPTX", "With media"]], "shapes-pptx")
+    soffice = shutil.which("soffice")
+    if soffice:
+        lo_odp_dir = tmp / "lo-shapes-odp"
+        lo_profile = tmp / "lo-shapes-profile"
+        lo_odp_dir.mkdir(exist_ok=True)
+        lo_profile.mkdir(exist_ok=True)
+        env = dict(os.environ)
+        env["HOME"] = str(lo_profile)
+        run(
+            [soffice, f"-env:UserInstallation=file://{lo_profile}", "--headless", "--norestore",
+             "--convert-to", "odp", "--outdir", str(lo_odp_dir), str(out1)],
+            env=env,
+        )
+        odp_path = lo_odp_dir / (out1.stem + ".odp")
+        assert odp_path.exists(), odp_path
+        with zipfile.ZipFile(odp_path, "r") as zf:
+            odp_names = zf.namelist()
+            odp_pictures = [n for n in odp_names if n.startswith("Pictures/")]
+            assert len(odp_pictures) >= 2, f"LibreOffice ODP missing Pictures/: {odp_names}"
+            content_xml = zf.read("content.xml").decode("utf-8")
+            assert "draw:custom-shape" in content_xml, "LibreOffice ODP missing custom shapes"
+            assert "draw:line" in content_xml, "LibreOffice ODP missing line shape"
+            assert "draw:image" in content_xml, "LibreOffice ODP missing embedded image frames"
+            assert "Visual slide note" in content_xml, "LibreOffice ODP missing speaker note"
+    print("PASS  shapes-pptx (rect/roundRect/ellipse/line + PNG/JPEG media + LibreOffice PDF & ODP round-trip verified)")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="visideck-pptx-test-") as td:
         tmp = Path(td)
@@ -342,6 +437,7 @@ def main() -> int:
         check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
         check_bullets_and_escaping(cli, tmp)
         check_speaker_notes(cli, tmp)
+        check_shapes_and_pictures(cli, tmp)
     return 0
 
 

@@ -10,6 +10,7 @@ Builds the CLI exporter, exports fixture decks to PDF, and verifies:
 4. Ghostscript (when installed) renders every page cleanly without errors.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -250,6 +251,161 @@ def check_notes_opt_in(cli: Path, tmp: Path) -> None:
     print("PASS  notes-opt-in (default slides-only 960x540 omits notes; --notes 612x792 includes notes)")
 
 
+def write_document_v4(
+    path: Path,
+    slides: list[tuple[int, int, str, int, str, int, str, list[tuple]]],
+    assets: list[bytes],
+) -> None:
+    default_title_rect = (727_881, 909_851, 10_736_239, 1_213_134)
+    default_body_rect = (727_881, 2_365_612, 10_736_239, 3_882_030)
+    body = b"VISIDECK" + struct.pack("<II", 4, len(slides))
+    for slide_id, title_id, title, body_id, body_text, notes_id, notes_text, shapes in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        nb = notes_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+        body += struct.pack("<8i", *default_title_rect, *default_body_rect)
+        body += struct.pack("<QI", notes_id, len(nb)) + nb
+        body += struct.pack("<I", len(shapes))
+        for sid, kind, line_ends, rect, fill, outline, outline_w, corner_r, img_hash in shapes:
+            body += struct.pack(
+                "<QBB4i4B4Bii",
+                sid, kind, line_ends,
+                *rect, *fill, *outline, outline_w, corner_r,
+            ) + img_hash
+    for raw in assets:
+        body += hashlib.sha256(raw).digest() + struct.pack("<I", len(raw)) + raw
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def png_rgb_pixels(png_path: Path) -> tuple[int, int, list[bytes]]:
+    data = png_path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", png_path
+    pos, idat = 8, bytearray()
+    w = h = bpp = 0
+    while pos < len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            w, h, depth, colour = struct.unpack(">IIBB", chunk[:10])
+            assert depth == 8 and colour in (2, 6), (depth, colour)
+            bpp = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            idat.extend(chunk)
+    raw = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    rows: list[bytes] = []
+    prev = bytes(stride)
+    for y in range(h):
+        start = y * (stride + 1)
+        filt = raw[start]
+        line = bytearray(raw[start + 1 : start + 1 + stride])
+        if filt == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 0xFF
+        elif filt == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 0xFF
+        elif filt == 3:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif filt == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 0xFF
+        elif filt != 0:
+            raise AssertionError(f"unsupported PNG filter {filt}")
+        prev = bytes(line)
+        rows.append(prev if bpp == 3 else bytes(prev[i + k] for i in range(0, stride, 4) for k in range(3)))
+    return w, h, rows
+
+
+def has_color(rows: list[bytes], target: tuple[int, int, int], tol: int = 12, min_count: int = 20) -> bool:
+    tr, tg, tb = target
+    hits = 0
+    for row in rows:
+        for i in range(0, len(row), 3):
+            if abs(row[i] - tr) <= tol and abs(row[i + 1] - tg) <= tol and abs(row[i + 2] - tb) <= tol:
+                hits += 1
+                if hits >= min_count:
+                    return True
+    return False
+
+
+def check_shapes_and_pictures(cli: Path, tmp: Path) -> None:
+    png_bytes = (FIXTURES / "shape-tile.png").read_bytes()
+    jpg_bytes = (FIXTURES / "shape-tile.jpg").read_bytes()
+    png_hash = hashlib.sha256(png_bytes).digest()
+    jpg_hash = hashlib.sha256(jpg_bytes).digest()
+    zero_hash = b"\x00" * 32
+
+    doc = tmp / "shapes-v4.vdeck"
+    out_pdf = tmp / "shapes-v4.pdf"
+    shapes = [
+        (100, 0, 0, (600_000, 2_000_000, 2_400_000, 1_400_000), (57, 137, 81, 255), (20, 60, 35, 255), 25_400, 0, zero_hash),
+        (101, 0, 0, (3_400_000, 2_000_000, 2_400_000, 1_400_000), (220, 120, 40, 255), (120, 60, 15, 255), 25_400, 200_000, zero_hash),
+        (102, 1, 0, (6_200_000, 2_000_000, 2_400_000, 1_400_000), (45, 115, 210, 255), (20, 50, 110, 255), 25_400, 0, zero_hash),
+        (103, 2, 12, (600_000, 3_800_000, 2_600_000, 1_000_000), (0, 0, 0, 0), (200, 30, 50, 255), 50_800, 0, zero_hash),
+        (104, 3, 0, (3_800_000, 3_800_000, 2_000_000, 1_600_000), (0, 0, 0, 0), (0, 0, 0, 0), 0, 0, png_hash),
+        (105, 3, 0, (6_400_000, 3_800_000, 2_000_000, 1_600_000), (0, 0, 0, 0), (0, 0, 0, 0), 0, 0, jpg_hash),
+    ]
+    write_document_v4(
+        doc,
+        [(1, 2, "Shapes & Pictures PDF", 3, "Caption below", 10, "", shapes)],
+        [png_bytes, jpg_bytes],
+    )
+    run([str(cli), str(doc), str(out_pdf)])
+
+    text = run(["pdftotext", str(out_pdf), "-"])
+    assert "Shapes & Pictures PDF" in text and "Caption below" in text, text
+
+    if shutil.which("gs"):
+        rendered = tmp / "shapes-pdf-page1.png"
+        gs_res = subprocess.run(
+            ["gs", "-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=png16m", "-r72", f"-sOutputFile={rendered}", str(out_pdf)],
+            capture_output=True, text=True, check=False,
+        )
+        assert gs_res.returncode == 0 and not gs_res.stderr.strip(), (gs_res.stdout, gs_res.stderr)
+        w, h, rows = png_rgb_pixels(rendered)
+        assert w == 960 and h == 540, (w, h)
+        assert has_color(rows, (57, 137, 81)), "missing green rectangle in rendered PDF"
+        assert has_color(rows, (220, 120, 40)), "missing orange rounded rectangle in rendered PDF"
+        assert has_color(rows, (45, 115, 210)), "missing blue ellipse in rendered PDF"
+        assert has_color(rows, (200, 30, 50)), "missing red line in rendered PDF"
+        assert has_color(rows, (226, 52, 131)), "missing magenta picture pixels in rendered PDF"
+
+    soffice = shutil.which("soffice")
+    if soffice:
+        lo_out = tmp / "lo-pdf-rt"
+        lo_profile = tmp / "lo-pdf-profile"
+        lo_out.mkdir(exist_ok=True)
+        lo_profile.mkdir(exist_ok=True)
+        env = dict(os.environ)
+        env["HOME"] = str(lo_profile)
+        res = subprocess.run(
+            [soffice, f"-env:UserInstallation=file://{lo_profile}", "--headless", "--norestore",
+             "--convert-to", "png", "--outdir", str(lo_out), str(out_pdf)],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        assert res.returncode == 0, (res.stdout, res.stderr)
+        lo_png = lo_out / (out_pdf.stem + ".png")
+        assert lo_png.exists(), list(lo_out.iterdir())
+        _, _, lo_rows = png_rgb_pixels(lo_png)
+        assert has_color(lo_rows, (57, 137, 81)), "LibreOffice PDF render missing green rectangle"
+        assert has_color(lo_rows, (45, 115, 210)), "LibreOffice PDF render missing blue ellipse"
+        assert has_color(lo_rows, (226, 52, 131)), "LibreOffice PDF render missing picture"
+    print("PASS  shapes-and-pictures (rect, roundRect, ellipse, line, PNG + JPEG verified via gs + LibreOffice)")
+
+
 def main() -> int:
     if not shutil.which("pdftotext"):
         print("pdftotext is required for export PDF test", file=sys.stderr)
@@ -263,6 +419,7 @@ def main() -> int:
         check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
         check_bullets(cli, tmp)
         check_notes_opt_in(cli, tmp)
+        check_shapes_and_pictures(cli, tmp)
     return 0
 
 
