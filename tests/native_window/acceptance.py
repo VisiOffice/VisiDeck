@@ -4631,6 +4631,20 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         w.text("Mountains at sunset")
         assert agent.any("toolbar.font_family") and agent.any("toolbar.align_left")
         assert not agent.any("toolbar.fill_slide") and not agent.any("toolbar.back")
+        w.control("resize 760x600")
+        w.key("ctrl+a")
+        controls = sorted((e["bounds"] for e in agent.elements() if e["role"].startswith("toolbar.")),
+                          key=lambda b: b["x"])
+        assert all(0 <= b["x"] < b["x"] + b["width"] <= 760 for b in controls)
+        assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(controls, controls[1:]))
+        w.click(*middle(agent.one("toolbar.bold")))
+        assert agent.one("toolbar.bold")["toggle"] == "on"
+        w.key("f10")
+        w.key("right", 6)
+        assert on_screen(agent.one("format.bold"))
+        w.key("enter")
+        assert agent.one("toolbar.bold")["toggle"] == "off"
+        w.control("resize 1180x612")
         command("insert.text_box")
         w.batch(f"down {x} {y+90}", f"move {x+140} {y+123}", f"up {x+140} {y+123}")
         w.settle()
