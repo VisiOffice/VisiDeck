@@ -1462,7 +1462,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
+	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1517,7 +1517,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 			for id in w.toolbar_ids {
 				on_toolbar ||= el.info.id == id
 			}
-			testing.expectf(t, on_toolbar || el.info.id == w.status_present_id, "%v is a button outside the toolbar and status bar", el.info)
+			testing.expectf(t, on_toolbar || el.info.id == w.status_present_id || el.info.id == w.status_notes_id, "%v is a button outside the toolbar and status bar", el.info)
 		}
 	}
 }

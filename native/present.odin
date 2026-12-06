@@ -250,6 +250,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
+	w.label_styles = {}
 	present_timer_cancel()
 	present_request_fullscreen(w, true)
 	return true
@@ -272,6 +273,7 @@ present_exit :: proc(w: ^Window) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
+	w.label_styles = {}
 	present_timer_cancel()
 	present_request_fullscreen(w, false)
 	return true
@@ -296,6 +298,7 @@ present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
+	w.label_styles = {}
 	present_timer_cancel()
 	return true
 }
@@ -494,6 +497,9 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, bounds.width), bounds = bounds}
 		n += 1
 	}
+	w.label_styles[0] = w.present.label_styles[0]
+	w.label_styles[1] = w.present.label_styles[1]
+	w.label_styles[2] = {}
 	if present_controls_visible(w) {
 		position := w.present.at_end ? END_POSITION_LABEL : fmt.bprintf(w.present.position_buf[:], "%d of %d", index + 1, count)
 		w.elements[n] = {

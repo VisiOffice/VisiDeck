@@ -8,7 +8,8 @@ import deck "../deck"
 ROLE_POSITION :: "status.position"
 ROLE_STATUS_PRESENT :: "status.present"
 STATUS_BOUNDS :: dagda.Rect{x = 16, y = 568, width = 160, height = 36}
-SAVE_STATUS_BOUNDS :: dagda.Rect{x = 200, y = 568, width = 780, height = 36}
+SAVE_STATUS_BOUNDS :: dagda.Rect{x = 200, y = 568, width = 640, height = 36}
+STATUS_NOTES_BOUNDS :: dagda.Rect{x = 960, y = 570, width = 92, height = 32}
 STATUS_PRESENT_BOUNDS :: dagda.Rect{x = 1060, y = 570, width = 104, height = 32}
 
 // Show the most recent operation while its message applies. A failed
@@ -40,19 +41,24 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 		text = save_status(w), bounds = SAVE_STATUS_BOUNDS,
 	}
 	out[2] = {
+		info = {id = w.status_notes_id, role = ROLE_STATUS_NOTES},
+		kind = command_available(w, .Toggle_Notes) ? .Button : .Label,
+		text = command_label(w, .Toggle_Notes), bounds = STATUS_NOTES_BOUNDS,
+	}
+	out[3] = {
 		info = {id = w.status_present_id, role = ROLE_STATUS_PRESENT},
 		kind = command_available(w, .Present) ? .Button : .Label,
 		text = command_label(w, .Present), bounds = STATUS_PRESENT_BOUNDS,
 	}
 	when TEST_ADD_SLIDE {
-		out[3] = {
+		out[4] = {
 			info = {id = w.debug_status_id, role = "deck.status"}, kind = .Label,
 			text = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.history_len(w.doc)),
 			bounds = {x = -1024, y = STATUS_BOUNDS.y, width = 256, height = 32},
 		}
-		return 4
+		return 5
 	} else {
-		return 3
+		return 4
 	}
 }
 

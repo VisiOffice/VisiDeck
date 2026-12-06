@@ -33,6 +33,11 @@ HEADLINE_ROLE = "canvas.headline"
 STATUS_ROLE = "deck.status"
 POSITION_ROLE = "status.position"
 STATUS_PRESENT_ROLE = "status.present"
+STATUS_NOTES_ROLE = "status.notes"
+SLIDE_ROLE = "canvas.slide"
+NOTES_ROLE = "slide.notes"
+NOTES_PLACEHOLDER_ROLE = "notes.placeholder"
+TOGGLE_NOTES_ROLE = "view.toggle_notes"
 EDIT = "replace_text"
 
 SLIDE_A = "Quarterly results"
@@ -234,6 +239,7 @@ COMMAND_MENUS = {
     "deck.export_pptx": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
+    "view.toggle_notes": "View",
     "view.present": "View",
     "view.present_first": "View",
     "deck.add_slide": "Slide",
@@ -1930,9 +1936,9 @@ class ButtonWhileComposing(AddButton):
     def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
-        # Traverse backward through status Present and toolbar Present to Add Slide.
+        # Traverse backward through status Present, status Notes, and toolbar Present to Add Slide.
         assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button", "button"]
-        w.key("shift+tab", 3)
+        w.key("shift+tab", 4)
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
@@ -2236,7 +2242,7 @@ class CompactMenu(Duplicate):
             (item,) = agent.elements(role)
             assert not on_screen(item), item
         buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None]
-        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present", STATUS_PRESENT_ROLE]), buttons
+        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present", STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label", f"{el['text']!r} is not painted ({image.path})"
@@ -2248,11 +2254,11 @@ class CompactMenu(Duplicate):
         # entering the body, where Tab and Shift+Tab now change indentation.
         deck_revision, depth = agent.status()
         self.select(2)
-        w.key("shift+tab", 3)
+        w.key("shift+tab", 4)
         w.key("enter")
         self.wait_rows(7)
         assert agent.status() == (deck_revision + 1, depth) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
-        print("[compact] keyboard: from the first row, three Shift+Tabs reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
+        print("[compact] keyboard: from the first row, four Shift+Tabs reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
 
         # The Slide menu by mouse, with Risks selected.
         self.select(12)
@@ -2313,9 +2319,10 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, present, first = open_items(agent)
+        toggle, notes_item, present, first = open_items(agent)
         assert (first["role"], first["text"]) == ("view.present_first", "Present from First Slide")
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
+        assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
         assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
         w.settle()
@@ -2331,7 +2338,7 @@ class CompactMenu(Duplicate):
         w.key("f10")
         w.key("left", 2)
         w.settle()
-        toggle, _, _ = open_items(agent)
+        toggle, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
         w.key("enter")
         w.settle()
@@ -2857,7 +2864,7 @@ class PresentMode(Duplicate):
         agent = self.agent
         assert self.shown() == slides[at], (self.shown(), slides[at])
         assert not agent.any(PRESENT_END_ROLE), agent.any(PRESENT_END_ROLE)
-        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
+        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, NOTES_ROLE, NOTES_PLACEHOLDER_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
             assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
         vis = self.controls_visible()
         if controls is not None:
@@ -3229,7 +3236,7 @@ def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         assert position["text"] == "Slide 3 of 4"
         w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
         w.settle()
-        for role in (POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_PRESENT_ROLE):
+        for role in (POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE):
             assert not agent.any(role)
         w.key("escape")
         w.settle()
@@ -3247,10 +3254,10 @@ def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         w.settle()
         assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
         state = agent.one(SAVE_STATUS_ROLE)["bounds"]
-        present = agent.one(STATUS_PRESENT_ROLE)["bounds"]
+        notes_btn = agent.one(STATUS_NOTES_ROLE)["bounds"]
         left = state["x"] + state["width"]
-        assert left < present["x"]
-        w.click((left + present["x"]) / 2, state["y"] + state["height"] / 2)
+        assert left < notes_btn["x"]
+        w.click((left + notes_btn["x"]) / 2, state["y"] + state["height"] / 2)
         w.text("X")
         w.settle()
         assert agent.one(BODY_ROLE)["text"] == "abXcd"
@@ -3259,7 +3266,7 @@ def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         before = agent.status()
         w.preedit("kana")
         for point in (middle(agent.one(POSITION_ROLE)), middle(agent.one(SAVE_STATUS_ROLE)),
-                      ((left + present["x"]) / 2, state["y"] + state["height"] / 2)):
+                      ((left + notes_btn["x"]) / 2, state["y"] + state["height"] / 2)):
             w.click(*point)
             w.settle()
             code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), "interrupt")
@@ -3908,6 +3915,207 @@ def check_crash_recovery(binary: Path, normal: Path, client: Path, capture: Path
             window.close()
 
 
+def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Speaker-notes pane in the editor:
+    - toggle via status bar Notes button and View > Notes, shrinking the slide
+      sheet while preserving 16:9, remembering the setting for the session;
+    - show "Click to add notes" placeholder when empty, hide when non-empty;
+    - type multiline notes, undo and redo, dirty state;
+    - hide notes pane in Present and restore it on exit;
+    - exported PPTX carries the typed notes (verified with ZIP + LibreOffice);
+    - save and reopen keeps the notes;
+    - unsaved notes survive SIGKILL and are restored via recovery.
+    """
+    notes_dir = tmp / "notes-pane"
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    doc = notes_dir / "notes-deck.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = notes_dir / "export-choice"
+    pptx_out = notes_dir / "notes-export.pptx"
+    state_home = notes_dir / "state"
+    state_home.mkdir(parents=True, exist_ok=True)
+    recovery_dir = state_home / "visideck" / "recovery"
+
+    w = Window(binary, sock, capture, doc, save_as_file=choice, state_home=state_home)
+    agent = Agent(client, sock)
+    try:
+        # Hidden by default: full slide sheet, no notes pane or placeholder.
+        assert not agent.any(NOTES_ROLE)
+        assert not agent.any(NOTES_PLACEHOLDER_ROLE)
+        full_slide = agent.one(SLIDE_ROLE)["canvas_bounds"]
+        assert abs(full_slide["width"] / full_slide["height"] - 16.0 / 9.0) < 0.01, full_slide
+        assert agent.one(STATUS_NOTES_ROLE)["text"] == "Notes"
+
+        # Toggle ON via status bar Notes button.
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.settle()
+        shrunk = agent.one(SLIDE_ROLE)["canvas_bounds"]
+        assert shrunk["width"] < full_slide["width"] and shrunk["height"] < full_slide["height"], (full_slide, shrunk)
+        assert abs(shrunk["width"] / shrunk["height"] - 16.0 / 9.0) < 0.01, shrunk
+        placeholder = agent.one(NOTES_PLACEHOLDER_ROLE)
+        assert placeholder["text"] == "Click to add notes", placeholder
+        notes_el = agent.one(NOTES_ROLE)
+        assert notes_el["text"] == "", notes_el
+        assert notes_el["canvas_bounds"]["y"] >= shrunk["y"] + shrunk["height"]
+        # Placeholder pixels are painted when empty.
+        img_empty = w.screenshot("notes-empty")
+        assert any(min(p) >= 120 for _, _, p in img_empty.pixels(placeholder["bounds"], inset=1)), img_empty.path
+
+        # Toggle OFF then back ON via View > Notes.
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        assert not agent.any(NOTES_ROLE) and not agent.any(NOTES_PLACEHOLDER_ROLE)
+        assert agent.one(SLIDE_ROLE)["canvas_bounds"] == full_slide
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        assert agent.one(NOTES_PLACEHOLDER_ROLE)["text"] == "Click to add notes"
+        assert agent.one(NOTES_ROLE)["text"] == ""
+
+        # Type multiline notes: placeholder disappears, dirty state appears.
+        notes_box = agent.one(NOTES_ROLE)
+        w.click(*middle(notes_box))
+        w.text("Cue one: Zoë & café")
+        w.key("enter")
+        w.text("Cue two")
+        w.settle()
+        typed = "Cue one: Zoë & café\nCue two"
+        assert agent.one(NOTES_ROLE)["text"] == typed, agent.one(NOTES_ROLE)
+        assert not agent.any(NOTES_PLACEHOLDER_ROLE)
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Unsaved changes"
+
+        # Undo all the way back to empty -> placeholder returns; Redo puts notes back.
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == "Cue one: Zoë & café\n"
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == "Cue one: Zoë & café"
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == ""
+        assert agent.one(NOTES_PLACEHOLDER_ROLE)["text"] == "Click to add notes"
+
+        w.key("ctrl+shift+z")
+        w.key("ctrl+shift+z")
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == typed
+        assert not agent.any(NOTES_PLACEHOLDER_ROLE)
+
+        # Switching slides keeps the notes pane open for the session.
+        rows = agent.elements(TITLE_ROLE)
+        w.click(*middle(rows[1]))
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == ""
+        assert agent.one(NOTES_PLACEHOLDER_ROLE)["text"] == "Click to add notes"
+        w.click(*middle(rows[0]))
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == typed
+
+        # Present hides the notes pane, placeholder, and status toggle; Escape restores it.
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
+        w.settle()
+        assert not agent.any(NOTES_ROLE)
+        assert not agent.any(NOTES_PLACEHOLDER_ROLE)
+        assert not agent.any(STATUS_NOTES_ROLE)
+        w.key("escape")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == typed
+
+        # Export PowerPoint carries the typed notes.
+        choice.write_text(str(pptx_out))
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Exported PowerPoint"
+        assert pptx_out.is_file()
+        with zipfile.ZipFile(pptx_out, "r") as zf:
+            names = zf.namelist()
+            assert "ppt/notesMasters/notesMaster1.xml" in names, names
+            assert "ppt/notesSlides/notesSlide1.xml" in names, names
+            notes_xml = zf.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8")
+            assert "Cue one: Zoë &amp; café" in notes_xml and "Cue two" in notes_xml, notes_xml
+        soffice = shutil.which("soffice")
+        if soffice:
+            lo_dir = notes_dir / "lo-odp"
+            lo_profile = notes_dir / "lo-profile"
+            lo_dir.mkdir(exist_ok=True)
+            lo_profile.mkdir(exist_ok=True)
+            lo_env = dict(os.environ)
+            lo_env["HOME"] = str(lo_profile)
+            subprocess.check_call(
+                [soffice, f"-env:UserInstallation=file://{lo_profile}", "--headless", "--norestore",
+                 "--convert-to", "odp", "--outdir", str(lo_dir), str(pptx_out)],
+                env=lo_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            odp = lo_dir / (pptx_out.stem + ".odp")
+            with zipfile.ZipFile(odp, "r") as zf:
+                odp_xml = zf.read("content.xml").decode("utf-8")
+            assert "Cue one: Zoë &amp; café" in odp_xml and "Cue two" in odp_xml, odp_xml
+
+        # Save and quit cleanly, then reopen in a fresh window and verify notes persisted.
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w.quit() == 0
+    finally:
+        w.close()
+
+    # Reopen saved deck, verify notes, type unsaved extra note, wait for recovery copy, SIGKILL.
+    w2 = Window(normal, sock, capture, doc, state_home=state_home)
+    agent2 = Agent(client, sock)
+    extra_note = "Cue one: Zoë & café\nCue two\nAfter crash cue"
+    try:
+        w2.click(*middle(agent2.one(STATUS_NOTES_ROLE)))
+        w2.settle()
+        assert agent2.one(NOTES_ROLE)["text"] == typed, agent2.one(NOTES_ROLE)
+        assert not agent2.any(NOTES_PLACEHOLDER_ROLE)
+
+        w2.click(*middle(agent2.one(NOTES_ROLE)))
+        w2.key("down")
+        w2.key("end")
+        w2.key("enter")
+        w2.text("After crash cue")
+        w2.settle()
+        assert agent2.one(NOTES_ROLE)["text"] == extra_note
+
+        deadline = time.monotonic() + 6.0
+        recovered_ready = False
+        while time.monotonic() < deadline:
+            copies = [p for p in recovery_dir.glob("*.vdeck") if Path(f"{p}.json").exists()]
+            for p in copies:
+                if b"After crash cue" in p.read_bytes():
+                    recovered_ready = True
+                    break
+            if recovered_ready:
+                break
+            w2.settle()
+            time.sleep(0.05)
+        assert recovered_ready, f"notes recovery copy not written in {recovery_dir}"
+        w2.proc.kill()
+        w2.proc.wait(timeout=5)
+    finally:
+        w2.close()
+    if sock.exists():
+        sock.unlink()
+
+    # Reopen after crash: recovery prompt offered, Restore brings back the unsaved notes.
+    w3 = Window(normal, sock, capture, doc, state_home=state_home)
+    agent3 = Agent(client, sock)
+    try:
+        restore = agent3.one("recovery.restore")
+        w3.click(*middle(restore))
+        w3.settle()
+        assert agent3.one(SAVE_STATUS_ROLE)["text"] == "Recovered, not saved yet"
+        w3.click(*middle(agent3.one(STATUS_NOTES_ROLE)))
+        w3.settle()
+        assert agent3.one(NOTES_ROLE)["text"] == extra_note, agent3.one(NOTES_ROLE)
+        w3.key("ctrl+s")
+        w3.settle()
+        assert agent3.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w3.quit() == 0
+    finally:
+        w3.close()
+    print("[notes pane] toggle (status bar + View > Notes), 16:9 shrink, placeholder, typing/undo/redo, Present hide, PPTX export, save/reopen, and crash recovery passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -4105,6 +4313,7 @@ def main() -> int:
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)
+        check_notes_pane(binary, normal, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

@@ -38,6 +38,7 @@ Command :: enum {
 	Undo,
 	Redo,
 	Toggle_Toolbar,
+	Toggle_Notes,
 	Present,
 	Present_First,
 	Add_Slide,
@@ -74,6 +75,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Undo           = .Edit,
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
+	.Toggle_Notes   = .View,
 	.Present        = .View,
 	.Present_First  = .View,
 	.Add_Slide      = .Slide,
@@ -101,6 +103,7 @@ COMMAND_ROLES :: [Command]string {
 	.Undo           = ROLE_UNDO,
 	.Redo           = ROLE_REDO,
 	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
+	.Toggle_Notes   = ROLE_TOGGLE_NOTES,
 	.Present        = ROLE_PRESENT,
 	.Present_First  = "view.present_first",
 	.Add_Slide      = ROLE_ADD_SLIDE,
@@ -202,6 +205,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.undo_id
 	case .Toggle_Toolbar:
 		return &w.toggle_toolbar_id
+	case .Toggle_Notes:
+		return &w.toggle_notes_id
 	case .Present:
 		return &w.present_id
 	case .Present_First:
@@ -241,7 +246,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return window_can_export_pptx(w)
 	case .Undo:
 		return deck.history_len(w.doc) > 0
-	case .Toggle_Toolbar:
+	case .Toggle_Toolbar, .Toggle_Notes:
 		return true
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
@@ -299,6 +304,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return UNDO_LABEL
 	case .Toggle_Toolbar:
 		return w.toolbar_hidden ? SHOW_TOOLBAR_LABEL : HIDE_TOOLBAR_LABEL
+	case .Toggle_Notes:
+		return NOTES_LABEL
 	case .Present:
 		return PRESENT_LABEL
 	case .Present_First:
@@ -354,6 +361,13 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 			return false
 		}
 		w.toolbar_hidden = !w.toolbar_hidden
+		return true
+	case .Toggle_Notes:
+		// Showing or hiding the notes pane belongs to the person's session.
+		if origin == .Driver {
+			return false
+		}
+		w.notes_shown = !w.notes_shown
 		return true
 	case .Present, .Present_First:
 		// Like the toolbar, the presentation is the person's view.
@@ -434,6 +448,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 		if id == w.toolbar_ids[i] {
 			return command_run(w, command, origin), true
 		}
+	}
+	if id == w.status_notes_id {
+		return command_run(w, .Toggle_Notes, origin), true
 	}
 	if id == w.status_present_id {
 		return command_run(w, .Present, origin), true
