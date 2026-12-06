@@ -10,7 +10,7 @@ Box_Edges :: bit_set[sdlhost.Edge_Region]
 BOX_DECORATIONS :: 1 + len(BOX_HANDLES)
 BOX_HANDLE_SIZE :: 6
 // Three handles fit along the shortest edge (18 logical editor pixels).
-BOX_MIN_EMU :: (3 * BOX_HANDLE_SIZE * deck.SLIDE_WIDTH_EMU + i64(SLIDE_BOUNDS.width) - 1) / i64(SLIDE_BOUNDS.width)
+BOX_MIN_EMU :: (3 * BOX_HANDLE_SIZE * deck.SLIDE_WIDTH_EMU + i64(SLIDE_BOUNDS_WITH_NOTES.width) - 1) / i64(SLIDE_BOUNDS_WITH_NOTES.width)
 BOX_NUDGE_EMU :: 9_525 // one 96-dpi pixel
 
 Box_Drag :: struct {
@@ -69,7 +69,7 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
 	r := w.box.drag.target.id == field.object.id ? w.box.drag.preview : field.rect
-	return deck.slide_bounds(r, SLIDE_BOUNDS)
+	return deck.slide_bounds(r, editor_slide_bounds(w))
 }
 
 box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element) -> int {
@@ -122,8 +122,9 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			return false
 		}
 		d := &b.drag
-		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(SLIDE_BOUNDS.width)))
-		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(SLIDE_BOUNDS.height)))
+		sheet := editor_slide_bounds(w)
+		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(sheet.width)))
+		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height)))
 		d.preview = box_offset(d.original, d.edge, dx, dy)
 		if ev.phase == .Release {
 			if ev.point != d.press {

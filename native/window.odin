@@ -235,9 +235,9 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 
 // Room for one page of outline rows and its buttons, the mark beside the
 // selected one, the status bar, the acceptance readout, the slide sheet,
-// headline and body; then the toolbar. The menus are not canvas
-// elements: the host draws them.
-ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 8 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+// headline, body, notes pane and placeholder; then the toolbar. The menus
+// are not canvas elements: the host draws them.
+ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -263,7 +263,9 @@ Window :: struct {
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
+	status_notes_id: dagda.Object_Id,
 	status_present_id: dagda.Object_Id,
+	notes_placeholder_id: dagda.Object_Id,
 	debug_status_id: dagda.Object_Id,
 	// The menu bar's items: Add Slide, Move Up and Move Down, Save and
 	// Save As, Duplicate, Undo, and the View menu's show and hide of the
@@ -280,6 +282,7 @@ Window :: struct {
 	dup_id:     dagda.Object_Id,
 	undo_id:    dagda.Object_Id,
 	toggle_toolbar_id: dagda.Object_Id,
+	toggle_notes_id: dagda.Object_Id,
 	present_id: dagda.Object_Id,
 	present_first_id: dagda.Object_Id,
 	delete_id: dagda.Object_Id,
@@ -293,6 +296,10 @@ Window :: struct {
 	menus:      Menus,
 	// Whether the toolbar is put away.
 	toolbar_hidden: bool,
+	// Whether the speaker-notes pane is shown in the editor (kept for the session).
+	notes_shown: bool,
+	// Label styles borrowed by sdlhost.App.label_styles (slots 0..1 Present, slot 2 notes placeholder).
+	label_styles: [3]dagda.Label_Style_Entry,
 	// The presentation, while there is one; see present.odin.
 	presenting:  bool,
 	present_focus_id: dagda.Object_Id,
@@ -330,11 +337,11 @@ Window :: struct {
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Every field the host may edit: each outline row, each headline, and the selected
-	// slide's body.
+	// slide's body and speaker notes.
 	// The host holds the whole array, so the entries a smaller deck
 	// does not need repeat the first one, which changes nothing.
-	multiline: [1]dagda.Object_Id,
-	editable:   [2 * deck.MAX_SLIDES + 1]dagda.Object_Id,
+	multiline: [2]dagda.Object_Id,
+	editable:   [2 * deck.MAX_SLIDES + 2]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -371,12 +378,12 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: BOX_DECORATIONS + 7 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
-		&w.undo_id, &w.toggle_toolbar_id, &w.export_pdf_id, &w.export_pptx_id,
+		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
 	for id in first {
 		ids[n] = id
@@ -412,7 +419,11 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &id
 		n += 1
 	}
+	ids[n] = &w.status_notes_id
+	n += 1
 	ids[n] = &w.status_present_id
+	n += 1
+	ids[n] = &w.notes_placeholder_id
 	n += 1
 	when TEST_ADD_SLIDE {
 		ids[n] = &w.debug_status_id
@@ -518,10 +529,15 @@ window_sync :: proc(w: ^Window) {
 		w.editable[i] = field.title
 		w.editable[count + i] = field.headline
 	}
-	// Keep all titles advertised across page changes, along with the selected body.
+	// Keep all titles advertised across page changes, along with the selected body and (when shown) notes.
 	body, _ := deck.find_body(w.doc, w.selected)
+	notes, _ := deck.find_notes(w.doc, w.selected)
 	w.multiline[0] = body.object.id
+	w.multiline[1] = notes.object.id
 	w.editable[2 * count] = body.object.id
+	if w.notes_shown {
+		w.editable[2 * count + 1] = notes.object.id
+	}
 	w.advertised, _, _ = bridge.advertise(w.doc, w.selected)
 	menus_sync(w)
 }
@@ -864,12 +880,12 @@ content_lift :: proc(w: ^Window) -> f32 {
 	return w.toolbar_hidden ? TOOLBAR_STEP : 0
 }
 
-// field_snapshot maps the body, outline row, or headline to the deck
+// field_snapshot maps the body, notes, outline row, or headline to the deck
 // field it edits.
 field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
-	if field == w.multiline[0] {
-		body, err := deck.snapshot(w.doc, field)
-		return body, err == .None
+	if field == w.multiline[0] || field == w.multiline[1] {
+		snap, err := deck.snapshot(w.doc, field)
+		return snap, err == .None
 	}
 	for known in w.fields[:w.count] {
 		if field == known.title || field == known.headline {
@@ -900,6 +916,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.box.selected, w.box.drag, w.box.zones = 0, {}, {}
 		return present_canvas(w)
 	}
+	w.label_styles[0] = {}
+	w.label_styles[1] = {}
 	// This first editor frame covers Escape, the Exit button and the end
 	// of the show. Only the original slide may receive its saved session.
 	if w.present_focus_id != 0 {
@@ -940,7 +958,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	mark.height = step - 4
 	w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
 	n += 1
-	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
+	slide_bounds := editor_slide_bounds(w)
+	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = slide_bounds}
 	n += 1
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)
@@ -957,6 +976,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = box_bounds(w, body)}
 	n += 1
+	n += notes_pane_elements(w, w.elements[n:])
 	if w.box.selected != 0 {
 		field := w.box.selected == title.object.id ? title : body
 		n += box_decorations(w, box_bounds(w, field), w.elements[n:])
@@ -1090,7 +1110,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		edge_zones            = w.box.zones[:],
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
-		label_styles          = w.present.label_styles[:],
+		label_styles          = w.label_styles[:],
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,
@@ -1101,7 +1121,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
-		tab_text_targets      = w.multiline[:],
+		tab_text_targets      = w.multiline[:1],
 		on_text_before_commit = body_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],
