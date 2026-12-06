@@ -15,6 +15,9 @@ STATUS_PRESENT_BOUNDS :: dagda.Rect{x = 1060, y = 570, width = 104, height = 32}
 // Show the most recent operation while its message applies. A failed
 // operation keeps its reason even if the author continues editing.
 save_status :: proc(w: ^Window) -> string {
+	if w.shapes.picture_too_large && w.shapes.picture_error_revision == w.doc.revision {
+		return "Picture exceeds the 25 MB limit."
+	}
 	if w.status_is_export {
 		if w.export_tried && (w.export_error != .None || w.exported_revision == w.doc.revision) {
 			return export_error_message(w.export_kind, w.export_error)

@@ -16,6 +16,38 @@ DEFAULT_TITLE_RECT :: Box_Rect{727_881, 909_851, 10_736_239, 1_213_134}
 // (48, 156, 708, 256) in editor sheet pixels.
 DEFAULT_BODY_RECT :: Box_Rect{727_881, 2_365_612, 10_736_239, 3_882_030}
 
+Slide_Layout :: enum u8 {Title_and_Content, Title_Slide, Section_Header}
+
+Placement :: struct {
+	layout: Slide_Layout,
+	title, body: Box_Rect,
+}
+
+// All positions are EMU. Title Slide centres both boxes on the sheet;
+// Section Header begins two thirds of the way down the slide.
+layout_placement :: proc(layout: Slide_Layout) -> Placement {
+	switch layout {
+	case .Title_and_Content:
+		return {layout, DEFAULT_TITLE_RECT, DEFAULT_BODY_RECT}
+	case .Title_Slide:
+		return {layout, {1_524_000, 2_000_250, 9_144_000, 1_371_600},
+		                {2_286_000, 3_600_450, 7_620_000, 914_400}}
+	case .Section_Header:
+		return {layout, {727_881, 4_572_000, 10_736_239, 1_143_000},
+		                {727_881, 5_829_300, 10_736_239, 685_800}}
+	}
+	return {}
+}
+
+Layout_Change :: struct {
+	before, after: Placement,
+	previous_revisions: [2]dagda.Revision,
+}
+
+placement_of :: proc(s: ^Slide) -> Placement {
+	return {s.layout, s.title.rect, s.body.rect}
+}
+
 valid_rect :: proc(rect: Box_Rect) -> bool {
 	return rect.width > 0 && rect.height > 0 &&
 	       rect.x < SLIDE_WIDTH_EMU && rect.y < SLIDE_HEIGHT_EMU &&
@@ -40,7 +72,23 @@ check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) ->
 	return {revision = field.revision, err = err}
 }
 
-set_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, actor: Actor) -> Commit_Result {
+set_box_rect :: proc{edit_box_rect, group_box_rect}
+
+edit_box_rect :: proc(d: ^Deck, box: dagda.Action_Target, rect: Box_Rect, actor: Actor) -> Commit_Result {
+	return write_box_rect(d, box, rect, actor, nil)
+}
+
+// A layout reserves and owns the single history entry for both writes.
+@(private="file")
+Box_Group :: struct {doc: ^Deck, slide: ^Slide, actor: Actor}
+
+@(private="file")
+group_box_rect :: proc(group: Box_Group, box: dagda.Action_Target, rect: Box_Rect) -> Commit_Result {
+	return write_box_rect(group.doc, box, rect, group.actor, group.slide)
+}
+
+@(private="file")
+write_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, actor: Actor, grouped: ^Slide) -> Commit_Result {
 	check := check_box_rect(deck, box, rect)
 	if check.err != .None {
 		return check
@@ -53,6 +101,12 @@ set_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, acto
 	_, field := field_by_id(deck, box.id)
 	if field.rect == rect {
 		return check
+	}
+	if grouped != nil {
+		assert(field == &grouped.title || field == &grouped.body)
+		field.rect = rect
+		field.revision += 1
+		return {revision = field.revision, changed = true}
 	}
 	return commit_field(deck, field, nil, rect, true, actor)
 }
@@ -80,4 +134,75 @@ project_box :: proc(rect, initial: Box_Rect, sheet, initial_bounds: dagda.Rect) 
 		width = initial_bounds.width * (f32(rect.width) / f32(initial.width)),
 		height = initial_bounds.height * (f32(rect.height) / f32(initial.height)),
 	}
+}
+
+apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor) -> Commit_Result {
+	s := slide_by_id(d, id)
+	if s == nil { return {err = .Unknown_Slide} }
+	next := layout_placement(layout)
+	before := placement_of(s)
+	if before == next { return {revision = d.revision} }
+	if !valid_rect(next.title) || !valid_rect(next.body) { return {err = .Invalid_Position} }
+	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
+	change := Layout_Change{before, next, {s.title.revision, s.body.revision}}
+	record_layout(d, s, change, actor, .Commit)
+	return {revision = d.revision, changed = true}
+}
+
+reset_slide :: proc(d: ^Deck, id: Slide_Id, actor: Actor) -> Commit_Result {
+	s := slide_by_id(d, id)
+	if s == nil { return {err = .Unknown_Slide} }
+	return apply_layout(d, id, s.layout, actor)
+}
+
+// Both rectangles are either presets or previously validated document geometry.
+// All fallible allocations precede this point and observers see only the final pair.
+record_layout :: proc(d: ^Deck, s: ^Slide, change: Layout_Change, actor: Actor, kind: Change_Kind) {
+	undoing := kind == .Undo
+	next := undoing ? change.before : change.after
+	group := Box_Group{d, s, actor}
+	prev := [2]dagda.Revision{s.title.revision, s.body.revision}
+	for field, i in ([2]^Field{&s.title, &s.body}) {
+		rect := i == 0 ? next.title : next.body
+		result := set_box_rect(group, {id = field.info.id, base_revision = field.revision}, rect)
+		assert(result.err == .None)
+		if result.changed && undoing {
+			rebase_history(d, field.info.id, change.previous_revisions[i], result.revision)
+		}
+		// An intervening text-only edit retains its own undo step.
+		if result.changed && kind != .Commit {
+			rebase_history(d, field.info.id, prev[i], result.revision)
+		}
+	}
+	s.layout = next.layout
+	id := dagda.Object_Id(s.id)
+	d.revision += 1
+	if undoing {
+		append(&d.redo, Redo_Entry{kind = .Layout, actor = actor, object = id, layout = change})
+	} else {
+		entry := change
+		entry.previous_revisions = prev
+		append(&d.history, Change{kind = .Layout, actor = actor, object = id, layout = entry,
+			before_revision = d.revision-1, after_revision = d.revision})
+		if kind == .Commit { clear_redo(d, actor.author) }
+	}
+	notify(d, {kind = kind, actor = actor, slide = s.id, deck_revision = d.revision})
+}
+
+replay_layout :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_Result {
+	id := undoing ? d.history[index].object : d.redo[index].object
+	change := undoing ? d.history[index].layout : d.redo[index].layout
+	s := slide_by_id(d, Slide_Id(id))
+	expected := undoing ? change.after : change.before
+	if s == nil || placement_of(s) != expected {
+		return {err = undoing ? .Undo_Conflict : .Redo_Conflict, object = id}
+	}
+	if undoing {
+		ordered_remove(&d.history, index)
+	} else {
+		if reserve(&d.history, len(d.history)+1) != nil { return {err = .Alloc_Failed} }
+		ordered_remove(&d.redo, index)
+	}
+	record_layout(d, s, change, actor, undoing ? .Undo : .Redo)
+	return {object = id, revision = d.revision}
 }

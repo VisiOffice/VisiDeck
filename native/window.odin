@@ -237,7 +237,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline, body, notes pane and placeholder; then the toolbar. The menus
 // are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -251,6 +251,7 @@ WINDOW_MAX_EDITS :: 3 * deck.MAX_SLIDES + 2 + (1 + len(bridge.SHAPE_EDITS)) * de
 
 Window :: struct {
 	shapes: Shape_View,
+	slide_layout: Layout_View,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -299,8 +300,8 @@ Window :: struct {
 	toolbar_hidden: bool,
 	// Whether the speaker-notes pane is shown in the editor (kept for the session).
 	notes_shown: bool,
-	// Label styles borrowed by sdlhost.App.label_styles (slots 0..1 Present, slot 2 notes placeholder).
-	label_styles: [3]dagda.Label_Style_Entry,
+	// Label styles borrowed by sdlhost.App.label_styles (slots 0..1 Present, slots 2..4 editor placeholders).
+	label_styles: [5]dagda.Label_Style_Entry,
 	// The presentation, while there is one; see present.odin.
 	presenting:  bool,
 	present_focus_id: dagda.Object_Id,
@@ -379,10 +380,12 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: 6 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
+		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
+		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.slide_layout.hints[0], &w.slide_layout.hints[1],
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
@@ -659,6 +662,7 @@ window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
 // window copies it. A path longer than MAX_PATH is refused and the
 // previous one stays.
 window_adopt_path :: proc(w: ^Window, path: string) -> bool {
+	w.shapes.picture_too_large = false
 	if len(path) > len(w.path_buf) {
 		return false
 	}
@@ -787,6 +791,7 @@ window_save_as :: proc(w: ^Window) -> bool {
 }
 
 window_choose_file :: proc(w: ^Window, mode: Chooser_Mode) -> bool {
+	w.shapes.picture_too_large = false
 	if w.choose == nil || w.choosing != .None {
 		return false
 	}
@@ -835,6 +840,7 @@ window_save_as_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Save_Er
 // an edit: selection, revisions and the undo history are as they were,
 // whether it worked or not.
 window_save :: proc(w: ^Window) -> Save_Error {
+	w.shapes.picture_too_large = false
 	if !window_can_save(w) {
 		return .None
 	}
@@ -861,6 +867,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	w := (^Window)(user_data)
 	if action != .Activate {
 		return false
+	}
+	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
+		return true
 	}
 	if !w.presenting && (id == w.page_up_id || id == w.page_down_id) {
 		index, count, _ := selected_position(w)
@@ -917,6 +926,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.shapes.graphics, w.shapes.images, w.shapes.zones = {}, {}, {}
 	window_sync(w)
 	if w.presenting {
+		w.slide_layout.slide = 0
 		w.box.selected, w.box.drag = 0, {}
 		return present_canvas(w)
 	}
@@ -969,6 +979,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
 	box_sync(w, title, body, headline)
+	n += layout_hints(w, title, body, w.elements[n:])
 	if err == .None && headline != 0 {
 		w.elements[n] = {
 			info   = {id = headline, role = ROLE_HEADLINE},
@@ -994,6 +1005,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
+	n += layout_choices(w, w.elements[n:])
 	return {size = WINDOW_SIZE, elements = w.elements[:n]}
 }
 

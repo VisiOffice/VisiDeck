@@ -1159,7 +1159,7 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 					rows += 1
 				}
 				for other in resolved.elements[:i] {
-					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY) && other.info.role == ROLE_SLIDE
+					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY || el.info.role == "body.placeholder" || el.info.role == "title.placeholder") && other.info.role == ROLE_SLIDE
 					testing.expectf(t, on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
 			}
@@ -1462,7 +1462,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 5)
-	want := [5][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}, {.Rectangle, .Ellipse, .Line, .Picture}}
+	want := [5][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}}
 	titles := [5]string{"File", "Edit", "View", "Slide", "Insert"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

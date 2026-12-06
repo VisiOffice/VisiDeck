@@ -223,7 +223,7 @@ the desktop author's agent, a local one is the person, under one author ID.
 At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 4 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 5 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same
@@ -383,6 +383,15 @@ Run the same checks with the offscreen driver using
 `SDL_VIDEODRIVER=offscreen ./scripts/native.sh test`.
 
 ## Known gaps
+
+- **Clipboard menu commands.** In a focused field, select text and press
+  Ctrl+X, then Ctrl+V. Dagda handles the selection, clipboard and edit
+  history. To offer those operations in Edit, VisiDeck needs a host call
+  for Cut, Copy and Paste and a query for the currently focused text field.
+  The saved-focus query can also return the last field after it loses focus.
+- **Empty text fields.** Title and body hints use the notes pane’s grey
+  caption above the field. An in-field hint needs host painting that
+  preserves the empty value, caret placement and IME preedit.
 
 - **Drawing editable bullets.** Type `- a` and open Present. The slide shows
   `• a`; returning to edit shows the two original marker bytes. The host

@@ -46,7 +46,7 @@ Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
-	Delete,
+	Delete, Layout, Reset,
 	Rectangle, Ellipse, Line, Picture,
 }
 
@@ -89,6 +89,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Move_Up        = .Slide,
 	.Move_Down      = .Slide,
 	.Delete         = .Slide,
+	.Layout = .Slide, .Reset = .Slide,
 }
 
 // The toolbar's commands, left to right.
@@ -119,6 +120,7 @@ COMMAND_ROLES :: [Command]string {
 	.Move_Up        = ROLE_MOVE_UP,
 	.Move_Down      = ROLE_MOVE_DOWN,
 	.Delete         = "deck.delete_slide",
+	.Layout = "slide.layout", .Reset = "slide.reset",
 }
 
 // A toolbar button is a second place to reach a command, with a role of
@@ -197,6 +199,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
+	case .Layout: return &w.slide_layout.open_id
+	case .Reset: return &w.slide_layout.reset_id
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -249,6 +253,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		s, sh, i := deck.find_shape(w.doc, w.box.selected)
 		return sh != nil && s.id == w.selected && w.file.prompt == .None &&
 		       (command != .Forward || i+1 < len(s.shapes)) && (command != .Backward || i > 0)
+	case .Layout, .Reset:
+		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
 	case .Redo:
@@ -303,6 +309,8 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Layout: return "Layout…"
+	case .Reset: return "Reset Slide"
 	case .Rectangle: return "Rectangle"
 	case .Ellipse: return "Ellipse"
 	case .Line: return "Line"
@@ -356,9 +364,15 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	if !command_available(w, command) {
 		return false
 	}
+	w.slide_layout.slide = 0
 	switch command {
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
+	case .Layout:
+		w.slide_layout.slide = w.selected
+		return true
+	case .Reset:
+		return deck.reset_slide(w.doc, w.selected, action_actor(origin)).changed
 	case .New:
 		return file_request_new(w)
 	case .Open:

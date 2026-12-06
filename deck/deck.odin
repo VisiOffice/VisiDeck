@@ -110,6 +110,7 @@ Error :: enum {
 	Alloc_Failed,
 	// The deck already holds MAX_SLIDES slides.
 	Deck_Full,
+	Picture_Too_Large,
 	Last_Slide,
 }
 
@@ -124,6 +125,7 @@ Title :: struct {
 Field :: Title
 
 Slide :: struct {
+	layout: Slide_Layout,
 	shapes: [dynamic]Shape,
 	id:    Slide_Id,
 	title: Title,
@@ -142,6 +144,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	layout: Layout_Change,
 	shape: Shape_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
@@ -159,6 +162,8 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	layout: Layout_Change,
+	expected_layout: Slide_Layout,
 	shape: Shape_Change,
 	shape_hash: u64,
 	kind:              Change_Kind,
@@ -205,6 +210,7 @@ Change_Kind :: enum {
 	Duplicate_Slide,
 	Delete_Slide,
 	Shape_Edit,
+	Layout,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -346,8 +352,9 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		slide.id = Slide_Id(next_id)
 		slide.title.info = {id = dagda.Object_Id(next_id + 1), role = ROLE_TITLE}
 		slide.title.text = texts[i]
-		slide.title.rect = DEFAULT_TITLE_RECT
-		slide.body.rect = DEFAULT_BODY_RECT
+		slide.layout = i == 0 ? .Title_Slide : .Title_and_Content
+		placement := layout_placement(slide.layout)
+		slide.title.rect, slide.body.rect = placement.title, placement.body
 		slide.notes.info = {id = dagda.Object_Id(NOTES_ID_START - u64(i)), role = ROLE_NOTES}
 		slide.body.info = {id = dagda.Object_Id(max(u64) - u64(i)), role = ROLE_BODY}
 		deck.order[i] = slide.id
@@ -817,6 +824,7 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	slide^ = {
 		id = Slide_Id(slide_id),
 		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title, rect = from.title.rect},
+		layout = from.layout,
 		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body, rect = from.body.rect},
 		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes},
 	}
@@ -1152,7 +1160,7 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 		}
 		for &sh in slide.shapes { sh.revision = deck.revision }
 		append(&deck.redo, Redo_Entry{
-			shape_hash = shape_list_hash(slide.shapes[:]), kind = .Delete_Slide, actor = actor, object = object,
+			expected_layout = slide.layout, shape_hash = shape_list_hash(slide.shapes[:]), kind = .Delete_Slide, actor = actor, object = object,
 			expected_notes_hash = text_hash(slide.notes.text), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
 			expected_hash = text_hash(slide.title.text), expected_body_hash = text_hash(slide.body.text),
 		})
@@ -1192,6 +1200,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
 	if change.kind == .Delete_Slide {
 		return undo_delete(deck, index, actor)
@@ -1269,12 +1278,13 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }
 	if entry.kind == .Delete_Slide {
 		id := Slide_Id(entry.object)
 		slide := slide_by_id(deck, id)
 		if slide == nil || deck.count == MIN_SLIDES ||
-		   slide.title.rect != entry.expected_rect || slide.body.rect != entry.expected_body_rect ||
+		   slide.layout != entry.expected_layout || slide.title.rect != entry.expected_rect || slide.body.rect != entry.expected_body_rect ||
 		   text_hash(slide.notes.text) != entry.expected_notes_hash || text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
 			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
 		}

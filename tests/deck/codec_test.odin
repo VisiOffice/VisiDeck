@@ -116,7 +116,7 @@ test_save_writes_the_documented_bytes :: proc(t: ^testing.T) {
 	size, size_err := deck.saved_size(&d)
 	testing.expect_value(t, size_err, deck.Codec_Error.None)
 	testing.expect_value(t, len(data), size)
-	expected := scenario.default_v4(scenario.GOLDEN[:], {1,0})
+	expected := scenario.default_v5(scenario.GOLDEN[:], {1,0}, true)
 	defer delete(expected)
 	testing.expect_value(t, len(data), len(expected))
 	for b, i in data {
@@ -214,11 +214,11 @@ test_document_size_limits :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths[:], limit)
 		return {size, err}
 	}
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 48) + 4
+	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 49) + 4
 	WASM_LIMIT :: int(max(i32))
 
 	testing.expect_value(t, size_of_doc({0, 0}), Size{OVERHEAD, .None})
-	testing.expect_value(t, size_of_doc({21, 17}), Size{len(scenario.GOLDEN) + 2*48, .None})
+	testing.expect_value(t, size_of_doc({21, 17}), Size{len(scenario.GOLDEN) + 2*49, .None})
 
 	// One title: the format's length field is 32 bits.
 	longest := int(max(u32))
@@ -368,7 +368,7 @@ test_load_keeps_ids_the_model_would_not_assign :: proc(t: ^testing.T) {
 	MAX :: max(u64)
 	want := build_doc_v2({{900, 7, "Ninth hundred", MAX, ""}, {12, 1 << 40, "Twelfth", MAX - 1, ""}})
 	defer delete(want)
-	expected := scenario.default_v4(want, {0,1})
+	expected := scenario.default_v5(want, {0,1})
 	defer delete(expected)
 	testing.expect_value(t, string(again), string(expected))
 }
@@ -444,14 +444,14 @@ test_other_versions_are_refused :: proc(t: ^testing.T) {
 	open_deck(t, &f)
 	defer deck.destroy(&f.d)
 
-	for version in ([]u32{0, 5, 0x0100_0000, max(u32)}) {
+	for version in ([]u32{0, 6, 0x0100_0000, max(u32)}) {
 		doc := build_doc({{1, 2, "A"}, {3, 4, "B"}}, version)
 		expect_rejected(t, &f, doc, .Unsupported_Version)
 		delete(doc)
 	}
 	// A later version is refused as such even when the rest of it is
 	// laid out in a way this reader cannot follow.
-	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 5, 0, 0, 0, 0xff, 0xff}
+	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 6, 0, 0, 0, 0xff, 0xff}
 	expect_rejected(t, &f, future[:], .Unsupported_Version)
 }
 
@@ -585,7 +585,7 @@ test_200_slide_v2_round_trip_and_201_refusal :: proc(t: ^testing.T) {
 	for &index, i in note_order {
 		index = i
 	}
-	expected := scenario.default_v4(full, note_order[:])
+	expected := scenario.default_v5(full, note_order[:])
 	defer delete(expected)
 	testing.expect_value(t, string(saved), string(expected))
 }
