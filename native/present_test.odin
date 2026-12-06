@@ -347,7 +347,7 @@ test_present_canvas_is_16_9_and_fills_screen :: proc(t: ^testing.T) {
 	testing.expect(t, math.abs(sheet9.bounds.width - 1920) < 0.01 && math.abs(sheet9.bounds.height - 1080) < 0.01)
 }
 
-@(private = "file")
+@(private = "file", thread_local)
 test_clock_ms: i64
 
 @(private = "file")
