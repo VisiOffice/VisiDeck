@@ -146,6 +146,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	move: Slide_Move,
 	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
@@ -166,6 +167,7 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	move: Slide_Move,
 	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
@@ -941,11 +943,10 @@ slide_index :: proc(deck: ^Deck, slide: Slide_Id) -> int {
 }
 
 // move_slide puts a slide at a zero-based position, shifting the
-// slides in between. Titles, their revisions and the undo history
-// are untouched, so targets taken before the move stay valid. Moving
+// slides in between. Field revisions stay valid through a move. Moving
 // a slide to where it already is changes nothing and emits no event.
-// A reorder is not part of any author's undo history.
-move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor) -> Error {
+// The editor panel leaves moves out of history. Sorter moves opt in.
+move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor, undoable := false) -> Error {
 	from := slide_index(deck, slide)
 	if from < 0 {
 		return .Unknown_Slide
@@ -956,14 +957,26 @@ move_slide :: proc(deck: ^Deck, slide: Slide_Id, index: int, actor: Actor) -> Er
 	if from == index {
 		return .None
 	}
+	if undoable {
+		if reserve(&deck.history, len(deck.history)+1) != nil || !reserve_undo_entry(deck) { return .Alloc_Failed }
+		step := index > from ? 1 : -1
+		move := Slide_Move{before_anchor = deck.order[from+step], after_anchor = deck.order[index], forward = step > 0}
+		clear_redo(deck, actor.author)
+		append(&deck.history, Change{kind=.Reorder, object=dagda.Object_Id(slide), move=move, actor=actor,
+		       before_revision=deck.revision, after_revision=deck.revision+1})
+	}
+	shift_slide(deck, slide, from, index, actor, .Reorder)
+	return .None
+}
+
+shift_slide :: proc(deck: ^Deck, slide: Slide_Id, from, index: int, actor: Actor, kind: Change_Kind) {
 	step := index > from ? 1 : -1
 	for i := from; i != index; i += step {
 		deck.order[i] = deck.order[i + step]
 	}
 	deck.order[index] = slide
 	deck.revision += 1
-	notify(deck, Event{kind = .Reorder, deck_revision = deck.revision, actor = actor, slide = slide})
-	return .None
+	notify(deck, Event{kind = kind, deck_revision = deck.revision, actor = actor, slide = slide})
 }
 
 // find_title discovers a field by the slide that owns it and its
@@ -1234,6 +1247,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if change.kind == .Reorder { return replay_move(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
@@ -1315,6 +1329,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Reorder { return replay_move(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }

@@ -269,8 +269,9 @@ selected slide one place with `deck.move_slide`. The selection is a slide ID,
 so it goes with the slide: the same headline stays on the canvas under the same
 element ID, with its caret. A direction with nowhere to go, up at the first
 position or down at the last, is the same element as a label and offers no
-action. A move is one deck revision, changes no title revision and is not in
-the undo history. A driver's move is recorded as the desktop author's agent,
+action. A panel move advances the deck revision and keeps title revisions
+and undo history intact. In Slide Sorter, dragging a thumbnail or choosing
+Move Up or Move Down adds one undo entry. A driver's move is recorded as the desktop author's agent,
 a local one as the person.
  A person who clicks the button
 while composing gives up the

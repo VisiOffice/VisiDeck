@@ -62,9 +62,8 @@ thumbnail_clip :: proc(rect, sheet: dagda.Rect) -> dagda.Rect {
 		max(0, min(rect.y+rect.height, sheet.y+sheet.height)-y)}
 }
 
-thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot, count: int, out: []dagda.Canvas_Element) -> (n: int) {
+thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: dagda.Rect, out: []dagda.Canvas_Element) -> (n: int) {
 	mask := w.thumbs.mask
-	sheet := thumbnail_bounds(slot, count)
 	colors := deck.palette(w.doc.theme)
 	number := fmt.bprintf(w.thumbs.numbers[slot][:], "%d", index+1)
 	out[n] = {info = {id = s.notes.info.id ~ mask, role = "thumbnail.number"}, kind = .Button, text = number,

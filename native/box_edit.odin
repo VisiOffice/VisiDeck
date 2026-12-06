@@ -179,6 +179,7 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
+	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
 	if key == .Escape && w.slide_layout.slide != 0 {
 		w.slide_layout.slide = 0

@@ -245,6 +245,7 @@ COMMAND_MENUS = {
     "view.toggle_notes": "View",
     "view.present": "View",
     "view.present_first": "View",
+    "view.slide_sorter": "View",
     "deck.add_slide": "Slide",
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
@@ -2391,7 +2392,7 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, present, first = open_items(agent)
+        toggle, notes_item, present, first, sorter = open_items(agent)
         assert (first["role"], first["text"]) == ("view.present_first", "Present from First Slide")
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
@@ -2410,7 +2411,7 @@ class CompactMenu(Duplicate):
         w.key("f10")
         w.key("left", 5)
         w.settle()
-        toggle, _, _, _ = open_items(agent)
+        toggle, _, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
         w.key("enter")
         w.settle()
@@ -3754,6 +3755,108 @@ def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path,
     print("[editor] themed fields, notes toggle, thumbnail arrows, nudges, focus clearing, shape deletion and hover tooltip passed")
 
 
+def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    path = tmp / "sorter-200.vdeck"
+    write_document(path, [(2*i-1, 2*i, f"Slide {i}") for i in range(1, 201)])
+    w = Window(binary, sock, capture, path)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def position(n, count=200):
+        assert agent.one(POSITION_ROLE)["text"] == f"Slide {n} of {count}"
+
+    def ids():
+        return [tile["id"] for tile in agent.elements(TITLE_ROLE)]
+
+    def pointer(event, point):
+        w.control(f"{event} {point[0]:.3f} {point[1]:.3f}")
+
+    try:
+        first_page = ids()
+        command("view.slide_sorter")
+        assert not agent.any(HEADLINE_ROLE) and ids() == first_page
+        assert len(agent.elements("thumbnail.background")) == 12
+        a, b, c = (agent.title(i)["bounds"] for i in (2, 4, 10))
+        assert a["y"] == b["y"] < c["y"] and a["x"] == c["x"] < b["x"]
+        w.click(*middle(agent.title(4)))
+        position(2)
+        for key, n in (("down", 6), ("right", 7), ("up", 3), ("left", 2), ("end", 200)):
+            w.key(key)
+            position(n)
+        assert ids() == list(range(386, 401, 2))
+        for key, n in (("pageup", 188), ("pagedown", 200), ("home", 1)):
+            w.key(key)
+            position(n)
+        for page in range(1, 17):
+            w.key("pagedown")
+            assert ids() == list(range(2*(page*12+1), 2*min(200, (page+1)*12)+1, 2))
+        w.key("home")
+        command("outline.page_down")
+        position(13)
+        command("outline.page_up")
+        assert ids() == first_page
+        w.key("tab")  # Dagda routes Enter to a focused button (Dagda #187).
+        w.key("enter")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1"
+
+        command("view.slide_sorter")
+        source = middle(agent.title(2))
+        dest = agent.title(10)["bounds"]
+        target = dest["x"] + dest["width"]*0.8, dest["y"] + dest["height"]/2
+        revision, depth = agent.status()
+        for cancel in (True, False):
+            pointer("down", source)
+            pointer("move", target)
+            marker = agent.one("sorter.insertion")
+            assert w.screenshot("sorter-drag").count(marker["bounds"], (60, 152, 255)) > 50
+            assert ids() == first_page and agent.status() == (revision, depth)
+            if cancel:
+                w.key("escape")
+            pointer("up", target)
+            assert not agent.any("sorter.insertion")
+            if cancel:
+                assert ids() == first_page and agent.status() == (revision, depth)
+        moved = first_page[1:5] + [2] + first_page[5:]
+        assert ids() == moved and agent.status() == (revision+1, depth+1)
+        position(5)
+        w.key("ctrl+z")
+        assert ids() == first_page and agent.status() == (revision+2, depth)
+        position(1)
+        w.key("ctrl+shift+z")
+        assert ids() == moved
+        w.key("delete")
+        position(5, 199)
+        w.key("ctrl+z")
+        position(5)
+        assert ids() == moved
+        # Page while holding a tile, then drop it on the next page.
+        pointer("down", middle(agent.title(2)))
+        pointer("move", target)
+        w.key("pagedown")
+        dest = agent.title(26)["bounds"]
+        next_page = dest["x"] + dest["width"]*0.8, dest["y"] + dest["height"]/2
+        pointer("move", next_page)
+        pointer("up", next_page)
+        position(13)
+        w.key("ctrl+z")
+        position(5)
+        assert ids() == moved
+        command(MOVE_UP_ROLE)
+        position(4)
+        command(MOVE_DOWN_ROLE)
+        position(5)
+        w.key("delete")
+        command(DUPLICATE_ROLE)
+        position(6)
+        command("view.slide_sorter")
+        assert agent.any(HEADLINE_ROLE) and not agent.any("sorter.open")
+    finally:
+        w.close()
+    print("[sorter] grid, paging, stable IDs, focused Enter, insertion marker, drag, cancel, history and slide commands passed")
+
+
 def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "format-picker"
     pptx = tmp / "formatted.pptx"
@@ -4904,6 +5007,15 @@ def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, captu
         w.settle()
         assert agent.one(NOTES_ROLE)["text"] == typed
 
+        # Style the second note paragraph, leaving the first plain.
+        w.click(*middle(agent.one(NOTES_ROLE)))
+        w.key("down")
+        w.key("end")
+        w.key("shift+home")
+        for shortcut in ("ctrl+b", "ctrl+i", "ctrl+u"):
+            w.key(shortcut)
+        click_command(w, agent, agent.one("format.align_right"))
+
         # Export PowerPoint carries the typed notes.
         choice.write_text(str(pptx_out))
         click_command(w, agent, agent.one("deck.export_pptx"))
@@ -4916,6 +5028,15 @@ def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, captu
             assert "ppt/notesSlides/notesSlide1.xml" in names, names
             notes_xml = zf.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8")
             assert "Cue one: Zoë &amp; café" in notes_xml and "Cue two" in notes_xml, notes_xml
+            ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+            root = ET.fromstring(notes_xml)
+            paragraph = next(p for p in root.findall(".//a:p", ns) if p.findtext("a:r/a:t", namespaces=ns) == "Cue two")
+            assert paragraph.find("a:pPr", ns).get("algn") == "r"
+            props = paragraph.find("a:r/a:rPr", ns)
+            assert (props.get("b"), props.get("i"), props.get("u")) == ("1", "1", "sng")
+            for i in range(1, 5):
+                assert f"ppt/notesSlides/notesSlide{i}.xml" in names
+                assert f"ppt/notesSlides/_rels/notesSlide{i}.xml.rels" in names
         soffice = shutil.which("soffice")
         if soffice:
             lo_dir = notes_dir / "lo-odp"
@@ -4941,6 +5062,23 @@ def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, captu
         assert w.quit() == 0
     finally:
         w.close()
+
+    imported = Window(binary, sock, capture, pptx_out, save_as_file=choice)
+    try:
+        imported.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        assert agent.one(NOTES_ROLE)["text"] == typed
+        imported.click(*middle(agent.one(NOTES_ROLE)))
+        imported.key("down")
+        imported.key("end")
+        imported.key("shift+home")
+        assert all(agent.one("toolbar." + style)["toggle"] == "on" for style in ("bold", "italic", "underline"))
+        reexport = notes_dir / "round-trip.pptx"
+        choice.write_text(str(reexport))
+        click_command(imported, agent, agent.one("deck.export_pptx"))
+        with zipfile.ZipFile(reexport) as zf:
+            assert zf.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8") == notes_xml
+    finally:
+        imported.close()
 
     # Reopen saved deck, verify notes, type unsaved extra note, wait for recovery copy, SIGKILL.
     w2 = Window(normal, sock, capture, doc, state_home=state_home)
@@ -5193,6 +5331,7 @@ def main() -> int:
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_thumbnails(binary, client, sock, capture_dir, tmp)
         check_editor_features(binary, client, sock, capture_dir, tmp)
+        check_sorter(binary, client, sock, capture_dir, tmp)
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)

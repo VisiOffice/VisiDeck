@@ -1476,7 +1476,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 7)
-	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
+	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
 	titles := [7]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

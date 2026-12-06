@@ -42,6 +42,7 @@ Command :: enum {
 	Toggle_Notes,
 	Present,
 	Present_First,
+	Slide_Sorter,
 	Add_Slide,
 	Duplicate,
 	Move_Up,
@@ -74,6 +75,7 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Slide_Sorter = .View,
 	.Bold=.Format, .Italic=.Format, .Underline=.Format, .Align_Left=.Format, .Align_Center=.Format, .Align_Right=.Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
@@ -107,6 +109,7 @@ TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Itali
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Slide_Sorter = "view.slide_sorter",
 	.Bold="format.bold", .Italic="format.italic", .Underline="format.underline", .Align_Left="format.align_left", .Align_Center="format.align_center", .Align_Right="format.align_right",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
@@ -209,6 +212,7 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
@@ -260,6 +264,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := format_selection(w)
 		return w.file.prompt == .None && f != nil
@@ -270,7 +275,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		s, sh, i := deck.find_shape(w.doc, w.box.selected)
 		return sh != nil && s.id == w.selected && w.file.prompt == .None &&
 		       (command != .Forward || i+1 < len(s.shapes)) && (command != .Backward || i > 0)
-	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Layout, .Reset:
+	case .Layout: return !w.sorter.active && w.file.prompt == .None && w.choosing == .None
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
@@ -286,8 +292,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return window_can_export_pptx(w)
 	case .Undo:
 		return deck.history_len(w.doc) > 0
-	case .Toggle_Toolbar, .Toggle_Notes:
-		return true
+	case .Toggle_Notes: return !w.sorter.active
+	case .Toggle_Toolbar: return true
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
 	case .Add_Slide:
@@ -326,6 +332,7 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Slide_Sorter: return w.sorter.active ? "Normal View" : "Slide Sorter"
 	case .Bold: return "Bold"
 	case .Italic: return "Italic"
 	case .Underline: return "Underline"
@@ -391,6 +398,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	}
 	w.slide_layout.slide = 0
 	switch command {
+	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))

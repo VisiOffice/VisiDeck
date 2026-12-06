@@ -42,6 +42,13 @@ moving a box, **Slide > Reset Slide** restores both boxes to the slide’s
 preset. Undo reverses either command in one step. Empty fields have grey
 editor hints. Pictures inserted from a file may be up to 25 MB each.
 
+Choose **View > Slide Sorter** to arrange slides in a thumbnail grid. Drag
+a slide to the insertion marker, or use Move Up and Move Down. **Ctrl+Z**
+undoes a move. Arrow keys select a slide, and Page Up and Page Down change
+pages, including during a drag. **Open Slide** returns to the editor.
+PowerPoint exports include a notes page for every slide and preserve the
+character styles and paragraph alignment of speaker notes.
+
 Choose a palette from **Design**. The current theme is marked in the menu.
 Changing it updates every slide and sets the default colours for new shapes.
 Shapes already in the deck keep their individual colours.

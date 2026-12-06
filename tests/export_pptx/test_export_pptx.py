@@ -306,9 +306,20 @@ def check_speaker_notes(cli: Path, tmp: Path) -> None:
         assert "ppt/notesMasters/_rels/notesMaster1.xml.rels" in names, names
         assert "ppt/notesSlides/notesSlide1.xml" in names, names
         assert "ppt/notesSlides/_rels/notesSlide1.xml.rels" in names, names
-        assert "ppt/notesSlides/notesSlide2.xml" not in names, names
+        assert "ppt/notesSlides/notesSlide2.xml" in names, names
         assert "ppt/notesSlides/notesSlide3.xml" in names, names
         assert "ppt/notesSlides/_rels/notesSlide3.xml.rels" in names, names
+
+        def targets(part):
+            return {rel.attrib["Type"].rsplit("/", 1)[-1]: rel.attrib["Target"]
+                    for rel in ET.fromstring(zf.read(part))}
+
+        for number in range(1, 4):
+            forward = targets(f"ppt/slides/_rels/slide{number}.xml.rels")
+            back = targets(f"ppt/notesSlides/_rels/notesSlide{number}.xml.rels")
+            assert forward["notesSlide"] == f"../notesSlides/notesSlide{number}.xml"
+            assert back["slide"] == f"../slides/slide{number}.xml"
+            assert back["notesMaster"] == "../notesMasters/notesMaster1.xml"
 
     verify_libreoffice_pdf(
         out1,

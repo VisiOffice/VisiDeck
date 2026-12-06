@@ -41,6 +41,17 @@ thumbnail_rebuild_200_slides :: proc(t: ^testing.T) {
 	}
 	ms := f64(time.tick_since(started)) / f64(time.Millisecond) / RUNS
 	fmt.printfln("Thumbnail rebuild: %.3f ms/frame (%d slides, 600 shapes, %d visible slides, %d page changes; canvas build + resolve)", ms, count, OUTLINE_PAGE_SIZE, RUNS)
+	sorter_toggle(w)
+	started = time.tick_now()
+	for i in 0..<RUNS {
+		w.selected = order[(i % (count / OUTLINE_PAGE_SIZE))*OUTLINE_PAGE_SIZE]
+		frame, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+		if !testing.expect(t, ok) { return }
+		dagda.frame_destroy(&frame)
+	}
+	ms = f64(time.tick_since(started)) / f64(time.Millisecond) / RUNS
+	fmt.printfln("Slide Sorter rebuild: %.3f ms/frame (200 slides, 600 shapes, %d visible, %d page changes; canvas build + resolve)", ms, OUTLINE_PAGE_SIZE, RUNS)
+	sorter_toggle(w)
 	// Measure the first frame after a commit separately: revision-dependent
 	// driver and view IDs are also synchronized on this path.
 	edit_time: time.Duration

@@ -244,6 +244,7 @@ Window :: struct {
 	format: Format_View,
 	shapes: Shape_View,
 	thumbs: Thumbnails,
+	sorter: Sorter,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	box: Box_Edit,
@@ -374,10 +375,11 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 6 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: 8 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
+		&w.sorter.command, &w.sorter.open, &w.sorter.marker,
 		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
 		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.slide_layout.hints[0], &w.slide_layout.hints[1],
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
@@ -532,6 +534,7 @@ sync_view_ids :: proc(w: ^Window) {
 window_sync :: proc(w: ^Window) {
 	order, count := deck.slide_order(w.doc)
 	if w.count == 0 {
+		w.sorter.drag = {}
 		w.box.selected, w.box.drag = 0, {}
 	}
 	if w.count == 0 || w.ids_revision != w.doc.revision {
@@ -664,7 +667,7 @@ window_move :: proc(w: ^Window, slide: deck.Slide_Id, step: int, actor := PERSON
 	if !found || to < 0 || to >= count {
 		return false
 	}
-	return deck.move_slide(w.doc, slide, to, actor) == .None
+	return deck.move_slide(w.doc, slide, to, actor, undoable=w.sorter.active) == .None
 }
 
 window_move_selected :: proc(w: ^Window, step: int, actor := PERSON) -> bool {
@@ -882,6 +885,7 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return false
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if w.sorter.active && id == w.sorter.open { return sorter_toggle(w) }
 		if s, field := deck.field_by_id(w.doc, id ~ w.thumbs.mask); field != nil && field == &s.notes {
 			w.selected, w.thumbs.navigating = s.id, true
 			return true
@@ -931,8 +935,18 @@ field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapsh
 outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 	selected = deck.slide_index(w.doc, w.selected)
 	first = selected / OUTLINE_PAGE_SIZE * OUTLINE_PAGE_SIZE
+	if w.sorter.active && w.sorter.drag.slide != 0 && w.sorter.drag.revision == w.doc.revision { first = w.sorter.drag.page }
 	end = min(first + OUTLINE_PAGE_SIZE, deck.slide_count(w.doc))
 	return
+}
+
+page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_Element) -> int {
+	if count <= OUTLINE_PAGE_SIZE { return 0 }
+	out[0] = {info={id=w.page_up_id, role="outline.page_up"}, kind=start > 0 ? .Button : .Label,
+	          text="Page Up", bounds={16, 524, 160, 32}}
+	out[1] = {info={id=w.page_down_id, role="outline.page_down"}, kind=end < count ? .Button : .Label,
+	          text="Page Down", bounds={184, 524, 160, 32}}
+	return 2
 }
 
 // window_canvas describes the window from the deck as it is now. The
@@ -957,6 +971,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	w.label_styles[0] = {}
 	w.label_styles[1] = {}
+	if w.sorter.active { return sorter_canvas(w) }
 	// This first editor frame covers Escape, the Exit button and the end
 	// of the show. Only the original slide may receive its saved session.
 	if w.present_focus_id != 0 {
@@ -968,7 +983,6 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n := 0
 	order, count := deck.slide_order(w.doc)
 	index, start, end := outline_page(w)
-	paged := count > OUTLINE_PAGE_SIZE
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
@@ -979,22 +993,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.format.styled[2] = styled_entry(s.notes.info.id,s.notes.format)
 	box_sync(w, title, body, headline)
 	for slide, slot in order[start:end] {
-		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, count, w.elements[n:])
+		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, thumbnail_bounds(slot,count), w.elements[n:])
 	}
-	if paged {
-		w.elements[n] = {
-			info = {id = w.page_up_id, role = "outline.page_up"},
-			kind = start > 0 ? .Button : .Label, text = "Page Up",
-			bounds = {x = 16, y = 524, width = 160, height = 32},
-		}
-		n += 1
-		w.elements[n] = {
-			info = {id = w.page_down_id, role = "outline.page_down"},
-			kind = end < count ? .Button : .Label, text = "Page Down",
-			bounds = {x = 184, y = 524, width = 160, height = 32},
-		}
-		n += 1
-	}
+	n += page_elements(w, start, end, count, w.elements[n:])
 	slide_bounds := editor_slide_bounds(w)
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
@@ -1074,6 +1075,7 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
 	if ev.phase == .Press { w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id) }
 	if ev.phase != .Press || !w.thumbs.navigating {

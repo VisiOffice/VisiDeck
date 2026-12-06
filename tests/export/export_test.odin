@@ -323,7 +323,7 @@ test_export_pptx_speaker_notes :: proc(t: ^testing.T) {
 	}) {
 		testing.expectf(t, strings.contains(raw, entry), "missing PPTX notes entry %q", entry)
 	}
-	testing.expect(t, !strings.contains(raw, "notesSlide2.xml"), "slide without notes should not emit notesSlide2.xml")
+	testing.expect(t, strings.contains(raw, "notesSlide2.xml"), "an empty slide has its own notes page")
 	testing.expect(t, strings.contains(raw, "<p:notesMasterIdLst>"))
 	testing.expect(t, strings.contains(raw, "presentationml.notesMaster+xml"))
 	testing.expect(t, strings.contains(raw, "presentationml.notesSlide+xml"))
