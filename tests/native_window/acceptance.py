@@ -2923,6 +2923,13 @@ def window_info_fields(reply: str) -> dict[str, str]:
     return fields
 
 
+def present_controls(agent):
+    """The whole auto-hiding bar as observed in a single frame."""
+    controls = {e["role"]: e for e in agent.elements() if e["role"] in PRESENT_CONTROL_ROLES}
+    assert not controls or set(controls) == set(PRESENT_CONTROL_ROLES), controls
+    return controls
+
+
 class PresentMode(Duplicate):
     """Present mode on a copy of the six-slide project update, in the
     normal executable: started from the toolbar and from View, moved
@@ -2940,25 +2947,13 @@ class PresentMode(Duplicate):
     def control(self, name: str) -> dict:
         return self.agent.one(f"present.{name}")
 
-    def controls_visible(self) -> bool:
-        # One inspect reads one frame; four separate reads could straddle the
-        # moment the bar hides.
-        roles = {el.get("role") for el in self.agent.elements()}
-        present = [role in roles for role in PRESENT_CONTROL_ROLES]
-        assert all(present) or not any(present), present
-        return all(present)
-
-    def reveal_controls(self) -> None:
+    def reveal_controls(self):
         self.window.control("move 400.00 300.00")
-        deadline = time.monotonic() + 3.0
-        while not self.controls_visible():
-            assert time.monotonic() < deadline, "present controls did not appear after pointer move"
-            time.sleep(0.01)
+        return await_state(lambda: present_controls(self.agent), "Present controls after pointer motion", 3)
 
     def click(self, name: str) -> None:
-        if not self.controls_visible():
-            self.reveal_controls()
-        self.window.click(*middle(self.control(name)))
+        controls = present_controls(self.agent) or self.reveal_controls()
+        self.window.click(*middle(controls[f"present.{name}"]))
         self.window.settle()
 
     def shown(self) -> tuple[str, str]:
@@ -2976,12 +2971,13 @@ class PresentMode(Duplicate):
         assert not agent.any(PRESENT_END_ROLE), agent.any(PRESENT_END_ROLE)
         for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, NOTES_ROLE, NOTES_PLACEHOLDER_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
             assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
-        vis = self.controls_visible()
+        bar = present_controls(agent)
+        vis = bool(bar)
         if controls is not None:
             assert vis == controls, (vis, controls)
         if vis:
-            assert self.place() == f"{at + 1} of {len(slides)}", (self.place(), at)
-            kinds = tuple(self.agent.one(r)["kind"] for r in PRESENT_CONTROL_ROLES)
+            assert bar["present.position"]["text"] == f"{at + 1} of {len(slides)}", bar
+            kinds = tuple(bar[r]["kind"] for r in PRESENT_CONTROL_ROLES)
             assert kinds == ("button", "button", "button", "button"), kinds
         image = self.window.screenshot(f"present-{name}")
         title = agent.one(PRESENT_TITLE_ROLE)
@@ -3129,8 +3125,8 @@ class PresentMode(Duplicate):
 
         # A driver cannot move the person's presentation, and Ctrl+Z
         # undoes nothing while presenting.
-        self.reveal_controls()
-        code, reply = agent.call("invoke", str(self.control("next")["id"]), "activate")
+        bar = self.reveal_controls()
+        code, reply = agent.call("invoke", str(bar["present.next"]["id"]), "activate")
         assert code != 0 and reply["ok"] is False, reply
         w.key("ctrl+z")
         w.settle()
@@ -3188,8 +3184,8 @@ class PresentMode(Duplicate):
             if exit_key:
                 leave = "key escape"
             else:
-                self.reveal_controls()
-                x, y = middle(self.control("exit"))
+                bar = self.reveal_controls()
+                x, y = middle(bar["present.exit"])
                 leave = f"click {x:.2f} {y:.2f}"
             w.batch(leave, "text X")
             w.settle()
@@ -3220,8 +3216,7 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert abs(sheet["width"] - win_w) <= 2.0 or abs(sheet["height"] - win_h) <= 2.0, (sheet, win_w, win_h)
 
         # Controls and system pointer absent/hidden in full screen before any pointer motion.
-        for role in PRESENT_CONTROL_ROLES:
-            assert not agent.any(role), (role, agent.any(role))
+        assert not present_controls(agent)
         wait_for_cursor(w, "Hidden")
 
         # Present title and body have no box or border pixels.
@@ -3239,23 +3234,18 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         w.settle()
         second_title = agent.one(PRESENT_TITLE_ROLE)["text"]
         assert second_title != first_title
-        for role in PRESENT_CONTROL_ROLES:
-            assert not agent.any(role), (role, agent.any(role))
+        assert not present_controls(agent)
 
         # Pointer move shows all four controls as uniform buttons in a corner and restores cursor.
         w.control("move 400.00 300.00")
-        deadline = time.monotonic() + 3.0
-        while not all(agent.any(r) for r in PRESENT_CONTROL_ROLES):
-            assert time.monotonic() < deadline, "controls did not appear after pointer move"
-            time.sleep(0.01)
+        bar = await_state(lambda: present_controls(agent), "controls after pointer motion", 3)
         wait_for_cursor(w, "Default")
-        kinds = tuple(agent.one(r)["kind"] for r in PRESENT_CONTROL_ROLES)
-        assert kinds == ("button", "button", "button", "button"), kinds
-        assert agent.one("present.position")["text"] == "2 of 4"
+        assert all(e["kind"] == "button" for e in bar.values()), bar
+        assert bar["present.position"]["text"] == "2 of 4"
 
         # After the short timeout (1500ms) with no motion, controls and cursor hide again.
         deadline = time.monotonic() + 3.0
-        while any(agent.any(r) for r in PRESENT_CONTROL_ROLES):
+        while present_controls(agent):
             assert time.monotonic() < deadline, "controls did not hide after timeout"
             time.sleep(0.02)
         wait_for_cursor(w, "Hidden")
@@ -4663,6 +4653,15 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         check_caption_appearance(w, agent, doc, tmp, choice)
         assert w.quit() == 0
         w = Window(binary, sock, capture, doc)
+        # #206: sample well inside the field, away from the text and its border.
+        caption = next(e for e in agent.elements("slide.text_box") if e["text"].endswith("!"))
+        bounds = caption["bounds"]
+        patch = dict(x=bounds["x"] + bounds["width"] - 18, y=bounds["y"] + 9, width=10, height=10)
+        for focused in (False, True):
+            if focused:
+                w.click(*middle(caption))
+            await_state(lambda: w.screenshot(f"caption-transparent-{focused}").count(patch, (226, 52, 131)) >= 90,
+                        "photo visible through the editable caption")
         for role, threshold in (("thumbnail.text_box", 2), ("present.text_box", 25)):
             if role.startswith("present"):
                 w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))

@@ -404,11 +404,4 @@ Run the same checks with the offscreen driver using
 
 ### Transparent editable field backgrounds
 
-On Dagda v0.4.5 (`c699bf4`), put a magenta `.Rectangle` behind a `.Label`.
-Include the label ID in `App.editable_text_targets` and set its
-`Field_Editing_Colors.background` to `sdl.Color{0, 0, 0, 0}`. With SDL's
-software renderer the field interior turns black. Pixels away from the text
-and caret should retain the underlying magenta when focused and unfocused.
-The captioned-photo acceptance scenario reproduces this with a PNG under the
-label. Present and the thumbnail show the image through the caption.
-[Dagda issue #206](https://github.com/dagda-framework/dagda/issues/206)
+Dagda v0.6.0 composites an editable caption over the picture when its field background is transparent. The captioned-photo acceptance check samples the picture inside both the focused and unfocused field. [Dagda #206](https://github.com/dagda-framework/dagda/issues/206)
