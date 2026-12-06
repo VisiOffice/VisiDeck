@@ -104,6 +104,17 @@ by one pixel at 96 dpi. Hold Shift for ten pixels. Dagda v0.3.7 sends
 arrows to the active text field first and exposes only Left and Right to
 the window's navigation-key callback. Vertical nudges need a host hook.
 
+The Insert menu adds graphics above the text boxes. Each shape has its own
+stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
+`bring_forward`, and `send_backward`. Filled shapes accept `set_fill`; outlines
+accept `set_outline` and `set_outline_width`. Colors use `#RRGGBBAA` and
+dimensions use decimal EMU. Rectangles also accept `set_corner_radius`.
+For a line, `set_line_points` takes four comma-separated EMU coordinates in
+start-x, start-y, end-x, end-y order. All edits support preview and stale-target
+checks. The native editor and Present draw the stored graphics through Dagda.
+Use **Edit > Delete** for a selected shape. Physical Delete outside text editing
+is tracked in [Dagda issue 112](https://github.com/dagda-framework/dagda/issues/112).
+
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.
@@ -212,7 +223,7 @@ the desktop author's agent, a local one is the person, under one author ID.
 At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 3 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 4 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same

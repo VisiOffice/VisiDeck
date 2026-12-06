@@ -23,6 +23,13 @@ valid_rect :: proc(rect: Box_Rect) -> bool {
 }
 
 check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) -> Commit_Result {
+	_, sh, _ := find_shape(deck, box.id)
+	if sh != nil {
+		err: Error
+		if sh.revision != box.base_revision { err = .Stale_Revision }
+		else if !valid_rect(rect) { err = .Invalid_Position }
+		return {revision=sh.revision, err=err}
+	}
 	field, err := resolve(deck, box)
 	if field == nil {
 		return {err = err}
@@ -37,6 +44,11 @@ set_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, acto
 	check := check_box_rect(deck, box, rect)
 	if check.err != .None {
 		return check
+	}
+	if _, sh, i := find_shape(deck, box.id); sh != nil {
+		next := sh^
+		next.rect = rect
+		return modify_shape(deck, box, next, i, actor)
 	}
 	_, field := field_by_id(deck, box.id)
 	if field.rect == rect {

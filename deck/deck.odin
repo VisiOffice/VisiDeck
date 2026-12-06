@@ -124,6 +124,7 @@ Title :: struct {
 Field :: Title
 
 Slide :: struct {
+	shapes: [dynamic]Shape,
 	id:    Slide_Id,
 	title: Title,
 	body:  Field,
@@ -141,6 +142,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	shape: Shape_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -157,6 +159,8 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	shape: Shape_Change,
+	shape_hash: u64,
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect, expected_body_rect: Box_Rect,
@@ -200,6 +204,7 @@ Change_Kind :: enum {
 	Add_Slide,
 	Duplicate_Slide,
 	Delete_Slide,
+	Shape_Edit,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -235,6 +240,7 @@ Event :: struct {
 	actor:         Actor,
 	slide:         Slide_Id,
 	title:         Title_Snapshot,
+	shape:         dagda.Object_Id,
 }
 
 // Observers are called synchronously, in registration order, exactly
@@ -252,6 +258,9 @@ Observer_Slot :: struct {
 // count entries of order are in use. A zero slide ID marks a free
 // storage slot. Each live slide stays in its slot until removed.
 Deck :: struct {
+	pictures: [dynamic]Picture,
+	shape_cursor: u64,
+	shape_ids: map[u64]bool, // reserved for the lifetime of this document
 	allocator: mem.Allocator,
 	revision:  dagda.Revision,
 	count:     int,
@@ -353,6 +362,7 @@ clear_history :: proc(deck: ^Deck) {
 		delete(change.before, deck.allocator)
 	}
 	for removed in deck.deleted {
+		delete(removed.slide.shapes)
 		delete(removed.slide.title.text, deck.allocator)
 		delete(removed.slide.body.text, deck.allocator)
 		delete(removed.slide.notes.text, deck.allocator)
@@ -362,7 +372,11 @@ clear_history :: proc(deck: ^Deck) {
 }
 
 destroy :: proc(deck: ^Deck) {
+	for asset in deck.pictures { delete(asset.bytes, deck.allocator) }
+	delete(deck.pictures)
+	delete(deck.shape_ids)
 	for &slide in deck.slides {
+		delete(slide.shapes)
 		delete(slide.title.text, deck.allocator)
 		delete(slide.body.text, deck.allocator)
 		delete(slide.notes.text, deck.allocator)
@@ -490,6 +504,9 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 		if slide.id == 0 {
 			continue
 		}
+		for sh in slide.shapes {
+			if u64(sh.id) == id { return true }
+		}
 		if u64(slide.id) == id || u64(slide.title.info.id) == id || u64(slide.body.info.id) == id || u64(slide.notes.info.id) == id {
 			return true
 		}
@@ -500,6 +517,7 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 // Ids is every ID a deck uses, apart by kind: slide and title IDs,
 // which new slides and titles are numbered after, and body IDs.
 Ids :: struct {
+	shapes: map[u64]bool,
 	structural: [2 * MAX_SLIDES]u64,
 	n:          int,
 	bodies:     [MAX_SLIDES]u64,
@@ -513,6 +531,7 @@ Ids :: struct {
 }
 
 ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
+	ids.shapes = deck.shape_ids
 	ids.deleted = deck.deleted[:]
 	for slide in deck.slides {
 		if slide.id == 0 {
@@ -530,6 +549,7 @@ ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 }
 
 ids_has :: proc(ids: ^Ids, id: u64) -> bool {
+	if ids.shapes[id] { return true }
 	for removed in ids.deleted {
 		slide := removed.slide
 		if id == u64(slide.id) || id == u64(slide.title.info.id) || id == u64(slide.body.info.id) || id == u64(slide.notes.info.id) {
@@ -782,6 +802,14 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		delete(body, deck.allocator)
 		return {}, notes_err
 	}
+	shapes: [dynamic]Shape
+	if len(from.shapes) != 0 {
+		shapes.allocator = deck.allocator
+		if !reserve_shape_ids(deck, len(from.shapes)) || reserve(&shapes, len(from.shapes)) != nil {
+			delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+			return {}, .Alloc_Failed
+		}
+	}
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
@@ -791,6 +819,15 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title, rect = from.title.rect},
 		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body, rect = from.body.rect},
 		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes},
+	}
+	slide.shapes = shapes
+	for original in from.shapes {
+		next := original
+		next.id = fresh_shape_id(deck)
+		deck.shape_ids[u64(next.id)] = true
+		deck.shape_cursor = u64(next.id) + 1
+		next.revision = deck.revision
+		append(&slide.shapes, next)
 	}
 	at := 0
 	for id, i in deck.order[:deck.count] {
@@ -1072,12 +1109,15 @@ rebase_history :: proc(deck: ^Deck, id: dagda.Object_Id, old_revision, new_revis
 // author supersedes everything they had undone. Other authors' redo
 // entries stay; they conflict on revision if the field moved on.
 clear_redo :: proc(deck: ^Deck, author: Author_Id) {
+	check_images := false
 	for i := len(deck.redo) - 1; i >= 0; i -= 1 {
 		if deck.redo[i].actor.author == author {
+			check_images = check_images || deck.redo[i].kind == .Shape_Edit
 			delete(deck.redo[i].text, deck.allocator)
 			ordered_remove(&deck.redo, i)
 		}
 	}
+	if check_images { collect_pictures(deck) }
 }
 
 undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
@@ -1110,8 +1150,9 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 			rebase_history(deck, field.info.id, field.revision, deck.revision)
 			field.revision = deck.revision
 		}
+		for &sh in slide.shapes { sh.revision = deck.revision }
 		append(&deck.redo, Redo_Entry{
-			kind = .Delete_Slide, actor = actor, object = object,
+			shape_hash = shape_list_hash(slide.shapes[:]), kind = .Delete_Slide, actor = actor, object = object,
 			expected_notes_hash = text_hash(slide.notes.text), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
 			expected_hash = text_hash(slide.title.text), expected_body_hash = text_hash(slide.body.text),
 		})
@@ -1151,6 +1192,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
 	if change.kind == .Delete_Slide {
 		return undo_delete(deck, index, actor)
 	}
@@ -1227,6 +1269,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }
 	if entry.kind == .Delete_Slide {
 		id := Slide_Id(entry.object)
 		slide := slide_by_id(deck, id)
@@ -1235,6 +1278,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		   text_hash(slide.notes.text) != entry.expected_notes_hash || text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
 			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
 		}
+		if shape_list_hash(slide.shapes[:]) != entry.shape_hash { return {err=.Redo_Conflict, object=entry.object} }
 		err := apply_delete(deck, id, actor, index)
 		return {err = err, object = entry.object, revision = deck.revision}
 	}

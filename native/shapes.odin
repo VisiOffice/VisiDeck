@@ -1,0 +1,103 @@
+package main
+
+import "core:os"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
+import deck "../deck"
+
+Shape_View :: struct {
+	graphics: [deck.MAX_SLIDE_SHAPES]sdlhost.Graphic,
+	images: [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
+	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
+	commands: [Command]dagda.Object_Id,
+	picture_slide: deck.Slide_Id,
+	picture_actor: deck.Actor,
+}
+
+default_shape :: proc(kind: deck.Shape_Kind) -> deck.Shape {
+	return {kind = kind, rect = {4_572_000, 2_286_000, 3_048_000, 1_714_500},
+	        fill = {76, 152, 219, 255}, outline = {26, 64, 105, 255}, outline_width = 28_575,
+	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = 12}
+}
+
+shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor: deck.Actor, bytes: []u8 = nil) -> bool {
+	id, err := deck.insert_shape(w.doc, slide, shape, actor, bytes, shape.kind == .Picture)
+	if err != .None {
+		return false
+	}
+	if slide == w.selected {
+		w.box.selected = id
+	}
+	return true
+}
+
+shape_picture_chosen :: proc(w: ^Window, path: string) {
+	bytes, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		file_set_message(w, "Could not read the picture.")
+		return
+	}
+	defer delete(bytes)
+	if !deck.picture_format_ok(bytes) {
+		file_set_message(w, "Choose a PNG or JPEG picture.")
+		return
+	}
+	sh := default_shape(.Picture)
+	if !shape_insert(w, w.shapes.picture_slide, sh, w.shapes.picture_actor, bytes) {
+		file_set_message(w, "Could not insert the picture on its slide.")
+	} else {
+		file_set_message(w, "")
+	}
+}
+
+shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
+	#partial switch command {
+	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle), actor)
+	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse), actor)
+	case .Line: return shape_insert(w, w.selected, default_shape(.Line), actor)
+	case .Picture:
+		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
+		return window_choose_file(w, .Picture)
+	}
+	_, sh, i := deck.find_shape(w.doc, w.box.selected)
+	if sh == nil {
+		return false
+	}
+	target := dagda.Action_Target{id = sh.id, base_revision = sh.revision}
+	#partial switch command {
+	case .Shape_Delete: return deck.delete_shape(w.doc, target, actor).changed
+	case .Forward: return deck.restack_shape(w.doc, target, i+1, actor).changed
+	case .Backward: return deck.restack_shape(w.doc, target, i-1, actor).changed
+	}
+	return false
+}
+
+shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out: []dagda.Canvas_Element, editor: bool) -> int {
+	s := deck.slide_by_id(w.doc, slide)
+	if s == nil {
+		return 0
+	}
+	roles := deck.SHAPE_ROLES
+	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
+	scale := sheet.width / deck.SLIDE_WIDTH_EMU
+	for sh, i in s.shapes {
+		rect := sh.rect
+		if editor && sh.id == w.box.drag.target.id {
+			rect = w.box.drag.preview
+		}
+		out[i] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = deck.slide_bounds(rect, sheet)}
+		g := sdlhost.Graphic{id = sh.id, fill = sh.fill, stroke = sh.outline, stroke_width = f32(sh.outline_width)*scale,
+			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},
+			end = {f32((sh.line_ends>>2)&1), f32((sh.line_ends>>3)&1)}}
+		if sh.kind == .Picture {
+			pic := deck.picture_by_hash(w.doc, sh.image)
+			g.image_id = deck.get_u64(pic.hash[:], 0)
+			w.shapes.images[i] = {id = g.image_id, bytes = pic.bytes, format = pic.bytes[0]==0x89 ? .PNG : .JPEG}
+		}
+		w.shapes.graphics[i] = g
+		if editor {
+			w.shapes.zones[i+2] = {id = sh.id, band = 3, handle_size = BOX_HANDLE_SIZE}
+		}
+	}
+	return len(s.shapes)
+}

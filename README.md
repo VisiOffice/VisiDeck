@@ -47,6 +47,12 @@ Its launcher, icon and MIME registration live under `~/.local/share`.
 Run `./scripts/uninstall.sh` from the checkout to remove the app and its
 desktop integration. Your saved decks stay in place.
 
+Use **Insert** to add a rectangle, ellipse, line, or PNG or JPEG picture. Drag a
+shape to move it or drag a handle to resize it. **Edit > Bring Forward** and
+**Send Backward** move it one place in the drawing order. **Edit > Delete**
+removes the selected shape. Each operation can be undone with **Ctrl+Z**.
+Pictures are embedded, so the deck travels with its images.
+
 **Never lose work.** About two seconds after your last edit, VisiDeck writes a
 private recovery copy in `$XDG_STATE_HOME/visideck/recovery/` (by default,
 `~/.local/state/visideck/recovery/`). After a crash, reopen the same file, or
@@ -96,8 +102,10 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Saves write format version 3. Each slide record contains the slide ID, its
-title and body fields, their rectangles, and its speaker notes field. Every
+Saves write format version 4. Each slide record contains the slide ID, its title
+and body fields and their rectangles, its speaker notes, and up to 200 shapes
+in back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
+document stores each referenced image once. Every
 field has a stable ID and length-prefixed UTF-8 text. Rectangles use signed
 32-bit English Metric Units (EMU) measured from the top left of a
 12,192,000 × 6,858,000 slide. The file starts with `VISIDECK`, a version and
@@ -105,8 +113,9 @@ a slide count, and ends with a CRC-32. Integers are little-endian.
 
 Opening a v1 or v2 document preserves its IDs, order and text. Each slide
 receives the default rectangles and empty notes with a fresh ID. V1 slides
-also receive an empty body. Saving records those IDs in v3. Earlier readers
-report `Unsupported_Version` when opening a v3 file.
+also receive an empty body. A v3 slide keeps its layout and notes and starts with
+an empty shape list. Saving records these fields in v4. Earlier readers
+report `Unsupported_Version` when opening a v4 file.
 
 On reopen:
 

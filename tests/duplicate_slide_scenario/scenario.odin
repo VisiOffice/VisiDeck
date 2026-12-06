@@ -262,6 +262,7 @@ holds_expected :: proc(document: []u8) -> Outcome {
 run :: proc() -> Outcome {
 	d: deck.Deck
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	doc: [MAX_DOCUMENT]u8
 	defer deck.destroy(&d)
 	n, built := build(&d, &b, doc[:])

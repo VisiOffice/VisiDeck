@@ -496,6 +496,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
 		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, bounds.width), bounds = bounds}
 		n += 1
+		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 	}
 	w.label_styles[0] = w.present.label_styles[0]
 	w.label_styles[1] = w.present.label_styles[1]

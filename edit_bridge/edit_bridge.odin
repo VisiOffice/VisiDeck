@@ -10,9 +10,6 @@ EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
 
-// Three text fields and two positionable boxes per slide.
-MAX_EDITS :: 5 * deck.MAX_SLIDES
-
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
 // against and delegates directly to deck.
@@ -25,7 +22,10 @@ MAX_EDITS :: 5 * deck.MAX_SLIDES
 Bridge :: struct {
 	d:     ^deck.Deck,
 	count: int,
-	edits: [MAX_EDITS]dagda.Advertised_Edit,
+	edits: []dagda.Advertised_Edit,
+	owned: [dynamic]dagda.Advertised_Edit,
+	window: bool,
+	body_on: deck.Slide_Id,
 }
 
 // Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
@@ -73,8 +73,17 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 
 // Preserve presentation order for title/body text discovery. Additional
 // capabilities follow: title geometry, body geometry, and speaker notes.
-advertise :: proc(d: ^deck.Deck, body_on: deck.Slide_Id = 0) -> (edits: [MAX_EDITS]dagda.Advertised_Edit, count: int, err: deck.Error) {
+refresh :: proc(b: ^Bridge) -> deck.Error {
+	d, body_on := b.d, b.body_on
 	order, n := deck.slide_order(d)
+	if b.window {
+		for &entry in b.edits[:b.count] { entry = {} }
+	} else {
+		max_edits := 5*n + (1+len(SHAPE_EDITS))*deck.shape_count(d)
+		if resize(&b.owned, max_edits) != nil { return .Alloc_Failed }
+		b.edits = b.owned[:]
+	}
+	edits := b.edits
 	// An optional slide restricts body edits to the visible body in the window.
 	boxes := body_on == 0 ? 2 * n : n + 1
 	text_at, extra_at := 0, boxes
@@ -91,14 +100,28 @@ advertise :: proc(d: ^deck.Deck, body_on: deck.Slide_Id = 0) -> (edits: [MAX_EDI
 		}
 		edits[extra_at] = {object_id = slide.notes.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
 		extra_at += 1
+		if body_on == 0 || slide_id == body_on {
+			for sh in slide.shapes {
+				edits[extra_at] = {object_id=sh.id, edit=EDIT_SET_RECT, argument=.Rect}
+				extra_at += 1
+				for op in SHAPE_EDITS {
+					if shape_supports(sh.kind, op.name) {
+						edits[extra_at] = {object_id=sh.id, edit=op.name, argument=op.argument}
+						extra_at += 1
+					}
+				}
+			}
+		}
 	}
-	return edits, extra_at, .None
+	b.count = extra_at
+	return .None
 }
 
-// refresh rebuilds the advertised table from the deck. It cannot fail
-// for an open deck: every slide has one title with the role ROLE_TITLE.
-refresh :: proc(b: ^Bridge) {
-	b.edits, b.count, _ = advertise(b.d)
+// A window supplies a stable table for Dagda to borrow throughout the run.
+// Headless callers own a growable discovery table and release it with destroy.
+destroy :: proc(b: ^Bridge) {
+	delete(b.owned)
+	b^ = {}
 }
 
 // add_slide appends a slide to the bridge's deck with deck.add_slide,
@@ -109,7 +132,6 @@ refresh :: proc(b: ^Bridge) {
 // target taken before is as valid as it was.
 add_slide :: proc(b: ^Bridge, title: string, actor: deck.Actor) -> (deck.Title_Snapshot, deck.Error) {
 	added, err := deck.add_slide(b.d, title, actor)
-	refresh(b)
 	return added, err
 }
 
@@ -120,22 +142,20 @@ add_slide :: proc(b: ^Bridge, title: string, actor: deck.Actor) -> (deck.Title_S
 // advertised_edits again, as after add_slide.
 duplicate_slide :: proc(b: ^Bridge, source: deck.Slide_Id, actor: deck.Actor) -> (deck.Title_Snapshot, deck.Error) {
 	copy, err := deck.duplicate_slide(b.d, source, actor)
-	refresh(b)
 	return copy, err
 }
 
 // init discovers every slide's title through VisiDeck and advertises
 // replace_text (.Text) for each discovered title ID.
-init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
-	b^ = {}
-	edits, count, err := advertise(d)
-	if err != .None {
-		return err
-	}
-	b.edits = edits
-	b.count = count
+init :: proc(b: ^Bridge, d: ^deck.Deck, window_table: []dagda.Advertised_Edit = nil) -> deck.Error {
 	b.d = d
-	return .None
+	b.owned.allocator = d.allocator
+	b.window = window_table != nil
+	if b.window {
+		b.edits = window_table
+		b.body_on = d.order[0]
+	}
+	return refresh(b)
 }
 
 // open replaces the document of the bridge's live deck with the
@@ -176,13 +196,13 @@ init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
 // out of date; data is only read and can be freed when open returns.
 open :: proc(b: ^Bridge, data: []u8) -> deck.Codec_Error {
 	deck.load(b.d, data) or_return
-	refresh(b)
+	if b.window { b.body_on = b.d.order[0] }
 	return .None
 }
 
 // The returned slice borrows the bridge table until the next refresh.
 advertised_edits :: proc(b: ^Bridge) -> []dagda.Advertised_Edit {
-	refresh(b)
+	if refresh(b) != .None { return nil }
 	return b.edits[:b.count]
 }
 
@@ -204,13 +224,16 @@ preview :: proc(
 	arg: dagda.Edit_Argument,
 	allocator := context.allocator,
 ) -> (dagda.Edit_Preview, Preview_Outcome) {
-	_, validation := dagda.validate_edit(advertised_edits(b), target.id, edit, arg)
+	if refresh(b) != .None { return {}, {result=.Alloc_Failed, deck_err=.Alloc_Failed} }
+	_, validation := dagda.validate_edit(b.edits[:b.count], target.id, edit, arg)
 	if validation != .Applied {
 		return {}, {result = validation}
 	}
 	check: deck.Commit_Result
 	if edit == EDIT_SET_RECT {
 		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
+	} else if edit != EDIT_REPLACE_TEXT {
+		check = shape_edit(b.d, target, edit, arg.text, {}, false)
 	} else {
 		p, revision, err := deck.preview(b.d, target, arg.text)
 		if err == .None {
@@ -248,6 +271,8 @@ handle_edit :: proc(
 
 	if edit == EDIT_SET_RECT {
 		ctx.commit_res = deck.set_box_rect(ctx.bridge.d, target, box_rect(arg.rect), ctx.actor)
+	} else if edit != EDIT_REPLACE_TEXT {
+		ctx.commit_res = shape_edit(ctx.bridge.d, target, edit, arg.text, ctx.actor, true)
 	} else {
 		ctx.commit_res = deck.commit(ctx.bridge.d, target, arg.text, ctx.actor)
 	}
@@ -270,7 +295,8 @@ commit :: proc(
 		bridge = b,
 		actor  = actor,
 	}
-	result := dagda.commit_edit(advertised_edits(b), target, edit, arg, handle_edit, &ctx)
+	if refresh(b) != .None { return {result=.Alloc_Failed, deck_err=.Alloc_Failed} }
+	result := dagda.commit_edit(b.edits[:b.count], target, edit, arg, handle_edit, &ctx)
 	return {
 		result           = result,
 		current_revision = ctx.commit_res.revision,

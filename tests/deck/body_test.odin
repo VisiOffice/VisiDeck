@@ -169,7 +169,7 @@ test_body_survives_reorder_and_reopen :: proc(t: ^testing.T) {
 		{1, 2, FIRST, max(u64), ""},
 	})
 	defer delete(want)
-	expected := scenario.default_v3(want, {1,2,0})
+	expected := scenario.default_v4(want, {1,2,0})
 	defer delete(expected)
 	testing.expect_value(t, string(data), string(expected))
 
@@ -273,7 +273,7 @@ test_bad_version_2_documents_are_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_document_size_counts_bodies :: proc(t: ^testing.T) {
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 44) + 4
+	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 48) + 4
 	size, err := deck.document_size({3, 4}, bodies = {10, 0})
 	testing.expect_value(t, err, deck.Codec_Error.None)
 	testing.expect_value(t, size, OVERHEAD + 17)

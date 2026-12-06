@@ -32,6 +32,7 @@ save_as_answer: Save_As_Answer
 DOCUMENT_EXTENSION :: ".vdeck"
 LEGACY_DOCUMENT_EXTENSION :: ".visideck"
 
+PICTURE_FILTERS := [1]sdl.DialogFileFilter{{name="PNG or JPEG picture", pattern="png;jpg;jpeg"}}
 DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}}
 PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
 PPTX_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PowerPoint presentation", pattern = "pptx"}}
@@ -89,6 +90,7 @@ chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
 		if current != "" {
 			return strings.concatenate({stem, ".pptx"}, context.temp_allocator)
 		}
+	case .Picture: return ""
 	case .Open, .None:
 	}
 	return current
@@ -111,6 +113,8 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	}
 	parent := sdl.GetKeyboardFocus()
 	switch w.choosing {
+	case .Picture:
+		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(PICTURE_FILTERS[:]), len(PICTURE_FILTERS), nil, false)
 	case .Open:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start, false)
 	case .Save, .Guard_Save:
@@ -160,6 +164,10 @@ save_as_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 
 window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 	switch w.choosing {
+	case .Picture:
+		w.choosing = .None
+		if failed { file_set_message(w, "Could not show the picture chooser.") }
+		else if chosen { shape_picture_chosen(w, path) }
 	case .Open:
 		w.choosing = .None
 		if failed {

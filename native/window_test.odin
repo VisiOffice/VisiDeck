@@ -1461,9 +1461,9 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	app := window_app(w)
 
 	// Four menus, each listing its commands in order under their roles.
-	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
-	titles := [4]string{"File", "Edit", "View", "Slide"}
+	testing.expect_value(t, len(app.menus), 5)
+	want := [5][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}, {.Rectangle, .Ellipse, .Line, .Picture}}
+	titles := [5]string{"File", "Edit", "View", "Slide", "Insert"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
 		testing.expect_value(t, menu.text, titles[i])

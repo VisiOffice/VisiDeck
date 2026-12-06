@@ -309,7 +309,7 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	defer delete(four_v2)
 	for doc, n in ([2][]u8{three, four}) {
 		order_of_notes := [4]int{0,1,2,3}
-		want := scenario.default_v3(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
+		want := scenario.default_v4(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
 		defer delete(want)
 		d: deck.Deck
 		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
@@ -343,8 +343,8 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths)
 		return {size, err}
 	}
-	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2)+3*44, .None})
-	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2)+4*44, .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2)+3*48, .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2)+4*48, .None})
 	testing.expect_value(t, size_of_slides(nil), Size{0, .Unsupported_Slide_Count})
 	too_many: [deck.MAX_SLIDES + 1]int
 	testing.expect_value(t, size_of_slides(too_many[:]), Size{0, .Unsupported_Slide_Count})

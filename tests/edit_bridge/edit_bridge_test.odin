@@ -83,6 +83,7 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 	testing.expect(t, deck.add_observer(&d, record_event, &rec))
 
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
 	// 1. Discover slide B's title through VisiDeck, then discover its
@@ -221,6 +222,7 @@ test_preview_rejects_stale_target_with_current_revision :: proc(t: ^testing.T) {
 	testing.expect(t, deck.add_observer(&d, record_event, &rec))
 
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
 	slides := first_two(&d)
@@ -262,6 +264,7 @@ test_preview_rejects_invalid_utf8_and_exposes_deck_error :: proc(t: ^testing.T) 
 	testing.expect(t, deck.add_observer(&d, record_event, &rec))
 
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
 	slides := first_two(&d)
@@ -293,6 +296,7 @@ test_preview_alloc_failure_cleans_up :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
 	slides := first_two(&d)
@@ -323,6 +327,7 @@ test_wrong_argument_kind_never_reaches_handler :: proc(t: ^testing.T) {
 	testing.expect(t, deck.add_observer(&d, record_event, &rec))
 
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 
 	slides := first_two(&d)
@@ -393,6 +398,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
 	defer deck.destroy(&d)
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
@@ -448,11 +454,11 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 		_, more := bridge.add_slide(&b, "More", PERSON)
 		testing.expect_value(t, more, deck.Error.None)
 	}
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
 	// A full deck: nothing is added and discovery is unchanged.
 	_, full := bridge.add_slide(&b, "One too many", PERSON)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
 
 	// Discovery follows a reorder too.
 	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)
@@ -468,6 +474,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, deck.init(&d, {SLIDE_A_TITLE, SLIDE_B_TITLE}), deck.Error.None)
 	defer deck.destroy(&d)
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	slides := first_two(&d)
 	earlier := bridge.advertised_edits(&b)
@@ -504,10 +511,10 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 		_, fill_err := bridge.duplicate_slide(&b, copy.slide, AGENT)
 		testing.expect_value(t, fill_err, deck.Error.None)
 	}
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
 	_, full := bridge.duplicate_slide(&b, slides[0], AGENT)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
 }
 
 @(test)
@@ -516,6 +523,7 @@ preview_and_commit_box_use_the_text_revision :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.init(&d, {"A", "B"}), deck.Error.None)
 	defer deck.destroy(&d)
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	body, _ := deck.find_body(&d, d.order[0])
 	target := deck.target_of(body)

@@ -37,6 +37,7 @@ Command :: enum {
 	Export_PPTX,
 	Undo,
 	Redo,
+	Shape_Delete, Forward, Backward,
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Present,
@@ -46,6 +47,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete,
+	Rectangle, Ellipse, Line, Picture,
 }
 
 Menu :: enum {
@@ -53,10 +55,12 @@ Menu :: enum {
 	Edit,
 	View,
 	Slide,
+	Insert,
 }
 
 MENU_TITLES :: [Menu]string {
 	.File  = "File",
+	.Insert = "Insert",
 	.Edit  = "Edit",
 	.View  = "View",
 	.Slide = "Slide",
@@ -66,6 +70,8 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
+	.Shape_Delete=.Edit, .Forward=.Edit, .Backward=.Edit,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -94,6 +100,8 @@ TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
+	.Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
 	.Save           = ROLE_SAVE,
@@ -187,6 +195,8 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+		return &w.shapes.commands[command]
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -232,6 +242,13 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Rectangle, .Ellipse, .Line, .Picture:
+		s := deck.slide_by_id(w.doc, w.selected)
+		return s != nil && w.file.prompt == .None && w.choosing == .None && len(s.shapes) < deck.MAX_SLIDE_SHAPES && (command != .Picture || w.choose != nil)
+	case .Shape_Delete, .Forward, .Backward:
+		s, sh, i := deck.find_shape(w.doc, w.box.selected)
+		return sh != nil && s.id == w.selected && w.file.prompt == .None &&
+		       (command != .Forward || i+1 < len(s.shapes)) && (command != .Backward || i > 0)
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
 	case .Redo:
@@ -286,6 +303,13 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Rectangle: return "Rectangle"
+	case .Ellipse: return "Ellipse"
+	case .Line: return "Line"
+	case .Picture: return "Picture…"
+	case .Shape_Delete: return "Delete"
+	case .Forward: return "Bring Forward"
+	case .Backward: return "Send Backward"
 	case .New:
 		return NEW_LABEL
 	case .Open:
@@ -333,6 +357,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return false
 	}
 	switch command {
+	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+		return shape_command(w, command, action_actor(origin))
 	case .New:
 		return file_request_new(w)
 	case .Open:

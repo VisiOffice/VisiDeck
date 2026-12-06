@@ -1,0 +1,140 @@
+package deck_test
+
+import "core:testing"
+import "dagda:dagda"
+import deck "../../deck"
+import scenario "../codec_scenario"
+
+@(test)
+shape_order_geometry_and_per_author_undo :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d, slide := &f.d, f.slides[0]
+	base := deck.Shape{kind = .Rectangle, rect = {10, 20, 500, 800}, fill = {20, 30, 50, 255},
+	                   outline = {0, 0, 0, 255}, outline_width = 12, corner_radius = 25}
+	id, err := deck.insert_shape(d, slide, base, PERSON)
+	testing.expect_value(t, err, deck.Error.None)
+	other := deck.Actor{author = 91}
+	line, ok := deck.line_between({kind = .Line}, 600, 80, 40, 80)
+	testing.expect(t, ok)
+	testing.expect_value(t, line.rect, deck.Box_Rect{40, 80, 560, 1})
+	testing.expect_value(t, line.line_ends, u8(1))
+	line_id, e := deck.insert_shape(d, slide, line, other)
+	testing.expect_value(t, e, deck.Error.None)
+	s, sh, _ := deck.find_shape(d, id)
+	target := dagda.Action_Target{id = id, base_revision = sh.revision}
+	moved := deck.Box_Rect{20, 40, 1000, 1600}
+	testing.expect(t, deck.set_box_rect(d, target, moved, PERSON).changed)
+	testing.expect_value(t, deck.set_box_rect(d, target, base.rect, PERSON).err, deck.Error.Stale_Revision)
+	testing.expect(t, deck.modify_shape(d, {id = id, base_revision = s.shapes[0].revision}, s.shapes[0], 1, PERSON).changed)
+	testing.expect_value(t, s.shapes[0].id, line_id)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, s.shapes[0].id, id)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, s.shapes[0].rect, base.rect)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, len(s.shapes), 1)
+	for _ in 0..<3 {
+		testing.expect_value(t, deck.redo(d, PERSON).err, deck.Error.None)
+	}
+	testing.expect_value(t, s.shapes[1].id, id)
+	testing.expect_value(t, s.shapes[1].rect, moved)
+	testing.expect(t, deck.modify_shape(d, {id = id, base_revision = s.shapes[1].revision}, s.shapes[1], -1, PERSON).changed)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, s.shapes[1].id, id)
+	testing.expect_value(t, deck.history_len(d), 4)
+}
+
+@(test)
+pictures_deduplicate_and_roundtrip_and_invalid_reference_is_atomic :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d := &f.d
+	png := #load("../fixtures/shape-tile.png", []u8)
+	jpeg := #load("../fixtures/shape-tile.jpg", []u8)
+	for bytes, i in ([3][]u8{png, jpeg, png}) {
+		_, err := deck.insert_shape(d, f.slides[i%2], {kind = .Picture, rect = {0, 0, 900, 450}}, PERSON, bytes)
+		testing.expect_value(t, err, deck.Error.None)
+	}
+	testing.expect_value(t, len(d.pictures), 2)
+	copied, e := deck.duplicate_slide(d, f.slides[0], PERSON)
+	testing.expect_value(t, e, deck.Error.None)
+	copy_slide := deck.slide_by_id(d, copied.slide)
+	source := deck.slide_by_id(d, f.slides[0])
+	testing.expect_value(t, len(copy_slide.shapes), 2)
+	testing.expect(t, copy_slide.shapes[0].id != source.shapes[0].id)
+	testing.expect_value(t, copy_slide.shapes[0].image, source.shapes[0].image)
+	testing.expect_value(t, deck.delete_slide(d, copied.slide, PERSON), deck.Error.None)
+	testing.expect_value(t, deck.undo(d, PERSON).restored_slide, copied.slide)
+	data, save_err := deck.save(d)
+	defer delete(data)
+	testing.expect_value(t, save_err, deck.Codec_Error.None)
+	reopened: deck.Deck
+	defer deck.destroy(&reopened)
+	testing.expect_value(t, deck.load(&reopened, data), deck.Codec_Error.None)
+	testing.expect_value(t, len(reopened.pictures), 2)
+	testing.expect_value(t, deck.shape_count(&reopened), 5)
+	testing.expect_value(t, string(reopened.pictures[0].bytes), string(png))
+	testing.expect_value(t, string(reopened.pictures[1].bytes), string(jpeg))
+	again, _ := deck.save(&reopened)
+	defer delete(again)
+	testing.expect_value(t, string(again), string(data))
+	data[len(data)-8] ~= 1 // damage the asset, then sign the outer document again
+	scenario.reseal(data)
+	rev := reopened.revision
+	testing.expect_value(t, deck.load(&reopened, data), deck.Codec_Error.Corrupt)
+	testing.expect_value(t, reopened.revision, rev)
+	testing.expect_value(t, deck.shape_count(&reopened), 5)
+}
+
+@(test)
+shape_free_v3_opens_with_layout_and_notes :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	s := deck.slide_by_id(&f.d, f.slides[0])
+	_ = deck.commit(&f.d, {id = s.notes.info.id}, "speaker notes", PERSON)
+	data, err := deck.save(&f.d)
+	defer delete(data)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	// v3 has the same records through notes, followed immediately by the next slide.
+	v3 := make([]u8, len(data)-4*f.d.count)
+	defer delete(v3)
+	at, dst := 16, copy(v3[:16], data[:16])
+	deck.put_u32(v3, 8, 3)
+	for id in f.d.order[:f.d.count] {
+		slide := deck.slide_by_id(&f.d, id)
+		n := deck.FORMAT_SLIDE_FIXED_SIZE - 4 + len(slide.title.text) + len(slide.body.text) + len(slide.notes.text)
+		dst += copy(v3[dst:], data[at:][:n])
+		at += n+4
+	}
+	scenario.reseal(v3)
+	testing.expect_value(t, deck.load(&f.d, v3), deck.Codec_Error.None)
+	testing.expect_value(t, string(s.notes.text), "speaker notes")
+	testing.expect_value(t, s.title.rect, deck.DEFAULT_TITLE_RECT)
+	testing.expect_value(t, len(s.shapes), 0)
+}
+
+@(test)
+abandon_picture_redo_releases_bytes_but_preserves_undoable_deletion :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"A", "B"}), deck.Error.None)
+	defer deck.destroy(&d)
+	picture := deck.Shape{kind = .Picture, rect = {10, 20, 100, 80}}
+	id, e := deck.insert_shape(&d, d.order[0], picture, PERSON, #load("../fixtures/shape-tile.png", []u8))
+	testing.expect_value(t, e, deck.Error.None)
+	bytes, _ := deck.save(&d)
+	defer delete(bytes)
+	testing.expect_value(t, deck.load(&d, bytes), deck.Codec_Error.None)
+	_, e = deck.insert_shape(&d, d.order[0], picture, PERSON, #load("../fixtures/shape-tile.jpg", []u8))
+	testing.expect_value(t, e, deck.Error.None)
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	_, png, _ := deck.find_shape(&d, id)
+	testing.expect(t, deck.delete_shape(&d, {id = id, base_revision = png.revision}, PERSON).changed)
+	testing.expect_value(t, len(d.pictures), 1)
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	_, restored, _ := deck.find_shape(&d, id)
+	testing.expect_value(t, restored.image, d.pictures[0].hash)
+}

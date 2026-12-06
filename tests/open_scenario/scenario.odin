@@ -176,6 +176,7 @@ open_replaces_live_document :: proc() -> Outcome {
 		return .Setup_Failed
 	}
 	defer deck.destroy(&live.d)
+	defer bridge.destroy(&live.b)
 	// A slice taken before the open, as a driver might hold one.
 	held := bridge.advertised_edits(&live.b)
 	revision_before := live.d.revision
@@ -272,6 +273,7 @@ corrupt_open_leaves_live_deck_alone :: proc() -> Outcome {
 		return .Setup_Failed
 	}
 	defer deck.destroy(&live.d)
+	defer bridge.destroy(&live.b)
 	before := state_of(&live)
 	if !advertises(&live.b, {A_FIRST_TITLE, A_SECOND_TITLE}) {
 		return .Setup_Failed

@@ -1,0 +1,320 @@
+package deck
+
+import "core:crypto/sha2"
+import "core:image"
+import _ "core:image/png"
+import _ "core:image/jpeg"
+import "dagda:dagda"
+
+// The native host borrows fixed-capacity edit and graphics tables.
+MAX_SLIDE_SHAPES :: 200 // per slide; the editor displays one slide at a time
+Shape_Kind :: enum u8 {Rectangle, Ellipse, Line, Picture}
+SHAPE_ROLES :: [Shape_Kind]string{.Rectangle = "shape.rectangle", .Ellipse = "shape.ellipse", .Line = "shape.line", .Picture = "shape.picture"}
+Image_Hash :: [32]u8
+Picture :: struct {
+	hash: Image_Hash,
+	bytes: []u8,
+}
+Shape :: struct {
+	id: dagda.Object_Id,
+	revision: dagda.Revision,
+	kind: Shape_Kind,
+	rect: Box_Rect,
+	fill, outline: dagda.Color,
+	outline_width, corner_radius: i32, // EMU
+	// Each endpoint lies on a corner of the bounding rectangle. Bits 0/1
+	// select right/bottom for the start, bits 2/3 for the end. A horizontal
+	// or vertical segment can use the same edge for both endpoints.
+	line_ends: u8,
+	image: Image_Hash,
+}
+
+// Positions are in the slide's back-to-front order. -1 means absent.
+Shape_Change :: struct {
+	slide: Slide_Id,
+	before, after: Shape,
+	from, to: int,
+	previous, next: dagda.Object_Id, // anchors for a removed shape
+}
+
+picture_hash :: proc(bytes: []u8) -> (sum: Image_Hash) {
+	ctx: sha2.Context_256
+	sha2.init_256(&ctx)
+	sha2.update(&ctx, bytes)
+	sha2.final(&ctx, sum[:])
+	return
+}
+
+picture_format_ok :: proc(bytes: []u8) -> bool {
+	kind := image.which_bytes(bytes)
+	return kind == .PNG || kind == .JPEG
+}
+
+picture_dimensions :: proc(bytes: []u8) -> (width, height: int, ok: bool) {
+	if !picture_format_ok(bytes) {
+		return
+	}
+	img, err := image.load_from_bytes(bytes)
+	defer image.destroy(img)
+	if err != nil || img == nil || img.width <= 0 || img.height <= 0 {
+		return
+	}
+	return img.width, img.height, true
+}
+
+picture_by_hash :: proc(d: ^Deck, hash: Image_Hash) -> ^Picture {
+	for &asset in d.pictures {
+		if asset.hash == hash {
+			return &asset
+		}
+	}
+	return nil
+}
+
+shape_count :: proc(d: ^Deck) -> (n: int) {
+	for &slide in d.slides {
+		n += len(slide.shapes)
+	}
+	return
+}
+
+find_shape :: proc(d: ^Deck, id: dagda.Object_Id) -> (slide: ^Slide, shape: ^Shape, index: int) {
+	if !d.shape_ids[u64(id)] {
+		return nil, nil, -1
+	}
+	for &s in d.slides {
+		for &sh, i in s.shapes {
+			if sh.id == id {
+				return &s, &sh, i
+			}
+		}
+	}
+	return nil, nil, -1
+}
+
+reserve_shape_ids :: proc(d: ^Deck, extra: int) -> bool {
+	if d.shape_ids == nil {
+		ids, err := make(map[u64]bool, extra, d.allocator)
+		if err != nil {
+			return false
+		}
+		d.shape_ids = ids
+		return true
+	}
+	return reserve(&d.shape_ids, len(d.shape_ids)+extra) == nil
+}
+
+fresh_shape_id :: proc(d: ^Deck) -> dagda.Object_Id {
+	ids := ids_in_use(d)
+	id := max(u64(1)<<48, d.shape_cursor)
+	for ids_has(&ids, id) {
+		id += 1
+	}
+	return dagda.Object_Id(id)
+}
+
+valid_shape :: proc(s: Shape) -> bool {
+	return u8(s.kind) <= u8(Shape_Kind.Picture) && valid_rect(s.rect) && s.outline_width >= 0 && s.corner_radius >= 0 && s.line_ends < 16 &&
+	       (s.kind == .Picture) == (s.image != Image_Hash{})
+}
+
+insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, bytes: []u8 = nil, fit_picture := false) -> (id: dagda.Object_Id, err: Error) {
+	s := slide_by_id(d, slide)
+	if s == nil {
+		return 0, .Unknown_Slide
+	}
+	if len(s.shapes) >= MAX_SLIDE_SHAPES {
+		return 0, .Deck_Full
+	}
+	next := shape
+	if !valid_rect(next.rect) {
+		return 0, .Invalid_Position
+	}
+	if next.kind == .Picture && len(bytes) > 0 {
+		next.image = picture_hash(bytes)
+		if fit_picture || picture_by_hash(d, next.image) == nil {
+			width, height, ok := picture_dimensions(bytes)
+			if !ok {
+				return 0, .Invalid_Position
+			}
+			if fit_picture {
+				scale := min(f64(next.rect.width)/f64(width), f64(next.rect.height)/f64(height))
+				next.rect.width = max(1, i32(f64(width)*scale))
+				next.rect.height = max(1, i32(f64(height)*scale))
+			}
+		}
+	}
+	if !valid_shape(next) {
+		return 0, .Invalid_Position
+	}
+	add_asset := next.kind == .Picture && picture_by_hash(d, next.image) == nil
+	if add_asset && len(bytes) == 0 {
+		return 0, .Unknown_Object
+	}
+	// Prepare all storage before publishing the object or its undo entry.
+	s.shapes.allocator = d.allocator
+	d.pictures.allocator = d.allocator
+	if !reserve_shape_ids(d, 1) || reserve(&s.shapes, len(s.shapes)+1) != nil || reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
+		return 0, .Alloc_Failed
+	}
+	if add_asset {
+		if reserve(&d.pictures, len(d.pictures)+1) != nil {
+			return 0, .Alloc_Failed
+		}
+		data, e := make([]u8, len(bytes), d.allocator)
+		if e != nil {
+			return 0, .Alloc_Failed
+		}
+		copy(data, bytes)
+		append(&d.pictures, Picture{next.image, data})
+	}
+	next.id = fresh_shape_id(d)
+	d.shape_ids[u64(next.id)] = true
+	d.shape_cursor = u64(next.id) + 1
+	change := Shape_Change{slide = slide, after = next, from = -1, to = len(s.shapes)}
+	apply_shape_change(d, s, change, actor, .Commit)
+	return next.id, .None
+}
+
+// Apply a validated change. Caller reserves both destination arrays first.
+apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, kind: Change_Kind) {
+	d.revision += 1
+	record := op
+	if op.from >= 0 && op.to < 0 {
+		if op.from > 0 {
+			record.previous = s.shapes[op.from-1].id
+		}
+		if op.from+1 < len(s.shapes) {
+			record.next = s.shapes[op.from+1].id
+		}
+	}
+	next := op.after
+	next.revision = d.revision
+	if op.from >= 0 {
+		ordered_remove(&s.shapes, op.from)
+	}
+	if op.to >= 0 {
+		append(&s.shapes, next)
+		copy(s.shapes[op.to+1:], s.shapes[op.to:len(s.shapes)-1])
+		s.shapes[op.to] = next
+	}
+	id := op.to >= 0 ? next.id : op.before.id
+	if kind == .Undo {
+		append(&d.redo, Redo_Entry{kind = .Shape_Edit, object = id, actor = actor, shape = reverse_shape_change(record)})
+	} else {
+		append(&d.history, Change{kind = .Shape_Edit, object = id, actor = actor, shape = record,
+			before_revision = op.before.revision, after_revision = d.revision})
+		if kind == .Commit {
+			clear_redo(d, actor.author)
+		}
+	}
+	notify(d, {kind = kind, deck_revision = d.revision, actor = actor, slide = s.id, shape = id})
+}
+
+reverse_shape_change :: proc(op: Shape_Change) -> Shape_Change {
+	return {op.slide, op.after, op.before, op.to, op.from, op.previous, op.next}
+}
+
+modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: int, actor: Actor) -> Commit_Result {
+	s, sh, i := find_shape(d, target.id)
+	if sh == nil {
+		return {err = .Unknown_Object}
+	}
+	if sh.revision != target.base_revision {
+		return {err = .Stale_Revision, revision = sh.revision}
+	}
+	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(after) || after.id != sh.id || after.kind != sh.kind ||
+	   after.image != sh.image)) { return {err = .Invalid_Position, revision = sh.revision} }
+	if to == i && after == sh^ {
+		return {revision = sh.revision}
+	}
+	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
+		return {err = .Alloc_Failed}
+	}
+	apply_shape_change(d, s, {slide = s.id, before = sh^, after = after, from = i, to = to}, actor, .Commit)
+	return {revision = d.revision, changed = true}
+}
+
+// Edits to another shape do not block an undo. A restack also checks the
+// expected position, so it cannot overwrite a subsequent change of order.
+replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_Result {
+	op := undoing ? reverse_shape_change(d.history[index].shape) : d.redo[index].shape
+	id := op.from >= 0 ? op.before.id : op.after.id
+	s := slide_by_id(d, op.slide)
+	_, sh, current := find_shape(d, id)
+	bad := Undo_Result{object = id, err = undoing ? .Undo_Conflict : .Redo_Conflict}
+	if s == nil || (op.from >= 0) != (sh != nil) {
+		return bad
+	}
+	if sh != nil {
+		want := op.before
+		want.revision = sh.revision
+		if want != sh^ {
+			return bad
+		}
+		if op.to == op.from {
+			op.to = current
+		}
+		else if op.to >= 0 && current != op.from {
+			return bad
+		}
+		op.from = current
+	} else {
+		if len(s.shapes) >= MAX_SLIDE_SHAPES {
+			return bad
+		}
+		op.to = min(op.to, len(s.shapes))
+		for sibling, i in s.shapes {
+			if sibling.id == op.next {
+				op.to = i
+				break
+			}
+			if sibling.id == op.previous {
+				op.to = i + 1
+			}
+		}
+		if reserve(&s.shapes, len(s.shapes)+1) != nil {
+			return {err = .Alloc_Failed}
+		}
+	}
+	if op.to >= len(s.shapes) && op.from >= 0 {
+		return bad
+	}
+	if !undoing && reserve(&d.history, len(d.history)+1) != nil {
+		return {err = .Alloc_Failed}
+	}
+	if undoing { ordered_remove(&d.history, index) } else { ordered_remove(&d.redo, index) }
+	apply_shape_change(d, s, op, actor, undoing ? .Undo : .Redo)
+	return {object = id, revision = d.revision}
+}
+
+// A line's endpoints are given in slide EMU. The one-EMU envelope on
+// a constant axis keeps horizontal and vertical lines selectable.
+line_between :: proc(shape: Shape, x1, y1, x2, y2: i32) -> (Shape, bool) {
+	width := max(i64(1), abs(i64(x2)-i64(x1)))
+	height := max(i64(1), abs(i64(y2)-i64(y1)))
+	if width > i64(max(i32)) || height > i64(max(i32)) {
+		return {}, false
+	}
+	next := shape
+	next.rect = {min(x1, x2), min(y1, y2), i32(width), i32(height)}
+	next.line_ends = u8(x1>x2) | (u8(y1>y2)<<1) | (u8(x2>x1)<<2) | (u8(y2>y1)<<3)
+	return next, valid_rect(next.rect)
+}
+
+// Remove a selected object by ID. A restack destination is always a live
+// ordinal, even when an out-of-range request comes from a driver.
+delete_shape :: proc(d: ^Deck, target: dagda.Action_Target, actor: Actor) -> Commit_Result {
+	return modify_shape(d, target, {}, -1, actor)
+}
+
+restack_shape :: proc(d: ^Deck, target: dagda.Action_Target, to: int, actor: Actor) -> Commit_Result {
+	_, sh, _ := find_shape(d, target.id)
+	if sh == nil {
+		return {err = .Unknown_Object}
+	}
+	if to < 0 {
+		return {err = .Invalid_Position, revision = sh.revision}
+	}
+	return modify_shape(d, target, sh^, to, actor)
+}

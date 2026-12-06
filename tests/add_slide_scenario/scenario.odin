@@ -76,6 +76,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	}
 	defer deck.destroy(&d)
 	b: bridge.Bridge
+	defer bridge.destroy(&b)
 	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 10 {
 		return 0, .Bridge_Failed
 	}
@@ -147,7 +148,7 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v3(FIXTURE, {2,0,1,3})
+	expected := codec_scenario.default_v4(FIXTURE, {2,0,1,3})
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ

@@ -23,7 +23,7 @@ Box_Drag :: struct {
 Box_Edit :: struct {
 	selected: dagda.Object_Id, // document field, including for the canvas headline
 	drag: Box_Drag,
-	zones: [2]sdlhost.Edge_Zone,
+
 	decorations: [BOX_DECORATIONS]sdlhost.Decoration_Color,
 }
 
@@ -52,15 +52,24 @@ box_offset :: proc(rect: deck.Box_Rect, edge: sdlhost.Edge_Region, dx, dy: i64) 
 	return r
 }
 
+box_snapshot :: proc(w: ^Window, id: dagda.Object_Id) -> (deck.Field_Snapshot, bool) {
+	if id == 0 { return {}, false }
+	if s, sh, _ := deck.find_shape(w.doc, id); sh != nil {
+		roles := deck.SHAPE_ROLES
+		return {slide=s.id, object={id=sh.id, role=roles[sh.kind]}, revision=sh.revision, rect=sh.rect}, true
+	}
+	return field_snapshot(w, id)
+}
+
 box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.Object_Id) {
 	b := &w.box
-	b.zones = {{id = headline, band = 3, handle_size = BOX_HANDLE_SIZE},
-	           {id = body.object.id, band = 3, handle_size = BOX_HANDLE_SIZE}}
-	if b.selected != title.object.id && b.selected != body.object.id {
+	w.shapes.zones[0] = {id=headline, band=3, handle_size=BOX_HANDLE_SIZE}
+	w.shapes.zones[1] = {id=body.object.id, band=3, handle_size=BOX_HANDLE_SIZE}
+	field, ok := box_snapshot(w, b.selected)
+	if !ok || field.slide != w.selected {
 		b.selected = 0
 	}
 	if b.drag.target.id != 0 {
-		field := b.selected == title.object.id ? title : body
 		if b.selected != b.drag.target.id || field.revision != b.drag.target.base_revision {
 			b.drag = {}
 		}
@@ -88,7 +97,9 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		return present_pointer_shape(data, ev)
 	}
 	switch ev.region {
-	case .Interior: return .Auto
+	case .Interior:
+		if _, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil { return .Move }
+		return .Auto
 	case .Border: return .Move
 	case .N, .S: return .Resize_NS
 	case .E, .W: return .Resize_EW
@@ -102,19 +113,21 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	b := &w.box
 	switch ev.phase {
 	case .Press:
-		if ev.region == .Interior {
+		edge := ev.region
+		if _, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil && edge == .Interior { edge = .Border }
+		if edge == .Interior {
 			clear_selection := b.selected != 0 && (ev.target_id == w.slide_id || is_title(w, ev.target_id))
 			if clear_selection {
 				b.selected = 0
 			}
 			return clear_selection
 		}
-		field, ok := field_snapshot(w, ev.target_id)
+		field, ok := box_snapshot(w, ev.target_id)
 		if !ok || field.slide != w.selected {
 			return false
 		}
 		b.selected = field.object.id
-		b.drag = {target = deck.target_of(field), edge = ev.region, press = ev.point,
+		b.drag = {target = deck.target_of(field), edge = edge, press = ev.point,
 		          original = field.rect, preview = field.rect}
 		return true
 	case .Move, .Release:
@@ -159,8 +172,8 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	case .Right: dx = step
 	case: return false
 	}
-	field, err := deck.snapshot(w.doc, w.box.selected)
-	if err != .None || field.slide != w.selected {
+	field, ok := box_snapshot(w, w.box.selected)
+	if !ok || field.slide != w.selected {
 		return false
 	}
 	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, 0), PERSON).changed

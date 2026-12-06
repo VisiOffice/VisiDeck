@@ -237,7 +237,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline, body, notes pane and placeholder; then the toolbar. The menus
 // are not canvas elements: the host draws them.
-ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -247,9 +247,10 @@ Field :: struct {
 	row_ids:  [Slide_Command]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: bridge.MAX_EDITS
+WINDOW_MAX_EDITS :: 3 * deck.MAX_SLIDES + 2 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
+	shapes: Shape_View,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -429,6 +430,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
+	for command in ([?]Command{.Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
+		ids[n] = command_id(w, command)
+		n += 1
+	}
 	for &color in w.box.decorations {
 		color.role = .Selection
 		ids[n] = &color.id
@@ -538,13 +543,14 @@ window_sync :: proc(w: ^Window) {
 	if w.notes_shown {
 		w.editable[2 * count + 1] = notes.object.id
 	}
-	w.advertised, _, _ = bridge.advertise(w.doc, w.selected)
+	w.bridge.body_on = w.selected
+	bridge.refresh(&w.bridge)
 	menus_sync(w)
 }
 
 window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 	w^ = {}
-	if bridge.init(&w.bridge, doc) != .None {
+	if bridge.init(&w.bridge, doc, w.advertised[:]) != .None {
 		return false
 	}
 	w.doc = doc
@@ -911,9 +917,10 @@ outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	recovery_flush(w)
+	w.shapes.graphics, w.shapes.images, w.shapes.zones = {}, {}, {}
 	window_sync(w)
 	if w.presenting {
-		w.box.selected, w.box.drag, w.box.zones = 0, {}, {}
+		w.box.selected, w.box.drag = 0, {}
 		return present_canvas(w)
 	}
 	w.label_styles[0] = {}
@@ -976,9 +983,10 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = box_bounds(w, body)}
 	n += 1
+	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
 	n += notes_pane_elements(w, w.elements[n:])
 	if w.box.selected != 0 {
-		field := w.box.selected == title.object.id ? title : body
+		field, _ := box_snapshot(w, w.box.selected)
 		n += box_decorations(w, box_bounds(w, field), w.elements[n:])
 	}
 	// Everything so far is under the toolbar and moves up when it is
@@ -1078,11 +1086,15 @@ window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edi
 		w := (^Window)(user_data)
 		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
 	}
+	if edit != bridge.EDIT_REPLACE_TEXT {
+		return bridge.map_deck_error(bridge.shape_edit((^Window)(user_data).doc, target, edit, arg.text, {}, false).err)
+	}
 	return .Applied
 }
 
 window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Revision, bool) {
 	w := (^Window)(user_data)
+	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil { return sh.revision, true }
 	title, err := deck.snapshot(w.doc, id)
 	return title.revision, err == .None
 }
@@ -1107,7 +1119,9 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_fullscreen         = present_fullscreen,
 		on_hover              = present_hover,
 		pointer_shape         = box_pointer_shape,
-		edge_zones            = w.box.zones[:],
+		edge_zones            = w.shapes.zones[:],
+		graphics              = w.shapes.graphics[:],
+		images                = w.shapes.images[:],
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
 		label_styles          = w.label_styles[:],

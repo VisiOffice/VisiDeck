@@ -1,0 +1,99 @@
+package edit_bridge
+
+import "core:strconv"
+import "core:strings"
+import "dagda:dagda"
+import deck "../deck"
+
+Shape_Edit :: struct {name: string, argument: dagda.Edit_Argument_Kind}
+SHAPE_EDITS :: [?]Shape_Edit{
+	{"delete_shape", .None}, {"bring_forward", .None}, {"send_backward", .None},
+	{"set_fill", .Text}, {"set_outline", .Text}, {"set_outline_width", .Text},
+	{"set_corner_radius", .Text}, {"set_line_points", .Text},
+}
+
+shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
+	switch edit {
+	case "set_fill": return kind == .Rectangle || kind == .Ellipse
+	case "set_outline", "set_outline_width": return kind != .Picture
+	case "set_corner_radius": return kind == .Rectangle
+	case "set_line_points": return kind == .Line
+	case: return true
+	}
+}
+
+shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
+	slide, sh, i := deck.find_shape(d, target.id)
+	if sh == nil {
+		return {err = .Unknown_Object}
+	}
+	if sh.revision != target.base_revision {
+		return {err = .Stale_Revision, revision = sh.revision}
+	}
+	next, to := sh^, i
+	bad := deck.Commit_Result{err = .Invalid_Position, revision = sh.revision}
+	if !shape_supports(sh.kind, edit) {
+		return bad
+	}
+	switch edit {
+	case "delete_shape": to = -1
+	case "bring_forward":
+		if i+1 == len(slide.shapes) {
+			return bad
+		}
+		to += 1
+	case "send_backward":
+		if i == 0 {
+			return bad
+		}
+		to -= 1
+	case "set_fill", "set_outline":
+		if len(arg) != 9 || arg[0] != '#' {
+			return bad
+		}
+		for c in arg[1:] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				return bad
+			}
+		}
+		n, ok := strconv.parse_uint(arg[1:], 16)
+		if !ok {
+			return bad
+		}
+		color := dagda.Color{u8(n>>24), u8(n>>16), u8(n>>8), u8(n)}
+		if edit == "set_fill" { next.fill = color } else { next.outline = color }
+	case "set_outline_width", "set_corner_radius":
+		read: int
+		n, ok := strconv.parse_int(arg, 10, &read)
+		if !ok || read != len(arg) || n < 0 || i64(n) > i64(max(i32)) {
+			return bad
+		}
+		if edit == "set_outline_width" { next.outline_width = i32(n) } else { next.corner_radius = i32(n) }
+	case "set_line_points":
+		points: [4]i32
+		rest := arg
+		for &v, j in points {
+			token, sep, tail := strings.partition(rest, ", ")
+			if (j < 3) != (sep != "") {
+				return bad
+			}
+			token = strings.trim_space(token)
+			read: int
+			n, ok := strconv.parse_int(token, 10, &read)
+			if !ok || read != len(token) || i64(i32(n)) != i64(n) {
+				return bad
+			}
+			v, rest = i32(n), tail
+		}
+		candidate, ok := deck.line_between(next, points[0], points[1], points[2], points[3])
+		if !ok {
+			return bad
+		}
+		next = candidate
+	case: return {err = .Unknown_Role}
+	}
+	if apply {
+		return deck.modify_shape(d, target, next, to, actor)
+	}
+	return {revision = sh.revision}
+}

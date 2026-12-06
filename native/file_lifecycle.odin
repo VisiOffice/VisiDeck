@@ -52,6 +52,7 @@ File_Pending :: enum {
 
 Chooser_Mode :: enum {
 	None,
+	Picture,
 	Open,
 	Save,
 	Guard_Save,
@@ -227,7 +228,7 @@ file_do_new :: proc(w: ^Window) {
 	w.doc^ = fresh
 	recovery_watch(w)
 	w.count = 0
-	_ = bridge.init(&w.bridge, w.doc)
+	_ = bridge.init(&w.bridge, w.doc, w.advertised[:])
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[0]
 	window_adopt_path(w, "")

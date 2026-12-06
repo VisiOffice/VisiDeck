@@ -230,6 +230,8 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
+    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture")},
+    **{f"shape.{cmd}": "Edit" for cmd in ("delete", "bring_forward", "send_backward")},
     "file.new": "File",
     "file.open": "File",
     "deck.redo": "Edit",
@@ -1006,7 +1008,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3), version
+    assert version in (1, 2, 3, 4), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1019,11 +1021,17 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
             at += 12
             body_text = raw[at:at + size].decode("utf-8")
             at += size
-        if version == 3:
+        if version >= 3:
             notes_id, size = struct.unpack_from("<QI", raw, at + 32)
             assert notes_id
             at += 44 + size
+        if version >= 4:
+            shapes, = struct.unpack_from("<I", raw, at)
+            at += 4 + shapes * 74
         slides.append((slide, title, text, body, body_text))
+    while version == 4 and at < len(raw) - 4:
+        size, = struct.unpack_from("<I", raw, at + 32)
+        at += 36 + size
     assert at == len(raw) - 4
     return version, slides
 
@@ -1272,7 +1280,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (3, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (4, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1280,7 +1288,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (3, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (4, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -1664,7 +1672,7 @@ def outline_fits(agent: Agent) -> None:
     assert mark["bounds"]["x"] + mark["bounds"]["width"] <= beside[0]["bounds"]["x"], mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
-    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide"], titles
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert"], titles
     for title in titles:
         assert on_screen(title) and title["bounds"]["y"] + title["bounds"]["height"] <= HOST_MENU_BAR, title
     for role in COMMAND_MENUS:
@@ -2119,7 +2127,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (3, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (4, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -2307,7 +2315,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "shape.delete", "shape.bring_forward", "shape.send_backward"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -2336,7 +2344,7 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == "abXYcd", self.body()
         w.key("f10")
-        w.key("left", 2)
+        w.key("left", 3)
         w.settle()
         toggle, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
@@ -3052,7 +3060,7 @@ class PresentMode(Duplicate):
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
-        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide"]
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert"]
 
         # A different slide was focused before that show. Its caret must
         # not be applied to the first slide that is now on the canvas.
@@ -3353,7 +3361,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 3 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 4 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3487,11 +3495,135 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 3 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 4 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
+
+
+def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    doc = tmp / "shapes.vdeck"
+    write_document(doc, [(1, 2, "Shapes")])
+    choice = tmp / "picture-choice"
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def order():
+        return [e["id"] for e in agent.elements() if e["kind"] in ("rectangle", "ellipse", "line", "image")]
+
+    def edit(shape, name, *arg):
+        id_str = str(shape["id"])
+        code, info = agent.call("edits", id_str)
+        assert code == 0 and any(e["name"] == name for e in info["edits"]), info
+        args = (id_str, name, str(info["revision"]), *arg)
+        before = agent.status()
+        assert agent.call("preview", *args)[0] == 0 and agent.status() == before
+        code, reply = agent.call("commit", *args)
+        assert code == 0, reply
+        code, reply = agent.call("commit", *args)
+        assert code != 0 and reply["error"] == "Stale_Revision", reply
+        w.settle()
+
+    def insert(kind):
+        rev, depth = agent.status()
+        command("insert." + kind)
+        assert agent.status() == (rev + 1, depth + 1)
+        return agent.elements("shape." + kind)[-1]
+
+    def coloured(el, rgb):
+        assert w.screenshot("shape-pixels").count(el["bounds"], rgb) > 20, el
+
+    try:
+        rect = insert("rectangle")
+        assert rect["kind"] == "rectangle"
+        edit(rect, "set_fill", "text", "#398951ff")
+        coloured(rect, (57, 137, 81))
+
+        # Use the small sheet to catch drag math using a fixed editor width.
+        command("view.toggle_notes")
+        r = agent.one("shape.rectangle")
+        sheet = agent.one("canvas.slide")["bounds"]
+        x, y = middle(r)
+        dx, dy = sheet["width"] / 8, sheet["height"] / 12
+        rev, depth = agent.status()
+        w.control(f"down {x} {y}")
+        w.control(f"move {x+dx} {y+dy}")
+        w.settle()
+        moved = agent.one("shape.rectangle")
+        assert abs(moved["bounds"]["x"] - r["bounds"]["x"] - dx) < 1
+        assert abs(moved["bounds"]["y"] - r["bounds"]["y"] - dy) < 1
+        assert agent.status() == (rev, depth)
+        w.control(f"up {x+dx} {y+dy}")
+        w.settle()
+        assert agent.status() == (rev+1, depth+1)
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("shape.rectangle")["bounds"] == r["bounds"]
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert agent.one("shape.rectangle")["bounds"] == moved["bounds"]
+
+        b = moved["bounds"]
+        x, y = b["x"] + b["width"] - 2, b["y"] + b["height"] - 2
+        rev, depth = agent.status()
+        w.control(f"down {x} {y}")
+        w.control(f"move {x - 10} {y - 8}")
+        w.control(f"up {x - 10} {y - 8}")
+        w.settle()
+        resized = agent.one("shape.rectangle")["bounds"]
+        assert abs(resized["width"] - b["width"] + 10) < 1
+        assert abs(resized["height"] - b["height"] + 8) < 1
+        assert agent.status() == (rev + 1, depth + 1)
+
+        ellipse = insert("ellipse")
+        assert ellipse["kind"] == "ellipse"
+        edit(ellipse, "set_rect", "rect", "900000", "550000", "2000000", "1000000")
+        line = insert("line")
+        assert line["kind"] == "line"
+        edit(line, "set_line_points", "text", "4000000,800000,1000000,1800000")
+        command("shape.send_backward")
+        assert order() == [rect["id"], line["id"], ellipse["id"]]
+        command("shape.bring_forward")
+        assert order() == [rect["id"], ellipse["id"], line["id"]]
+        command("shape.delete")
+        assert not agent.any("shape.line")
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("shape.line")["id"] == line["id"]
+
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+        for suffix in ("png", "jpg"):
+            source = tmp / ("chosen." + suffix)
+            shutil.copyfile(fixtures / ("shape-tile." + suffix), source)
+            choice.write_text(str(source))
+            picture = insert("picture")
+            assert picture["kind"] == "image"
+            coloured(picture, (226, 52, 131))
+            source.unlink()
+        # Save and start another process with the source pictures gone.
+        command("view.toggle_notes")
+        ids = order()
+        before = [(e["id"], e["kind"], e["canvas_bounds"]) for e in agent.elements() if e["id"] in ids]
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc, save_as_file=choice)
+        ids = order()
+        after = [(e["id"], e["kind"], e["canvas_bounds"]) for e in agent.elements() if e["id"] in ids]
+        assert after == before, (before, after)
+        coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
+        command(STATUS_PRESENT_ROLE)
+        coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
+        w.key("escape")
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[shapes] inserted all four kinds, dragged with notes showing, edited by driver, restacked, deleted, undid, and reopened embedded PNG/JPEG pictures")
 
 
 def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -4476,6 +4608,7 @@ def main() -> int:
         check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_shapes(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
