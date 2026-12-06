@@ -5,7 +5,7 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 Format_View :: struct {
-	ids: [6]dagda.Object_Id,
+	ids: [9]dagda.Object_Id,
 	selection: sdlhost.Text_Selection,
 	typing: Maybe(deck.Character),
 	typing_entry: [1]sdlhost.Typing_Style_Entry,

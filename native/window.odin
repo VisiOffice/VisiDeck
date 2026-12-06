@@ -296,7 +296,7 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)]dagda.Tooltip,
-	notes_toggle: [7]dagda.Toggle_Button,
+	notes_toggle: [8]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -311,6 +311,7 @@ Window :: struct {
 	present_focus_id: dagda.Object_Id,
 	present_focus_slide: deck.Slide_Id,
 	bullet_edit_text: strings.Builder,
+	list_proposal: dagda.Object_Id,
 	present:     Presentation,
 	layout:     Toolbar_Layout,
 	// Where Save writes: the file the deck was opened from, or the one
@@ -1093,6 +1094,10 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	splice: Maybe(deck.Text_Splice)
 	if w.format.pending_id == field { splice=w.format.pending }
 	w.format.pending_id=0
+	if w.list_proposal == field && field != 0 {
+		w.list_proposal = 0
+		return deck.commit_list(w.doc, deck.target_of(snapshot), new_text, PERSON).changed
+	}
 	previous := w.doc.fonts
 	if hint,ok:=splice.?; ok {
 		if name,chosen:=w.appearance.pending_family.?; chosen {

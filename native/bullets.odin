@@ -162,6 +162,7 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32, 
 // and selection in this one proposal gives the deck a single undo entry.
 body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdlhost.Text_Edit_Decision {
 	w := (^Window)(user_data)
+	w.list_proposal = 0
 	if p.field_id != w.multiline[0] || (p.source != .Return && p.source != .Tab && p.source != .Shift_Tab) {
 		return {kind = .Accept}
 	}
@@ -192,33 +193,77 @@ body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> 
 		return {kind = .Replace, text = strings.to_string(out^), caret = caret}
 	}
 
-	// Preserve both ends of a directional selection in source byte offsets.
-	last := dagda.line_start_offset(text, p.range_end)
-	anchor, caret := p.anchor, p.caret
+	command := p.source == .Tab ? Command.Increase_Indent : Command.Decrease_Indent
+	anchor, caret := list_replacement(out, text, p.anchor, p.caret, command)
+	if strings.to_string(out^) == text { return {kind = .Refuse} }
+	w.list_proposal = p.field_id
+	return {kind = .Replace, text = strings.to_string(out^), anchor = anchor, caret = caret, has_selection = anchor != caret}
+}
+
+list_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
+	field, lo, hi = format_selection(w)
+	if field == nil || field.info.role != deck.ROLE_BODY || w.file.prompt != .None ||
+	   w.sorter.active || w.box.selected != 0 && w.box.selected != field.info.id {
+		return nil, 0, 0
+	}
+	return
+}
+
+list_state :: proc(text: string, lo, hi: int) -> (state: dagda.Toggle_State, indented: bool) {
+	start := dagda.line_start_offset(text, lo)
+	last := dagda.line_start_offset(text, max(lo, hi-1))
+	marked, plain := false, false
+	for {
+		end := dagda.line_end_offset(text, start)
+		_, _, bullet := bullet_prefix(text[start:end])
+		marked ||= bullet
+		plain ||= !bullet
+		indented ||= start < end && text[start] == ' '
+		if start == last { break }
+		start = end+1
+	}
+	return marked ? (plain ? .Mixed : .On) : .Off, indented
+}
+
+// Apply prefix edits in source order and translate both selection endpoints.
+list_replacement :: proc(out: ^strings.Builder, text: string, anchor, caret: int, command: Command) -> (int, int) {
+	lo, hi := min(anchor, caret), max(anchor, caret)
+	start := dagda.line_start_offset(text, lo)
+	last := dagda.line_start_offset(text, max(lo, hi-1))
+	state, _ := list_state(text, lo, hi)
+	a, c := anchor, caret
+	strings.builder_reset(out)
 	strings.write_string(out, text[:start])
 	for {
 		end := dagda.line_end_offset(text, start)
-		removed := 0
-		if p.source == .Tab {
-			strings.write_string(out, "  ")
-			if p.anchor >= start { anchor += 2 }
-			if p.caret >= start { caret += 2 }
-		} else {
-			for removed < 2 && start + removed < end && text[start + removed] == ' ' {
-				removed += 1
-			}
-			anchor -= clamp(p.anchor - start, 0, removed)
-			caret -= clamp(p.caret - start, 0, removed)
+		at, removed, insert := start, 0, ""
+		if command == .Increase_Indent { insert = "  " }
+		if command == .Decrease_Indent {
+			for removed < min(2,end-start) && text[start+removed] == ' ' { removed += 1 }
 		}
+		if command == .Bullets {
+			for at < end && text[at] == ' ' { at += 1 }
+			_, prefix, bullet := bullet_prefix(text[start:end])
+			if state == .On { removed = start+prefix-at } else if !bullet { insert = "- " }
+		}
+		strings.write_string(out, text[start:at])
+		strings.write_string(out, insert)
+		if anchor >= at { a += len(insert)-min(removed,anchor-at) }
+		if caret >= at { c += len(insert)-min(removed,caret-at) }
 		if start == last {
-			strings.write_string(out, text[start + removed:])
+			strings.write_string(out, text[at+removed:])
 			break
 		}
-		strings.write_string(out, text[start + removed:end + 1])
-		start = end + 1
+		strings.write_string(out, text[at+removed:end+1])
+		start = end+1
 	}
-	if p.source == .Shift_Tab && strings.builder_len(out^) == len(text) {
-		return {kind = .Refuse}
-	}
-	return {kind = .Replace, text = strings.to_string(out^), anchor = anchor, caret = caret, has_selection = anchor != caret}
+	return a,c
+}
+
+list_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
+	field, lo, hi := list_selection(w)
+	if field == nil { return false }
+	list_replacement(&w.bullet_edit_text, string(field.text), lo, hi, command)
+	return deck.commit_list(w.doc, {id=field.info.id, base_revision=field.revision},
+	                        strings.to_string(w.bullet_edit_text), actor).changed
 }

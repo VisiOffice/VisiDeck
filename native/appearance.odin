@@ -133,7 +133,7 @@ appearance_elements :: proc(w:^Window,out:[]dagda.Canvas_Element) -> (n:int) {
 		}
 		if mixed { label="Mixed" }
 		roles:=[6]string{"toolbar.font_family","toolbar.point_size","toolbar.text_color","toolbar.fill","toolbar.outline","design.font_chooser"}
-		left:=[6]f32{632,784,864,975,1063,0}
+		left:=[6]f32{784,936,1016,975,1063,0}
 		width:=[6]f32{148,76,107,84,109,148}
 		r:=dagda.Rect{left[k],TOOLBAR_Y,width[k],TOOLBAR_HEIGHT}
 		if open { r={176,TOOLBAR_Y,180,TOOLBAR_HEIGHT} }

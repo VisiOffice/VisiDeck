@@ -265,7 +265,7 @@ COMMAND_MENUS = {
     "help.keyboard_shortcuts": "Help",
     "help.report_problem": "Help",
     "help.about": "Help",
-    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text")},
+    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "bullets", "increase_indent", "decrease_indent", "smaller_text", "larger_text")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -3526,6 +3526,26 @@ def check_bullet_editing(binary: Path, client: Path, sock: Path, capture: Path) 
         set_body("- a")
         w.control("clipboard \\n")
         edit_once("ctrl+v", "- a\n", "- a\nX")
+
+        w.control(r"clipboard one\n• two")
+        w.key("ctrl+a")
+        w.key("ctrl+v")
+        w.key("ctrl+a")
+        assert agent.one("toolbar.bullets")["toggle"] == "mixed"
+        for role, before, after in (
+            ("format.bullets", "one\n• two", "- one\n• two"),
+            ("toolbar.increase_indent", "- one\n• two", "  - one\n  • two"),
+            ("format.decrease_indent", "  - one\n  • two", "- one\n• two"),
+            ("toolbar.bullets", "- one\n• two", "one\ntwo"),
+        ):
+            w.key("ctrl+a")
+            revision, depth = agent.status()
+            click_command(w, agent, agent.one(role))
+            assert body_text() == after and agent.status() == (revision + 1, depth + 1)
+            w.key("ctrl+z")
+            assert body_text() == before
+            w.key("ctrl+shift+z")
+            assert body_text() == after
 
         # The same directional selection spans both lines after indenting.
         w.control(r"clipboard - one\n• two")

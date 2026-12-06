@@ -144,3 +144,23 @@ test_v8_box_defaults_and_v9_appearance_round_trip :: proc(t:^testing.T) {
 	testing.expect_value(t,deck.load(&d,data),deck.Codec_Error.Corrupt)
 	testing.expect_value(t,d.revision,revision)
 }
+
+@(test)
+test_list_change_preserves_each_paragraph_format_and_history :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"List"}), deck.Error.None)
+	defer deck.destroy(&d)
+	f := &deck.slide_by_id(&d, d.order[0]).body
+	id := f.info.id
+	testing.expect(t, deck.commit(&d, {id, f.revision}, "one\ntwo", PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start=2, end=5, bit=deck.BOLD, enabled=true}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start=4, end=7, align=.Right}, PERSON).changed)
+	testing.expect(t, deck.commit_list(&d, {id, f.revision}, "- one\n- two", PERSON).changed)
+	testing.expect_value(t, deck.style_at(f.format,4), deck.BOLD)
+	testing.expect_value(t, deck.style_at(f.format,8), deck.BOLD)
+	testing.expect_value(t, deck.style_at(f.format,9), u8(0))
+	testing.expect_value(t, deck.alignment_at(f.format,1), dagda.Label_H_Align.Right)
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, string(f.text), "one\ntwo")
+	testing.expect_value(t, deck.style_at(f.format,4), deck.BOLD)
+}

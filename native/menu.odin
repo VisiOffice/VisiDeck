@@ -50,7 +50,7 @@ Command :: enum {
 	Delete, Layout, Reset,
 	Rectangle, Ellipse, Line, Picture, Text_Box,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
-	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
+	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
@@ -82,7 +82,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Slide_Sorter = .View,
-	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format,
+	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
@@ -112,7 +112,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Front, .Back, .Forward, .Backward, .Fill_Slide}
+TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -124,7 +124,7 @@ COMMAND_ROLES :: [Command]string {
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
 	.Slide_Sorter = "view.slide_sorter",
-	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right",
+	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
@@ -155,7 +155,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -190,6 +190,9 @@ TOOLBAR_BOUNDS :: [len(TOOLBAR_COMMANDS)]dagda.Rect {
 	{462, TOOLBAR_Y, 38, TOOLBAR_HEIGHT},
 	{504, TOOLBAR_Y, 58, TOOLBAR_HEIGHT},
 	{566, TOOLBAR_Y, 45, TOOLBAR_HEIGHT},
+	{615, TOOLBAR_Y, 65, TOOLBAR_HEIGHT},
+	{684, TOOLBAR_Y, 44, TOOLBAR_HEIGHT},
+	{732, TOOLBAR_Y, 44, TOOLBAR_HEIGHT},
 	{354, TOOLBAR_Y, 126, TOOLBAR_HEIGHT},
 	{484, TOOLBAR_Y, 120, TOOLBAR_HEIGHT},
 	{608, TOOLBAR_Y, 132, TOOLBAR_HEIGHT},
@@ -244,7 +247,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return &w.appearance.menu_ids[appearance_kind(command)]
 	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
-	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
+	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
@@ -303,6 +306,11 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Bullets, .Increase_Indent, .Decrease_Indent:
+		field, lo, hi := list_selection(w)
+		if field == nil { return false }
+		_, indented := list_state(string(field.text), lo, hi)
+		return command != .Decrease_Indent || indented
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
 	case .Cut, .Copy, .Paste:
 		state := sdlhost.current_text_command_state()
@@ -394,6 +402,9 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Align_Left: return "Align Left"
 	case .Align_Center: return "Align Center"
 	case .Align_Right: return "Align Right"
+	case .Bullets: return "Bullets"
+	case .Increase_Indent: return "Increase Indent"
+	case .Decrease_Indent: return "Decrease Indent"
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return theme_label(command_theme(command))
 	case .Layout: return "Layout"
@@ -466,6 +477,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	}
 	switch command {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: w.appearance.panel=appearance_kind(command); return true
+	case .Bullets, .Increase_Indent, .Decrease_Indent:
+		return list_command(w, command, action_actor(origin))
 	case .Cut: return sdlhost.invoke_text_command(.Cut)
 	case .Copy: return sdlhost.invoke_text_command(.Copy)
 	case .Paste: return sdlhost.invoke_text_command(.Paste)
@@ -712,7 +725,7 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	bounds := TOOLBAR_BOUNDS
 	roles := TOOLBAR_ROLES
 	for command, i in TOOLBAR_COMMANDS {
-		if command >= .Bold && command <= .Align_Right && field == nil { continue }
+		if command >= .Bold && command <= .Decrease_Indent && field == nil { continue }
 		if command >= .Front && command <= .Fill_Slide {
 			if shape == nil || (command == .Fill_Slide && shape.kind != .Picture) { continue }
 		}
@@ -731,6 +744,15 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			text = labels[slot]
 			w.notes_toggle[4+slot] = {id=w.toolbar_ids[i], state=alignment_state(w, command)}
 		}
+		if command == .Bullets {
+			state := dagda.Toggle_State.Off
+			if field, lo, hi := list_selection(w); field != nil {
+				state, _ = list_state(string(field.text), lo, hi)
+			}
+			w.notes_toggle[7] = {id=w.toolbar_ids[i], state=state}
+		}
+		if command == .Increase_Indent { text = "→" }
+		if command == .Decrease_Indent { text = "←" }
 		// The toolbar says why there is no adding, as the control did.
 		if command == .Add_Slide && !available {
 			text = DECK_FULL_LABEL
