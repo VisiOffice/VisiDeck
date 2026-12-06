@@ -3951,6 +3951,34 @@ def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
     print("[sorter] grid, paging, stable IDs, focused Enter, insertion marker, drag, cancel, history and slide commands passed")
 
 
+def check_mixed_bidi_body(binary: Path, client: Path, sock: Path, capture: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+    try:
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        w.text("Start مرحبا end")
+        w.key("end")
+        w.key("shift+left", 3)
+        w.key("ctrl+b")
+        w.settle()
+        assert agent.one("toolbar.bold")["toggle"] == "on"
+        revision = agent.status()
+        w.preedit("نهاية")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Start مرحبا end" and agent.status() == revision
+        w.text("نهاية")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Start مرحبا نهاية"
+        assert agent.status() == (revision[0]+1, revision[1]+1)
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Start مرحبا end"
+    finally:
+        w.close()
+    print("[bidi] edited mixed Latin and Arabic text with a styled selection, IME and undo")
+
+
 def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "format-picker"
     pptx = tmp / "formatted.pptx"
@@ -5566,6 +5594,7 @@ def main() -> int:
         check_slide_history_and_edit_menu(binary, client, sock, capture_dir, tmp)
         check_editor_features(binary, client, sock, capture_dir, tmp)
         check_sorter(binary, client, sock, capture_dir, tmp)
+        check_mixed_bidi_body(binary, client, sock, capture_dir)
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
