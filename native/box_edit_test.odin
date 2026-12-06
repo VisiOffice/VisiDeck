@@ -51,3 +51,31 @@ test_box_drag_preserves_intervening_title_edit :: proc(t: ^testing.T) {
 	testing.expect_value(t, saved.text, "Edited during the drag")
 	testing.expect_value(t, w.doc.revision, 1)
 }
+
+// With the notes pane showing, the slide sheet is smaller, so the same
+// pointer motion moves the box further on the slide.
+@(test)
+test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.notes_shown = true
+	_ = window_canvas(w)
+	headline := headline_id(w, f.a.object.id)
+	sheet := editor_slide_bounds(w)
+	testing.expect_value(t, sheet, SLIDE_BOUNDS_WITH_NOTES)
+
+	// The drawn headline is the stored rect projected onto the small sheet.
+	testing.expect_value(t, box_bounds(w, f.a), deck.slide_bounds(f.a.rect, sheet))
+
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Border}))
+	testing.expect(t, box_pointer(w, {phase = .Move, point = {74, 37}}))
+	_ = box_pointer(w, {phase = .Release, point = {74, 37}})
+	saved, _ := deck.snapshot(w.doc, f.a.object.id)
+	want_dx := i32(74 * deck.SLIDE_WIDTH_EMU / i64(sheet.width))
+	want_dy := i32(37 * deck.SLIDE_HEIGHT_EMU / i64(sheet.height))
+	testing.expect_value(t, saved.rect.x - f.a.rect.x, want_dx)
+	testing.expect_value(t, saved.rect.y - f.a.rect.y, want_dy)
+	testing.expect_value(t, saved.rect.width, f.a.rect.width)
+}
