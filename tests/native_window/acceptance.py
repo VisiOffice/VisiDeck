@@ -100,6 +100,12 @@ class Window:
         assert reply.startswith("CONTROL_OK"), f"control {command!r} failed: {reply!r}"
         return reply
 
+    def batch(self, *commands: str) -> None:
+        self.proc.stdin.write(("\n".join(commands) + "\n").encode())
+        self.proc.stdin.flush()
+        for command in commands:
+            assert self.read_line(command).startswith("CONTROL_OK"), command
+
     def click(self, x: float, y: float) -> None:
         self.control(f"click {x:.2f} {y:.2f}")
 
@@ -1924,12 +1930,9 @@ class ButtonWhileComposing(AddButton):
     def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
-        # Tab goes through the two rows, the headline and the body, then
-        # the toolbar, where Add Slide is the only button: an untitled
-        # deck with nothing done has nothing to save or undo. Menus are
-        # not Tab stops.
+        # Traverse backward through status Present and toolbar Present to Add Slide.
         assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button", "button"]
-        w.key("tab", 5)
+        w.key("shift+tab", 3)
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
@@ -1940,7 +1943,7 @@ class ButtonWhileComposing(AddButton):
         w.click(self.metrics.boundary_x(row, "Quarterly"), self.metrics.mid_y(row))
         assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
         assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth)
-        print(f"[keyboard] Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
+        print(f"[keyboard] Shift+Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
 
 
 DUPLICATE_ROLE = "deck.duplicate_slide"
@@ -2241,16 +2244,15 @@ class CompactMenu(Duplicate):
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4, f"menu title {el['text']!r} is not painted ({image.path})"
         print("[compact] closed: the host's menu bar (File, Edit, View, Slide) over a toolbar of Save, Undo and Add Slide; every command is listed once by its role with its menu closed; the status bar also offers Present")
 
-        # Tab: six rows, the headline, the body, then Save and Add Slide.
-        # Nothing invisible is in the way: the ninth Tab from the first
-        # row is Add Slide, and Enter adds a slide.
+        # From the first title, reverse traversal reaches the toolbar without
+        # entering the body, where Tab and Shift+Tab now change indentation.
         deck_revision, depth = agent.status()
         self.select(2)
-        w.key("tab", 9)
+        w.key("shift+tab", 3)
         w.key("enter")
         self.wait_rows(7)
         assert agent.status() == (deck_revision + 1, depth) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
-        print("[compact] keyboard: from the first row, nine Tabs (five rows, headline, body, Save) reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
+        print("[compact] keyboard: from the first row, three Shift+Tabs reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
 
         # The Slide menu by mouse, with Risks selected.
         self.select(12)
@@ -2961,11 +2963,37 @@ class PresentMode(Duplicate):
         assert agent.status() == status
         assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide"]
 
-        # Where the keyboard is after Exit.
+        # A different slide was focused before that show. Its caret must
+        # not be applied to the first slide that is now on the canvas.
         w.text("Q")
         w.settle()
-        after = agent.status()
-        print(f"[present gap] text typed right after Exit: deck {'changed' if after != status else 'unchanged'}; headline {agent.one(HEADLINE_ROLE)['text']!r}, body {agent.one(BODY_ROLE)['text']!r}")
+        assert agent.status() == status
+
+        for role, exit_key in ((HEADLINE_ROLE, True), (BODY_ROLE, False)):
+            field = agent.one(role)
+            w.click(*middle(field))
+            w.key("ctrl+a")
+            w.text("abcd")
+            w.key("left", 2)
+            w.settle()
+            if exit_key:
+                # The menu starts Present with its text session still live.
+                open_menu(w, agent, "View")
+                w.click(*middle(agent.one(PRESENT_ROLE)))
+            else:
+                w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+            w.settle()
+            assert agent.any(PRESENT_TITLE_ROLE)
+            if exit_key:
+                leave = "key escape"
+            else:
+                self.reveal_controls()
+                x, y = middle(self.control("exit"))
+                leave = f"click {x:.2f} {y:.2f}"
+            w.batch(leave, "text X")
+            w.settle()
+            assert agent.one(role)["text"] == "abXcd", (role, agent.one(role))
+        print("[present] Escape restored the headline caret and Exit restored the body caret")
 
 
 def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
@@ -3126,9 +3154,22 @@ def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         w.click((left + present["x"]) / 2, state["y"] + state["height"] / 2)
         w.text("X")
         w.settle()
-        # Dagda v0.3.5 blurs the body on an empty status-bar press.
-        # TODO: Expect "abXcd" once Dagda's "Keep text focus on press" hook lands and VisiDeck opts in.
-        assert agent.one(BODY_ROLE)["text"] == "abcd", "typing after the body lost focus changed its text"
+        assert agent.one(BODY_ROLE)["text"] == "abXcd"
+
+        body = agent.one(BODY_ROLE)
+        before = agent.status()
+        w.preedit("kana")
+        for point in (middle(agent.one(POSITION_ROLE)), middle(agent.one(SAVE_STATUS_ROLE)),
+                      ((left + present["x"]) / 2, state["y"] + state["height"] / 2)):
+            w.click(*point)
+            w.settle()
+            code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), "interrupt")
+            assert code != 0 and reply["error"] == "Busy_Composing", reply
+            assert agent.status() == before
+        w.text("仮名")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "abX仮名cd"
+        assert agent.status() == (before[0] + 1, before[1] + 1)
         assert w.quit() == 0
     finally:
         w.close()
@@ -3153,11 +3194,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         box = body["bounds"]
         w.click(box["x"] + 8, box["y"] + 8)
         # One control write: pending text must keep its bytes and land at the new caret.
-        commands = ["text ab", "key left", "key enter", "text X", "text Y"]
-        w.proc.stdin.write(("\n".join(commands) + "\n").encode())
-        w.proc.stdin.flush()
-        for _ in commands:
-            assert w.read_line("body input batch").startswith("CONTROL_OK")
+        w.batch("text ab", "key left", "key enter", "text X", "text Y")
         w.control("window-info")
         assert agent.one("slide.body")["text"] == "a\nXYb"
         w.key("home")
@@ -3227,6 +3264,85 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
     print("[multiline body] queued input, join, normalized paste/undo, preedit and driver conflicts, reorder, Save and fresh reopen passed")
 
 
+def check_bullet_editing(binary: Path, client: Path, sock: Path, capture: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def body_text():
+        w.settle()
+        return agent.one(BODY_ROLE)["text"]
+
+    def set_body(text):
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        w.text(text)
+        assert body_text() == text
+
+    def edit_once(key, expected, probe):
+        before = body_text()
+        revision, depth = agent.status()
+        w.key(key)
+        assert body_text() == expected
+        assert agent.status() == (revision + 1, depth + 1)
+        w.text("X")
+        assert body_text() == probe
+        w.key("ctrl+z")
+        assert body_text() == expected
+        w.key("ctrl+z")
+        assert body_text() == before
+        assert agent.status()[1] == depth
+
+    try:
+        set_body("- a")
+        edit_once("enter", "- a\n- ", "- a\n- X")
+        set_body("  • café")
+        w.key("left")
+        edit_once("enter", "  • caf\n  • é", "  • caf\n  • Xé")
+
+        set_body("- a")
+        w.key("enter")
+        edit_once("enter", "- a\n", "- a\nX")
+
+        set_body("  • ")
+        edit_once("enter", "", "X")
+
+        set_body("• café")
+        depth = agent.status()
+        w.key("shift+tab")
+        assert body_text() == "• café" and agent.status() == depth
+        w.key("left")
+        edit_once("tab", "  • café", "  • cafXé")
+        set_body("    - café")
+        w.key("left")
+        edit_once("shift+tab", "  - café", "  - cafXé")
+
+        set_body("- a")
+        w.control("clipboard \\n")
+        edit_once("ctrl+v", "- a\n", "- a\nX")
+
+        # The same directional selection spans both lines after indenting.
+        w.control(r"clipboard - one\n• two")
+        w.key("ctrl+a")
+        w.key("ctrl+v")
+        w.key("shift+left", 7)
+        w.key("tab")
+        assert body_text() == "  - one\n  • two"
+        w.text("X")
+        assert body_text() == "  - onX"
+
+        title = agent.one(HEADLINE_ROLE)
+        w.click(*middle(title))
+        w.key("tab")
+        w.text("X")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == title["text"]
+        image = w.screenshot("title-tab-focus")
+        assert image.count(title["bounds"], FOCUS_BORDER) == 0
+        assert w.quit() == 0
+    finally:
+        w.close()
+
+
 def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     path = tmp / "bullet-list.vdeck"
     shutil.copyfile(FOUR_SLIDES, path)
@@ -3239,12 +3355,6 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         code, reply = agent.rename("commit", body["id"], agent.revision(body["id"]), raw)
         assert code == 0 and reply["ok"], reply
         revision = agent.revision(body["id"])
-        box = body["bounds"]
-        w.click(box["x"] + 20, box["y"] + 16)
-        w.key("tab")
-        w.text("X")
-        w.settle()
-        assert agent.revision(body["id"]) == revision and agent.one(BODY_ROLE)["text"] == raw
         click_command(w, agent, agent.one(PRESENT_ROLE))
         label = agent.one(PRESENT_BODY_ROLE)
         lines = label["text"].splitlines()
@@ -3887,6 +3997,7 @@ def main() -> int:
             code = window.quit()
             window = None
             assert code == 0 and not sock.exists(), (code, sock.exists())
+        check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)

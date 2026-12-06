@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
@@ -108,6 +109,7 @@ run :: proc() -> int {
 		fmt.eprintf("the path %q is too long\n", document)
 		return 1
 	}
+	defer strings.builder_destroy(&window.bullet_edit_text)
 	defer bullet_layout_destroy(&window.present.bullets)
 	defer present_timer_cancel()
 	window_set_pdf_exporter(&window, export_pdf_document)

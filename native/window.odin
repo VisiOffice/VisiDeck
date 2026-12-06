@@ -7,6 +7,7 @@
 // edit, an undo or an agent's proposal reaches the deck.
 package main
 
+import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
@@ -293,6 +294,9 @@ Window :: struct {
 	toolbar_hidden: bool,
 	// The presentation, while there is one; see present.odin.
 	presenting:  bool,
+	present_focus_id: dagda.Object_Id,
+	present_focus_slide: deck.Slide_Id,
+	bullet_edit_text: strings.Builder,
 	present:     Presentation,
 	layout:     Toolbar_Layout,
 	// Where Save writes: the file the deck was opened from, or the one
@@ -886,6 +890,14 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if w.presenting {
 		return present_canvas(w)
 	}
+	// This first editor frame covers Escape, the Exit button and the end
+	// of the show. Only the original slide may receive its saved session.
+	if w.present_focus_id != 0 {
+		if w.selected == w.present_focus_slide {
+			sdlhost.restore_text_focus(w.present_focus_id)
+		}
+		w.present_focus_id = 0
+	}
 	n := 0
 	order, count := deck.slide_order(w.doc)
 	index, start, end := outline_page(w)
@@ -1068,6 +1080,9 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
+		tab_text_targets      = w.multiline[:],
+		on_text_before_commit = body_before_commit,
+		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],
 		menus_hidden          = &w.presenting,
 		context_menus         = w.menus.rows[:],

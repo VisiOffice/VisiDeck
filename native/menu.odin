@@ -360,11 +360,22 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		if origin == .Driver {
 			return false
 		}
+		start := w.selected
 		if command == .Present_First {
 			order, _ := deck.slide_order(w.doc)
-			return present_enter(w, order[0])
+			start = order[0]
 		}
-		return present_enter(w, w.selected)
+		focus, had_focus := sdlhost.saved_text_focus()
+		if !present_enter(w, start) {
+			return false
+		}
+		if had_focus {
+			if field, found := field_snapshot(w, focus.id); found && field.slide == w.selected {
+				w.present_focus_id = focus.id
+				w.present_focus_slide = field.slide
+			}
+		}
+		return true
 	case .Add_Slide:
 		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
 		if err != .None {

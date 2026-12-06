@@ -3,6 +3,7 @@ package main
 import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
+import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import exporter "../export"
 
@@ -121,4 +122,69 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32) 
 		strings.write_byte(&layout.text, '\n')
 	}
 	return strings.to_string(layout.text)
+}
+
+// The host copies a replacement before calling window_commit. Keeping text
+// and selection in this one proposal gives the deck a single undo entry.
+body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdlhost.Text_Edit_Decision {
+	w := (^Window)(user_data)
+	if p.field_id != w.multiline[0] || (p.source != .Return && p.source != .Tab && p.source != .Shift_Tab) {
+		return {kind = .Accept}
+	}
+
+	text := p.current_text
+	start := dagda.line_start_offset(text, p.range_start)
+	out := &w.bullet_edit_text
+	strings.builder_reset(out)
+	if p.source == .Return {
+		end := dagda.line_end_offset(text, p.range_start)
+		_, prefix, bullet := bullet_prefix(text[start:end])
+		if !bullet {
+			return {kind = .Accept}
+		}
+		if p.range_start == p.range_end && end == start + prefix {
+			strings.write_string(out, text[:start])
+			strings.write_string(out, text[end:])
+			return {kind = .Replace, text = strings.to_string(out^), caret = start}
+		}
+		if p.range_start < start + prefix {
+			return {kind = .Accept}
+		}
+		strings.write_string(out, text[:p.range_start])
+		strings.write_byte(out, '\n')
+		strings.write_string(out, text[start:start + prefix])
+		caret := strings.builder_len(out^)
+		strings.write_string(out, text[p.range_end:])
+		return {kind = .Replace, text = strings.to_string(out^), caret = caret}
+	}
+
+	// Preserve both ends of a directional selection in source byte offsets.
+	last := dagda.line_start_offset(text, p.range_end)
+	anchor, caret := p.anchor, p.caret
+	strings.write_string(out, text[:start])
+	for {
+		end := dagda.line_end_offset(text, start)
+		removed := 0
+		if p.source == .Tab {
+			strings.write_string(out, "  ")
+			if p.anchor >= start { anchor += 2 }
+			if p.caret >= start { caret += 2 }
+		} else {
+			for removed < 2 && start + removed < end && text[start + removed] == ' ' {
+				removed += 1
+			}
+			anchor -= clamp(p.anchor - start, 0, removed)
+			caret -= clamp(p.caret - start, 0, removed)
+		}
+		if start == last {
+			strings.write_string(out, text[start + removed:])
+			break
+		}
+		strings.write_string(out, text[start + removed:end + 1])
+		start = end + 1
+	}
+	if p.source == .Shift_Tab && strings.builder_len(out^) == len(text) {
+		return {kind = .Refuse}
+	}
+	return {kind = .Replace, text = strings.to_string(out^), anchor = anchor, caret = caret, has_selection = anchor != caret}
 }

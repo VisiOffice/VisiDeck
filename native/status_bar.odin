@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 ROLE_POSITION :: "status.position"
@@ -53,4 +54,16 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 	} else {
 		return 3
 	}
+}
+
+status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
+	w := (^Window)(user_data)
+	if w.presenting {
+		return false
+	}
+	if hit.has_target {
+		return hit.target_id == w.status_id || hit.target_id == w.save_status_id
+	}
+	return hit.point.x >= 0 && hit.point.x < WINDOW_SIZE.width &&
+	       hit.point.y >= STATUS_BOUNDS.y && hit.point.y < WINDOW_SIZE.height
 }

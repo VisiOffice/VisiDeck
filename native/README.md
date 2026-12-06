@@ -50,7 +50,8 @@ the deck to it and takes finished edits back.
   leaves the requested action pending. Save or Discard finishes a deferred
   close with `request_close`.
 - The bottom status bar shows the selected slide’s position, the file state and
-  a Present button. A restored deck reads “Recovered, not saved yet” until saved.
+  a Present button. Clicking a status label or the empty bar keeps the active
+  text field, selection and IME composition. A restored deck reads “Recovered, not saved yet” until saved.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
 - Present, on the toolbar and in the View menu, presents the deck in the
@@ -306,7 +307,8 @@ presentation carries on in the window (`App.on_fullscreen`).
 - With no control focused, Right, Space and Page Down go on one slide;
   Left and Page Up go back one; Home and End go to the first and last.
   Repeated or modified keys do nothing. Escape or Exit returns to the
-  editor. Space on a focused Previous or Next activates that button.
+  editor. Returning to the slide you were editing restores its field and
+  caret or selection. Space on a focused Previous or Next activates that button.
 - Entering, moving and ending a presentation never change the deck: its
   revision and undo history are what they were. While presenting, Ctrl+Z
   does nothing.
@@ -316,6 +318,12 @@ presentation carries on in the window (`App.on_fullscreen`).
   then Enter or Space.
 
 ### Bulleted body text
+
+While editing a body, Enter continues a `- ` or `• ` item with its marker and
+indentation. Enter on an empty item ends the list on that line. Tab adds two
+spaces to the current or selected lines, and Shift+Tab removes up to two.
+Each operation is one undo step. Pasted line breaks remain literal. In a
+title, Tab moves focus.
 
 Present recognizes an ASCII hyphen or a bullet followed by a space at the
 start of a body line. Each pair of leading spaces adds one level. Long
@@ -355,19 +363,11 @@ Run the same checks with the offscreen driver using
 
 ## Known gaps
 
-- **Editing bullets on Dagda v0.3.2.** Enter `- a` in the body, press Enter,
-  then type `b`. The result is `- a\nb`. Pasting a single newline at the
-  same caret produces the identical proposal. On an empty `- ` line, Enter
-  leaves the marker on the preceding line. The host handles Return before
-  `App.on_key` and calls `on_commit(user_data, id, new_text)` with the whole
-  replacement. It applies its original proposal's caret after the rebuild.
-  Continuing or ending the list needs the Enter edit range and a way to
-  return the new text and caret together.
 - **Drawing editable bullets.** Type `- a` and open Present. The slide shows
   `• a`; returning to edit shows the two original marker bytes. The host
   uses `Canvas_Element.text` for paint, hit-testing, selection, clipboard
   and IME. Formatted editing needs a layout mapping those source offsets to
-  the painted rows. Tab in the body continues to move focus.
+  the painted rows.
 - The host lays out one canvas per window and paints every element itself. The
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
@@ -379,6 +379,3 @@ Run the same checks with the offscreen driver using
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
-- **Focus after Exit.** Click the headline, click Present, press Escape and
-  type Q. Typing resumes after clicking the headline again. Restoring the
-  prior caret needs a host focus-restoration API.
