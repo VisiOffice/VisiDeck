@@ -34,6 +34,7 @@ Command :: enum {
 	Save,
 	Save_As,
 	Export_PDF,
+	Export_PPTX,
 	Undo,
 	Redo,
 	Toggle_Toolbar,
@@ -69,6 +70,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Save           = .File,
 	.Save_As        = .File,
 	.Export_PDF     = .File,
+	.Export_PPTX    = .File,
 	.Undo           = .Edit,
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
@@ -95,6 +97,7 @@ COMMAND_ROLES :: [Command]string {
 	.Save           = ROLE_SAVE,
 	.Save_As        = ROLE_SAVE_AS,
 	.Export_PDF     = ROLE_EXPORT_PDF,
+	.Export_PPTX    = ROLE_EXPORT_PPTX,
 	.Undo           = ROLE_UNDO,
 	.Redo           = ROLE_REDO,
 	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
@@ -166,7 +169,7 @@ SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Delete    = "outline.delete_slide",
 }
 
-FILE_COMMAND_COUNT :: int(Command.Export_PDF) + 1
+FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
 
 // The host borrows these arrays for the run. Only visible rows have a
 // declared menu. Its item IDs belong to the slide across page changes.
@@ -193,6 +196,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.save_as_id
 	case .Export_PDF:
 		return &w.export_pdf_id
+	case .Export_PPTX:
+		return &w.export_pptx_id
 	case .Undo:
 		return &w.undo_id
 	case .Toggle_Toolbar:
@@ -232,6 +237,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return window_can_save_as(w)
 	case .Export_PDF:
 		return window_can_export_pdf(w)
+	case .Export_PPTX:
+		return window_can_export_pptx(w)
 	case .Undo:
 		return deck.history_len(w.doc) > 0
 	case .Toggle_Toolbar:
@@ -286,6 +293,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return SAVE_AS_LABEL
 	case .Export_PDF:
 		return EXPORT_PDF_LABEL
+	case .Export_PPTX:
+		return EXPORT_PPTX_LABEL
 	case .Undo:
 		return UNDO_LABEL
 	case .Toggle_Toolbar:
@@ -333,6 +342,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return window_save_as(w)
 	case .Export_PDF:
 		return window_export_pdf(w)
+	case .Export_PPTX:
+		return window_export_pptx(w)
 	case .Undo:
 		return undo_for_author(w, action_actor(origin))
 	case .Redo:

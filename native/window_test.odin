@@ -1462,7 +1462,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 4)
-	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
+	want := [4][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo}, {.Toggle_Toolbar, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete}}
 	titles := [4]string{"File", "Edit", "View", "Slide"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -2007,6 +2007,110 @@ test_export_pdf_failures_report_reason_like_save :: proc(t: ^testing.T) {
 	testing.expect(t, window_export_pdf(w))
 	window_file_chosen(w, "/tmp/ok.pdf", true, false)
 	testing.expect_value(t, save_status(w), EXPORTED_PDF_MESSAGE)
+}
+
+// File > Export PowerPoint uses the shared file chooser seam in .Export_PPTX
+// mode, is greyed out while presenting, writes a valid .pptx without changing
+// the deck, its saved path, dirty state, selection, or revisions, shows
+// "Exported PowerPoint" until the next edit, and reports failure reasons like
+// Save and Export PDF.
+@(test)
+test_export_pptx_from_file_menu :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	testing.expect(t, !window_can_export_pptx(w))
+
+	dir, dir_ok := scratch(t)
+	if !dir_ok {
+		return
+	}
+	defer scratch_done(dir)
+	doc_path := fmt.aprintf("%s/deck.vdeck", dir)
+	defer delete(doc_path)
+	pptx_path := fmt.aprintf("%s/out.pptx", dir)
+	defer delete(pptx_path)
+
+	testing.expect(t, window_set_document(w, doc_path, save_document))
+	noop_choose :: proc(_: ^Window, _: string) -> bool { return true }
+	window_set_chooser(w, noop_choose)
+	testing.expect(t, !window_can_export_pptx(w))
+
+	window_set_pptx_exporter(w, export_pptx_document)
+	window_canvas(w)
+
+	app := window_app(w)
+	export_idx := int(Command.Export_PPTX)
+	testing.expect_value(t, app.menus[0].items[export_idx].text, EXPORT_PPTX_LABEL)
+	testing.expect_value(t, app.menus[0].items[export_idx].info.role, ROLE_EXPORT_PPTX)
+	testing.expect(t, app.menus[0].items[export_idx].enabled)
+
+	// Greyed out while presenting.
+	testing.expect(t, present_enter(w, w.selected))
+	window_canvas(w)
+	testing.expect(t, !window_can_export_pptx(w))
+	testing.expect(t, !app.menus[0].items[export_idx].enabled)
+	pres_changed, pres_handled := menu_action(w, w.export_pptx_id, .Local)
+	testing.expect(t, !pres_changed && pres_handled)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect(t, present_exit(w))
+	window_canvas(w)
+	testing.expect(t, app.menus[0].items[export_idx].enabled)
+
+	rev_before := f.doc.revision
+	sel_before := w.selected
+
+	// Trigger File > Export PowerPoint -> opens chooser in .Export_PPTX mode.
+	changed, handled := menu_action(w, w.export_pptx_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Export_PPTX)
+	testing.expect(t, !os.exists(pptx_path))
+
+	// Cancel leaves status and deck untouched.
+	window_file_chosen(w, "", false, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect_value(t, save_status(w), "")
+
+	// Choosing a path writes a valid .pptx without modifying w.path or revisions.
+	changed2, handled2 := menu_action(w, w.export_pptx_id, .Local)
+	testing.expect(t, changed2 && handled2)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Export_PPTX)
+	window_file_chosen(w, pptx_path, true, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect(t, os.exists(pptx_path))
+	testing.expect_value(t, w.path, doc_path)
+	testing.expect_value(t, f.doc.revision, rev_before)
+	testing.expect_value(t, w.selected, sel_before)
+	testing.expect_value(t, save_status(w), EXPORTED_PPTX_MESSAGE)
+
+	bytes, read_err := os.read_entire_file(pptx_path, context.allocator)
+	testing.expect(t, read_err == nil)
+	defer delete(bytes)
+	testing.expect(t, strings.has_prefix(string(bytes), "PK\x03\x04"))
+	testing.expect(t, strings.contains(string(bytes), "ppt/slides/slide1.xml"))
+
+	// An edit replaces "Exported PowerPoint" with "Unsaved changes", and
+	// exporting a dirty deck preserves dirty state.
+	testing.expect(t, window_commit(w, f.a.object.id, "Edited after pptx export"))
+	testing.expect_value(t, save_status(w), "Unsaved changes")
+	testing.expect(t, window_is_dirty(w))
+
+	// Failure reporting: write failure persists across edits; chooser failure reports reason.
+	fail_write :: proc(_: ^deck.Deck, _: string) -> exporter.Error { return .Write_Failed }
+	window_set_pptx_exporter(w, fail_write)
+	testing.expect(t, window_export_pptx(w))
+	window_file_chosen(w, pptx_path, true, false)
+	testing.expect_value(t, save_status(w), export_pptx_error_message(.Write_Failed))
+	testing.expect(t, window_commit(w, f.a.object.id, "Edit after failed pptx export"))
+	testing.expect_value(t, save_status(w), export_pptx_error_message(.Write_Failed))
+
+	testing.expect(t, window_export_pptx(w))
+	window_file_chosen(w, "", false, true)
+	testing.expect_value(t, save_status(w), export_pptx_error_message(.Chooser_Failed))
 }
 
 @(test)

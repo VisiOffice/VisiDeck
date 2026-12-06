@@ -15,7 +15,7 @@ STATUS_PRESENT_BOUNDS :: dagda.Rect{x = 1060, y = 570, width = 104, height = 32}
 save_status :: proc(w: ^Window) -> string {
 	if w.status_is_export {
 		if w.export_tried && (w.export_error != .None || w.exported_revision == w.doc.revision) {
-			return export_pdf_error_message(w.export_error)
+			return export_error_message(w.export_kind, w.export_error)
 		}
 	} else if w.save_tried && (w.save_error != .None || !window_is_dirty(w)) {
 		return save_error_message(w.save_error)

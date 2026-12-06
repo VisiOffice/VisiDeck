@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Command-line test for the headless VisiDeck PowerPoint (.pptx) exporter.
+
+Builds the CLI exporter, exports fixture decks and a bullet/escaping deck to
+.pptx, and verifies:
+1. `unzip -t` validates the ZIP archive cleanly.
+2. Exporting the same deck twice produces byte-identical files (no timestamps).
+3. Every XML/rels entry parses cleanly, and bullet levels appear as `lvl` on
+   `<a:pPr>` in the slide XML while non-bullet lines carry `<a:buNone/>`.
+4. LibreOffice (`soffice --headless --convert-to pdf`) opens and converts each
+   .pptx, and `pdftotext` verifies every slide's title and body/bullet lines
+   appear in order on the right page (skipped with a notice if `soffice` is
+   not installed).
+"""
+
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ODIN = os.environ.get("ODIN") or "odin"
+DAGDA_DIR = os.environ.get("DAGDA_DIR") or str(ROOT / ".deps" / "dagda")
+FIXTURES = ROOT / "tests" / "fixtures"
+
+A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+EXPECTED_SIX_SLIDES = [
+    ["Project update — November", "Status: on track", "Owner: Zoë"],
+    ["Risks", "Vendor delay — 2 weeks", "Mitigation: second source ✓"],
+    ["Progress", "Shipped: outline, save, bodies"],
+    ["Schedule", "Bêta: 12 déc.", "Launch: janvier"],
+    ["Budget", "Spent €48k of €60k"],
+    ["Next steps", "1. Review", "2. 日本語 localisation", "3. Ship"],
+]
+
+EXPECTED_TWO_SLIDES = [
+    ["Results, renamed", "Première ligne — café ✓", "Second line: 日本語"],
+    ["Résumé — Q4 café"],
+]
+
+EXPECTED_FOUR_SLIDES = [
+    ["Troisième — café"],
+    ["Renamed with a target from before the adds"],
+    ["Quarterly results"],
+    ["Fourth slide"],
+]
+
+
+def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
+    if res.returncode != 0:
+        raise AssertionError(
+            f"command failed ({res.returncode}): {cmd}\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+    return res.stdout
+
+
+def write_document_v2(path: Path, slides: list[tuple[int, int, str, int, str]]) -> None:
+    body = b"VISIDECK" + struct.pack("<II", 2, len(slides))
+    for slide_id, title_id, title, body_id, body_text in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def verify_zip_and_xml(pptx_path: Path, expected_slides: int) -> None:
+    if shutil.which("unzip"):
+        run(["unzip", "-t", str(pptx_path)])
+    with zipfile.ZipFile(pptx_path, "r") as zf:
+        bad = zf.testzip()
+        assert bad is None, f"{pptx_path}: corrupted ZIP entry {bad}"
+        names = zf.namelist()
+        for required in (
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "ppt/presentation.xml",
+            "ppt/_rels/presentation.xml.rels",
+            "ppt/theme/theme1.xml",
+            "ppt/slideMasters/slideMaster1.xml",
+            "ppt/slideLayouts/slideLayout1.xml",
+        ):
+            assert required in names, f"missing {required} in {names}"
+        for i in range(1, expected_slides + 1):
+            assert f"ppt/slides/slide{i}.xml" in names, names
+            assert f"ppt/slides/_rels/slide{i}.xml.rels" in names, names
+        for name in names:
+            if name.endswith(".xml") or name.endswith(".rels"):
+                ET.fromstring(zf.read(name))
+
+
+def verify_libreoffice_pdf(pptx_path: Path, tmp: Path, expected_pages: list[list[str]], name: str) -> None:
+    soffice = shutil.which("soffice")
+    if not soffice:
+        print(f"SKIP  {name}: LibreOffice conversion skipped ('soffice' not found)")
+        return
+    if not shutil.which("pdftotext"):
+        print(f"SKIP  {name}: pdftotext verification skipped ('pdftotext' not found)")
+        return
+    out_dir = tmp / f"lo-{pptx_path.stem}"
+    profile_dir = tmp / f"lo-profile-{pptx_path.stem}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["HOME"] = str(profile_dir)
+    run(
+        [
+            soffice,
+            f"-env:UserInstallation=file://{profile_dir}",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(out_dir),
+            str(pptx_path),
+        ],
+        env=env,
+    )
+    pdf_path = out_dir / (pptx_path.stem + ".pdf")
+    assert pdf_path.exists(), f"LibreOffice did not produce {pdf_path}"
+    extracted = run(["pdftotext", str(pdf_path), "-"])
+    pages = extracted.split("\f")
+    if pages and pages[-1] == "":
+        pages.pop()
+    assert len(pages) == len(expected_pages), (
+        f"{name}: expected {len(expected_pages)} pages from LibreOffice PDF, got {len(pages)}: {pages!r}"
+    )
+    for idx, (page_text, expected_lines) in enumerate(zip(pages, expected_pages), start=1):
+        actual_lines = [line.strip() for line in page_text.splitlines() if line.strip()]
+        # Strip leading bullet glyph LibreOffice emits before bullet text when comparing text order.
+        normalized = [line.lstrip("•").strip() for line in actual_lines]
+        pos = 0
+        for want in expected_lines:
+            found = False
+            for j in range(pos, len(normalized)):
+                if want in normalized[j] or want in actual_lines[j]:
+                    pos = j + 1
+                    found = True
+                    break
+            assert found, (
+                f"{name} slide {idx}: missing {want!r} in order\n"
+                f"  expected: {expected_lines!r}\n  got:      {actual_lines!r}"
+            )
+
+
+def check_fixture(cli: Path, tmp: Path, fixture_name: str, expected_pages: list[list[str]]) -> None:
+    src = FIXTURES / fixture_name
+    out1 = tmp / (src.stem + ".pptx")
+    out2 = tmp / (src.stem + "-second.pptx")
+    run([str(cli), str(src), str(out1)])
+    run([str(cli), str(src), str(out2)])
+    assert out1.read_bytes() == out2.read_bytes(), f"{fixture_name}: PPTX output is not deterministic"
+    verify_zip_and_xml(out1, len(expected_pages))
+    verify_libreoffice_pdf(out1, tmp, expected_pages, fixture_name)
+    print(f"PASS  {fixture_name} ({len(expected_pages)} slides, {out1.stat().st_size} bytes, unzip + deterministic verified)")
+
+
+def check_bullets_and_escaping(cli: Path, tmp: Path) -> None:
+    doc = tmp / "bullets-pptx.vdeck"
+    out1 = tmp / "bullets-pptx.pptx"
+    out2 = tmp / "bullets-pptx-2.pptx"
+    body1 = "Ordinary <plain> & line\n- Top Zoë\n  • Second café\n    - Third level\nAfter list"
+    body2 = "- Only bullet\n  - Child & \"quoted\""
+    write_document_v2(
+        doc,
+        [
+            (1, 2, "Zoë's <Roadmap> & Goals", 3, body1),
+            (4, 5, "Second slide", 6, body2),
+        ],
+    )
+    run([str(cli), str(doc), str(out1)])
+    run([str(cli), str(doc), str(out2)])
+    assert out1.read_bytes() == out2.read_bytes(), "bullets PPTX output is not deterministic"
+    verify_zip_and_xml(out1, 2)
+
+    # Verify bullet levels show up as `lvl` on `<a:pPr>` in slide1.xml.
+    with zipfile.ZipFile(out1, "r") as zf:
+        root = ET.fromstring(zf.read("ppt/slides/slide1.xml"))
+    body_sp = None
+    for sp in root.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}sp"):
+        for ph in sp.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}ph"):
+            if ph.attrib.get("type") == "body":
+                body_sp = sp
+    assert body_sp is not None, "body placeholder not found in slide1.xml"
+    paras = list(body_sp.iter(f"{A_NS}p"))
+    assert len(paras) == 5, len(paras)
+
+    def para_info(p: ET.Element) -> tuple[str | None, bool, str]:
+        ppr = p.find(f"{A_NS}pPr")
+        lvl = ppr.attrib.get("lvl") if ppr is not None else None
+        has_bu_none = ppr is not None and ppr.find(f"{A_NS}buNone") is not None
+        text = "".join(t.text or "" for t in p.iter(f"{A_NS}t"))
+        return lvl, has_bu_none, text
+
+    got = [para_info(p) for p in paras]
+    want = [
+        (None, True, "Ordinary <plain> & line"),
+        ("0", False, "Top Zoë"),
+        ("1", False, "Second café"),
+        ("2", False, "Third level"),
+        (None, True, "After list"),
+    ]
+    assert got == want, f"bullet XML mismatch:\n  want: {want!r}\n  got:  {got!r}"
+
+    verify_libreoffice_pdf(
+        out1,
+        tmp,
+        [
+            ["Zoë's <Roadmap> & Goals", "Ordinary <plain> & line", "Top Zoë", "Second café", "Third level", "After list"],
+            ["Second slide", "Only bullet", 'Child & "quoted"'],
+        ],
+        "bullets-pptx",
+    )
+    print(f"PASS  bullets-pptx (lvl 0/1/2 XML + LibreOffice PDF + deterministic verified)")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="visideck-pptx-test-") as td:
+        tmp = Path(td)
+        cli = tmp / "export-pptx"
+        run([ODIN, "build", str(ROOT / "tests" / "export_pptx"), f"-collection:dagda={DAGDA_DIR}", f"-out:{cli}"])
+        check_fixture(cli, tmp, "six-slides-v2.vdeck", EXPECTED_SIX_SLIDES)
+        check_fixture(cli, tmp, "two-slides-body-v2.vdeck", EXPECTED_TWO_SLIDES)
+        check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
+        check_bullets_and_escaping(cli, tmp)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

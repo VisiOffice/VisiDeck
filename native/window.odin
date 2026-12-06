@@ -43,10 +43,12 @@ MOVE_UP_LABEL :: "Move Up"
 SAVE_LABEL :: "Save"
 SAVE_AS_LABEL :: "Save As"
 EXPORT_PDF_LABEL :: "Export PDF"
+EXPORT_PPTX_LABEL :: "Export PowerPoint"
 // The longest path the window keeps for its document.
 MAX_PATH :: 4096
 SAVED_MESSAGE :: "Saved"
 EXPORTED_PDF_MESSAGE :: "Exported PDF"
+EXPORTED_PPTX_MESSAGE :: "Exported PowerPoint"
 
 // VisiDeck's editing accents: the blue selection, preedit background and
 // focus border it has always had. The caret is left to Dagda, which draws
@@ -105,9 +107,19 @@ Export_Error :: enum {
 	Path_Too_Long,
 }
 
+// Export_Kind records which format owns the export status line.
+Export_Kind :: enum {
+	PDF,
+	PPTX,
+}
+
 // Export_PDF_Proc writes the deck as a 16:9 PDF to path without changing
 // the deck or the document's save path.
 Export_PDF_Proc :: #type proc(doc: ^deck.Deck, path: string) -> exporter.Error
+
+// Export_PPTX_Proc writes the deck as a 16:9 PowerPoint (.pptx) to path
+// without changing the deck or the document's save path.
+Export_PPTX_Proc :: #type proc(doc: ^deck.Deck, path: string) -> exporter.Error
 
 export_error_from_pdf :: proc(err: exporter.Error) -> Export_Error {
 	switch err {
@@ -129,22 +141,30 @@ export_error_from_pdf :: proc(err: exporter.Error) -> Export_Error {
 	return .Write_Failed
 }
 
-export_pdf_error_message :: proc(err: Export_Error) -> string {
+export_error_message :: proc(kind: Export_Kind, err: Export_Error) -> string {
 	switch err {
 	case .None:
-		return EXPORTED_PDF_MESSAGE
+		return kind == .PPTX ? EXPORTED_PPTX_MESSAGE : EXPORTED_PDF_MESSAGE
 	case .Empty_Deck:
 		return "Not exported: the deck has no slides."
 	case .No_Font, .Invalid_Font, .Font_Subset_Failed:
 		return "Not exported: could not prepare a PDF font."
 	case .Alloc_Failed, .Write_Failed:
-		return "Not exported: could not write the PDF file."
+		return kind == .PPTX ? "Not exported: could not write the PowerPoint file." : "Not exported: could not write the PDF file."
 	case .Chooser_Failed:
 		return "Not exported: the file chooser could not be opened."
 	case .Path_Too_Long:
 		return "Not exported: that path is too long."
 	}
 	return ""
+}
+
+export_pdf_error_message :: proc(err: Export_Error) -> string {
+	return export_error_message(.PDF, err)
+}
+
+export_pptx_error_message :: proc(err: Export_Error) -> string {
+	return export_error_message(.PPTX, err)
 }
 
 save_error_message :: proc(err: Save_Error) -> string {
@@ -208,6 +228,7 @@ ROLE_MOVE_UP :: "deck.move_up"
 ROLE_SAVE :: "deck.save"
 ROLE_SAVE_AS :: "deck.save_as"
 ROLE_EXPORT_PDF :: "deck.export_pdf"
+ROLE_EXPORT_PPTX :: "deck.export_pptx"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
@@ -261,6 +282,7 @@ Window :: struct {
 	present_first_id: dagda.Object_Id,
 	delete_id: dagda.Object_Id,
 	export_pdf_id: dagda.Object_Id,
+	export_pptx_id: dagda.Object_Id,
 	page_up_id, page_down_id: dagda.Object_Id,
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
@@ -282,8 +304,9 @@ Window :: struct {
 	// What writes the deck to a path, and what asks for a path.
 	save:       Save_Proc,
 	choose:     Choose_Proc,
-	// What exports the deck to PDF (uses the same chooser seam).
-	export_pdf: Export_PDF_Proc,
+	// What exports the deck to PDF or PowerPoint (uses the same chooser seam).
+	export_pdf:  Export_PDF_Proc,
+	export_pptx: Export_PPTX_Proc,
 	// A chooser is open and has not answered.
 	choosing:   Chooser_Mode,
 	chooser_revision: dagda.Revision,
@@ -291,8 +314,9 @@ Window :: struct {
 	save_tried: bool,
 	save_error: Save_Error,
 	saved_revision: dagda.Revision,
-	// What the last Export PDF came to, and whether it owns the status line.
+	// What the last Export came to, and whether it owns the status line.
 	export_tried:      bool,
+	export_kind:       Export_Kind,
 	export_error:      Export_Error,
 	exported_revision: dagda.Revision,
 	status_is_export:  bool,
@@ -347,7 +371,7 @@ VIEW_ID_COUNT :: 7 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
-		&w.undo_id, &w.toggle_toolbar_id, &w.export_pdf_id,
+		&w.undo_id, &w.toggle_toolbar_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
 	for id in first {
 		ids[n] = id
@@ -639,6 +663,13 @@ window_set_pdf_exporter :: proc(w: ^Window, export_fn: Export_PDF_Proc) {
 	w.export_pdf = export_fn
 }
 
+// window_set_pptx_exporter wires File > Export PowerPoint with an exporter.
+// It uses the window's file chooser (window_set_chooser) and never
+// modifies the deck or its saved path.
+window_set_pptx_exporter :: proc(w: ^Window, export_fn: Export_PPTX_Proc) {
+	w.export_pptx = export_fn
+}
+
 window_can_save :: proc(w: ^Window) -> bool {
 	return w.path != "" && w.save != nil
 }
@@ -653,6 +684,14 @@ window_can_export_pdf :: proc(w: ^Window) -> bool {
 
 window_export_pdf :: proc(w: ^Window) -> bool {
 	return window_can_export_pdf(w) && window_choose_file(w, .Export_PDF)
+}
+
+window_can_export_pptx :: proc(w: ^Window) -> bool {
+	return !w.presenting && w.export_pptx != nil && w.choose != nil && deck.slide_count(w.doc) > 0
+}
+
+window_export_pptx :: proc(w: ^Window) -> bool {
+	return window_can_export_pptx(w) && window_choose_file(w, .Export_PPTX)
 }
 
 // window_export_pdf_chosen finishes File > Export PDF on the window's thread
@@ -671,6 +710,34 @@ window_export_pdf_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Expo
 	} else {
 		err = export_error_from_pdf(w.export_pdf(w.doc, path))
 	}
+	w.export_kind = .PDF
+	w.export_error = err
+	w.export_tried = true
+	if err == .None {
+		w.exported_revision = w.doc.revision
+	}
+	w.status_is_export = true
+	return err
+}
+
+// window_export_pptx_chosen finishes File > Export PowerPoint on the window's
+// thread after the chooser answers. Cancelling leaves everything untouched;
+// writing a PPTX leaves the document path, deck, revisions and undo history
+// unchanged.
+window_export_pptx_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Export_Error {
+	w.choosing = .None
+	if !chosen || w.export_pptx == nil {
+		return .None
+	}
+	err: Export_Error
+	if len(path) == 0 {
+		err = .Write_Failed
+	} else if len(path) > len(w.path_buf) {
+		err = .Path_Too_Long
+	} else {
+		err = export_error_from_pdf(w.export_pptx(w.doc, path))
+	}
+	w.export_kind = .PPTX
 	w.export_error = err
 	w.export_tried = true
 	if err == .None {

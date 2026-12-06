@@ -56,6 +56,7 @@ Chooser_Mode :: enum {
 	Save,
 	Guard_Save,
 	Export_PDF,
+	Export_PPTX,
 }
 
 Guard_Choice :: enum {

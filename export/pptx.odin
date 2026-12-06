@@ -1,0 +1,585 @@
+// Headless, zero-dependency 16:9 PowerPoint (.pptx) exporter for VisiDeck.
+//
+// Writes a deterministic ECMA-376 / PresentationML OpenXML package as an
+// uncompressed (stored) ZIP archive using core:hash CRC-32 with fixed DOS
+// date/time metadata (no wall-clock timestamps), so exporting the same deck
+// twice produces byte-identical files.
+package export
+
+import "core:fmt"
+import "core:hash"
+import "core:mem"
+import "core:strings"
+import aw "../atomic_write"
+import deck "../deck"
+
+// Standard 16:9 widescreen slide dimensions in EMU (1 pt = 12700 EMU):
+// 960 x 540 pt = 13.3333" x 7.5" = 12192000 x 6858000 EMU.
+PPTX_SLIDE_CX :: i64(12192000)
+PPTX_SLIDE_CY :: i64(6858000)
+PPTX_NOTES_CX :: i64(6858000)
+PPTX_NOTES_CY :: i64(9144000)
+
+// Bullet indentation in EMU (OOXML supports levels 0..8).
+PPTX_BULLET_BASE_MARL :: i64(285750) // 22.5 pt
+PPTX_BULLET_STEP_MARL :: i64(285750) // +22.5 pt per nesting level
+PPTX_BULLET_INDENT    :: i64(-228600) // -18 pt hanging indent
+
+PPTX_Box :: struct {
+	x, y, cx, cy: i64,
+}
+
+PPTX_Slide_Placement :: struct {
+	title: PPTX_Box,
+	body:  PPTX_Box,
+}
+
+// pptx_slide_placement returns the title and body placeholder geometry for a
+// slide. The deck stores boxes in EMU, PowerPoint's own unit, so they are
+// written as they are. Slide 0 (the master and layout) gets the defaults.
+pptx_slide_placement :: proc(d: ^deck.Deck, slide_id: deck.Slide_Id) -> PPTX_Slide_Placement {
+	title, body := deck.DEFAULT_TITLE_RECT, deck.DEFAULT_BODY_RECT
+	if slide_id != 0 {
+		if slide := deck.slide_by_id(d, slide_id); slide != nil {
+			title, body = slide.title.rect, slide.body.rect
+		}
+	}
+	xfrm :: proc(r: deck.Box_Rect) -> PPTX_Box {
+		return {x = i64(r.x), y = i64(r.y), cx = i64(r.width), cy = i64(r.height)}
+	}
+	return {title = xfrm(title), body = xfrm(body)}
+}
+
+// --- Stored (uncompressed) deterministic ZIP writer ---
+
+@(private = "file")
+ZIP_DOS_TIME :: u16(0x0000) // 00:00:00
+@(private = "file")
+ZIP_DOS_DATE :: u16(0x0021) // 1980-01-01 (constant, valid DOS date, no timestamps)
+
+@(private = "file")
+Zip_Entry :: struct {
+	name:         string,
+	crc:          u32,
+	size:         u32,
+	local_offset: u32,
+}
+
+@(private = "file")
+Zip_Writer :: struct {
+	allocator: mem.Allocator,
+	buf:       [dynamic]u8,
+	entries:   [dynamic]Zip_Entry,
+}
+
+@(private = "file")
+zip_init :: proc(z: ^Zip_Writer, allocator := context.allocator) {
+	z.allocator = allocator
+	z.buf = make([dynamic]u8, 0, 16384, allocator)
+	z.entries = make([dynamic]Zip_Entry, 0, 24, allocator)
+}
+
+@(private = "file")
+zip_destroy :: proc(z: ^Zip_Writer) {
+	for e in z.entries {
+		delete(e.name, z.allocator)
+	}
+	delete(z.entries)
+	delete(z.buf)
+	z^ = {}
+}
+
+@(private = "file")
+zip_put_u16 :: proc(buf: ^[dynamic]u8, v: u16) {
+	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF))
+}
+
+@(private = "file")
+zip_put_u32 :: proc(buf: ^[dynamic]u8, v: u32) {
+	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF), u8((v >> 16) & 0xFF), u8((v >> 24) & 0xFF))
+}
+
+@(private = "file")
+zip_add_stored :: proc(z: ^Zip_Writer, name: string, data: []u8) {
+	local_offset := u32(len(z.buf))
+	crc := hash.crc32(data)
+	size := u32(len(data))
+	name_len := u16(len(name))
+
+	// Local file header (30 bytes + name + data).
+	zip_put_u32(&z.buf, 0x04034b50)
+	zip_put_u16(&z.buf, 20)           // version needed: 2.0
+	zip_put_u16(&z.buf, 0)            // flags
+	zip_put_u16(&z.buf, 0)            // method: 0 (store)
+	zip_put_u16(&z.buf, ZIP_DOS_TIME) // mod time
+	zip_put_u16(&z.buf, ZIP_DOS_DATE) // mod date
+	zip_put_u32(&z.buf, crc)
+	zip_put_u32(&z.buf, size)         // compressed size
+	zip_put_u32(&z.buf, size)         // uncompressed size
+	zip_put_u16(&z.buf, name_len)
+	zip_put_u16(&z.buf, 0)            // extra length
+	append(&z.buf, ..transmute([]u8)name)
+	append(&z.buf, ..data)
+
+	append(&z.entries, Zip_Entry{
+		name         = strings.clone(name, z.allocator),
+		crc          = crc,
+		size         = size,
+		local_offset = local_offset,
+	})
+}
+
+@(private = "file")
+zip_add_string :: proc(z: ^Zip_Writer, name: string, text: string) {
+	zip_add_stored(z, name, transmute([]u8)text)
+}
+
+@(private = "file")
+zip_finish :: proc(z: ^Zip_Writer) -> []u8 {
+	cd_offset := u32(len(z.buf))
+	for e in z.entries {
+		// Central directory file header (46 bytes + name).
+		zip_put_u32(&z.buf, 0x02014b50)
+		zip_put_u16(&z.buf, 20)           // version made by: 2.0
+		zip_put_u16(&z.buf, 20)           // version needed: 2.0
+		zip_put_u16(&z.buf, 0)            // flags
+		zip_put_u16(&z.buf, 0)            // method: 0 (store)
+		zip_put_u16(&z.buf, ZIP_DOS_TIME) // mod time
+		zip_put_u16(&z.buf, ZIP_DOS_DATE) // mod date
+		zip_put_u32(&z.buf, e.crc)
+		zip_put_u32(&z.buf, e.size)
+		zip_put_u32(&z.buf, e.size)
+		zip_put_u16(&z.buf, u16(len(e.name)))
+		zip_put_u16(&z.buf, 0)            // extra length
+		zip_put_u16(&z.buf, 0)            // comment length
+		zip_put_u16(&z.buf, 0)            // disk number start
+		zip_put_u16(&z.buf, 0)            // internal attrs
+		zip_put_u32(&z.buf, 0)            // external attrs
+		zip_put_u32(&z.buf, e.local_offset)
+		append(&z.buf, ..transmute([]u8)e.name)
+	}
+	cd_size := u32(len(z.buf)) - cd_offset
+	entry_count := u16(len(z.entries))
+
+	// End of central directory record (22 bytes).
+	zip_put_u32(&z.buf, 0x06054b50)
+	zip_put_u16(&z.buf, 0)           // this disk
+	zip_put_u16(&z.buf, 0)           // disk with central directory
+	zip_put_u16(&z.buf, entry_count) // entries on this disk
+	zip_put_u16(&z.buf, entry_count) // total entries
+	zip_put_u32(&z.buf, cd_size)
+	zip_put_u32(&z.buf, cd_offset)
+	zip_put_u16(&z.buf, 0)           // comment length
+
+	for e in z.entries {
+		delete(e.name, z.allocator)
+	}
+	delete(z.entries)
+	z.entries = nil
+	out := z.buf[:]
+	z.buf = nil
+	return out
+}
+
+// --- XML helpers ---
+
+@(private = "file")
+xml_write_escaped :: proc(b: ^strings.Builder, text: string) {
+	for ch in text {
+		switch ch {
+		case '&':
+			strings.write_string(b, "&amp;")
+		case '<':
+			strings.write_string(b, "&lt;")
+		case '>':
+			strings.write_string(b, "&gt;")
+		case '"':
+			strings.write_string(b, "&quot;")
+		case '\'':
+			strings.write_string(b, "&apos;")
+		case:
+			// XML 1.0 forbids control characters below 0x20 except tab, LF, CR.
+			if ch >= 0x20 || ch == '\t' || ch == '\n' || ch == '\r' {
+				strings.write_rune(b, ch)
+			}
+		}
+	}
+}
+
+@(private = "file")
+write_xfrm :: proc(b: ^strings.Builder, box: PPTX_Box) {
+	fmt.sbprintf(b, `<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>`, box.x, box.y, box.cx, box.cy)
+}
+
+// --- Package XML builders ---
+
+@(private = "file")
+PPTX_ROOT_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>
+`
+
+@(private = "file")
+PPTX_SLIDE_MASTER_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
+</Relationships>
+`
+
+@(private = "file")
+PPTX_SLIDE_LAYOUT_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+</Relationships>
+`
+
+@(private = "file")
+PPTX_SLIDE_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+</Relationships>
+`
+
+@(private = "file")
+PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="VisiDeck Theme">
+  <a:themeElements>
+    <a:clrScheme name="VisiDeck">
+      <a:dk1><a:srgbClr val="171C29"/></a:dk1>
+      <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+      <a:dk2><a:srgbClr val="2E3545"/></a:dk2>
+      <a:lt2><a:srgbClr val="F4F6FA"/></a:lt2>
+      <a:accent1><a:srgbClr val="2F6CE0"/></a:accent1>
+      <a:accent2><a:srgbClr val="4B83E8"/></a:accent2>
+      <a:accent3><a:srgbClr val="5C9A6F"/></a:accent3>
+      <a:accent4><a:srgbClr val="D9822B"/></a:accent4>
+      <a:accent5><a:srgbClr val="8A5CD9"/></a:accent5>
+      <a:accent6><a:srgbClr val="C94A5A"/></a:accent6>
+      <a:hlink><a:srgbClr val="2F6CE0"/></a:hlink>
+      <a:folHlink><a:srgbClr val="6B4FC7"/></a:folHlink>
+    </a:clrScheme>
+    <a:fontScheme name="VisiDeck">
+      <a:majorFont>
+        <a:latin typeface="Liberation Sans"/>
+        <a:ea typeface=""/>
+        <a:cs typeface=""/>
+      </a:majorFont>
+      <a:minorFont>
+        <a:latin typeface="Liberation Sans"/>
+        <a:ea typeface=""/>
+        <a:cs typeface=""/>
+      </a:minorFont>
+    </a:fontScheme>
+    <a:fmtScheme name="VisiDeck">
+      <a:fillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:fillStyleLst>
+      <a:lnStyleLst>
+        <a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+        <a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+      </a:lnStyleLst>
+      <a:effectStyleLst>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+        <a:effectStyle><a:effectLst/></a:effectStyle>
+      </a:effectStyleLst>
+      <a:bgFillStyleLst>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+        <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+      </a:bgFillStyleLst>
+    </a:fmtScheme>
+  </a:themeElements>
+</a:theme>
+`
+
+@(private = "file")
+build_content_types :: proc(b: ^strings.Builder, slide_count: int) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` + "\n")
+	strings.write_string(b, `  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` + "\n")
+	strings.write_string(b, `  <Default Extension="xml" ContentType="application/xml"/>` + "\n")
+	strings.write_string(b, `  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` + "\n")
+	strings.write_string(b, `  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` + "\n")
+	strings.write_string(b, `  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` + "\n")
+	strings.write_string(b, `  <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` + "\n")
+	for i in 1 ..= slide_count {
+		fmt.sbprintf(b, `  <Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>` + "\n", i)
+	}
+	strings.write_string(b, `</Types>` + "\n")
+}
+
+@(private = "file")
+build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
+	strings.write_string(b, `  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` + "\n")
+	strings.write_string(b, `  <p:sldIdLst>` + "\n")
+	for i in 0 ..< slide_count {
+		fmt.sbprintf(b, `    <p:sldId id="%d" r:id="rId%d"/>` + "\n", 256 + i, 2 + i)
+	}
+	strings.write_string(b, `  </p:sldIdLst>` + "\n")
+	fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d" type="screen16x9"/>` + "\n", PPTX_SLIDE_CX, PPTX_SLIDE_CY)
+	fmt.sbprintf(b, `  <p:notesSz cx="%d" cy="%d"/>` + "\n", PPTX_NOTES_CX, PPTX_NOTES_CY)
+	strings.write_string(b, `</p:presentation>` + "\n")
+}
+
+@(private = "file")
+build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
+	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>` + "\n")
+	for i in 1 ..= slide_count {
+		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>` + "\n", 1 + i, i)
+	}
+	strings.write_string(b, `</Relationships>` + "\n")
+}
+
+@(private = "file")
+build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
+	strings.write_string(b, `  <p:cSld>` + "\n")
+	strings.write_string(b, `    <p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
+	strings.write_string(b, `    <p:spTree>` + "\n")
+	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
+	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.title)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.body)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `    </p:spTree>` + "\n")
+	strings.write_string(b, `  </p:cSld>` + "\n")
+	strings.write_string(b, `  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` + "\n")
+	strings.write_string(b, `  <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>` + "\n")
+	strings.write_string(b, `  <p:txStyles>` + "\n")
+	strings.write_string(b, `    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>` + "\n")
+	strings.write_string(b, `    <p:bodyStyle>` + "\n")
+	for lvl in 0 ..< 9 {
+		mar_l := PPTX_BULLET_BASE_MARL + i64(lvl) * PPTX_BULLET_STEP_MARL
+		fmt.sbprintf(
+			b,
+			`      <a:lvl%dpPr marL="%d" indent="%d" algn="l"><a:buChar char="•"/><a:defRPr sz="2200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl%dpPr>` + "\n",
+			lvl + 1, mar_l, PPTX_BULLET_INDENT, lvl + 1,
+		)
+	}
+	strings.write_string(b, `    </p:bodyStyle>` + "\n")
+	strings.write_string(b, `  </p:txStyles>` + "\n")
+	strings.write_string(b, `</p:sldMaster>` + "\n")
+}
+
+@(private = "file")
+build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="obj" preserve="1">` + "\n")
+	strings.write_string(b, `  <p:cSld name="Title and Content">` + "\n")
+	strings.write_string(b, `    <p:spTree>` + "\n")
+	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
+	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.title)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.body)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `    </p:spTree>` + "\n")
+	strings.write_string(b, `  </p:cSld>` + "\n")
+	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n")
+	strings.write_string(b, `</p:sldLayout>` + "\n")
+}
+
+@(private = "file")
+write_title_paragraphs :: proc(b: ^strings.Builder, text: string) {
+	if len(text) == 0 {
+		strings.write_string(b, `<a:p><a:endParaRPr lang="en-US" sz="3600"/></a:p>`)
+		return
+	}
+	start := 0
+	for start < len(text) {
+		end := start
+		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
+			end += 1
+		}
+		line := text[start:end]
+		strings.write_string(b, `<a:p>`)
+		if len(line) > 0 {
+			strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="3600"/><a:t>`)
+			xml_write_escaped(b, line)
+			strings.write_string(b, `</a:t></a:r>`)
+		} else {
+			strings.write_string(b, `<a:endParaRPr lang="en-US" sz="3600"/>`)
+		}
+		strings.write_string(b, `</a:p>`)
+		start = end
+		if start < len(text) {
+			start += 1
+			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
+				start += 1
+			}
+		}
+	}
+}
+
+@(private = "file")
+write_body_paragraphs :: proc(b: ^strings.Builder, text: string) {
+	if len(text) == 0 {
+		strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr><a:endParaRPr lang="en-US" sz="2200"/></a:p>`)
+		return
+	}
+	start := 0
+	for start < len(text) {
+		end := start
+		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
+			end += 1
+		}
+		line := text[start:end]
+		if level, at, is_bullet := bullet_prefix(line); is_bullet {
+			lvl := min(level, 8)
+			mar_l := PPTX_BULLET_BASE_MARL + i64(lvl) * PPTX_BULLET_STEP_MARL
+			content := line[at:]
+			fmt.sbprintf(b, `<a:p><a:pPr lvl="%d" marL="%d" indent="%d"><a:buChar char="•"/></a:pPr>`, lvl, mar_l, PPTX_BULLET_INDENT)
+			if len(content) > 0 {
+				strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="2200"/><a:t>`)
+				xml_write_escaped(b, content)
+				strings.write_string(b, `</a:t></a:r>`)
+			} else {
+				strings.write_string(b, `<a:endParaRPr lang="en-US" sz="2200"/>`)
+			}
+			strings.write_string(b, `</a:p>`)
+		} else {
+			strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>`)
+			if len(line) > 0 {
+				strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="2200"/><a:t>`)
+				xml_write_escaped(b, line)
+				strings.write_string(b, `</a:t></a:r>`)
+			} else {
+				strings.write_string(b, `<a:endParaRPr lang="en-US" sz="2200"/>`)
+			}
+			strings.write_string(b, `</a:p>`)
+		}
+		start = end
+		if start < len(text) {
+			start += 1
+			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
+				start += 1
+			}
+		}
+	}
+}
+
+@(private = "file")
+build_slide_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, title_text, body_text: string) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
+	strings.write_string(b, `  <p:cSld>` + "\n")
+	strings.write_string(b, `    <p:spTree>` + "\n")
+	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
+	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.title)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
+	write_title_paragraphs(b, title_text)
+	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
+	write_xfrm(b, placement.body)
+	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
+	write_body_paragraphs(b, body_text)
+	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `    </p:spTree>` + "\n")
+	strings.write_string(b, `  </p:cSld>` + "\n")
+	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n")
+	strings.write_string(b, `</p:sld>` + "\n")
+}
+
+// export_pptx_bytes builds a complete, deterministic 16:9 PowerPoint (.pptx)
+// package in memory for every slide of d in presentation order. The returned
+// bytes are owned by the caller (free with delete).
+export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (data: []u8, err: Error) {
+	if d == nil || deck.slide_count(d) == 0 {
+		return nil, .Empty_Deck
+	}
+	order, count := deck.slide_order(d)
+
+	z: Zip_Writer
+	zip_init(&z, allocator)
+	defer zip_destroy(&z)
+
+	xml := strings.builder_make(0, 2048, allocator)
+	defer strings.builder_destroy(&xml)
+
+	default_placement := pptx_slide_placement(d, 0)
+
+	build_content_types(&xml, count)
+	zip_add_string(&z, "[Content_Types].xml", strings.to_string(xml))
+
+	zip_add_string(&z, "_rels/.rels", PPTX_ROOT_RELS)
+
+	build_presentation_xml(&xml, count)
+	zip_add_string(&z, "ppt/presentation.xml", strings.to_string(xml))
+
+	build_presentation_rels(&xml, count)
+	zip_add_string(&z, "ppt/_rels/presentation.xml.rels", strings.to_string(xml))
+
+	zip_add_string(&z, "ppt/theme/theme1.xml", PPTX_THEME_XML)
+
+	build_slide_master_xml(&xml, default_placement)
+	zip_add_string(&z, "ppt/slideMasters/slideMaster1.xml", strings.to_string(xml))
+	zip_add_string(&z, "ppt/slideMasters/_rels/slideMaster1.xml.rels", PPTX_SLIDE_MASTER_RELS)
+
+	build_slide_layout_xml(&xml, default_placement)
+	zip_add_string(&z, "ppt/slideLayouts/slideLayout1.xml", strings.to_string(xml))
+	zip_add_string(&z, "ppt/slideLayouts/_rels/slideLayout1.xml.rels", PPTX_SLIDE_LAYOUT_RELS)
+
+	path_buf: [64]u8
+	for slide_id, i in order[:count] {
+		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
+		body, _ := deck.find_body(d, slide_id)
+		placement := pptx_slide_placement(d, slide_id)
+
+		build_slide_xml(&xml, placement, title.text, body.text)
+		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", i + 1)
+		zip_add_string(&z, slide_path, strings.to_string(xml))
+
+		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", i + 1)
+		zip_add_string(&z, rels_path, PPTX_SLIDE_RELS)
+	}
+
+	return zip_finish(&z), .None
+}
+
+// export_pptx_file writes the exported PowerPoint (.pptx) atomically using the
+// shared atomic writer so an interrupted export never leaves a partial file.
+export_pptx_file :: proc(d: ^deck.Deck, path: string) -> Error {
+	if path == "" {
+		return .Write_Failed
+	}
+	// Refuse directories, FIFOs, devices, etc. before building PPTX bytes.
+	exists, perm, inspect_err := aw.inspect(path)
+	if inspect_err != .None {
+		return .Write_Failed
+	}
+
+	data, err := export_pptx_bytes(d)
+	if err != .None {
+		return err
+	}
+	defer delete(data)
+
+	if aw.write_bytes(path, data, exists, perm) != .None {
+		return .Write_Failed
+	}
+	return .None
+}
