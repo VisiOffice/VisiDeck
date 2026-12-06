@@ -2923,9 +2923,9 @@ def window_info_fields(reply: str) -> dict[str, str]:
     return fields
 
 
-def present_controls(agent):
+def present_controls(agent, frame=None):
     """The whole auto-hiding bar as observed in a single frame."""
-    controls = {e["role"]: e for e in agent.elements() if e["role"] in PRESENT_CONTROL_ROLES}
+    controls = {e["role"]: e for e in (agent.elements() if frame is None else frame) if e["role"] in PRESENT_CONTROL_ROLES}
     assert not controls or set(controls) == set(PRESENT_CONTROL_ROLES), controls
     return controls
 
@@ -2944,15 +2944,12 @@ class PresentMode(Duplicate):
     def place(self) -> str:
         return self.agent.one("present.position")["text"]
 
-    def control(self, name: str) -> dict:
-        return self.agent.one(f"present.{name}")
-
     def reveal_controls(self):
         self.window.control("move 400.00 300.00")
         return await_state(lambda: present_controls(self.agent), "Present controls after pointer motion", 3)
 
     def click(self, name: str) -> None:
-        controls = present_controls(self.agent) or self.reveal_controls()
+        controls = self.reveal_controls()
         self.window.click(*middle(controls[f"present.{name}"]))
         self.window.settle()
 
@@ -2967,11 +2964,15 @@ class PresentMode(Duplicate):
         read by the client and painted, the slide filling the 16:9 canvas,
         controls hidden or uniform in one text size, and nothing of the editor."""
         agent = self.agent
-        assert self.shown() == slides[at], (self.shown(), slides[at])
-        assert not agent.any(PRESENT_END_ROLE), agent.any(PRESENT_END_ROLE)
+        frame = agent.elements()
+        roles = {e["role"]: e for e in frame}
+        title, body = roles[PRESENT_TITLE_ROLE], roles[PRESENT_BODY_ROLE]
+        assert body["kind"] == "label" and not body["actions"], body
+        assert (title["text"], body["text"]) == slides[at], (title, body, slides[at])
+        assert PRESENT_END_ROLE not in roles
         for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, NOTES_ROLE, NOTES_PLACEHOLDER_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
-            assert agent.any(role) == [], f"the editor's {role} is on screen while presenting"
-        bar = present_controls(agent)
+            assert role not in roles, f"the editor's {role} is on screen while presenting"
+        bar = present_controls(agent, frame)
         vis = bool(bar)
         if controls is not None:
             assert vis == controls, (vis, controls)
@@ -2980,11 +2981,9 @@ class PresentMode(Duplicate):
             kinds = tuple(bar[r]["kind"] for r in PRESENT_CONTROL_ROLES)
             assert kinds == ("button", "button", "button", "button"), kinds
         image = self.window.screenshot(f"present-{name}")
-        title = agent.one(PRESENT_TITLE_ROLE)
         assert (title.get("style") or {}).get("box") == "none", title
         assert border_pixel_count(image, title["bounds"], LABEL_BORDER) == 0, f"border pixels around title ({image.path})"
         assert image.has_glyphs(title["bounds"], (23, 28, 41)), f"the title is not painted ({image.path})"
-        body = agent.one(PRESENT_BODY_ROLE)
         assert (body.get("style") or {}).get("box") == "none", body
         assert (title.get("style") or {}).get("font_size", 0) > (body.get("style") or {}).get("font_size", 0), (title, body)
         assert border_pixel_count(image, body["bounds"], LABEL_BORDER) == 0, f"border pixels around body ({image.path})"
