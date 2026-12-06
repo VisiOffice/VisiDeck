@@ -236,11 +236,59 @@ PPTX_SLIDE_LAYOUT_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"
 `
 
 @(private = "file")
-PPTX_SLIDE_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+PPTX_NOTES_MASTER_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
 </Relationships>
 `
+
+@(private = "file")
+PPTX_NOTES_MASTER_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notesMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="685800" y="4572000"/><a:ext cx="5486400" cy="3657600"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+        <p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:notesStyle>
+    <a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr>
+  </p:notesStyle>
+</p:notesMaster>
+`
+
+@(private = "file")
+build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, has_notes: bool) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
+	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` + "\n")
+	if has_notes {
+		fmt.sbprintf(b, `  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide%d.xml"/>` + "\n", slide_num)
+	}
+	strings.write_string(b, `</Relationships>` + "\n")
+}
+
+@(private = "file")
+build_notes_slide_rels :: proc(b: ^strings.Builder, slide_num: int) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
+	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>` + "\n")
+	fmt.sbprintf(b, `  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide%d.xml"/>` + "\n", slide_num)
+	strings.write_string(b, `</Relationships>` + "\n")
+}
 
 @(private = "file")
 PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -299,7 +347,7 @@ PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 `
 
 @(private = "file")
-build_content_types :: proc(b: ^strings.Builder, slide_count: int) {
+build_content_types :: proc(b: ^strings.Builder, slide_count: int, slide_has_notes: []bool, any_notes: bool) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` + "\n")
@@ -309,18 +357,27 @@ build_content_types :: proc(b: ^strings.Builder, slide_count: int) {
 	strings.write_string(b, `  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` + "\n")
 	strings.write_string(b, `  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` + "\n")
 	strings.write_string(b, `  <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` + "\n")
+	if any_notes {
+		strings.write_string(b, `  <Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>` + "\n")
+	}
 	for i in 1 ..= slide_count {
 		fmt.sbprintf(b, `  <Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>` + "\n", i)
+		if slide_has_notes[i - 1] {
+			fmt.sbprintf(b, `  <Override PartName="/ppt/notesSlides/notesSlide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>` + "\n", i)
+		}
 	}
 	strings.write_string(b, `</Types>` + "\n")
 }
 
 @(private = "file")
-build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int) {
+build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int, any_notes: bool) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
 	strings.write_string(b, `  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` + "\n")
+	if any_notes {
+		fmt.sbprintf(b, `  <p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst>` + "\n", slide_count + 2)
+	}
 	strings.write_string(b, `  <p:sldIdLst>` + "\n")
 	for i in 0 ..< slide_count {
 		fmt.sbprintf(b, `    <p:sldId id="%d" r:id="rId%d"/>` + "\n", 256 + i, 2 + i)
@@ -332,13 +389,16 @@ build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int) {
 }
 
 @(private = "file")
-build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int) {
+build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int, any_notes: bool) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
 	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>` + "\n")
 	for i in 1 ..= slide_count {
 		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>` + "\n", 1 + i, i)
+	}
+	if any_notes {
+		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>` + "\n", slide_count + 2)
 	}
 	strings.write_string(b, `</Relationships>` + "\n")
 }
@@ -480,6 +540,57 @@ write_body_paragraphs :: proc(b: ^strings.Builder, text: string) {
 }
 
 @(private = "file")
+write_notes_paragraphs :: proc(b: ^strings.Builder, text: string) {
+	if len(text) == 0 {
+		strings.write_string(b, `<a:p><a:endParaRPr lang="en-US" sz="1200"/></a:p>`)
+		return
+	}
+	start := 0
+	for start < len(text) {
+		end := start
+		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
+			end += 1
+		}
+		line := text[start:end]
+		strings.write_string(b, `<a:p>`)
+		if len(line) > 0 {
+			strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="1200"/><a:t>`)
+			xml_write_escaped(b, line)
+			strings.write_string(b, `</a:t></a:r>`)
+		} else {
+			strings.write_string(b, `<a:endParaRPr lang="en-US" sz="1200"/>`)
+		}
+		strings.write_string(b, `</a:p>`)
+		start = end
+		if start < len(text) {
+			start += 1
+			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
+				start += 1
+			}
+		}
+	}
+}
+
+@(private = "file")
+build_notes_slide_xml :: proc(b: ^strings.Builder, notes_text: string) {
+	strings.builder_reset(b)
+	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
+	strings.write_string(b, `<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
+	strings.write_string(b, `  <p:cSld>` + "\n")
+	strings.write_string(b, `    <p:spTree>` + "\n")
+	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
+	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>` + "\n")
+	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>`)
+	write_notes_paragraphs(b, notes_text)
+	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+	strings.write_string(b, `    </p:spTree>` + "\n")
+	strings.write_string(b, `  </p:cSld>` + "\n")
+	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n")
+	strings.write_string(b, `</p:notes>` + "\n")
+}
+
+@(private = "file")
 build_slide_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, title_text, body_text: string) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -522,15 +633,25 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 
 	default_placement := pptx_slide_placement(d, 0)
 
-	build_content_types(&xml, count)
+	slide_has_notes: [deck.MAX_SLIDES]bool
+	any_notes := false
+	for slide_id, i in order[:count] {
+		notes, nerr := deck.find_notes(d, slide_id)
+		if nerr == .None && len(notes.text) > 0 {
+			slide_has_notes[i] = true
+			any_notes = true
+		}
+	}
+
+	build_content_types(&xml, count, slide_has_notes[:count], any_notes)
 	zip_add_string(&z, "[Content_Types].xml", strings.to_string(xml))
 
 	zip_add_string(&z, "_rels/.rels", PPTX_ROOT_RELS)
 
-	build_presentation_xml(&xml, count)
+	build_presentation_xml(&xml, count, any_notes)
 	zip_add_string(&z, "ppt/presentation.xml", strings.to_string(xml))
 
-	build_presentation_rels(&xml, count)
+	build_presentation_rels(&xml, count, any_notes)
 	zip_add_string(&z, "ppt/_rels/presentation.xml.rels", strings.to_string(xml))
 
 	zip_add_string(&z, "ppt/theme/theme1.xml", PPTX_THEME_XML)
@@ -543,18 +664,36 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 	zip_add_string(&z, "ppt/slideLayouts/slideLayout1.xml", strings.to_string(xml))
 	zip_add_string(&z, "ppt/slideLayouts/_rels/slideLayout1.xml.rels", PPTX_SLIDE_LAYOUT_RELS)
 
+	if any_notes {
+		zip_add_string(&z, "ppt/notesMasters/notesMaster1.xml", PPTX_NOTES_MASTER_XML)
+		zip_add_string(&z, "ppt/notesMasters/_rels/notesMaster1.xml.rels", PPTX_NOTES_MASTER_RELS)
+	}
+
 	path_buf: [64]u8
 	for slide_id, i in order[:count] {
+		slide_num := i + 1
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
 		placement := pptx_slide_placement(d, slide_id)
 
 		build_slide_xml(&xml, placement, title.text, body.text)
-		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", i + 1)
+		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 
-		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", i + 1)
-		zip_add_string(&z, rels_path, PPTX_SLIDE_RELS)
+		build_slide_rels(&xml, slide_num, slide_has_notes[i])
+		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", slide_num)
+		zip_add_string(&z, rels_path, strings.to_string(xml))
+
+		if slide_has_notes[i] {
+			notes, _ := deck.find_notes(d, slide_id)
+			build_notes_slide_xml(&xml, notes.text)
+			notes_path := fmt.bprintf(path_buf[:], "ppt/notesSlides/notesSlide%d.xml", slide_num)
+			zip_add_string(&z, notes_path, strings.to_string(xml))
+
+			build_notes_slide_rels(&xml, slide_num)
+			notes_rels_path := fmt.bprintf(path_buf[:], "ppt/notesSlides/_rels/notesSlide%d.xml.rels", slide_num)
+			zip_add_string(&z, notes_rels_path, strings.to_string(xml))
+		}
 	}
 
 	return zip_finish(&z), .None

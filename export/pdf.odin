@@ -32,6 +32,16 @@ TITLE_LINE_PT :: f32(44)
 BODY_FONT_PT  :: f32(22)
 BODY_LINE_PT  :: f32(32)
 
+// Portrait notes page dimensions in PDF points (US Letter: 8.5" x 11").
+NOTES_PAGE_WIDTH    :: f32(612)
+NOTES_PAGE_HEIGHT   :: f32(792)
+NOTES_MARGIN_X      :: f32(48)
+NOTES_MARGIN_TOP    :: f32(48)
+NOTES_MARGIN_BOTTOM :: f32(48)
+NOTES_SLIDE_GAP     :: f32(28)
+NOTES_FONT_PT       :: f32(13)
+NOTES_LINE_PT       :: f32(19)
+
 Error :: enum {
 	None,
 	Empty_Deck,
@@ -605,10 +615,74 @@ emit_text_line :: proc(
 	strings.write_string(sb, "ET\n")
 }
 
-// export_pdf_bytes lays out every slide of d onto 16:9 pages (960 x 540 pt)
-// with embedded subsetted TrueType font(s) and real selectable text, returning
-// the complete PDF document bytes owned by the caller (free with delete).
-export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context.allocator) -> (data: []u8, err: Error) {
+@(private = "file")
+emit_slide_stream :: proc(
+	cb: ^strings.Builder,
+	fonts: []Loaded_Font,
+	active_fonts: []Active_Font,
+	primary_ascent_ratio: f32,
+	title: deck.Field_Snapshot,
+	body: deck.Field_Snapshot,
+	title_lines: ^[dynamic]string,
+	body_lines: ^[dynamic]Body_Line,
+) {
+	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	// Keep the PDF's original spacing for empty and wrapped titles.
+	// Measure at the stock width so resizing or moving the title does
+	// not move the independently positioned body.
+	clear(title_lines)
+	wrap_text(fonts, title.text, TITLE_FONT_PT, CONTENT_WIDTH, title_lines)
+	title_ascent := TITLE_FONT_PT * primary_ascent_ratio
+	body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
+		MARGIN_TOP + title_ascent + f32(len(title_lines)) * TITLE_LINE_PT - 18 + 24)
+	title_box := deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, page,
+		{MARGIN_X, MARGIN_TOP, CONTENT_WIDTH, max(TITLE_LINE_PT, body_top - MARGIN_TOP)})
+	body_box := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, page,
+		{MARGIN_X, body_top, CONTENT_WIDTH, max(BODY_LINE_PT, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
+	if title_box.width != CONTENT_WIDTH {
+		clear(title_lines)
+		wrap_text(fonts, title.text, TITLE_FONT_PT, title_box.width, title_lines)
+	}
+	clear(body_lines)
+	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines)
+
+	// Slide sheet background.
+	fmt.sbprintf(cb, "0.98 0.985 0.995 rg 0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+
+	// Title text.
+	y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
+	strings.write_string(cb, "0.09 0.11 0.16 rg\n")
+	for line in title_lines^ {
+		if y < PAGE_HEIGHT - title_box.y - title_box.height {
+			break
+		}
+		emit_text_line(cb, active_fonts, line, title_box.x, y, TITLE_FONT_PT)
+		y -= TITLE_LINE_PT
+	}
+
+	// Subtle horizontal rule separating title and body.
+	rule_y := max(y + 18, MARGIN_BOTTOM + 24)
+	fmt.sbprintf(cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
+		title_box.x, rule_y, title_box.x + title_box.width, rule_y)
+
+	// Body text.
+	body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
+	strings.write_string(cb, "0.18 0.21 0.27 rg\n")
+	for line in body_lines^ {
+		if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
+			break
+		}
+		if line.is_bullet {
+			emit_text_line(cb, active_fonts, line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT, prefix = "• ")
+		} else if len(line.text) > 0 {
+			emit_text_line(cb, active_fonts, line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT)
+		}
+		body_y -= BODY_LINE_PT
+	}
+}
+
+@(private = "file")
+export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: bool, allocator := context.allocator) -> (data: []u8, err: Error) {
 	if d == nil || deck.slide_count(d) == 0 {
 		return nil, .Empty_Deck
 	}
@@ -623,7 +697,7 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		delete(fonts)
 	}
 
-	// 1. Collect all runes used across every slide's title and body, bucketed by font.
+	// 1. Collect all runes used across every slide's title, body (and notes when requested), bucketed by font.
 	per_font_runes := make([][dynamic]rune, len(fonts), allocator)
 	defer {
 		for &rlist in per_font_runes {
@@ -685,6 +759,12 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		body, _ := deck.find_body(d, slide_id)
 		collect_text(fonts[:], per_font_runes, &unmapped_runes, title.text)
 		collect_body(fonts[:], per_font_runes, &unmapped_runes, body.text)
+		if include_notes {
+			notes, nerr := deck.find_notes(d, slide_id)
+			if nerr == .None && len(notes.text) > 0 {
+				collect_text(fonts[:], per_font_runes, &unmapped_runes, notes.text)
+			}
+		}
 	}
 
 	// 2. Build subset fonts: always build primary (index 0); build fallbacks only if used.
@@ -802,7 +882,7 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 	strings.write_string(&font_res_b, ">>")
 	font_res := strings.to_string(font_res_b)
 
-	// Emit one 16:9 page per slide in presentation order.
+	// Emit one page per slide in presentation order.
 	page_ids := make([dynamic]int, 0, count, allocator)
 	defer delete(page_ids)
 
@@ -812,66 +892,52 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 	defer delete(title_lines)
 	body_lines := make([dynamic]Body_Line, 0, 32, allocator)
 	defer delete(body_lines)
+	notes_lines := make([dynamic]string, 0, 32, allocator)
+	defer delete(notes_lines)
+
+	page_w := include_notes ? NOTES_PAGE_WIDTH : PAGE_WIDTH
+	page_h := include_notes ? NOTES_PAGE_HEIGHT : PAGE_HEIGHT
 
 	for slide_id in order[:count] {
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
 
-		page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
-		// Keep the PDF's original spacing for empty and wrapped titles.
-		// Measure at the stock width so resizing or moving the title does
-		// not move the independently positioned body.
-		clear(&title_lines)
-		wrap_text(fonts[:], title.text, TITLE_FONT_PT, CONTENT_WIDTH, &title_lines)
-		title_ascent := TITLE_FONT_PT * primary_ascent_ratio
-		body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
-			MARGIN_TOP + title_ascent + f32(len(title_lines)) * TITLE_LINE_PT - 18 + 24)
-		title_box := deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, page,
-			{MARGIN_X, MARGIN_TOP, CONTENT_WIDTH, max(TITLE_LINE_PT, body_top - MARGIN_TOP)})
-		body_box := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, page,
-			{MARGIN_X, body_top, CONTENT_WIDTH, max(BODY_LINE_PT, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
-		if title_box.width != CONTENT_WIDTH {
-			clear(&title_lines)
-			wrap_text(fonts[:], title.text, TITLE_FONT_PT, title_box.width, &title_lines)
-		}
-		clear(&body_lines)
-		layout_body_lines(fonts[:], body.text, BODY_FONT_PT, body_box.width, &body_lines)
-
 		cb := strings.builder_make(0, 1024, allocator)
 		defer strings.builder_destroy(&cb)
 
-		// Slide sheet background.
-		fmt.sbprintf(&cb, "0.98 0.985 0.995 rg 0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+		if !include_notes {
+			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, &title_lines, &body_lines)
+		} else {
+			// Portrait notes page: white sheet, scaled 16:9 slide preview in
+			// the upper half with a light frame, speaker notes below.
+			fmt.sbprintf(&cb, "1 1 1 rg 0 0 %.2f %.2f re f\n", NOTES_PAGE_WIDTH, NOTES_PAGE_HEIGHT)
+			preview_w := NOTES_PAGE_WIDTH - 2 * NOTES_MARGIN_X
+			preview_scale := preview_w / PAGE_WIDTH
+			preview_h := PAGE_HEIGHT * preview_scale
+			preview_x := NOTES_MARGIN_X
+			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
-		// Title text.
-		y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
-		strings.write_string(&cb, "0.09 0.11 0.16 rg\n")
-		for line in title_lines {
-			if y < PAGE_HEIGHT - title_box.y - title_box.height {
-				break
-			}
-			emit_text_line(&cb, active_fonts[:], line, title_box.x, y, TITLE_FONT_PT)
-			y -= TITLE_LINE_PT
-		}
+			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
+			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, &title_lines, &body_lines)
+			strings.write_string(&cb, "Q\n")
+			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 
-		// Subtle horizontal rule separating title and body.
-		rule_y := max(y + 18, MARGIN_BOTTOM + 24)
-		fmt.sbprintf(&cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
-			title_box.x, rule_y, title_box.x + title_box.width, rule_y)
-
-		// Body text.
-		body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
-		strings.write_string(&cb, "0.18 0.21 0.27 rg\n")
-		for line in body_lines {
-			if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
-				break
+			notes, nerr := deck.find_notes(d, slide_id)
+			if nerr == .None && len(notes.text) > 0 {
+				clear(&notes_lines)
+				wrap_text(fonts[:], notes.text, NOTES_FONT_PT, preview_w, &notes_lines)
+				ny := preview_y - NOTES_SLIDE_GAP - NOTES_FONT_PT * primary_ascent_ratio
+				strings.write_string(&cb, "0.14 0.16 0.21 rg\n")
+				for line in notes_lines {
+					if ny < NOTES_MARGIN_BOTTOM {
+						break
+					}
+					if len(line) > 0 {
+						emit_text_line(&cb, active_fonts[:], line, NOTES_MARGIN_X, ny, NOTES_FONT_PT)
+					}
+					ny -= NOTES_LINE_PT
+				}
 			}
-			if line.is_bullet {
-				emit_text_line(&cb, active_fonts[:], line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT, prefix = "• ")
-			} else if len(line.text) > 0 {
-				emit_text_line(&cb, active_fonts[:], line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT)
-			}
-			body_y -= BODY_LINE_PT
 		}
 
 		contents_id := pdf_reserve_obj(&pdf)
@@ -883,8 +949,8 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 		page_str := fmt.aprintf(
 			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources << /Font %s >> /Contents %d 0 R >>\n",
 			pages_id,
-			PAGE_WIDTH,
-			PAGE_HEIGHT,
+			page_w,
+			page_h,
 			font_res,
 			contents_id,
 			allocator = allocator,
@@ -916,9 +982,22 @@ export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context
 	return pdf_finish(&pdf, catalog_id), .None
 }
 
-// export_pdf_file writes the exported PDF atomically (temp file beside path +
-// sync + rename) so an interrupted export never leaves a half-written PDF.
-export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Error {
+// export_pdf_bytes lays out every slide of d onto 16:9 pages (960 x 540 pt)
+// with embedded subsetted TrueType font(s) and real selectable text, returning
+// the complete PDF document bytes owned by the caller (free with delete).
+// Slides only: speaker notes are omitted (see export_pdf_notes_bytes).
+export_pdf_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context.allocator) -> (data: []u8, err: Error) {
+	return export_pdf_bytes_internal(d, opts, false, allocator)
+}
+
+// export_pdf_notes_bytes is an opt-in PDF exporter that lays out one portrait
+// notes page per slide (scaled 16:9 slide preview above its speaker notes).
+export_pdf_notes_bytes :: proc(d: ^deck.Deck, opts: Options = {}, allocator := context.allocator) -> (data: []u8, err: Error) {
+	return export_pdf_bytes_internal(d, opts, true, allocator)
+}
+
+@(private = "file")
+export_pdf_file_internal :: proc(d: ^deck.Deck, path: string, opts: Options, include_notes: bool) -> Error {
 	if path == "" {
 		return .Write_Failed
 	}
@@ -928,7 +1007,7 @@ export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Erro
 		return .Write_Failed
 	}
 
-	data, err := export_pdf_bytes(d, opts)
+	data, err := export_pdf_bytes_internal(d, opts, include_notes)
 	if err != .None {
 		return err
 	}
@@ -938,4 +1017,18 @@ export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Erro
 		return .Write_Failed
 	}
 	return .None
+}
+
+// export_pdf_file writes the exported slides-only PDF atomically (temp file
+// beside path + sync + rename) so an interrupted export never leaves a
+// half-written PDF.
+export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Error {
+	return export_pdf_file_internal(d, path, opts, false)
+}
+
+// export_pdf_notes_file is the opt-in file writer for portrait PDF notes pages
+// (slide preview + speaker notes). File > Export PDF keeps calling
+// export_pdf_file to export slides only.
+export_pdf_notes_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Error {
+	return export_pdf_file_internal(d, path, opts, true)
 }

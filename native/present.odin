@@ -8,14 +8,18 @@
 // deck: entering, moving through and leaving a presentation leave the deck's
 // revision and undo history as they were.
 //
-// In borderless full screen the corner control bar starts hidden, appears on
-// pointer motion (App.on_hover) and hides again PRESENT_CONTROLS_TIMEOUT_MS
-// after motion stops. If the compositor declines or exits full screen, the bar
-// stays visible in the window. Keys navigate regardless of bar visibility.
+// In borderless full screen the corner control bar and system pointer start
+// hidden, appear on pointer motion (App.on_hover / App.pointer_shape) and hide
+// again PRESENT_CONTROLS_TIMEOUT_MS after motion stops. If the compositor
+// declines or exits full screen, the bar and pointer stay visible in the
+// window. Keys navigate regardless of bar visibility.
 //
-// Dagda v0.3.5 gap: sdlhost.Pointer_Shape has no Hidden value and sdlhost
-// exposes no cursor-visibility API, so hiding the pointer after idle in full
-// screen is deferred until Dagda adds one.
+// Slide titles, slide bodies and the "End of slide show" text use Dagda
+// v0.3.7's App.label_styles with box = .None so slide text renders without
+// widget boxes or borders, sized relative to the 16:9 canvas. Dagda v0.3.7
+// does not yet expose a custom canvas/label background color, so the end screen
+// omits the slide sheet to show Dagda's darkest canvas fill with centred grey
+// text.
 package main
 
 import "base:runtime"
@@ -65,6 +69,16 @@ PRESENT_POSITION :: dagda.Rect{x = 644, y = 478, width = 108, height = 30}
 PRESENT_NEXT :: dagda.Rect{x = 758, y = 478, width = 72, height = 30}
 PRESENT_EXIT :: dagda.Rect{x = 836, y = 478, width = 68, height = 30}
 
+// Slide typography in canvas units (scales with the fitted 16:9 canvas).
+// Body stays at 24 so bullet wrapping in native/bullets.odin matches.
+PRESENT_TITLE_FONT_SIZE :: f32(40)
+PRESENT_BODY_FONT_SIZE :: f32(24)
+PRESENT_END_FONT_SIZE :: f32(28)
+
+PRESENT_TITLE_COLOR :: dagda.Color{245, 247, 252, 255}
+PRESENT_BODY_COLOR :: dagda.Color{226, 232, 242, 255}
+PRESENT_END_COLOR :: dagda.Color{164, 170, 182, 255}
+
 Present_Control :: enum {
 	Previous,
 	Next,
@@ -97,6 +111,9 @@ Presentation :: struct {
 	// Optional monotonic millisecond clock for deterministic unit tests;
 	// nil uses sdl.GetTicks().
 	clock:            proc() -> i64,
+	// Per-ID styles borrowed by sdlhost.App.label_styles; refreshed in
+	// present_canvas on every Present rebuild.
+	label_styles:     [2]dagda.Label_Style_Entry,
 }
 
 // One-shot SDL timer that wakes the host thread when the fullscreen control
@@ -209,6 +226,17 @@ present_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	present_show_controls(w)
 }
 
+// present_pointer_shape is App.pointer_shape: in full-screen Present, hide the
+// pointer whenever the corner controls bar is hidden, and restore it on motion
+// or after leaving Present (or full screen).
+present_pointer_shape :: proc(user_data: rawptr, _: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
+	w := (^Window)(user_data)
+	if w.presenting && w.present.fullscreen && !present_controls_visible(w) {
+		return .Hidden
+	}
+	return .Auto
+}
+
 present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	if w.presenting {
 		return false
@@ -221,6 +249,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.at_end = false
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
+	w.present.label_styles = {}
 	present_timer_cancel()
 	present_request_fullscreen(w, true)
 	return true
@@ -242,6 +271,7 @@ present_exit :: proc(w: ^Window) -> bool {
 	w.present.at_end = false
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
+	w.present.label_styles = {}
 	present_timer_cancel()
 	present_request_fullscreen(w, false)
 	return true
@@ -265,6 +295,7 @@ present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
 	w.present.fullscreen = fullscreen
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
+	w.present.label_styles = {}
 	present_timer_cancel()
 	return true
 }
@@ -410,6 +441,19 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	index, count := present_place(w)
 	n := 0
 	if w.present.at_end {
+		w.present.label_styles = {
+			{
+				id = w.present.title_id,
+				style = {
+					box       = .None,
+					color     = PRESENT_END_COLOR,
+					font_size = PRESENT_END_FONT_SIZE,
+					align     = .Center,
+					valign    = .Middle,
+				},
+			},
+			{},
+		}
 		w.elements[n] = {
 			info   = {id = w.present.title_id, role = ROLE_PRESENT_END},
 			kind   = .Label,
@@ -418,6 +462,28 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		}
 		n += 1
 	} else {
+		w.present.label_styles = {
+			{
+				id = w.present.title_id,
+				style = {
+					box       = .None,
+					color     = PRESENT_TITLE_COLOR,
+					font_size = PRESENT_TITLE_FONT_SIZE,
+					align     = .Left,
+					valign    = .Middle,
+				},
+			},
+			{
+				id = w.present.body_id,
+				style = {
+					box       = .None,
+					color     = PRESENT_BODY_COLOR,
+					font_size = PRESENT_BODY_FONT_SIZE,
+					align     = .Left,
+					valign    = .Top,
+				},
+			},
+		}
 		w.elements[n] = {info = {id = w.present.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Label, bounds = PRESENT_SHEET}
 		n += 1
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
