@@ -397,7 +397,7 @@ present_key :: proc(user_data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods,
 	case .Home:                     return present_jump(w, false)
 	case .End:                      return present_jump(w, true)
 	case .Escape:                   return present_exit(w)
-	case .Up, .Down, .Delete:       return false
+	case .Up, .Down, .Delete, .Enter: return false
 	}
 	return false
 }

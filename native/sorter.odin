@@ -92,7 +92,7 @@ sorter_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
 	case .PageDown: at += OUTLINE_PAGE_SIZE
 	case .Delete: return command_run(w, .Delete, .Local)
 	case .Escape: return sorter_toggle(w)
-	case .Space: return false
+	case .Space, .Enter: return false
 	}
 	w.selected = w.doc.order[clamp(at,0,w.doc.count-1)]
 	return true
