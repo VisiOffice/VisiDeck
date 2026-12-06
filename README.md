@@ -42,6 +42,10 @@ moving a box, **Slide > Reset Slide** restores both boxes to the slide’s
 preset. Undo reverses either command in one step. Empty fields have grey
 editor hints. Pictures inserted from a file may be up to 25 MB each.
 
+Choose a palette from **Design**. The current theme is marked in the menu.
+Changing it updates every slide and sets the default colours for new shapes.
+Shapes already in the deck keep their individual colours.
+
 ### Where files go
 
 Decks live wherever you save them. Save As adds `.vdeck` when you enter a name
@@ -108,7 +112,7 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Saves write format version 5. Each slide record contains the slide ID, its title
+Saves write format version 6. Each slide record contains the slide ID, its title
 and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 shapes
 in back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
 document stores each referenced image once. Every
@@ -122,7 +126,9 @@ receives the default rectangles and empty notes with a fresh ID. V1 slides
 also receive an empty body. A v3 slide keeps its layout and notes and starts with
 an empty shape list. V4 retains its shapes and pictures. V1–v4 slides use
 Title and Content for Reset Slide. Their stored positions are preserved.
-Earlier readers report `Unsupported_Version` when opening a v5 file.
+Version 6 stores a one-byte deck theme before the CRC-32. Documents from v1
+through v5 open as Office Light. Earlier readers report `Unsupported_Version`
+when opening a v6 file.
 
 On reopen:
 

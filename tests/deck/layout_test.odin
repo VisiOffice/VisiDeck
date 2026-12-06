@@ -34,7 +34,7 @@ box_move_resize_history_and_save :: proc(t: ^testing.T) {
 	data, err := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(5))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(6))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	loaded := body_of(t, &f.d, body.slide)
 	testing.expect_value(t, loaded.rect, moved)

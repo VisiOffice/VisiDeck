@@ -880,7 +880,13 @@ emit_pdf_shapes :: proc(
 }
 
 @(private = "file")
+write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
+	fmt.sbprintf(cb, "%.5f %.5f %.5f rg\n", f32(color.r)/255, f32(color.g)/255, f32(color.b)/255)
+}
+
+@(private = "file")
 emit_slide_stream :: proc(
+	colors: deck.Palette,
 	cb: ^strings.Builder,
 	fonts: []Loaded_Font,
 	active_fonts: []Active_Font,
@@ -914,14 +920,15 @@ emit_slide_stream :: proc(
 	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines)
 
 	// Slide sheet background.
-	fmt.sbprintf(cb, "0.98 0.985 0.995 rg 0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+	write_pdf_color(cb, colors.background)
+	fmt.sbprintf(cb, "0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
 
 	// Shapes and embedded pictures in slide order, behind and around text.
 	emit_pdf_shapes(cb, shapes, pdf_images, alpha_states)
 
 	// Title text.
 	y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
-	strings.write_string(cb, "0.09 0.11 0.16 rg\n")
+	write_pdf_color(cb, colors.title)
 	for line in title_lines^ {
 		if y < PAGE_HEIGHT - title_box.y - title_box.height {
 			break
@@ -937,7 +944,7 @@ emit_slide_stream :: proc(
 
 	// Body text.
 	body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
-	strings.write_string(cb, "0.18 0.21 0.27 rg\n")
+	write_pdf_color(cb, colors.body)
 	for line in body_lines^ {
 		if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
 			break
@@ -1252,7 +1259,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		defer strings.builder_destroy(&cb)
 
 		if !include_notes {
-			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 		} else {
 			// Portrait notes page: white sheet, scaled 16:9 slide preview in
 			// the upper half with a light frame, speaker notes below.
@@ -1264,7 +1271,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
 			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
-			emit_slide_stream(&cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 			strings.write_string(&cb, "Q\n")
 			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 

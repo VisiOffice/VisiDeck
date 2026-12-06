@@ -76,8 +76,6 @@ PRESENT_TITLE_FONT_SIZE :: f32(40)
 PRESENT_BODY_FONT_SIZE :: f32(24)
 PRESENT_END_FONT_SIZE :: f32(28)
 
-PRESENT_TITLE_COLOR :: dagda.Color{245, 247, 252, 255}
-PRESENT_BODY_COLOR :: dagda.Color{226, 232, 242, 255}
 PRESENT_END_COLOR :: dagda.Color{164, 170, 182, 255}
 
 Present_Control :: enum {
@@ -478,7 +476,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 				id = w.present.title_id,
 				style = {
 					box       = .None,
-					color     = PRESENT_TITLE_COLOR,
+					color     = deck.palette(w.doc.theme).title,
 					font_size = PRESENT_TITLE_FONT_SIZE,
 					align     = .Left,
 					valign    = .Middle,
@@ -488,14 +486,14 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 				id = w.present.body_id,
 				style = {
 					box       = .None,
-					color     = PRESENT_BODY_COLOR,
+					color     = deck.palette(w.doc.theme).body,
 					font_size = PRESENT_BODY_FONT_SIZE,
 					align     = .Left,
 					valign    = .Top,
 				},
 			},
 		}
-		w.elements[n] = {info = {id = w.present.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Label, bounds = PRESENT_SHEET}
+		w.elements[n] = slide_background(w, w.present.sheet_id, ROLE_PRESENT_SLIDE, PRESENT_SHEET)
 		n += 1
 		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)

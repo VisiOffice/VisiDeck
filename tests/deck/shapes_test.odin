@@ -100,7 +100,7 @@ shape_free_v3_opens_with_layout_and_notes :: proc(t: ^testing.T) {
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
 	// v3 has the same records through notes, followed immediately by the next slide.
-	v3 := make([]u8, len(data)-5*f.d.count)
+	v3 := make([]u8, len(data)-5*f.d.count-1)
 	defer delete(v3)
 	at, dst := 16, copy(v3[:16], data[:16])
 	deck.put_u32(v3, 8, 3)

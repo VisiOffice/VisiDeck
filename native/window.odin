@@ -251,6 +251,7 @@ WINDOW_MAX_EDITS :: 3 * deck.MAX_SLIDES + 2 + (1 + len(bridge.SHAPE_EDITS)) * de
 
 Window :: struct {
 	shapes: Shape_View,
+	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	box: Box_Edit,
 	recovery: ^Recovery,
@@ -435,6 +436,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	}
 	for command in ([?]Command{.Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
 		ids[n] = command_id(w, command)
+		n += 1
+	}
+	for &id in w.theme_ids {
+		ids[n] = &id
 		n += 1
 	}
 	for &color in w.box.decorations {
@@ -973,7 +978,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
 	n += 1
 	slide_bounds := editor_slide_bounds(w)
-	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = slide_bounds}
+	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)

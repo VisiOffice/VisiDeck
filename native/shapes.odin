@@ -6,7 +6,7 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 Shape_View :: struct {
-	graphics: [deck.MAX_SLIDE_SHAPES]sdlhost.Graphic,
+	graphics: [deck.MAX_SLIDE_SHAPES+1]sdlhost.Graphic,
 	images: [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
 	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
@@ -16,9 +16,10 @@ Shape_View :: struct {
 	picture_actor: deck.Actor,
 }
 
-default_shape :: proc(kind: deck.Shape_Kind) -> deck.Shape {
+default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light) -> deck.Shape {
+	colors := deck.palette(theme)
 	return {kind = kind, rect = {4_572_000, 2_286_000, 3_048_000, 1_714_500},
-	        fill = {76, 152, 219, 255}, outline = {26, 64, 105, 255}, outline_width = 28_575,
+	        fill = colors.accent, outline = kind == .Line ? colors.line : colors.outline, outline_width = 28_575,
 	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = 12}
 }
 
@@ -60,7 +61,7 @@ shape_picture_chosen :: proc(w: ^Window, path: string) {
 		file_set_message(w, "Choose a PNG or JPEG picture.")
 		return
 	}
-	sh := default_shape(.Picture)
+	sh := default_shape(.Picture, w.doc.theme)
 	if !shape_insert(w, w.shapes.picture_slide, sh, w.shapes.picture_actor, bytes) {
 		file_set_message(w, "Could not insert the picture on its slide.")
 	} else {
@@ -70,9 +71,9 @@ shape_picture_chosen :: proc(w: ^Window, path: string) {
 
 shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	#partial switch command {
-	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle), actor)
-	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse), actor)
-	case .Line: return shape_insert(w, w.selected, default_shape(.Line), actor)
+	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle, w.doc.theme), actor)
+	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse, w.doc.theme), actor)
+	case .Line: return shape_insert(w, w.selected, default_shape(.Line, w.doc.theme), actor)
 	case .Picture:
 		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
 		return window_choose_file(w, .Picture)

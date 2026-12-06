@@ -5,11 +5,11 @@
 // caller. It reads and writes one byte at a time, so the same bytes
 // come out on every target, native or js_wasm32.
 //
-// Format version 5. All integers are little-endian.
+// Format version 6. All integers are little-endian.
 //
 //	offset  size  field
 //	0       8     magic, the bytes "VISIDECK"
-//	8       4     format version (u32), 5
+//	8       4     format version (u32), 6
 //	12      4     slide count (u32)
 //	16      ...   one slide record per slide, in presentation order:
 //	                8  slide ID (u64)
@@ -26,12 +26,13 @@
 //	                1  layout preset (v5), independent of the stored rectangles
 //	                4  shape count, followed by that many SHAPE_RECORD_SIZE records
 //	                ... after all slides, one length-prefixed asset per distinct image hash
+//	end-5   1     deck theme (v6 only)
 //	end-4   4     CRC-32 (IEEE) of every byte before it (u32)
 //
 // v2 records end after the body. v1 records end after the title.
 // Older documents acquire default geometry and empty notes when loaded.
 // v1–v4 slides receive the Title and Content preset for Reset.
-// Save always writes v5, including the IDs allocated during migration.
+// Save always writes v6, including the IDs allocated during migration.
 //
 // The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 200).
 // The record layout is independent of those limits. Older readers
@@ -60,7 +61,8 @@ import "dagda:dagda"
 
 FORMAT_MAGIC :: "VISIDECK"
 // v3 introduced text geometry and notes. v4 added shapes and pictures. v5 adds the layout preset.
-FORMAT_VERSION :: 5
+FORMAT_VERSION :: 6
+FORMAT_THEME_SIZE :: 1
 FORMAT_VERSION_2 :: 2
 FORMAT_VERSION_1 :: 1
 
@@ -134,7 +136,7 @@ get_u64 :: proc(src: []u8, at: int) -> u64 {
 	return value
 }
 
-// document_size is the exact size of a shape-free version 5 document with one
+// document_size is the exact size of a shape-free version 6 document with one
 // slide per given length, each the length of that slide's title in
 // bytes. Optional body and notes lengths follow the same order. It reports
 // Unsupported_Slide_Count when there are fewer than MIN_SLIDES lengths
@@ -148,7 +150,7 @@ document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil, no
 		return 0, .Unsupported_Slide_Count
 	}
 	// Each length is checked first, so the 64-bit sum cannot wrap.
-	total := u64(FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE)
+	total := u64(FORMAT_HEADER_SIZE + FORMAT_THEME_SIZE + FORMAT_CHECKSUM_SIZE)
 	for length in lengths {
 		if length < 0 || u64(length) > u64(max(u32)) {
 			return 0, .Text_Too_Long
@@ -240,6 +242,8 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 			at += copy(dst[at:], pic.bytes)
 		}
 	}
+	dst[at] = u8(deck.theme)
+	at += FORMAT_THEME_SIZE
 	at = put_u32(dst, at, hash.crc32(dst[:at]))
 	return at, .None
 }
@@ -277,7 +281,7 @@ Saved_Slide :: struct {
 	title_rect, body_rect: Box_Rect,
 }
 
-// parse checks a whole document, of version 1 through 4, and returns its
+// parse checks a whole document, of version 1 through 6, and returns its
 // slides in presentation order: the first count entries of slides. The
 // Text and shape records borrow data. Image verification uses temporary storage.
 parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
@@ -359,13 +363,18 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 			at += 4 + int(n)*SHAPE_RECORD_SIZE
 		}
 	}
-	if len(data) - at < FORMAT_CHECKSUM_SIZE {
+	theme_size := version >= 6 ? FORMAT_THEME_SIZE : 0
+	if len(data) - at < FORMAT_CHECKSUM_SIZE + theme_size {
 		return {}, 0, .Truncated
 	}
 	assets: []u8
 	if has_shapes {
-		assets = data[at:len(data)-FORMAT_CHECKSUM_SIZE]
+		assets = data[at:len(data)-FORMAT_CHECKSUM_SIZE-theme_size]
 		at += len(assets)
+	}
+	if version >= 6 {
+		if data[at] > u8(Theme.Sand) { return {}, 0, .Corrupt }
+		at += FORMAT_THEME_SIZE
 	}
 	if len(data) - at > FORMAT_CHECKSUM_SIZE || get_u32(data, at) != hash.crc32(data[:at]) {
 		return {}, 0, .Corrupt
@@ -571,6 +580,10 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 	deck.slides = {}
 	deck.order = {}
 	deck.count = count
+	deck.theme = .Office_Light
+	if get_u32(data, 8) >= 6 {
+		deck.theme = Theme(data[len(data)-FORMAT_CHECKSUM_SIZE-FORMAT_THEME_SIZE])
+	}
 	deck.pictures = pics
 	deck.shape_ids = shape_ids
 	deck.shape_cursor = 0

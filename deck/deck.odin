@@ -103,6 +103,7 @@ Error :: enum {
 	Stale_Revision,
 	Invalid_Text,
 	Invalid_Position,
+	Invalid_Theme,
 	Nothing_To_Undo,
 	Undo_Conflict,
 	Nothing_To_Redo,
@@ -145,6 +146,7 @@ Deleted_Slide :: struct {
 // A commit owns the field's prior text in before.
 Change :: struct {
 	layout: Layout_Change,
+	theme: Theme_Change,
 	shape: Shape_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
@@ -163,6 +165,7 @@ Change :: struct {
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
 	layout: Layout_Change,
+	theme: Theme_Change,
 	expected_layout: Slide_Layout,
 	shape: Shape_Change,
 	shape_hash: u64,
@@ -211,6 +214,7 @@ Change_Kind :: enum {
 	Delete_Slide,
 	Shape_Edit,
 	Layout,
+	Theme,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -264,6 +268,7 @@ Observer_Slot :: struct {
 // count entries of order are in use. A zero slide ID marks a free
 // storage slot. Each live slide stays in its slot until removed.
 Deck :: struct {
+	theme: Theme,
 	pictures: [dynamic]Picture,
 	shape_cursor: u64,
 	shape_ids: map[u64]bool, // reserved for the lifetime of this document
@@ -1200,6 +1205,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
 	if change.kind == .Delete_Slide {
@@ -1278,6 +1284,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }
 	if entry.kind == .Delete_Slide {

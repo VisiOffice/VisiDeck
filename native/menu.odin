@@ -48,6 +48,7 @@ Command :: enum {
 	Move_Down,
 	Delete, Layout, Reset,
 	Rectangle, Ellipse, Line, Picture,
+	Office_Light, Office_Dark, Slate, Ocean, Sand,
 }
 
 Menu :: enum {
@@ -56,11 +57,13 @@ Menu :: enum {
 	View,
 	Slide,
 	Insert,
+	Design,
 }
 
 MENU_TITLES :: [Menu]string {
 	.File  = "File",
 	.Insert = "Insert",
+	.Design = "Design",
 	.Edit  = "Edit",
 	.View  = "View",
 	.Slide = "Slide",
@@ -70,6 +73,7 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
 	.Shape_Delete=.Edit, .Forward=.Edit, .Backward=.Edit,
 	.New            = .File,
@@ -101,6 +105,7 @@ TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
 	.Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -199,6 +204,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
 	case .Reset: return &w.slide_layout.reset_id
 	case .New:
@@ -253,7 +259,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		s, sh, i := deck.find_shape(w.doc, w.box.selected)
 		return sh != nil && s.id == w.selected && w.file.prompt == .None &&
 		       (command != .Forward || i+1 < len(s.shapes)) && (command != .Backward || i > 0)
-	case .Layout, .Reset:
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Layout, .Reset:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
@@ -309,6 +315,8 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
+		return theme_label(w, command_theme(command))
 	case .Layout: return "Layout…"
 	case .Reset: return "Reset Slide"
 	case .Rectangle: return "Rectangle"
@@ -368,6 +376,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	switch command {
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
+		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Layout:
 		w.slide_layout.slide = w.selected
 		return true

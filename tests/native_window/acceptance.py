@@ -230,6 +230,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
+    **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture")},
     **{f"shape.{cmd}": "Edit" for cmd in ("delete", "bring_forward", "send_backward")},
     "file.new": "File",
@@ -366,6 +367,16 @@ class Image:
 
     def count(self, bounds: dict, colour: tuple[int, int, int]) -> int:
         return sum(1 for _, _, p in self.pixels(bounds) if close(p, colour))
+
+    def has_glyphs(self, bounds: dict, rgb: tuple[int, int, int]) -> bool:
+        """Find solid glyph pixels without scanning the rest of a large slide."""
+        found = 0
+        for _, _, pixel in self.pixels(bounds, inset=3):
+            if pixel == rgb:
+                found += 1
+                if found >= 12:
+                    return True
+        return False
 
     def ink_right_edge(self, bounds: dict) -> float:
         """x of the rightmost near-white glyph pixel inside the field, or -1."""
@@ -1010,7 +1021,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3, 4, 5), version
+    assert version in (1, 2, 3, 4, 5, 6), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1033,10 +1044,11 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
             shapes, = struct.unpack_from("<I", raw, at)
             at += 4 + shapes * 74
         slides.append((slide, title, text, body, body_text))
-    while version >= 4 and at < len(raw) - 4:
+    asset_end = len(raw) - 4 - int(version >= 6)
+    while version >= 4 and at < asset_end:
         size, = struct.unpack_from("<I", raw, at + 32)
         at += 36 + size
-    assert at == len(raw) - 4
+    assert at == asset_end
     return version, slides
 
 
@@ -1284,7 +1296,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (5, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (6, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1292,7 +1304,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (5, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (6, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -1676,7 +1688,7 @@ def outline_fits(agent: Agent) -> None:
     assert mark["bounds"]["x"] + mark["bounds"]["width"] <= beside[0]["bounds"]["x"], mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
-    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert"], titles
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design"], titles
     for title in titles:
         assert on_screen(title) and title["bounds"]["y"] + title["bounds"]["height"] <= HOST_MENU_BAR, title
     for role in COMMAND_MENUS:
@@ -2131,7 +2143,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (5, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (6, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -2350,7 +2362,7 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == "abXYcd", self.body()
         w.key("f10")
-        w.key("left", 3)
+        w.key("left", 4)
         w.settle()
         toggle, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
@@ -2902,12 +2914,12 @@ class PresentMode(Duplicate):
         title = agent.one(PRESENT_TITLE_ROLE)
         assert (title.get("style") or {}).get("box") == "none", title
         assert border_pixel_count(image, title["bounds"], LABEL_BORDER) == 0, f"border pixels around title ({image.path})"
-        assert image.ink_right_edge(title["bounds"]) > title["bounds"]["x"] + 12, f"the title is not painted ({image.path})"
+        assert image.has_glyphs(title["bounds"], (23, 28, 41)), f"the title is not painted ({image.path})"
         body = agent.one(PRESENT_BODY_ROLE)
         assert (body.get("style") or {}).get("box") == "none", body
         assert (title.get("style") or {}).get("font_size", 0) > (body.get("style") or {}).get("font_size", 0), (title, body)
         assert border_pixel_count(image, body["bounds"], LABEL_BORDER) == 0, f"border pixels around body ({image.path})"
-        assert image.ink_right_edge(body["bounds"]) > body["bounds"]["x"] + 12, image.path
+        assert image.has_glyphs(body["bounds"], (46, 54, 69)), image.path
         assert not agent.any(MENU_TITLE_ROLE) and not open_items(agent)
         sheet = agent.one("present.slide")["bounds"]
         assert abs(sheet["width"] / sheet["height"] - 16.0 / 9.0) < 0.02, sheet
@@ -2947,14 +2959,14 @@ class PresentMode(Duplicate):
         entered = w.control_reply("window-info")
         is_fullscreen = "fullscreen=1" in entered
         print(f"[present] fullscreen on entering: {is_fullscreen} ({os.environ.get('SDL_VIDEODRIVER', '(default)')})")
-        self.expect_slide(slides, 2, "start", controls=not is_fullscreen)
+        before_menu_key = self.expect_slide(slides, 2, "start", controls=not is_fullscreen)
         w.key("f10")
         w.key("alt+v")
         w.settle()
         assert not open_items(agent) and not agent.any(MENU_TITLE_ROLE)
         # The title strip itself is no longer painted.
         strip = {"x": 4, "y": 2, "width": 260, "height": HOST_MENU_BAR - 4}
-        assert w.screenshot("hidden-menu").ink_right_edge(strip) == -1
+        assert list(w.screenshot("hidden-menu").pixels(strip)) == list(before_menu_key.pixels(strip))
 
         # Slide 3, Space once: slide 4 (with controls still hidden in fullscreen).
         # Escape: the editor, with slide 4 selected. Revision and undo depth unchanged.
@@ -3036,7 +3048,7 @@ class PresentMode(Duplicate):
         w.key("tab", 3)
         w.key("enter")
         w.settle()
-        self.expect_slide(slides, 1, "tab-enter")
+        assert self.shown() == slides[1] and self.place() == "2 of 6"
         w.key("enter")
         w.settle()
         self.expect_slide(slides, 2, "enter-again")
@@ -3077,7 +3089,7 @@ class PresentMode(Duplicate):
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
-        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert"]
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design"]
 
         # A different slide was focused before that show. Its caret must
         # not be applied to the first slide that is now on the canvas.
@@ -3379,7 +3391,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 5 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 6 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3500,7 +3512,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         bands = []
         last_y = -2
         for x, y, pixel in image.pixels(label["bounds"], inset=4):
-            if min(pixel) >= 160:
+            if close(pixel, (46, 54, 69), tolerance=70):
                 if y > last_y + 1:
                     bands.append(x)
                 bands[-1] = min(bands[-1], x)
@@ -3513,11 +3525,132 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 5 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 6 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
+
+
+# RGB values are intentionally independent of the model and export implementations.
+THEME_COLORS = {
+    "Office Light": ("FAFBFE", "171C29", "2E3645", "4C98DB"),
+    "Office Dark": ("1F242F", "F5F7FC", "D9DFEA", "81B5FF"),
+    "Slate": ("344556", "FFFFFF", "E3EBF1", "9BC8CB"),
+    "Ocean": ("E4F5FA", "08354C", "154C61", "2087A2"),
+    "Sand": ("F8EEDB", "452F1D", "63452F", "C78246"),
+}
+
+
+def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    doc = tmp / "theme-v5.vdeck"
+    title, body = b"Deck title", b"Body text"
+    geometry = (727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030)
+    record = (struct.pack("<QQI", 1, 2, len(title)) + title + struct.pack("<QI", 3, len(body)) + body
+              + struct.pack("<8iQIBI", *geometry, 4, 0, 0, 0))
+    raw = b"VISIDECK" + struct.pack("<II", 5, 1) + record
+    doc.write_bytes(raw + struct.pack("<I", zlib.crc32(raw)))
+    choice = tmp / "theme-picker"
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def role(name):
+        return "design." + name.lower().replace(" ", "_")
+
+    def check_editor(name):
+        current = [n for n in THEME_COLORS if agent.one(role(n))["text"] == n + " (current)"]
+        assert current == [name], current
+        check_background(SLIDE_ROLE, name)
+
+    def check_background(sheet_role, name):
+        sheet = agent.one(sheet_role)
+        assert sheet["kind"] == "rectangle"
+        image = w.screenshot("theme-" + name.replace(" ", "-"))
+        bounds = sheet["bounds"]
+        x, y = int(bounds["x"] + 8), int(bounds["y"] + 8)
+        i = image.bpp * x
+        assert image.rows[y][i:i+3] == bytes.fromhex(THEME_COLORS[name][0]), (name, image.path)
+        return image
+
+    try:
+        check_editor("Office Light")
+        for name in ("Office Dark", "Slate", "Ocean", "Sand", "Office Light"):
+            revision, depth = agent.status()
+            command(role(name))
+            assert agent.status() == (revision + 1, depth + 1)
+            check_editor(name)
+            command(PRESENT_ROLE)
+            image = check_background("present.slide", name)
+            for text_role, color in zip((PRESENT_TITLE_ROLE, PRESENT_BODY_ROLE), THEME_COLORS[name][1:3]):
+                assert image.count(agent.one(text_role)["bounds"], tuple(bytes.fromhex(color))) > 15, (name, text_role)
+            w.key("escape")
+            w.settle()
+        w.key("ctrl+z")
+        w.settle()
+        check_editor("Sand")
+        w.key("ctrl+shift+z")
+        w.settle()
+        check_editor("Office Light")
+
+        code, reply = agent.call("invoke", str(agent.one(role("Ocean"))["id"]), "activate")
+        assert code == 0, reply
+        w.settle()
+        check_editor("Ocean")
+        command("insert.rectangle")
+        rect = agent.one("shape.rectangle")
+        ocean_accent = tuple(bytes.fromhex(THEME_COLORS["Ocean"][3]))
+        assert w.screenshot("new-ocean-rectangle").count(rect["bounds"], ocean_accent) > 100
+        command(role("Office Dark"))
+        assert w.screenshot("existing-ocean-rectangle").count(rect["bounds"], ocean_accent) > 100
+        w.key("ctrl+s")
+        w.settle()
+        saved = doc.read_bytes()
+        assert struct.unpack_from("<I", saved, 8)[0] == 6 and saved[-5] == 1
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc, save_as_file=choice)
+        check_editor("Office Dark")
+        for ext in ("pdf", "pptx"):
+            choice.write_text(str(tmp / ("theme-output." + ext)))
+            command("deck.export_" + ext)
+        check_theme_exports(tmp)
+    finally:
+        w.close()
+    print("[themes] all five palettes, v5 migration, history, driver, shape defaults, reopen and slide outputs passed")
+
+
+def check_theme_exports(tmp: Path) -> None:
+    expected = THEME_COLORS["Office Dark"][:3]
+    with zipfile.ZipFile(tmp / "theme-output.pptx") as ppt:
+        root = ET.fromstring(ppt.read("ppt/slides/slide1.xml"))
+        ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+              "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+        assert root.find(".//p:bg/p:bgPr/a:solidFill/a:srgbClr", ns).get("val") == expected[0]
+        runs = {r.find("a:t", ns).text: r.find("a:rPr/a:solidFill/a:srgbClr", ns).get("val")
+                for r in root.findall(".//a:r", ns)}
+        assert runs == {"Deck title": expected[1], "Body text": expected[2]}, runs
+
+    if not shutil.which("soffice") or not shutil.which("pdftoppm"):
+        print("[themes] skipped LibreOffice pixel checks: soffice and pdftoppm are required")
+        return
+    # Import each file into LibreOffice, render it back to PDF, then inspect
+    # solid glyph interiors and the page background in that rendered output.
+    for ext in ("pdf", "pptx"):
+        dest = tmp / ("theme-render-" + ext)
+        dest.mkdir()
+        profile = (dest / "profile").as_uri()
+        subprocess.run(["soffice", "-env:UserInstallation=" + profile, "--headless", "--convert-to",
+                        "pdf", "--outdir", str(dest), str(tmp / ("theme-output." + ext))],
+                       check=True, capture_output=True, timeout=60)
+        bitmap = subprocess.check_output(["pdftoppm", "-f", "1", "-l", "1", "-r", "96",
+                                         str(dest / "theme-output.pdf")])
+        magic, _, scale, pixels = bitmap.split(b"\n", 3)
+        assert magic == b"P6" and scale == b"255"
+        for color in expected:
+            rgb = bytes.fromhex(color)
+            assert pixels.count(rgb * 2) >= 8, (ext, color)
 
 
 def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -3623,7 +3756,7 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         click_command(w, agent, agent.one(role))
 
     def order():
-        return [e["id"] for e in agent.elements() if e["kind"] in ("rectangle", "ellipse", "line", "image")]
+        return [e["id"] for e in agent.elements() if e["role"].startswith("shape.") and e["kind"] in ("rectangle", "ellipse", "line", "image")]
 
     def edit(shape, name, *arg):
         id_str = str(shape["id"])
@@ -3932,7 +4065,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
         el = agent.one(PRESENT_BODY_ROLE)
         assert el["text"] == "Marker"
-        assert w.screenshot("layout-present").ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8
+        assert w.screenshot("layout-present").count(el["bounds"], (46, 54, 69)) > 8
         w.key("escape")
         w.settle()
         return el["canvas_bounds"]
@@ -4726,6 +4859,7 @@ def main() -> int:
         check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)

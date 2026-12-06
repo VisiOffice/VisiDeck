@@ -223,7 +223,7 @@ the desktop author's agent, a local one is the person, under one author ID.
 At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 5 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 6 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same
@@ -383,6 +383,11 @@ Run the same checks with the offscreen driver using
 `SDL_VIDEODRIVER=offscreen ./scripts/native.sh test`.
 
 ## Known gaps
+
+- The Design menu updates the editor sheet, shape defaults, Present and exports.
+  Editable title and body fields use Dagda’s window-wide editing colours.
+  Per-field palettes on rebuild are tracked in
+  [Dagda #114](https://github.com/dagda-framework/dagda/issues/114).
 
 - **Clipboard menu commands.** In a focused field, select text and press
   Ctrl+X, then Ctrl+V. Dagda handles the selection, clipboard and edit

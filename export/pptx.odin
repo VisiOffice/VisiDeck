@@ -606,7 +606,14 @@ build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 }
 
 @(private = "file")
-write_title_paragraphs :: proc(b: ^strings.Builder, text: string) {
+write_text_run_start :: proc(b: ^strings.Builder, size: int, color: dagda.Color) {
+	fmt.sbprintf(b, `<a:r><a:rPr lang="en-US" sz="%d"><a:solidFill>`, size)
+	write_srgb_clr(b, color)
+	strings.write_string(b, `</a:solidFill></a:rPr><a:t>`)
+}
+
+@(private = "file")
+write_title_paragraphs :: proc(b: ^strings.Builder, text: string, color: dagda.Color) {
 	if len(text) == 0 {
 		strings.write_string(b, `<a:p><a:endParaRPr lang="en-US" sz="3600"/></a:p>`)
 		return
@@ -620,7 +627,7 @@ write_title_paragraphs :: proc(b: ^strings.Builder, text: string) {
 		line := text[start:end]
 		strings.write_string(b, `<a:p>`)
 		if len(line) > 0 {
-			strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="3600"/><a:t>`)
+			write_text_run_start(b, 3600, color)
 			xml_write_escaped(b, line)
 			strings.write_string(b, `</a:t></a:r>`)
 		} else {
@@ -638,7 +645,7 @@ write_title_paragraphs :: proc(b: ^strings.Builder, text: string) {
 }
 
 @(private = "file")
-write_body_paragraphs :: proc(b: ^strings.Builder, text: string) {
+write_body_paragraphs :: proc(b: ^strings.Builder, text: string, color: dagda.Color) {
 	if len(text) == 0 {
 		strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr><a:endParaRPr lang="en-US" sz="2200"/></a:p>`)
 		return
@@ -656,7 +663,7 @@ write_body_paragraphs :: proc(b: ^strings.Builder, text: string) {
 			content := line[at:]
 			fmt.sbprintf(b, `<a:p><a:pPr lvl="%d" marL="%d" indent="%d"><a:buChar char="•"/></a:pPr>`, lvl, mar_l, PPTX_BULLET_INDENT)
 			if len(content) > 0 {
-				strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="2200"/><a:t>`)
+				write_text_run_start(b, 2200, color)
 				xml_write_escaped(b, content)
 				strings.write_string(b, `</a:t></a:r>`)
 			} else {
@@ -666,7 +673,7 @@ write_body_paragraphs :: proc(b: ^strings.Builder, text: string) {
 		} else {
 			strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>`)
 			if len(line) > 0 {
-				strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="2200"/><a:t>`)
+				write_text_run_start(b, 2200, color)
 				xml_write_escaped(b, line)
 				strings.write_string(b, `</a:t></a:r>`)
 			} else {
@@ -737,6 +744,7 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes_text: string) {
 
 @(private = "file")
 build_slide_xml :: proc(
+	colors: deck.Palette,
 	b: ^strings.Builder,
 	placement: PPTX_Slide_Placement,
 	title_text, body_text: string,
@@ -747,7 +755,9 @@ build_slide_xml :: proc(
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
-	strings.write_string(b, `  <p:cSld>` + "\n")
+	strings.write_string(b, `  <p:cSld><p:bg><p:bgPr><a:solidFill>`)
+	write_srgb_clr(b, colors.background)
+	strings.write_string(b, `</a:solidFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
 	strings.write_string(b, `    <p:spTree>` + "\n")
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
@@ -755,12 +765,12 @@ build_slide_xml :: proc(
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.title)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_title_paragraphs(b, title_text)
+	write_title_paragraphs(b, title_text, colors.title)
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.body)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_body_paragraphs(b, body_text)
+	write_body_paragraphs(b, body_text, colors.body)
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
@@ -899,7 +909,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(&xml, placement, title.text, body.text, shapes, media[:], slide_media[:])
+		build_slide_xml(deck.palette(d.theme), &xml, placement, title.text, body.text, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 

@@ -66,7 +66,7 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 		return .Stale_Revision
 	case .Alloc_Failed:
 		return .Alloc_Failed
-	case .Invalid_Text, .Unknown_Slide, .Unknown_Role, .Invalid_Position, .Nothing_To_Undo, .Undo_Conflict, .Nothing_To_Redo, .Redo_Conflict, .Deck_Full, .Picture_Too_Large, .Last_Slide:
+	case .Invalid_Theme, .Invalid_Text, .Unknown_Slide, .Unknown_Role, .Invalid_Position, .Nothing_To_Undo, .Undo_Conflict, .Nothing_To_Redo, .Redo_Conflict, .Deck_Full, .Picture_Too_Large, .Last_Slide:
 		return .Not_Handled
 	}
 	return .Not_Handled

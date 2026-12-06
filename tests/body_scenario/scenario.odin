@@ -166,7 +166,7 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v5(FIXTURE, {1,0})
+	expected := codec_scenario.default_v6(FIXTURE, {1,0})
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ

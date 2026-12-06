@@ -124,7 +124,7 @@ state_of :: proc(d: ^deck.Deck) -> (s: State) {
 // single title does; where it is 64 bits only the title limit can be
 // reached.
 sizes_are_limited :: proc() -> bool {
-	OVERHEAD :: deck.FORMAT_HEADER_SIZE + deck.FORMAT_CHECKSUM_SIZE + deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE
+	OVERHEAD :: deck.FORMAT_HEADER_SIZE + deck.FORMAT_THEME_SIZE + deck.FORMAT_CHECKSUM_SIZE + deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE
 	when size_of(int) == 4 {
 		largest := max(int) - OVERHEAD
 		if size, err := deck.document_size({largest, 0}); err != .None || size != max(int) {
@@ -183,7 +183,7 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(data)
-	expected := default_v5(GOLDEN[:], {1, 0}, true)
+	expected := default_v6(GOLDEN[:], {1, 0}, true)
 	defer delete(expected)
 	if string(data) != string(expected) {
 		return .Saved_Bytes_Differ
@@ -310,10 +310,10 @@ first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
 
 // Extend a known v2 byte fixture independently of the production codec.
 // note_order is each slide's original allocation index, before reordering.
-default_v5 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
-	out := make([]u8, len(v2) + 49 * len(note_order))
+default_v6 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
+	out := make([]u8, len(v2) + 1 + 49 * len(note_order))
 	dst := copy(out[:16], v2[:16])
-	deck.put_u32(out, 8, 5)
+	deck.put_u32(out, 8, 6)
 	src := 16
 	for index in note_order {
 		body := src + 20 + int(deck.get_u32(v2, src+16))
