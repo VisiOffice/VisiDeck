@@ -4,7 +4,6 @@ import "core:os"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
-import bridge "../edit_bridge"
 
 // File lifecycle: redo wiring lives with the commands in menu.odin;
 // everything else about New, Open, unsaved changes, the close guard,
@@ -228,7 +227,6 @@ file_do_new :: proc(w: ^Window) {
 	w.doc^ = fresh
 	recovery_watch(w)
 	w.count = 0
-	_ = bridge.init(&w.bridge, w.doc, w.advertised[:])
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[0]
 	window_adopt_path(w, "")
@@ -259,7 +257,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		return false
 	}
 	defer delete(bytes)
-	if err := bridge.open(&w.bridge, bytes); err != .None {
+	if err := deck.load(w.doc, bytes); err != .None {
 		file_set_message(w, "That file is not a VisiDeck document this build can open.")
 		return false
 	}

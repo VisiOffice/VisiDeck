@@ -15,7 +15,6 @@ import "core:time"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
-import bridge "../edit_bridge"
 
 RECOVERY_DELAY :: 2 * time.Second
 RECOVERY_WRITE_ERROR :: "Could not write the recovery copy."
@@ -395,7 +394,7 @@ recovery_action :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 			file_set_message(w, "Could not claim the recovery copy.")
 			return true
 		}
-		if bridge.open(&w.bridge, data) != .None {
+		if deck.load(w.doc, data) != .None {
 			recovery_clear(w)
 			file_set_message(w, "Could not load the recovery copy.")
 			return true

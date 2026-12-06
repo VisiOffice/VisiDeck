@@ -454,11 +454,11 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 		_, more := bridge.add_slide(&b, "More", PERSON)
 		testing.expect_value(t, more, deck.Error.None)
 	}
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 	// A full deck: nothing is added and discovery is unchanged.
 	_, full := bridge.add_slide(&b, "One too many", PERSON)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 
 	// Discovery follows a reorder too.
 	testing.expect_value(t, deck.move_slide(&d, fourth.slide, 0, PERSON), deck.Error.None)
@@ -511,10 +511,10 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 		_, fill_err := bridge.duplicate_slide(&b, copy.slide, AGENT)
 		testing.expect_value(t, fill_err, deck.Error.None)
 	}
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 	_, full := bridge.duplicate_slide(&b, slides[0], AGENT)
 	testing.expect_value(t, full, deck.Error.Deck_Full)
-	testing.expect_value(t, len(bridge.advertised_edits(&b)), 5 * deck.MAX_SLIDES)
+	testing.expect_value(t, len(bridge.advertised_edits(&b)), bridge.MAX_EDITS)
 }
 
 @(test)
@@ -545,4 +545,30 @@ preview_and_commit_box_use_the_text_revision :: proc(t: ^testing.T) {
 	testing.expect(t, bridge.commit(&b, target, bridge.EDIT_SET_RECT, arg, AGENT).changed)
 	notes, _ := deck.find_notes(&d, body.slide)
 	testing.expect_value(t, bridge.commit(&b, deck.target_of(notes), bridge.EDIT_SET_RECT, arg, AGENT).result, dagda.Edit_Result.Unknown_Edit)
+}
+
+@(test)
+test_shape_discovery_spans_slides_and_grows_past_the_field_table :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	shape := deck.Shape{kind=.Rectangle, rect={0, 0, 500, 500}}
+	for _ in 0..<deck.MAX_SLIDE_SHAPES {
+		_, err := deck.insert_shape(&d, d.order[0], shape, {})
+		testing.expect_value(t, err, deck.Error.None)
+	}
+	_, full := deck.insert_shape(&d, d.order[0], shape, {})
+	testing.expect_value(t, full, deck.Error.Deck_Full)
+	last, err := deck.insert_shape(&d, d.order[1], shape, {})
+	testing.expect_value(t, err, deck.Error.None)
+	all := bridge.advertised_edits(&b)
+	testing.expect(t, len(all) > bridge.MAX_EDITS)
+	_, sh, _ := deck.find_shape(&d, last)
+	target := dagda.Action_Target{id=last, base_revision=sh.revision}
+	res := bridge.commit(&b, target, "set_corner_radius", dagda.argument_text("60"), {})
+	testing.expect(t, res.changed)
+	testing.expect_value(t, sh.corner_radius, 60)
 }

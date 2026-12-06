@@ -254,7 +254,7 @@ Window :: struct {
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
-	bridge:     bridge.Bridge,
+	edit_count: int,
 	selected:   deck.Slide_Id,
 	// How many slides the deck had at the last window_sync. Only the
 	// first count entries of fields are in use.
@@ -543,16 +543,13 @@ window_sync :: proc(w: ^Window) {
 	if w.notes_shown {
 		w.editable[2 * count + 1] = notes.object.id
 	}
-	w.bridge.body_on = w.selected
-	bridge.refresh(&w.bridge)
+	for &entry in w.advertised[:w.edit_count] { entry = {} }
+	w.edit_count = bridge.advertise_into(w.doc, w.advertised[:], w.selected)
 	menus_sync(w)
 }
 
 window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 	w^ = {}
-	if bridge.init(&w.bridge, doc, w.advertised[:]) != .None {
-		return false
-	}
 	w.doc = doc
 	order, count := deck.slide_order(doc)
 	if count == 0 {
@@ -571,7 +568,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
 // the next frame; the caller reports the change to the host, or asks it
 // to rebuild.
 window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Title_Snapshot, deck.Error) {
-	return bridge.add_slide(&w.bridge, title, actor)
+	return deck.add_slide(w.doc, title, actor)
 }
 
 // window_duplicate inserts a copy of a slide right after it with
@@ -587,7 +584,7 @@ window_add_slide :: proc(w: ^Window, title: string, actor := PERSON) -> (deck.Ti
 // its headline and body keep their IDs, and whatever the person is
 // typing or composing there stays. A full deck is left as it was.
 window_duplicate :: proc(w: ^Window, slide: deck.Slide_Id, origin: sdlhost.Action_Origin) -> bool {
-	copy, err := bridge.duplicate_slide(&w.bridge, slide, action_actor(origin))
+	copy, err := deck.duplicate_slide(w.doc, slide, action_actor(origin))
 	if err != .None {
 		return false
 	}
@@ -1078,7 +1075,7 @@ window_agent_edit :: proc(
 			return .Busy_Composing
 		}
 	}
-	return bridge.commit(&w.bridge, target, edit, arg, AGENT).result
+	return bridge.commit_declared(w.doc, w.advertised[:w.edit_count], target, edit, arg, AGENT).result
 }
 
 window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {

@@ -9,6 +9,8 @@ import deck "../deck"
 EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
+// Capacity of the original text-and-box discovery table.
+MAX_EDITS :: 5 * deck.MAX_SLIDES
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -24,8 +26,7 @@ Bridge :: struct {
 	count: int,
 	edits: []dagda.Advertised_Edit,
 	owned: [dynamic]dagda.Advertised_Edit,
-	window: bool,
-	body_on: deck.Slide_Id,
+	fields: [MAX_EDITS]dagda.Advertised_Edit,
 }
 
 // Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
@@ -49,7 +50,7 @@ Commit_Outcome :: struct {
 }
 
 Dispatch_Context :: struct {
-	bridge:     ^Bridge,
+	d:          ^deck.Deck,
 	actor:      deck.Actor,
 	commit_res: deck.Commit_Result,
 	dispatched: bool,
@@ -73,17 +74,8 @@ map_deck_error :: proc(err: deck.Error) -> dagda.Edit_Result {
 
 // Preserve presentation order for title/body text discovery. Additional
 // capabilities follow: title geometry, body geometry, and speaker notes.
-refresh :: proc(b: ^Bridge) -> deck.Error {
-	d, body_on := b.d, b.body_on
+advertise_fields :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: deck.Slide_Id) -> int {
 	order, n := deck.slide_order(d)
-	if b.window {
-		for &entry in b.edits[:b.count] { entry = {} }
-	} else {
-		max_edits := 5*n + (1+len(SHAPE_EDITS))*deck.shape_count(d)
-		if resize(&b.owned, max_edits) != nil { return .Alloc_Failed }
-		b.edits = b.owned[:]
-	}
-	edits := b.edits
 	// An optional slide restricts body edits to the visible body in the window.
 	boxes := body_on == 0 ? 2 * n : n + 1
 	text_at, extra_at := 0, boxes
@@ -100,6 +92,22 @@ refresh :: proc(b: ^Bridge) -> deck.Error {
 		}
 		edits[extra_at] = {object_id = slide.notes.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
 		extra_at += 1
+	}
+	return extra_at
+}
+
+// Preserve the fixed-size field discovery API for existing callers.
+advertise :: proc(d: ^deck.Deck, body_on: deck.Slide_Id = 0) -> (edits: [MAX_EDITS]dagda.Advertised_Edit, count: int, err: deck.Error) {
+	count = advertise_fields(d, edits[:], body_on)
+	return
+}
+
+// The window passes its host-borrowed table; the headless bridge passes
+// storage sized for all slides. Both use the same role and argument rules.
+advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: deck.Slide_Id = 0) -> int {
+	extra_at := advertise_fields(d, edits, body_on)
+	for slide_id in d.order[:d.count] {
+		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
 			for sh in slide.shapes {
 				edits[extra_at] = {object_id=sh.id, edit=EDIT_SET_RECT, argument=.Rect}
@@ -113,12 +121,23 @@ refresh :: proc(b: ^Bridge) -> deck.Error {
 			}
 		}
 	}
-	b.count = extra_at
+	return extra_at
+}
+
+refresh :: proc(b: ^Bridge) -> deck.Error {
+	max_edits := 5*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
+	if max_edits <= len(b.fields) {
+		b.edits = b.fields[:]
+	} else {
+		if resize(&b.owned, max_edits) != nil { return .Alloc_Failed }
+		b.edits = b.owned[:]
+	}
+	b.count = advertise_into(b.d, b.edits)
 	return .None
 }
 
-// A window supplies a stable table for Dagda to borrow throughout the run.
-// Headless callers own a growable discovery table and release it with destroy.
+// Text-only decks use the inline table. Larger shape inventories may need
+// extra storage; destroy releases it.
 destroy :: proc(b: ^Bridge) {
 	delete(b.owned)
 	b^ = {}
@@ -147,14 +166,9 @@ duplicate_slide :: proc(b: ^Bridge, source: deck.Slide_Id, actor: deck.Actor) ->
 
 // init discovers every slide's title through VisiDeck and advertises
 // replace_text (.Text) for each discovered title ID.
-init :: proc(b: ^Bridge, d: ^deck.Deck, window_table: []dagda.Advertised_Edit = nil) -> deck.Error {
+init :: proc(b: ^Bridge, d: ^deck.Deck) -> deck.Error {
 	b.d = d
 	b.owned.allocator = d.allocator
-	b.window = window_table != nil
-	if b.window {
-		b.edits = window_table
-		b.body_on = d.order[0]
-	}
 	return refresh(b)
 }
 
@@ -196,7 +210,6 @@ init :: proc(b: ^Bridge, d: ^deck.Deck, window_table: []dagda.Advertised_Edit = 
 // out of date; data is only read and can be freed when open returns.
 open :: proc(b: ^Bridge, data: []u8) -> deck.Codec_Error {
 	deck.load(b.d, data) or_return
-	if b.window { b.body_on = b.d.order[0] }
 	return .None
 }
 
@@ -270,11 +283,11 @@ handle_edit :: proc(
 	ctx.dispatched = true
 
 	if edit == EDIT_SET_RECT {
-		ctx.commit_res = deck.set_box_rect(ctx.bridge.d, target, box_rect(arg.rect), ctx.actor)
+		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
 	} else if edit != EDIT_REPLACE_TEXT {
-		ctx.commit_res = shape_edit(ctx.bridge.d, target, edit, arg.text, ctx.actor, true)
+		ctx.commit_res = shape_edit(ctx.d, target, edit, arg.text, ctx.actor, true)
 	} else {
-		ctx.commit_res = deck.commit(ctx.bridge.d, target, arg.text, ctx.actor)
+		ctx.commit_res = deck.commit(ctx.d, target, arg.text, ctx.actor)
 	}
 	return map_deck_error(ctx.commit_res.err)
 }
@@ -291,12 +304,14 @@ commit :: proc(
 	arg: dagda.Edit_Argument,
 	actor: deck.Actor,
 ) -> Commit_Outcome {
-	ctx := Dispatch_Context{
-		bridge = b,
-		actor  = actor,
-	}
 	if refresh(b) != .None { return {result=.Alloc_Failed, deck_err=.Alloc_Failed} }
-	result := dagda.commit_edit(b.edits[:b.count], target, edit, arg, handle_edit, &ctx)
+	return commit_declared(b.d, b.edits[:b.count], target, edit, arg, actor)
+}
+
+commit_declared :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, target: dagda.Action_Target,
+                        edit: string, arg: dagda.Edit_Argument, actor: deck.Actor) -> Commit_Outcome {
+	ctx := Dispatch_Context{d=d, actor=actor}
+	result := dagda.commit_edit(edits, target, edit, arg, handle_edit, &ctx)
 	return {
 		result           = result,
 		current_revision = ctx.commit_res.revision,

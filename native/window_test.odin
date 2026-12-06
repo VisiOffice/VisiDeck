@@ -808,7 +808,7 @@ test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
 	// line and the slide sheet.
 	buf: [256]u8
 	doc := document(buf[:], {{100, u64(headline), "Was a headline"}, {101, u64(status), "Was the status line"}, {102, u64(sheet), "Was the sheet"}})
-	testing.expect_value(t, bridge.open(&f.window.bridge, doc), deck.Codec_Error.None)
+	testing.expect_value(t, deck.load(f.window.doc, doc), deck.Codec_Error.None)
 	expect_resolves(t, &f.window, {headline, status, sheet})
 	testing.expect_value(t, f.window.selected, deck.Slide_Id(100))
 	for title in ([]dagda.Object_Id{headline, status, sheet}) {
