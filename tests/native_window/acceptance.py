@@ -1620,11 +1620,12 @@ class LiveAdd:
         (a, b), (a_text, b_text) = [el["id"] for el in agent.elements(TITLE_ROLE)], [el["text"] for el in agent.elements(TITLE_ROLE)]
         assert b_text == "Next steps", b_text
         rev = {a: agent.revision(a), b: agent.revision(b)}
-        view_ids = {role: agent.one(role)["id"] for role in (POSITION_ROLE, "canvas.slide")}
 
         # Select the second slide, select "steps" in its headline and compose over it.
         row_b = agent.title(b)
         w.click(*middle(row_b))
+        # The sheet is the selected slide’s document object and stays stable through an add.
+        view_ids = {role: agent.one(role)["id"] for role in (POSITION_ROLE, SLIDE_ROLE)}
         headline = agent.one(HEADLINE_ROLE)
         assert headline["text"] == b_text and headline["id"] not in (a, b), headline
         w.click(self.metrics.boundary_x(headline, "Next "), self.metrics.mid_y(headline))
