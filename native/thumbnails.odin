@@ -15,6 +15,10 @@ THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
 // The host borrows stable slices. One allocation covers the largest visible
 // page; neither changing page nor dragging resizes these buffers.
 Canvas_Storage :: struct {
+	objects: Object_Menus,
+	box_spans: [dynamic]dagda.Text_Style_Span,
+	labels: [LAYER_STYLES]dagda.Label_Style_Entry,
+	styled: [LAYER_STYLES]dagda.Styled_Text_Entry,
 	elements: [ELEMENT_COUNT]dagda.Canvas_Element,
 	graphics: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Graphic,
 	images: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Image_Source,
@@ -94,6 +98,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 		n += 1
 	}
 	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail=true)
+	n = 2+finish_layers(w, s, sheet, out[2:], n-2, s.title.info.id~mask, s.body.info.id~mask, .Thumbnail)
 	// One transparent hit surface keeps right-click, driver edits and selection
 	// attached to the document title, wherever the pointer lands in the picture.
 	out[n] = {info=s.title.info, kind=.Rectangle, text=string(s.title.text), bounds=sheet}

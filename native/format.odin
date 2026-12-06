@@ -11,7 +11,7 @@ Format_View :: struct {
 	typing_entry: [1]sdlhost.Typing_Style_Entry,
 	pending: deck.Text_Splice,
 	pending_id: dagda.Object_Id,
-	styled: [3 + 2 * OUTLINE_PAGE_SIZE]dagda.Styled_Text_Entry,
+	styled: []dagda.Styled_Text_Entry,
 }
 
 styled_entry :: proc(id: dagda.Object_Id, f: deck.Formatting) -> dagda.Styled_Text_Entry {

@@ -1,0 +1,261 @@
+package deck
+
+import "core:mem"
+import "dagda:dagda"
+
+ROLE_TEXT_BOX :: "slide.text_box"
+MAX_LAYERS :: MAX_SLIDE_SHAPES + 2
+
+Text_Box :: struct {
+	field: Field,
+	live: bool,
+	points: u16,
+}
+
+Layer_Change :: struct {
+	slide: Slide_Id,
+	id: dagda.Object_Id,
+	from, to: int,
+	previous, next: dagda.Object_Id,
+	hash: u64,
+	points: u16,
+	rect: Box_Rect,
+}
+
+text_box :: proc(s: ^Slide, id: dagda.Object_Id) -> ^Text_Box {
+	if s == nil || id == 0 { return nil }
+	for &box in s.boxes { if box.field.info.id == id { return &box } }
+	return nil
+}
+
+layer_count :: proc(s: ^Slide) -> int {
+	return len(s.layers) == 0 ? len(s.shapes)+2 : len(s.layers)
+}
+
+layer_id :: proc(s: ^Slide, at: int) -> dagda.Object_Id {
+	if len(s.layers) != 0 { return s.layers[at] }
+	if at < len(s.shapes) { return s.shapes[at].id }
+	return at == len(s.shapes) ? s.title.info.id : s.body.info.id
+}
+
+layer_index :: proc(s: ^Slide, id: dagda.Object_Id) -> int {
+	for i in 0..<layer_count(s) { if layer_id(s, i) == id { return i } }
+	return -1
+}
+
+layer_visible :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
+	if s.layout == .Blank {
+		if id == s.title.info.id { return len(s.title.text) != 0 }
+		if id == s.body.info.id { return len(s.body.text) != 0 }
+	}
+	return true
+}
+
+prepare_layers :: proc(s: ^Slide, alloc: mem.Allocator, extra: int) -> bool {
+	n := layer_count(s)
+	s.layers.allocator = alloc
+	if reserve(&s.layers, n+extra) != nil { return false }
+	if len(s.layers) == 0 {
+		for sh in s.shapes { append(&s.layers, sh.id) }
+		append(&s.layers, s.title.info.id, s.body.info.id)
+	}
+	return true
+}
+
+put_layer :: proc(s: ^Slide, id: dagda.Object_Id, from, to: int) {
+	if from >= 0 { ordered_remove(&s.layers, from) }
+	if to >= 0 {
+		append(&s.layers, id)
+		copy(s.layers[to+1:], s.layers[to: len(s.layers)-1])
+		s.layers[to] = id
+	}
+}
+
+free_text_boxes :: proc(s: ^Slide, alloc: mem.Allocator) {
+	for box in s.boxes {
+		free_format(box.field.format)
+		delete(box.field.text, alloc)
+	}
+	delete(s.boxes)
+	delete(s.layers)
+}
+
+clone_box :: proc(source: ^Text_Box, alloc: mem.Allocator) -> (box: Text_Box, err: Error) {
+	box = source^
+	box.field.text = clone_text(string(source.field.text), alloc) or_return
+	f, e := clone_format(source.field.format, alloc)
+	if e != .None { delete(box.field.text, alloc); return {}, e }
+	box.field.format = f
+	return
+}
+
+object_hash :: proc(s: ^Slide) -> u64 {
+	h := shape_list_hash(s.shapes[:])
+	for i in 0..<layer_count(s) {
+		id := layer_id(s, i)
+		h = (h ~ u64(id))*1099511628211
+		if b := text_box(s, id); b != nil {
+			h = (h ~ field_hash(&b.field) ~ u64(b.points))*1099511628211
+			for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) {
+				h = (h ~ u64(u32(v)))*1099511628211
+			}
+		}
+	}
+	return h
+}
+
+object_revision :: proc(d: ^Deck, id: dagda.Object_Id) -> (s: ^Slide, revision: dagda.Revision) {
+	if owner, field := field_by_id(d, id); field != nil { return owner, field.revision }
+	if owner, sh, _ := find_shape(d, id); sh != nil { return owner, sh.revision }
+	return
+}
+
+insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor, source: ^Text_Box = nil, points: u16 = 22) -> (dagda.Object_Id, Error) {
+	s := slide_by_id(d, slide)
+	if s == nil { return 0, .Unknown_Slide }
+	if layer_count(s) >= MAX_LAYERS { return 0, .Deck_Full }
+	if !valid_rect(rect) || points == 0 || points>400 { return 0, .Invalid_Position }
+	original: Text_Box
+	if source != nil { original = source^ }
+	slot := len(s.boxes)
+	for box, i in s.boxes { if box.field.info.id == 0 { slot = i; break } }
+	s.boxes.allocator = d.allocator
+	if !reserve_shape_ids(d, 1) || reserve(&s.boxes, slot+1) != nil || !reserve_insert(d) { return 0, .Alloc_Failed }
+	box := Text_Box{points = points}
+	if source != nil {
+		cloned, err := clone_box(&original, d.allocator)
+		if err != .None { return 0, err }
+		box = cloned
+	}
+	if !prepare_layers(s, d.allocator, 1) {
+		free_format(box.field.format); delete(box.field.text, d.allocator)
+		return 0, .Alloc_Failed
+	}
+	id := fresh_shape_id(d)
+	box.field.info = {id = id, role = ROLE_TEXT_BOX}
+	box.field.rect = rect
+	d.shape_ids[u64(id)] = true
+	d.shape_cursor = u64(id)+1
+	if slot == len(s.boxes) { append(&s.boxes, box) } else { s.boxes[slot] = box }
+	record_layer(d, s, {slide = slide, id = id, from = -1, to = len(s.layers)}, actor, .Commit)
+	return id, .None
+}
+
+change_layer :: proc(d: ^Deck, target: dagda.Action_Target, to: int, actor: Actor, apply := true) -> Commit_Result {
+	s, rev := object_revision(d, target.id)
+	if s == nil { return {err = .Unknown_Object} }
+	if rev != target.base_revision { return {revision = rev, err = .Stale_Revision} }
+	from := layer_index(s, target.id)
+	if from<0 || to < -1 || to >= layer_count(s) || (to == -1 && text_box(s, target.id) == nil) { return {revision = rev, err = .Invalid_Position} }
+	if !apply || from == to { return {revision = rev} }
+	if !reserve_insert(d) || !prepare_layers(s, d.allocator, 0) { return {err = .Alloc_Failed} }
+	record_layer(d, s, {slide = s.id, id = target.id, from = from, to = to}, actor, .Commit)
+	return {revision = d.revision, changed = true}
+}
+
+record_layer :: proc(d: ^Deck, s: ^Slide, op: Layer_Change, actor: Actor, kind: Change_Kind) {
+	step := op
+	if op.from >= 0 {
+		step.previous = op.from>0 ? s.layers[op.from-1] : 0
+		step.next = op.from+1<len(s.layers) ? s.layers[op.from+1] : 0
+	}
+	d.revision += 1
+	s.layer_revision = d.revision
+	f: ^Field
+	if b := text_box(s, op.id); b != nil {
+		f = &b.field
+		b.live = op.to >= 0
+		step.hash, step.rect, step.points = field_hash(f), f.rect, b.points
+	} else if op.id == s.title.info.id { f = &s.title }
+	else if op.id == s.body.info.id { f = &s.body }
+	else if _, sh, _ := find_shape(d, op.id); sh != nil { sh.revision = d.revision }
+	if f != nil {
+		rebase_history(d, op.id, f.revision, d.revision)
+		f.revision = d.revision
+	}
+	put_layer(s, op.id, op.from, op.to)
+	if kind == .Undo {
+		step.from, step.to = step.to, step.from
+		append(&d.redo, Redo_Entry{kind = .Layer_Edit, object = op.id, actor = actor, layer = step})
+	} else {
+		append(&d.history, Change{kind = .Layer_Edit, object = op.id, actor = actor, layer = step, before_revision = d.revision-1, after_revision = d.revision})
+		if kind == .Commit { clear_redo(d, actor.author) }
+	}
+	notify(d, {kind = kind, actor = actor, slide = s.id, shape = op.id, deck_revision = d.revision})
+}
+
+replay_layer :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_Result {
+	op := undoing ? d.history[index].layer : d.redo[index].layer
+	if undoing { op.from, op.to = op.to, op.from }
+	bad := Undo_Result{err = undoing ? .Undo_Conflict : .Redo_Conflict, object = op.id}
+	s := slide_by_id(d, op.slide)
+	if s == nil { return bad }
+	at := layer_index(s, op.id)
+	if (op.from<0) != (at<0) { return bad }
+	if op.to<0 {
+		b := text_box(s, op.id)
+		if b == nil || field_hash(&b.field) != op.hash || b.field.rect != op.rect || b.points != op.points { return bad }
+		op.from = at
+	} else {
+		if at<0 && (layer_count(s) >= MAX_LAYERS || text_box(s, op.id) == nil) { return bad }
+		if at >= 0 && at != op.from { return bad }
+		to := layer_index(s, op.next)
+		if to<0 {
+			p := layer_index(s, op.previous)
+			if p >= 0 { to = p+1 }
+		}
+		if to >= 0 {
+			if at >= 0 && at<to { to -= 1 }
+			op.to = to
+		} else { op.to = clamp(op.to, 0, len(s.layers)-int(at >= 0)) }
+	}
+	if !undoing && reserve(&d.history, len(d.history)+1) != nil { return {err = .Alloc_Failed} }
+	if op.from<0 && reserve(&s.layers, len(s.layers)+1) != nil { return {err = .Alloc_Failed} }
+	if undoing { ordered_remove(&d.history, index) } else { ordered_remove(&d.redo, index) }
+	record_layer(d, s, op, actor, undoing ? .Undo : .Redo)
+	return {object = op.id, revision = d.revision}
+}
+
+set_box_size :: proc(d: ^Deck, target: dagda.Action_Target, points: int, actor: Actor, apply := true) -> Commit_Result {
+	s, f := field_by_id(d, target.id)
+	if f == nil || f.info.role != ROLE_TEXT_BOX { return {err = .Unknown_Object} }
+	if f.revision != target.base_revision { return {revision = f.revision, err = .Stale_Revision} }
+	if points < 1 || points > 400 { return {revision = f.revision, err = .Invalid_Position} }
+	box := text_box(s, target.id)
+	if !apply || int(box.points) == points { return {revision = f.revision} }
+	if !reserve_insert(d) { return {err = .Alloc_Failed} }
+	clear_redo(d, actor.author)
+	record_box_size(d, s, box, {box.points, u16(points)}, actor, .Commit)
+	return {revision = f.revision, changed = true}
+}
+
+record_box_size :: proc(d: ^Deck, s: ^Slide, b: ^Text_Box, sizes: [2]u16, actor: Actor, kind: Change_Kind) {
+	before := b.field.revision
+	d.revision += 1
+	rebase_history(d, b.field.info.id, before, d.revision)
+	b.field.revision = d.revision
+	if kind == .Undo {
+		b.points = sizes[0]
+		append(&d.redo, Redo_Entry{kind = .Box_Size, object = b.field.info.id, actor = actor, point_sizes = sizes})
+	} else {
+		b.points = sizes[1]
+		append(&d.history, Change{kind = .Box_Size, object = b.field.info.id, actor = actor, point_sizes = sizes, before_revision = before, after_revision = d.revision})
+	}
+	notify(d, {kind = kind, actor = actor, slide = s.id, shape = b.field.info.id, deck_revision = d.revision})
+}
+
+replay_box_size :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_Result {
+	id := undoing ? d.history[index].object : d.redo[index].object
+	sizes := undoing ? d.history[index].point_sizes : d.redo[index].point_sizes
+	s, f := field_by_id(d, id)
+	if f == nil || text_box(s, id).points != sizes[int(undoing)] {
+		return {object = id, err = undoing ? .Undo_Conflict : .Redo_Conflict}
+	}
+	if undoing { ordered_remove(&d.history, index) }
+	else {
+		if reserve(&d.history, len(d.history)+1) != nil { return {err = .Alloc_Failed} }
+		ordered_remove(&d.redo, index)
+	}
+	record_box_size(d, s, text_box(s, id), sizes, actor, undoing ? .Undo : .Redo)
+	return {object = id, revision = d.revision}
+}

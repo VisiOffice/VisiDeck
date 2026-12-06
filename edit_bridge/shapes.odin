@@ -7,7 +7,7 @@ import deck "../deck"
 
 Shape_Edit :: struct {name: string, argument: dagda.Edit_Argument_Kind}
 SHAPE_EDITS :: [?]Shape_Edit{
-	{"delete_shape", .None}, {"bring_forward", .None}, {"send_backward", .None},
+	{"restack", .Text}, {"delete_shape", .None}, {"bring_forward", .None}, {"send_backward", .None},
 	{"set_fill", .Text}, {"set_outline", .Text}, {"set_outline_width", .Text},
 	{"set_corner_radius", .Text}, {"set_line_points", .Text},
 }
@@ -23,7 +23,31 @@ shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
 }
 
 shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
-	slide, sh, i := deck.find_shape(d, target.id)
+	switch edit {
+	case "set_font_size":
+		read: int
+		size, ok := strconv.parse_int(arg, 10, &read)
+		if !ok || read != len(arg) { return {err = .Invalid_Position} }
+		return deck.set_box_size(d, target, size, actor, apply)
+	case "restack","delete_text_box","bring_forward","send_backward":
+		s, rev := deck.object_revision(d, target.id)
+		if s == nil { return {err = .Unknown_Object} }
+		if rev != target.base_revision { return {err = .Stale_Revision, revision = rev} }
+		at := deck.layer_index(s, target.id)
+		switch edit {
+		case "delete_text_box": at = -1
+		case "bring_forward": at += 1
+		case "send_backward": at -= 1
+		case "restack":
+			read: int
+			n, ok := strconv.parse_int(arg, 10, &read)
+			if !ok || n<0 || read != len(arg) { return {err = .Invalid_Position, revision = rev} }
+			at = n
+		}
+		if at<0 && edit != "delete_text_box" { return {err = .Invalid_Position, revision = rev} }
+		return deck.change_layer(d, target, at, actor, apply)
+	}
+	_, sh, i := deck.find_shape(d, target.id)
 	if sh == nil {
 		return {err = .Unknown_Object}
 	}
@@ -37,16 +61,6 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 	}
 	switch edit {
 	case "delete_shape": to = -1
-	case "bring_forward":
-		if i+1 == len(slide.shapes) {
-			return bad
-		}
-		to += 1
-	case "send_backward":
-		if i == 0 {
-			return bad
-		}
-		to -= 1
 	case "set_fill", "set_outline":
 		if len(arg) != 9 || arg[0] != '#' {
 			return bad
@@ -96,4 +110,17 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		return deck.modify_shape(d, target, next, to, actor)
 	}
 	return {revision = sh.revision}
+}
+
+// Insertions target the slide sheet. Its revision tracks stack changes.
+insert_box_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, r: dagda.Rect, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
+	slide := deck.slide_by_id(d, deck.Slide_Id(target.id))
+	if slide == nil { return {err = .Unknown_Object} }
+	if slide.layer_revision != target.base_revision { return {err = .Stale_Revision, revision = slide.layer_revision} }
+	rect := box_rect(r)
+	if !deck.valid_rect(rect) { return {err = .Invalid_Position, revision = slide.layer_revision} }
+	if deck.layer_count(slide) >= deck.MAX_LAYERS { return {err = .Deck_Full, revision = slide.layer_revision} }
+	if !apply { return {revision = slide.layer_revision} }
+	_, err := deck.insert_text_box(d, slide.id, rect, actor)
+	return {err = err, revision = slide.layer_revision, changed = err == .None}
 }

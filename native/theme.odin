@@ -25,8 +25,8 @@ theme_editor_fields :: proc(w: ^Window, headline, body, notes: dagda.Object_Id) 
 	as_sdl :: proc(c: dagda.Color) -> sdl.Color { return {c.r, c.g, c.b, c.a} }
 	bg := as_sdl(p.background)
 	w.field_colors = {
-		{id = headline, text = as_sdl(p.title), background = bg},
-		{id = body, text = as_sdl(p.body), background = bg},
-		{id = notes, text = as_sdl(p.body), background = bg},
+		0 = {id = headline, text = as_sdl(p.title), background = bg},
+		1 = {id = body, text = as_sdl(p.body), background = bg},
+		2 = {id = notes, text = as_sdl(p.body), background = bg},
 	}
 }

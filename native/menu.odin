@@ -37,7 +37,7 @@ Command :: enum {
 	Export_PPTX,
 	Undo,
 	Redo, Cut, Copy, Paste,
-	Shape_Delete, Forward, Backward,
+	Shape_Delete, Duplicate_Box,
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Present,
@@ -48,9 +48,10 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset,
-	Rectangle, Ellipse, Line, Picture,
+	Rectangle, Ellipse, Line, Picture, Text_Box,
 	Office_Light, Office_Dark, Slate, Ocean, Sand,
-	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right,
+	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Smaller_Text, Larger_Text,
+	Front, Back, Forward, Backward,
 }
 
 Menu :: enum {
@@ -59,12 +60,12 @@ Menu :: enum {
 	View,
 	Slide,
 	Insert,
-	Design, Format,
+	Design, Format, Arrange,
 }
 
 MENU_TITLES :: [Menu]string {
 	.File  = "File",
-	.Insert = "Insert",
+	.Insert = "Insert", .Arrange = "Arrange",
 	.Design = "Design", .Format = "Format",
 	.Edit  = "Edit",
 	.View  = "View",
@@ -76,10 +77,10 @@ MENU_TITLES :: [Menu]string {
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
 	.Slide_Sorter = .View,
-	.Bold=.Format, .Italic=.Format, .Underline=.Format, .Align_Left=.Format, .Align_Center=.Format, .Align_Right=.Format,
+	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
-	.Shape_Delete=.Edit, .Forward=.Edit, .Backward=.Edit,
+	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -112,9 +113,10 @@ TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Itali
 COMMAND_ROLES :: [Command]string {
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
 	.Slide_Sorter = "view.slide_sorter",
-	.Bold="format.bold", .Italic="format.italic", .Underline="format.underline", .Align_Left="format.align_left", .Align_Center="format.align_center", .Align_Right="format.align_right",
+	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
+	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
@@ -209,7 +211,8 @@ Menus :: struct {
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
 	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
-	rows:       [2*OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
+	rows: []sdlhost.Context_Menu,
+	objects: ^Object_Menus,
 	row_items:  [2*OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
 }
 
@@ -219,7 +222,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
-	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
@@ -273,16 +276,18 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		state := sdlhost.current_text_command_state()
 		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
+	case .Smaller_Text, .Larger_Text:
+		s := deck.slide_by_id(w.doc, w.selected)
+		b := deck.text_box(s, active_box(w))
+		return w.file.prompt == .None && !w.sorter.active && b != nil && b.live && (command == .Smaller_Text ? b.points>1 : b.points<400)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := format_selection(w)
 		return w.file.prompt == .None && f != nil
-	case .Rectangle, .Ellipse, .Line, .Picture:
+	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
-		return s != nil && w.file.prompt == .None && w.choosing == .None && len(s.shapes) < deck.MAX_SLIDE_SHAPES && (command != .Picture || w.choose != nil)
-	case .Shape_Delete, .Forward, .Backward:
-		s, sh, i := deck.find_shape(w.doc, w.box.selected)
-		return sh != nil && s.id == w.selected && w.file.prompt == .None &&
-		       (command != .Forward || i+1 < len(s.shapes)) && (command != .Backward || i > 0)
+		return s != nil && w.file.prompt == .None && w.choosing == .None && deck.layer_count(s) < deck.MAX_LAYERS && !w.sorter.active && (command != .Picture || w.choose != nil)
+	case .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back:
+		return layer_command_available(w, active_box(w), command)
 	case .Layout: return !w.sorter.active && w.file.prompt == .None && w.choosing == .None
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
@@ -344,6 +349,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Cut: return "Cut"
 	case .Copy: return "Copy"
 	case .Paste: return "Paste"
+	case .Smaller_Text: return "Smaller Text"
+	case .Larger_Text: return "Larger Text"
 	case .Bold: return "Bold"
 	case .Italic: return "Italic"
 	case .Underline: return "Underline"
@@ -358,6 +365,10 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Ellipse: return "Ellipse"
 	case .Line: return "Line"
 	case .Picture: return "Picture…"
+	case .Text_Box: return "Text Box"
+	case .Duplicate_Box: return "Duplicate Text Box"
+	case .Front: return "Bring to Front"
+	case .Back: return "Send to Back"
 	case .Shape_Delete: return "Delete"
 	case .Forward: return "Bring Forward"
 	case .Backward: return "Send Backward"
@@ -413,7 +424,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Paste: return sdlhost.invoke_text_command(.Paste)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
-	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
@@ -549,6 +560,14 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	for row, slot in w.menus.rows {
 		for item, i in row.items {
 			if item.info.id == id {
+				if slot >= 2*OUTLINE_PAGE_SIZE {
+					s := deck.slide_by_id(w.doc, w.selected)
+					target := row.target_id
+					if target == headline_id(w, s.title.info.id) { target = s.title.info.id }
+					w.box.selected = target
+					commands := ARRANGE_COMMANDS
+					return run_layer_command(w, target, commands[i], action_actor(origin)), true
+				}
 				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
 				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
 			}
@@ -607,7 +626,7 @@ menus_sync :: proc(w: ^Window) {
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
 	_, start, end := outline_page(w)
-	w.menus.rows = {}
+	for &row in w.menus.rows { row = {} }
 	for slide, slot in order[start:end] {
 		field := w.fields[start + slot]
 		for command in Slide_Command {
@@ -629,6 +648,7 @@ menus_sync :: proc(w: ^Window) {
 		s := deck.slide_by_id(w.doc, slide)
 		w.menus.rows[alias] = {target_id=s.notes.info.id ~ w.thumbs.mask, items=w.menus.row_items[alias][:]}
 	}
+	object_menu_sync(w)
 	file_sync(w)
 }
 

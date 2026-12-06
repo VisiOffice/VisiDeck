@@ -100,7 +100,7 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 	found_edits: [4]dagda.Advertised_Edit
 	written, total := dagda.edits_for(bridge.advertised_edits(&b), title_b_id, found_edits[:])
 	testing.expect_value(t, written, 4)
-	testing.expect_value(t, total, 4)
+	testing.expect_value(t, total, 5)
 	testing.expect_value(t, found_edits[0].object_id, title_b_id)
 	testing.expect_value(t, found_edits[0].edit, bridge.EDIT_REPLACE_TEXT)
 	testing.expect_value(t, found_edits[0].argument, dagda.Edit_Argument_Kind.Text)
@@ -402,7 +402,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 22)
+	testing.expect_value(t, len(earlier), 28)
 	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
@@ -415,8 +415,8 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 44)
-	testing.expect_value(t, len(earlier), 22)
+	testing.expect_value(t, len(now), 56)
+	testing.expect_value(t, len(earlier), 28)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
 	for edit, i in now[:2*len(want)] {
 		if i % 2 == 0 {
@@ -488,7 +488,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, err, deck.Error.None)
 	testing.expect_value(t, d.revision, revision + 1)
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 33)
+	testing.expect_value(t, len(now), 42)
 	testing.expect_value(t, now[0].object_id, first_title)
 	testing.expect_value(t, now[1].object_id, first_body)
 	testing.expect_value(t, now[2].object_id, copy.object.id)
@@ -598,4 +598,39 @@ test_format_edits_preview_reject_stale_and_commit :: proc(t: ^testing.T) {
 		testing.expect_value(t,stale.result,dagda.Edit_Result.Stale_Revision)
 		testing.expect_value(t,bridge.commit(&b,target,name,arg,AGENT).result,dagda.Edit_Result.Stale_Revision)
 	}
+}
+
+@(test)
+text_box_edits_preview_and_refuse_stale_targets :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Photo","End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	slide := deck.slide_by_id(&d, d.order[0])
+	target := dagda.Action_Target{dagda.Object_Id(slide.id), slide.layer_revision}
+	rect := dagda.argument_rect({0, 0, 1000000, 300000})
+	proposal, shown := bridge.preview(&b, target,"insert_text_box", rect)
+	testing.expect_value(t, shown.result, dagda.Edit_Result.Applied)
+	dagda.preview_destroy(&proposal)
+	testing.expect_value(t, deck.layer_count(slide), 2)
+	testing.expect(t, bridge.commit(&b, target,"insert_text_box", rect, AGENT).changed)
+	testing.expect_value(t, bridge.commit(&b, target,"insert_text_box", rect, AGENT).result, dagda.Edit_Result.Stale_Revision)
+	box := &slide.boxes[0]
+	for spec in ([5]struct{name: string, arg: dagda.Edit_Argument}{
+		{"replace_text", dagda.argument_text("Caption")}, {"set_font_size", dagda.argument_text("14")},
+		{"set_rect", dagda.argument_rect({200000, 100, 1500000, 500000})},
+		{"restack", dagda.argument_text("0")}, {"delete_text_box", {}},
+	}) {
+		target = {box.field.info.id, box.field.revision}
+		before := d.revision
+		p, check := bridge.preview(&b, target, spec.name, spec.arg)
+		testing.expect_value(t, check.result, dagda.Edit_Result.Applied)
+		dagda.preview_destroy(&p)
+		testing.expect_value(t, d.revision, before)
+		testing.expect(t, bridge.commit(&b, target, spec.name, spec.arg, AGENT).changed)
+		if box.live { testing.expect_value(t, bridge.commit(&b, target, spec.name, spec.arg, AGENT).result, dagda.Edit_Result.Stale_Revision) }
+	}
+	testing.expect_value(t, deck.layer_count(slide), 2)
 }

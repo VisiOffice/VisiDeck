@@ -12,7 +12,7 @@ Slide_State :: struct {
 
 slide_state :: proc(s: ^Slide) -> Slide_State {
 	return {field_hash(&s.title), field_hash(&s.body), field_hash(&s.notes),
-	        shape_list_hash(s.shapes[:]), s.title.rect, s.body.rect, s.layout}
+	        object_hash(s), s.title.rect, s.body.rect, s.layout}
 }
 
 is_insert :: proc(kind: Change_Kind) -> bool {
@@ -63,6 +63,7 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 	slide^ = removed.slide
 	deck.count += 1
 	deck.revision += 1
+	slide.layer_revision = deck.revision
 	unordered_remove(&deck.deleted, i)
 	// Pre-delete targets stay stale. Earlier text edits can still
 	// be undone against the restored incarnation of each field.
@@ -71,10 +72,16 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 		field.revision = deck.revision
 	}
 	for &sh in slide.shapes { sh.revision = deck.revision }
+	for &box in slide.boxes {
+		rebase_history(deck, box.field.info.id, box.field.revision, deck.revision)
+		box.field.revision = deck.revision
+	}
 	return slide
 }
 
 free_removed_slide :: proc(deck: ^Deck, slide: Slide) {
+	local := slide
+	free_text_boxes(&local, deck.allocator)
 	delete(slide.shapes)
 	for field in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(field.format) }
 	delete(slide.title.text, deck.allocator)

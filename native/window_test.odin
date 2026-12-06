@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {free((^Canvas_Storage)(data))}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); delete(s.box_spans); free(s)}, storage)
 	return storage
 }
 
@@ -65,7 +65,7 @@ offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, 
 		}
 		out: [2]dagda.Advertised_Edit
 		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
-		if written != 2 || total != 4 || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
+		if written != 2 || (total != 4 && total != 5) || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
 			return {}, -1
 		}
 		titles[count] = edit.object_id
@@ -132,6 +132,11 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 	testing.expect(t, !sdlhost.text_edit_is_multiline(app.text_edit, app.editable_text_targets, app.multiline_text_targets, f.a.object.id))
 	for edit in app.edits.edits {
 		if edit.object_id == 0 {
+			continue
+		}
+		if edit.edit == "insert_text_box" {
+			testing.expect_value(t, edit.object_id, dagda.Object_Id(f.window.selected))
+			testing.expect_value(t, edit.object_id, f.window.slide_id)
 			continue
 		}
 		field, err := deck.snapshot(&f.doc, edit.object_id)
@@ -597,15 +602,16 @@ test_four_slides_with_high_u64_ids :: proc(t: ^testing.T) {
 // Ids is every element ID the window uses, to compare before and after.
 Ids :: struct {
 	headlines: [deck.MAX_SLIDES]dagda.Object_Id,
-	slide:     dagda.Object_Id,
+	slides: [deck.MAX_SLIDES]deck.Slide_Id,
 	status:    dagda.Object_Id,
 }
 
 ids_of :: proc(w: ^Window, titles: []dagda.Object_Id) -> (ids: Ids) {
 	for title, i in titles {
 		ids.headlines[i] = headline_id(w, title)
+		snapshot, _ := deck.snapshot(w.doc, title)
+		ids.slides[i] = snapshot.slide
 	}
-	ids.slide = w.slide_id
 	ids.status = w.status_id
 	return
 }
@@ -1475,9 +1481,9 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	app := window_app(w)
 
 	// Four menus, each listing its commands in order under their roles.
-	testing.expect_value(t, len(app.menus), 7)
-	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
-	titles := [7]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format"}
+	testing.expect_value(t, len(app.menus), 8)
+	want := [8][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text}, {.Front, .Back, .Forward, .Backward}}
+	titles := [8]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
 		testing.expect_value(t, menu.text, titles[i])
@@ -1590,7 +1596,7 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 	testing.expect_value(t, shown(t, w, w.toolbar_ids[2]).text, DECK_FULL_LABEL)
 	testing.expect_value(t, shown(t, w, w.add_id).text, ADD_SLIDE_LABEL)
 	order, count := deck.slide_order(&f.doc)
-	for row in w.menus.rows {
+	for row in w.menus.rows[:2*OUTLINE_PAGE_SIZE] {
 		if row.target_id != 0 {
 			testing.expect(t, !row.items[int(Slide_Command.Duplicate)].enabled)
 		}
@@ -1682,7 +1688,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	w := &f.window
 	window_canvas(w)
 	app := window_app(w)
-	testing.expect_value(t, len(app.context_menus), 2*OUTLINE_PAGE_SIZE)
+	testing.expect_value(t, len(app.context_menus), 2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS)
 	labels := SLIDE_COMMAND_LABELS
 	roles := SLIDE_COMMAND_ROLES
 	// One menu per slide, aimed at its row; the rest aim at nothing.

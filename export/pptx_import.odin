@@ -144,6 +144,83 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 	return true
 }
 
+// Resolve the transform on this shape only. Its rectangle is already in EMU.
+import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (r: deck.Box_Rect, ok: bool) {
+	pr := xml_child(doc, id,"spPr") or_return
+	x := xml_child(doc, pr,"xfrm") or_return
+	off := xml_child(doc, x,"off") or_return
+	ext := xml_child(doc, x,"ext") or_return
+	for name, i in ([4]string{"x","y","cx","cy"}) {
+		token := xml_attr(doc, i<2 ? off : ext, name)
+		read: int
+		v, valid := strconv.parse_int(token, 10, &read)
+		if !valid || read != len(token) || i64(i32(v)) != i64(v) { return {}, false }
+		switch i { case 0:r.x = i32(v); case 1:r.y = i32(v); case 2:r.width = i32(v); case 3:r.height = i32(v) }
+	}
+	return r, deck.valid_rect(r)
+}
+
+import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide) -> bool {
+	rels := part_relations(z, part)
+	defer if rels != nil { xml.destroy(rels) }
+	has_placeholder := false
+	for el in doc.elements {
+		if xml_name(el.ident) != "spTree" { continue }
+		for child in el.value {
+			id, ok := child.(xml.Element_ID)
+			if !ok { continue }
+			rect, placed := import_rect(doc, id)
+			kind := xml_name(doc.elements[id].ident)
+			if kind == "pic" && placed {
+				fill, found := xml_child(doc, id,"blipFill"); if !found { continue }
+				blip, has_blip := xml_child(doc, fill,"blip"); if !has_blip { continue }
+				rid := xml_attr(doc, blip,"r:embed")
+				if rid == "" { continue }
+				name := related_part(rels, part, rid,"/image")
+				entry, e := zip.find(z, name)
+				if e != nil || entry.size<0 || entry.size>deck.MAX_PICTURE_BYTES { return false }
+				data: [dynamic]u8
+				defer delete(data)
+				if zip.extract(z, entry.handle, &data) != nil { return false }
+				if !deck.picture_format_ok(data[:]) { continue }
+				if _, err := deck.insert_shape(d, s.id, {kind = .Picture, rect = rect}, {}, data[:]); err != .None { return false }
+				continue
+			}
+			if kind != "sp" { continue }
+			nv, found := xml_child(doc, id,"nvSpPr"); if !found { continue }
+			nonvisual, has_nv := xml_child(doc, nv,"cNvSpPr"); if !has_nv { continue }
+			tx, has_text := xml_child(doc, id,"txBody"); if !has_text { continue }
+			flag := xml_attr(doc, nonvisual,"txBox")
+			if flag == "1" || flag == "true" {
+				if !placed { rect = deck.DEFAULT_BODY_RECT }
+				points := u16(22)
+				if p, yes := xml_child(doc, tx,"p"); yes {
+					if r, yes := xml_child(doc, p,"r"); yes {
+						if pr, yes := xml_child(doc, r,"rPr"); yes {
+							if v, yes := strconv.parse_int(xml_attr(doc, pr,"sz")); yes { points = u16(clamp(v/100, 1, 400)) }
+						}
+					}
+				}
+				box, e := deck.insert_text_box(d, s.id, rect, {}, points = points)
+				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator) { return false }
+			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
+				if ph, yes := xml_child(doc, pr,"ph"); yes {
+					f: ^deck.Field
+					switch xml_attr(doc, ph,"type") {
+					case "title","ctrTitle": f = &s.title
+					case "body","subTitle","obj","": f = &s.body
+					case: continue
+					}
+					has_placeholder = true
+					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
+				}
+			}
+		}
+		break
+	}
+	if !has_placeholder { s.layout = .Blank }
+	return true
+}
 import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator) -> bool {
 	seen_title, seen_body := false, false
 	for el, i in d.elements {
@@ -204,7 +281,7 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		defer xml.destroy(doc)
 		if count >= d.count { if _, e := deck.add_slide(&d, "", {}); e != .None { return false } }
 		s := deck.slide_by_id(&d, d.order[count])
-		if !import_placeholders(doc, s, false, d.allocator) { return false }
+		if !import_placeholders(doc, s, false, d.allocator) || !import_slide_objects(&z, part, doc, &d, s) { return false }
 		if sr := part_relations(&z, part); sr != nil {
 			defer xml.destroy(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {

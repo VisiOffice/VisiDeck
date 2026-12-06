@@ -38,7 +38,7 @@ test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	data, saved := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, saved, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(7))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(8))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	again, _ := deck.save(&f.d)
 	defer delete(again)

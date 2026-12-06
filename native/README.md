@@ -227,7 +227,7 @@ the desktop author's agent, a local one is the person, under one author ID.
 At 200 slides the control becomes a label.
 
 Save (role `deck.save`) writes a deck opened with `--open <path>` back to that
-path as a version 7 document. `save_document` in `save.odin` first looks at the destination by its metadata
+path as a version 8 document. `save_document` in `save.odin` first looks at the destination by its metadata
 alone, without opening it, and refuses anything that is not an ordinary file
 (a named pipe, a directory, a device). It then encodes the whole
 deck, writes it to a new temporary file created exclusively in the same
@@ -401,3 +401,13 @@ Run the same checks with the offscreen driver using
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
+
+### Dagda issue draft — transparent editable field backgrounds
+
+On Dagda v0.4.5 (`c699bf4`), put a magenta `.Rectangle` behind a `.Label`.
+Include the label ID in `App.editable_text_targets` and set its
+`Field_Editing_Colors.background` to `sdl.Color{0, 0, 0, 0}`. With SDL's
+software renderer the field interior turns black. Pixels away from the text
+and caret should retain the underlying magenta when focused and unfocused.
+The captioned-photo acceptance scenario reproduces this with a PNG under the
+label. Present and the thumbnail show the image through the caption.

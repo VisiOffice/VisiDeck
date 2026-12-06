@@ -502,11 +502,11 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	}) {
 		testing.expectf(t, strings.contains(raw, want), "PPTX missing %q", want)
 	}
-	// Shapes/pictures must precede the Title placeholder in slide1.xml.
+	// These pictures were inserted above the title.
 	slide_start := strings.index(raw, `<p:sld `)
 	pic_pos := strings.index(raw[slide_start:], `<p:pic>`)
 	title_pos := strings.index(raw[slide_start:], `<p:ph type="title"/>`)
-	testing.expect(t, slide_start >= 0 && pic_pos >= 0 && title_pos > pic_pos)
+	testing.expect(t, slide_start >= 0 && title_pos >= 0 && pic_pos > title_pos)
 }
 
 @(test)
@@ -534,4 +534,42 @@ test_styled_pptx_reimport :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, !exporter.import_pptx(&imported, pptx[:16]))
 	testing.expect_value(t, string(copy.title.text), "Zoë & co\nNext")
+}
+
+@(test)
+independent_text_box_pptx_round_trip :: proc(t: ^testing.T) {
+	d, reopened: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Photograph","End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	defer deck.destroy(&reopened)
+	s := deck.slide_by_id(&d, d.order[0])
+	png := #load("../fixtures/shape-tile.png", []u8)
+	photo, photo_err := deck.insert_shape(&d, s.id, {kind = .Picture, rect = {0, 0, deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}}, {}, png)
+	testing.expect_value(t, photo_err, deck.Error.None)
+	testing.expect(t, deck.change_layer(&d, {photo, d.revision}, 0, {}).changed)
+	for text, i in ([2]string{"Caption","Credit"}) {
+		id, e := deck.insert_text_box(&d, s.id, {100, 200+i32(i)*1000000, 3000000, 700000}, {}, points = u16(24-10*i))
+		testing.expect_value(t, e, deck.Error.None)
+		f := &deck.text_box(s, id).field
+		testing.expect(t, deck.commit(&d, {id, f.revision}, text, {}).changed)
+		testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start = 0, end = len(text), bit = deck.ITALIC, enabled = true}, {}).changed)
+	}
+	b := &s.boxes[1]
+	testing.expect(t, deck.change_layer(&d, {b.field.info.id, b.field.revision}, 2, {}).changed)
+	bytes, e := exporter.export_pptx_bytes(&d)
+	defer delete(bytes)
+	if !testing.expect_value(t, e, exporter.Error.None) || !testing.expect(t, exporter.import_pptx(&reopened, bytes)) { return }
+	s = deck.slide_by_id(&reopened, reopened.order[0])
+	testing.expect_value(t, deck.layer_count(s), 5)
+	testing.expect_value(t, len(s.shapes), 1)
+	testing.expect_value(t, deck.layer_id(s, 0), s.shapes[0].id)
+	testing.expect_value(t, s.shapes[0].kind, deck.Shape_Kind.Picture)
+	for ordinal, i in ([2]int{4, 2}) {
+		b := deck.text_box(s, deck.layer_id(s, ordinal))
+		if !testing.expect(t, b != nil) { return }
+		testing.expect_value(t, string(b.field.text), i == 0 ? "Caption" : "Credit")
+		testing.expect_value(t, b.points, u16(24-10*i))
+		testing.expect_value(t, b.field.rect.y, 200+i32(i)*1000000)
+		testing.expect_value(t, deck.style_at(b.field.format, 0), deck.ITALIC)
+	}
 }

@@ -6,12 +6,12 @@ import deck "../deck"
 
 Layout_View :: struct {
 	open_id, reset_id: dagda.Object_Id,
-	choices: [3]dagda.Object_Id,
-	items: [3]sdlhost.Menu_Item,
+	choices: [4]dagda.Object_Id,
+	items: [4]sdlhost.Menu_Item,
 	submenus: [1]sdlhost.Submenu,
 }
 
-LAYOUT_PRESETS :: [?]deck.Slide_Layout{.Title_Slide, .Title_and_Content, .Section_Header}
+LAYOUT_PRESETS :: [?]deck.Slide_Layout{.Title_Slide, .Title_and_Content, .Section_Header, .Blank}
 
 layout_action :: proc(w: ^Window, id: dagda.Object_Id, actor: deck.Actor) -> bool {
 	if !command_available(w, .Layout) { return false }
@@ -25,8 +25,8 @@ layout_action :: proc(w: ^Window, id: dagda.Object_Id, actor: deck.Actor) -> boo
 }
 
 layout_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
-	labels := [?]string{"Title Slide", "Title and Content", "Section Header"}
-	roles := [?]string{"layout.title_slide", "layout.title_content", "layout.section_header"}
+	labels := [?]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
+	roles := [?]string{"layout.title_slide", "layout.title_content", "layout.section_header", "layout.blank"}
 	s := deck.slide_by_id(w.doc, w.selected)
 	presets := LAYOUT_PRESETS
 	for id, i in w.slide_layout.choices {

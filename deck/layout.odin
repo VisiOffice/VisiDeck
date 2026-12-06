@@ -16,7 +16,7 @@ DEFAULT_TITLE_RECT :: Box_Rect{727_881, 909_851, 10_736_239, 1_213_134}
 // (48, 156, 708, 256) in editor sheet pixels.
 DEFAULT_BODY_RECT :: Box_Rect{727_881, 2_365_612, 10_736_239, 3_882_030}
 
-Slide_Layout :: enum u8 {Title_and_Content, Title_Slide, Section_Header}
+Slide_Layout :: enum u8 {Title_and_Content, Title_Slide, Section_Header, Blank}
 
 Placement :: struct {
 	layout: Slide_Layout,
@@ -27,7 +27,7 @@ Placement :: struct {
 // Section Header begins two thirds of the way down the slide.
 layout_placement :: proc(layout: Slide_Layout) -> Placement {
 	switch layout {
-	case .Title_and_Content:
+	case .Blank, .Title_and_Content:
 		return {layout, DEFAULT_TITLE_RECT, DEFAULT_BODY_RECT}
 	case .Title_Slide:
 		return {layout, {1_524_000, 2_000_250, 9_144_000, 1_371_600},

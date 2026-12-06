@@ -210,7 +210,7 @@ class Agent:
     def revision(self, title_id: int) -> int:
         code, reply = self.call("edits", str(title_id))
         assert code == 0 and reply["id"] == title_id, (code, reply)
-        assert reply["edits"] == [{"name": EDIT, "argument": "text"}, {"name": "set_rect", "argument": "rect"}, {"name": "set_character_style", "argument": "text"}, {"name": "set_paragraph_alignment", "argument": "text"}], reply
+        assert reply["edits"][:4] == [{"name": EDIT, "argument": "text"}, {"name": "set_rect", "argument": "rect"}, {"name": "set_character_style", "argument": "text"}, {"name": "set_paragraph_alignment", "argument": "text"}], reply
         return reply["revision"]
 
     def rename(self, op: str, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
@@ -232,8 +232,10 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
-    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture")},
-    **{f"shape.{cmd}": "Edit" for cmd in ("delete", "bring_forward", "send_backward")},
+    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
+    "shape.delete": "Edit", "object.duplicate": "Edit",
+    "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
+    "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
     "file.open": "File",
     "deck.redo": "Edit",
@@ -254,7 +256,7 @@ COMMAND_MENUS = {
     "deck.delete_slide": "Slide",
     "slide.layout": "Slide",
     "slide.reset": "Slide",
-    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right")},
+    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -1056,7 +1058,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3, 4, 5, 6, 7), version
+    assert version in (1, 2, 3, 4, 5, 6, 7, 8), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1077,12 +1079,15 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
             at += 1  # Reset layout
         if version >= 4:
             shapes, = struct.unpack_from("<I", raw, at)
-            at += 4 + (shapes & 0x7fffffff) * 74
+            at += 4 + (shapes & 0x3fffffff) * 74
             if shapes >> 31:
-                assert version == 7
+                assert version >= 7
                 for _ in range(3):
                     runs, aligns = struct.unpack_from("<II", raw, at)
                     at += 8 + runs * 9 + aligns * 5
+            if shapes & (1 << 30):
+                assert version == 8
+                at += 4 + struct.unpack_from("<I", raw, at)[0]
         slides.append((slide, title, text, body, body_text))
     asset_end = len(raw) - 4 - int(version >= 6)
     while version >= 4 and at < asset_end:
@@ -1334,7 +1339,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (7, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (8, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1342,7 +1347,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (7, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (8, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -1734,7 +1739,7 @@ def outline_fits(agent: Agent) -> None:
     assert mark["kind"] == "frame", mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
-    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format"], titles
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"], titles
     for title in titles:
         assert on_screen(title) and title["bounds"]["y"] + title["bounds"]["height"] <= HOST_MENU_BAR, title
     for role in COMMAND_MENUS:
@@ -2197,7 +2202,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (7, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (8, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -2387,7 +2392,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "shape.delete", "shape.bring_forward", "shape.send_backward"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "shape.delete", "object.duplicate"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -2416,7 +2421,7 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == "abXYcd", self.body()
         w.key("f10")
-        w.key("left", 5)
+        w.key("left", len(titles) - 2)
         w.settle()
         toggle, _, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
@@ -2425,7 +2430,7 @@ class CompactMenu(Duplicate):
         assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
         assert agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"] == row_y
         assert agent.status() == (deck_revision + 2, depth + 2), agent.status()
-        print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left five times and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
+        print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left to View and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
 
         # A row's menu over B while A's body has the caret.
         b_title = 6
@@ -3146,7 +3151,7 @@ class PresentMode(Duplicate):
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
-        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format"]
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange"]
 
         # A different slide was focused before that show. Its caret must
         # not be applied to the first slide that is now on the canvas.
@@ -3448,7 +3453,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 7 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 8 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3582,7 +3587,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 7 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 8 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
@@ -4144,7 +4149,7 @@ def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         w.key("ctrl+s")
         w.settle()
         saved = doc.read_bytes()
-        assert struct.unpack_from("<I", saved, 8)[0] == 7 and saved[-5] == 1
+        assert struct.unpack_from("<I", saved, 8)[0] == 8 and saved[-5] == 1
         assert w.quit() == 0
         w = Window(binary, sock, capture, doc, save_as_file=choice)
         check_editor("Office Dark")
@@ -4299,6 +4304,113 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
         w.close()
 
 
+def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    doc = tmp / "captioned-photo.vdeck"
+    write_document(doc, [(1, 2, "")])
+    choice = tmp / "caption-picture"
+    choice.write_text(str(Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"))
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def stack():
+        return [e["id"] for e in agent.elements() if e["role"] in ("shape.picture", "slide.text_box")]
+
+    def key(k):
+        w.key(k)
+        w.settle()
+
+    try:
+        command("slide.layout")
+        command("layout.blank")
+        assert not agent.any(HEADLINE_ROLE) and not agent.any(BODY_ROLE)
+        command("insert.picture")
+        picture = agent.one("shape.picture")["id"]
+        code, edits = agent.call("edits", str(picture))
+        assert code == 0
+        assert agent.call("commit", str(picture), "set_rect", str(edits["revision"]), "rect",
+                          "0", "0", "12192000", "6858000")[0] == 0
+        command("arrange.send_to_back")
+        surface = agent.one(SLIDE_ROLE)
+        code, capabilities = agent.call("edits", str(surface["id"]))
+        assert code == 0 and {"name": "insert_text_box", "argument": "rect"} in capabilities["edits"]
+        insertion = (str(surface["id"]), "insert_text_box", str(capabilities["revision"]),
+                     "rect", "0", "0", "3000000", "400000")
+        before = agent.status()
+        assert agent.call("preview", *insertion)[0] == 0 and agent.status() == before
+        sheet = surface["bounds"]
+        x, y = sheet["x"] + 45, sheet["y"] + 45
+        command("insert.text_box")
+        w.click(x, y)
+        w.settle()
+        caption = agent.one("slide.text_box")
+        code, stale = agent.call("commit", *insertion)
+        assert code != 0 and stale["error"] == "Stale_Revision"
+        w.click(*middle(caption))
+        w.text("Mountains at sunset")
+        command("insert.text_box")
+        w.batch(f"down {x} {y+90}", f"move {x+140} {y+123}", f"up {x+140} {y+123}")
+        w.settle()
+        credit = agent.elements("slide.text_box")[-1]
+        assert credit["id"] != caption["id"]
+        w.click(*middle(credit))
+        w.text("Photo by Ada")
+        command("format.smaller_text")
+        command("format.smaller_text")
+        command("object.duplicate")
+        duplicate = agent.elements("slide.text_box")[-1]
+        assert duplicate["text"] == "Photo by Ada" and duplicate["id"] != credit["id"]
+        command("shape.delete")
+        assert len(agent.elements("slide.text_box")) == 2
+        key("ctrl+z")
+        assert agent.elements("slide.text_box")[-1]["id"] == duplicate["id"]
+        key("ctrl+z")
+        assert len(agent.elements("slide.text_box")) == 2
+        w.click(*middle(caption))
+        key("end")
+        w.text("!")
+        assert agent.elements("slide.text_box")[0]["text"] == "Mountains at sunset!"
+        # Put the caption in front of the credit through its own context menu.
+        w.right_click(*middle(caption))
+        w.settle()
+        item = next(e for e in agent.elements("object.bring_to_front") if on_screen(e))
+        w.click(*middle(item))
+        w.settle()
+        ids = [picture, credit["id"], caption["id"]]
+        assert stack() == ids
+        key("ctrl+z")
+        assert stack() == [picture, caption["id"], credit["id"]]
+        key("ctrl+shift+z")
+        assert stack() == ids
+        tile = next(e for e in agent.elements("thumbnail.text_box") if e["text"].endswith("!"))
+        thumb = w.screenshot("caption-thumb")
+        pixels = [p for _, _, p in thumb.pixels(tile["bounds"])]
+        assert any(max(p) < 145 for p in pixels) and any(close(p,(226,52,131)) for p in pixels)
+        command(STATUS_PRESENT_ROLE)
+        label = next(e for e in agent.elements("present.text_box") if e["text"].endswith("!"))
+        image = w.screenshot("caption-present")
+        assert image.count(label["bounds"], (46,54,69)) > 10
+        assert image.count(label["bounds"], (226,52,131)) > 10
+        key("escape")
+        pdf = tmp / "captioned-photo.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        if shutil.which("pdftotext"):
+            text = subprocess.check_output(["pdftotext", str(pdf), "-"], text=True)
+            assert "Mountains at sunset!" in text and "Photo by Ada" in text, text
+        key("ctrl+s")
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc)
+        assert stack() == ids
+        assert [e["text"] for e in agent.elements("slide.text_box")] == ["Photo by Ada", "Mountains at sunset!"]
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[layers] captioned photo retains editable text, stacking order and IDs across undo, redo and reopen; thumbnail and Present paint the caption over the photo")
+
+
 def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "shapes.vdeck"
     write_document(doc, [(1, 2, "Shapes")])
@@ -4420,7 +4532,7 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         shape_positions = [i for i, e in enumerate(present_els) if e["id"] in ids]
         title_pos = present_roles.index(PRESENT_TITLE_ROLE)
         body_pos = present_roles.index(PRESENT_BODY_ROLE)
-        assert shape_positions and max(shape_positions) < title_pos < body_pos, (shape_positions, title_pos, body_pos)
+        assert shape_positions and title_pos < body_pos < min(shape_positions), (shape_positions, title_pos, body_pos)
         assert [present_els[i]["id"] for i in shape_positions] == ids, (shape_positions, ids)
         coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
         coloured(agent.one("shape.rectangle"), (57, 137, 81))
@@ -5457,6 +5569,7 @@ def main() -> int:
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
+        check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)

@@ -183,7 +183,7 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(data)
-	expected := default_v7(GOLDEN[:], {1, 0}, true)
+	expected := default_v8(GOLDEN[:], {1, 0}, true)
 	defer delete(expected)
 	if string(data) != string(expected) {
 		return .Saved_Bytes_Differ
@@ -310,10 +310,10 @@ first_two :: proc(d: ^deck.Deck) -> [deck.SLIDE_COUNT]deck.Slide_Id {
 
 // Extend a known v2 byte fixture independently of the production codec.
 // note_order is each slide's original allocation index, before reordering.
-default_v7 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
+default_v8 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
 	out := make([]u8, len(v2) + 1 + 49 * len(note_order))
 	dst := copy(out[:16], v2[:16])
-	deck.put_u32(out, 8, 7)
+	deck.put_u32(out, 8, 8)
 	src := 16
 	for index in note_order {
 		body := src + 20 + int(deck.get_u32(v2, src+16))

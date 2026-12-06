@@ -654,7 +654,7 @@ test_present_shapes_order_and_black_end_screen :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, sheet_idx >= 0 && rect_idx > sheet_idx)
 	testing.expect(t, ell_idx > rect_idx && line_idx > ell_idx)
-	testing.expect(t, title_idx > line_idx && body_idx > title_idx)
+	testing.expect(t, sheet_idx < title_idx && title_idx < body_idx && body_idx < rect_idx)
 
 	// Step to the end screen: full-screen pure black .Rectangle behind centred grey text.
 	testing.expect(t, present_jump(w, true))

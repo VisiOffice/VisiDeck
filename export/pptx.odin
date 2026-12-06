@@ -329,9 +329,10 @@ write_slide_shapes :: proc(
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
 	slide_media: []PPTX_Slide_Media,
+	first: int,
 ) {
 	for sh, i in shapes {
-		sp_id := 4 + i
+		sp_id := 4 + first + i
 		switch sh.kind {
 		case .Rectangle:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Rectangle %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>`, sp_id, i + 1)
@@ -666,7 +667,7 @@ build_slide_xml :: proc(
 	colors: deck.Palette,
 	b: ^strings.Builder,
 	placement: PPTX_Slide_Placement,
-	title, body: ^deck.Field,
+	slide: ^deck.Slide,
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
 	slide_media: []PPTX_Slide_Media,
@@ -680,17 +681,37 @@ build_slide_xml :: proc(
 	strings.write_string(b, `    <p:spTree>` + "\n")
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
-	write_slide_shapes(b, shapes, media, slide_media)
-	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
-	write_xfrm(b, placement.title)
-	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_field_paragraphs(b,title,3600,colors.title)
-	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
-	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
-	write_xfrm(b, placement.body)
-	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_field_paragraphs(b,body,2200,colors.body,true)
-	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+	for at in 0..<deck.layer_count(slide) {
+		id := deck.layer_id(slide, at)
+		if !deck.layer_visible(slide, id) { continue }
+		switch id {
+		case slide.title.info.id:
+			strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
+			write_xfrm(b, placement.title)
+			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
+			write_field_paragraphs(b, &slide.title, 3600, colors.title)
+			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+		case slide.body.info.id:
+			strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
+			write_xfrm(b, placement.body)
+			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
+			write_field_paragraphs(b, &slide.body, 2200, colors.body, true)
+			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+		case:
+			if box := deck.text_box(slide, id); box != nil {
+				fmt.sbprintf(b,`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>`, 4+len(shapes)+at)
+				r := box.field.rect
+				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
+				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/>`)
+				write_field_paragraphs(b, &box.field, int(box.points)*100, colors.body)
+				strings.write_string(b,`</p:txBody></p:sp>`)
+			} else {
+				for sh, i in shapes {
+					if sh.id == id { write_slide_shapes(b, shapes[i: i+1], media, slide_media, i); break }
+				}
+			}
+		}
+	}
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
 	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n")
@@ -817,7 +838,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(deck.palette(d.theme), &xml, placement, &slide.title, &slide.body, shapes, media[:], slide_media[:])
+		build_slide_xml(deck.palette(d.theme), &xml, placement, slide, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 

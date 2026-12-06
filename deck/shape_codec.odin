@@ -105,7 +105,10 @@ validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8) -
 		count += len(slide.shapes)/SHAPE_RECORD_SIZE
 	}
 	if count == 0 {
-		return len(assets) == 0 ? .None : .Corrupt
+		if len(assets) != 0 { return .Corrupt }
+		layers := false
+		for slide in slides { if slide.extension != nil { layers = true; break } }
+		if !layers { return .None }
 	}
 	ids, e := make(map[u64]bool, count+len(field_ids))
 	if e != nil {
@@ -141,6 +144,7 @@ validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8) -
 				missing[s.image] = true
 			}
 		}
+		if err := decode_layers(slide, &ids); err != .None { return err }
 	}
 	data := assets
 	for len(data) != 0 {

@@ -37,10 +37,17 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
    the editor on the slide you stopped at.
 
 A new deck begins with a Title Slide. Added slides use Title and Content.
-Choose **Slide > Layout…** to apply either preset or Section Header. After
+Choose **Slide > Layout** for either preset, Section Header, or Blank. After
 moving a box, **Slide > Reset Slide** restores both boxes to the slide’s
 preset. Undo reverses either command in one step. Empty fields have grey
 editor hints. Pictures inserted from a file may be up to 25 MB each.
+
+For a captioned photo, choose Blank on an empty slide, insert a picture and
+choose **Arrange > Send to Back**. Choose **Insert > Text Box** and click to
+place the caption, or drag across the slide to size it. Click inside to type,
+and use the border and handles to move or resize it. Add another box for the
+credit and choose **Format > Smaller Text**. Objects also have arrangement
+commands on their right-click menus.
 
 Choose **View > Slide Sorter** to arrange slides in a thumbnail grid. Drag
 a slide to the insertion marker, or use Move Up and Move Down. **Ctrl+Z**
@@ -127,9 +134,9 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Saves write format version 7. Each slide record contains the slide ID, its title
-and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 shapes
-in back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
+Saves write format version 8. Each slide record contains the slide ID, its title
+and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 additional objects. Independent text boxes, pictures, shapes, and
+both placeholders share one back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
 document stores each referenced image once. Every
 field has a stable ID and length-prefixed UTF-8 text. Rectangles use signed
 32-bit English Metric Units (EMU) measured from the top left of a
@@ -144,7 +151,9 @@ Title and Content for Reset Slide. Their stored positions are preserved.
 Version 6 stores a one-byte deck theme before the CRC-32. Documents from v1
 through v5 open as Office Light. Version 7 stores character styles as UTF-8 byte
 ranges and alignment by paragraph. Documents from v1 through v6 open with plain,
-left-aligned text. Earlier readers report `Unsupported_Version` for v7 files.
+left-aligned text. Version 8 adds independent formatted text boxes and an optional layer table.
+Slides from v1–v7 keep their placeholders above their shapes. Earlier readers
+report `Unsupported_Version` for v8 files.
 
 On reopen:
 

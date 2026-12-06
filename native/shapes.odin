@@ -79,17 +79,15 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
 		return window_choose_file(w, .Picture)
 	}
-	_, sh, i := deck.find_shape(w.doc, w.box.selected)
-	if sh == nil {
-		return false
+	if command == .Text_Box { w.placement.active = true; w.placement.down = false; return true }
+	id := active_box(w)
+	if command == .Smaller_Text || command == .Larger_Text {
+		b := deck.text_box(deck.slide_by_id(w.doc, w.selected), id)
+		if b == nil { return false }
+		points := clamp(int(b.points)+(command == .Smaller_Text ? -2 : 2), 1, 400)
+		return deck.set_box_size(w.doc, {id, b.field.revision}, points, actor).changed
 	}
-	target := dagda.Action_Target{id = sh.id, base_revision = sh.revision}
-	#partial switch command {
-	case .Shape_Delete: return deck.delete_shape(w.doc, target, actor).changed
-	case .Forward: return deck.restack_shape(w.doc, target, i+1, actor).changed
-	case .Backward: return deck.restack_shape(w.doc, target, i-1, actor).changed
-	}
-	return false
+	return run_layer_command(w, id, command, actor)
 }
 
 shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out: []dagda.Canvas_Element, editor: bool, thumbnail := false) -> int {

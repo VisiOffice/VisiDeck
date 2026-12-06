@@ -249,7 +249,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
-	w.label_styles = {}
+	for &style in w.label_styles { style = {} }
 	present_timer_cancel()
 	present_request_fullscreen(w, true)
 	return true
@@ -272,7 +272,7 @@ present_exit :: proc(w: ^Window) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
-	w.label_styles = {}
+	for &style in w.label_styles { style = {} }
 	present_timer_cancel()
 	present_request_fullscreen(w, false)
 	return true
@@ -297,7 +297,7 @@ present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
-	w.label_styles = {}
+	for &style in w.label_styles { style = {} }
 	present_timer_cancel()
 	return true
 }
@@ -496,6 +496,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		}
 		w.elements[n] = slide_background(w, w.present.sheet_id, ROLE_PRESENT_SLIDE, PRESENT_SHEET)
 		n += 1
+		first_layer := n
 		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
 		s := deck.slide_by_id(w.doc,w.present.slide)
 		w.format.styled[0] = styled_entry(w.present.title_id,s.title.format)
@@ -509,6 +510,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		w.format.styled[1] = styled_entry(w.present.body_id, body_format)
 		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = label, bounds = bounds}
 		n += 1
+		n = first_layer+finish_layers(w, s, PRESENT_SHEET, w.elements[first_layer:], n-first_layer, w.present.title_id, w.present.body_id, .Present)
 	}
 	w.label_styles[0] = w.present.label_styles[0]
 	w.label_styles[1] = w.present.label_styles[1]

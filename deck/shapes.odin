@@ -35,6 +35,7 @@ Shape_Change :: struct {
 	slide: Slide_Id,
 	before, after: Shape,
 	from, to: int,
+	layer_prev, layer_next: dagda.Object_Id,
 	previous, next: dagda.Object_Id, // anchors for a removed shape
 }
 
@@ -124,7 +125,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 	if s == nil {
 		return 0, .Unknown_Slide
 	}
-	if len(s.shapes) >= MAX_SLIDE_SHAPES {
+	if layer_count(s) >= MAX_LAYERS {
 		return 0, .Deck_Full
 	}
 	next := shape
@@ -161,6 +162,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 	if !reserve_shape_ids(d, 1) || reserve(&s.shapes, len(s.shapes)+1) != nil || reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
 		return 0, .Alloc_Failed
 	}
+	image_bytes: []u8
 	if add_asset {
 		if reserve(&d.pictures, len(d.pictures)+1) != nil {
 			return 0, .Alloc_Failed
@@ -170,8 +172,10 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 			return 0, .Alloc_Failed
 		}
 		copy(data, bytes)
-		append(&d.pictures, Picture{next.image, data})
+		image_bytes = data
 	}
+	if !prepare_layers(s, d.allocator, 1) { delete(image_bytes, d.allocator); return 0, .Alloc_Failed }
+	if add_asset { append(&d.pictures, Picture{next.image, image_bytes}) }
 	next.id = fresh_shape_id(d)
 	d.shape_ids[u64(next.id)] = true
 	d.shape_cursor = u64(next.id) + 1
@@ -183,6 +187,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 // Apply a validated change. Caller reserves both destination arrays first.
 apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, kind: Change_Kind) {
 	d.revision += 1
+	if op.from != op.to { s.layer_revision = d.revision }
 	record := op
 	if op.from >= 0 && op.to < 0 {
 		if op.from > 0 {
@@ -191,6 +196,23 @@ apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, 
 		if op.from+1 < len(s.shapes) {
 			record.next = s.shapes[op.from+1].id
 		}
+	}
+	if len(s.layers)>0 {
+		id := op.to >= 0 ? op.after.id : op.before.id
+		from := layer_index(s, id)
+		to := from
+		if op.to<0 {
+			record.layer_prev = from>0 ? s.layers[from-1] : 0
+			record.layer_next = from+1<len(s.layers) ? s.layers[from+1] : 0
+			to = -1
+		} else if from<0 {
+			to = layer_index(s, op.layer_next)
+			if to<0 {
+				prev := layer_index(s, op.layer_prev)
+				to = prev >= 0 ? prev+1 : len(s.layers)
+			}
+		} else if op.from != op.to { to = layer_index(s, s.shapes[op.to].id) }
+		put_layer(s, id, from, to)
 	}
 	next := op.after
 	next.revision = d.revision
@@ -216,7 +238,7 @@ apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, 
 }
 
 reverse_shape_change :: proc(op: Shape_Change) -> Shape_Change {
-	return {op.slide, op.after, op.before, op.to, op.from, op.previous, op.next}
+	return {op.slide, op.after, op.before, op.to, op.from, op.layer_prev, op.layer_next, op.previous, op.next}
 }
 
 modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: int, actor: Actor) -> Commit_Result {
@@ -235,6 +257,7 @@ modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: in
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
 		return {err = .Alloc_Failed}
 	}
+	if to < 0 && !prepare_layers(s, d.allocator, 0) { return {err = .Alloc_Failed} }
 	apply_shape_change(d, s, {slide = s.id, before = sh^, after = after, from = i, to = to}, actor, .Commit)
 	return {revision = d.revision, changed = true}
 }
@@ -264,7 +287,7 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 		}
 		op.from = current
 	} else {
-		if len(s.shapes) >= MAX_SLIDE_SHAPES {
+		if layer_count(s) >= MAX_LAYERS {
 			return bad
 		}
 		op.to = min(op.to, len(s.shapes))
@@ -277,7 +300,7 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 				op.to = i + 1
 			}
 		}
-		if reserve(&s.shapes, len(s.shapes)+1) != nil {
+		if reserve(&s.shapes, len(s.shapes)+1) != nil || (len(s.layers)>0 && reserve(&s.layers, len(s.layers)+1) != nil) {
 			return {err = .Alloc_Failed}
 		}
 	}

@@ -951,37 +951,65 @@ emit_slide_stream :: proc(
 	fmt.sbprintf(cb, "0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
 
 	// Shapes and embedded pictures in slide order, behind and around text.
-	emit_pdf_shapes(cb, shapes, pdf_images, alpha_states)
+	for i in 0..<deck.layer_count(slide) {
+		id := deck.layer_id(slide, i)
+		if !deck.layer_visible(slide, id) { continue }
+		switch id {
+		case slide.title.info.id:
 
-	// Title text.
-	y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
-	write_pdf_color(cb, colors.title)
-	for line in title_lines^ {
-		if y < PAGE_HEIGHT - title_box.y - title_box.height {
-			break
-		}
-		emit_field_line(cb,fonts,active_fonts,&slide.title,line,title_box.x,y,TITLE_FONT_PT,title_box.width,colors.title)
-		y -= TITLE_LINE_PT
-	}
+		// Title text.
+			y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
+			write_pdf_color(cb, colors.title)
+			for line in title_lines^ {
+				if y < PAGE_HEIGHT - title_box.y - title_box.height {
+					break
+				}
+				emit_field_line(cb, fonts, active_fonts, &slide.title, line, title_box.x, y, TITLE_FONT_PT, title_box.width, colors.title)
+				y -= TITLE_LINE_PT
+			}
 
-	// Subtle horizontal rule separating title and body.
-	rule_y := max(y + 18, MARGIN_BOTTOM + 24)
-	fmt.sbprintf(cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
-		title_box.x, rule_y, title_box.x + title_box.width, rule_y)
+			// Subtle horizontal rule separating title and body.
+			rule_y := max(y + 18, MARGIN_BOTTOM + 24)
+			fmt.sbprintf(cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
+				title_box.x, rule_y, title_box.x + title_box.width, rule_y)
 
-	// Body text.
-	body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
-	write_pdf_color(cb, colors.body)
-	for line in body_lines^ {
-		if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
-			break
+		case slide.body.info.id:
+			// Body text.
+			body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
+			write_pdf_color(cb, colors.body)
+			for line in body_lines^ {
+				if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
+					break
+				}
+				if line.is_bullet {
+					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body, prefix = "• ")
+				} else if len(line.text) > 0 {
+					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body)
+				}
+				body_y -= BODY_LINE_PT
+			}
+		case:
+			if box := deck.text_box(slide, id); box != nil {
+				r := deck.slide_bounds(box.field.rect, page)
+				size := f32(box.points)
+				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
+				write_pdf_color(cb, colors.body)
+				lines: [dynamic]string
+				wrap_text(fonts, string(box.field.text), size, r.width, &lines)
+				y := PAGE_HEIGHT-r.y-size*primary_ascent_ratio
+				for line in lines {
+					if y<PAGE_HEIGHT-r.y-r.height { break }
+					emit_field_line(cb, fonts, active_fonts, &box.field, line, r.x, y, size, r.width, colors.body)
+					y -= size*1.2
+				}
+				delete(lines)
+				strings.write_string(cb, "Q\n")
+			} else {
+				for sh, j in shapes {
+					if sh.id == id { emit_pdf_shapes(cb, shapes[j: j+1], pdf_images, alpha_states); break }
+				}
+			}
 		}
-		if line.is_bullet {
-			emit_field_line(cb,fonts,active_fonts,&slide.body,line.text,body_box.x+(line.x-MARGIN_X),body_y,BODY_FONT_PT,body_box.width-(line.x-MARGIN_X),colors.body, prefix = "• ")
-		} else if len(line.text) > 0 {
-			emit_field_line(cb,fonts,active_fonts,&slide.body,line.text,body_box.x+(line.x-MARGIN_X),body_y,BODY_FONT_PT,body_box.width-(line.x-MARGIN_X),colors.body)
-		}
-		body_y -= BODY_LINE_PT
 	}
 }
 
@@ -1063,6 +1091,9 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		body, _ := deck.find_body(d, slide_id)
 		collect_text(fonts[:], per_font_runes, &unmapped_runes, title.text)
 		collect_body(fonts[:], per_font_runes, &unmapped_runes, body.text)
+		for b in deck.slide_by_id(d, slide_id).boxes {
+			if b.live { collect_text(fonts[:], per_font_runes, &unmapped_runes, string(b.field.text)) }
+		}
 		if include_notes {
 			notes, nerr := deck.find_notes(d, slide_id)
 			if nerr == .None && len(notes.text) > 0 {

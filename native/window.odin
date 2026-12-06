@@ -238,7 +238,7 @@ Field :: struct {
 	row_ids:  [Slide_Command]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 7 * deck.MAX_SLIDES + 4 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 7 * deck.MAX_SLIDES + 7 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	format: Format_View,
@@ -247,7 +247,10 @@ Window :: struct {
 	sorter: Sorter,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
-	placeholders: [2]sdlhost.Text_Placeholder,
+	placement: Placement,
+	box_styles_used: int,
+	span_storage: ^[dynamic]dagda.Text_Style_Span,
+	placeholders: [2+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -292,7 +295,7 @@ Window :: struct {
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)]dagda.Tooltip,
 	notes_toggle: [4]dagda.Toggle_Button,
-	field_colors: [3]sdlhost.Field_Editing_Colors,
+	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -300,7 +303,7 @@ Window :: struct {
 	// Whether the speaker-notes pane is shown in the editor (kept for the session).
 	notes_shown: bool,
 	// Label styles borrowed by sdlhost.App.label_styles (slots 0..1 Present, slots 2..4 editor placeholders).
-	label_styles: [THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE]dagda.Label_Style_Entry,
+	label_styles: []dagda.Label_Style_Entry,
 	// The presentation, while there is one; see present.odin.
 	presenting:  bool,
 	present_focus_id: dagda.Object_Id,
@@ -338,8 +341,8 @@ Window :: struct {
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Locally editable fields on the selected slide. The host borrows these slots.
-	multiline: [2]dagda.Object_Id,
-	editable:   [3]dagda.Object_Id,
+	multiline: [2+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
+	editable:   [3+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -376,14 +379,14 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 8 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
+VIEW_ID_COUNT :: 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 6
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.sorter.command, &w.sorter.open, &w.sorter.marker,
 		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
-		&w.slide_layout.choices[2], &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2],
-		&w.slide_id, &w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
+		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.placement.id, &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2],
+		&w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
 	for id in first {
@@ -432,7 +435,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
+	for command in ([?]Command{.Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -517,6 +520,12 @@ sync_view_ids :: proc(w: ^Window) {
 	for id in view[:n] {
 		assign(id, &next, &used)
 	}
+	for &items in w.menus.objects.items {
+		for &item in items { keep(&item.info.id, &used) }
+	}
+	for &items in w.menus.objects.items {
+		for &item in items { assign(&item.info.id, &next, &used) }
+	}
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	thumbnail_namespace(w, used)
 }
@@ -556,11 +565,19 @@ window_sync :: proc(w: ^Window) {
 		w.selected = order[0]
 	}
 
+	w.slide_id = dagda.Object_Id(w.selected)
 	body, _ := deck.find_body(w.doc, w.selected)
 	notes, _ := deck.find_notes(w.doc, w.selected)
-	w.multiline = {body.object.id, notes.object.id}
-	w.editable = {w.fields[deck.slide_index(w.doc, w.selected)].headline, body.object.id,
-	              w.notes_shown ? notes.object.id : body.object.id}
+	w.multiline = {0 = body.object.id, 1 = notes.object.id}
+	w.editable = {0 = w.fields[deck.slide_index(w.doc, w.selected)].headline, 1 = body.object.id,
+	              2 = w.notes_shown ? notes.object.id : body.object.id}
+	for &id in w.editable[3:] { id = body.object.id }
+	if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
+		j := 0
+		for b in s.boxes {
+			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
+		}
+	}
 	for &entry in w.advertised[:w.edit_count] { entry = {} }
 	w.edit_count = bridge.advertise_into(w.doc, w.advertised[:], w.selected)
 	menus_sync(w)
@@ -570,6 +587,11 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w^ = {}
 	w.doc = doc
 	w.elements = storage.elements[:]
+	w.menus.rows = storage.objects.rows[:]
+	w.menus.objects = &storage.objects
+	w.span_storage = &storage.box_spans
+	w.label_styles = storage.labels[:]
+	w.format.styled = storage.styled[:]
 	w.shapes.graphics = storage.graphics[:]
 	w.shapes.images = storage.images[:]
 	order, count := deck.slide_order(doc)
@@ -920,9 +942,9 @@ content_lift :: proc(w: ^Window) -> f32 {
 // field_snapshot maps the body, notes, outline row, or headline to the deck
 // field it edits.
 field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapshot, bool) {
-	if field == w.multiline[0] || field == w.multiline[1] {
+	if field != 0 && !is_title(w, field) {
 		snap, err := deck.snapshot(w.doc, field)
-		return snap, err == .None
+		if err == .None { return snap, true }
 	}
 	for known in w.fields[:w.count] {
 		if field == known.title || field == known.headline {
@@ -957,7 +979,8 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
-	w.format.styled={}
+	for &entry in w.format.styled { entry = {} }
+	w.box_styles_used = 0
 	w.format.typing_entry = {}
 	w.placeholders = {}
 	recovery_flush(w)
@@ -1002,11 +1025,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	slide_bounds := editor_slide_bounds(w)
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
-	w.placeholders = {{id=headline, text="Click to add title"}, {id=body.object.id, text="Click to add text"}}
+	w.placeholders = {0 = {id = headline, text = "Click to add title"}, 1 = {id = body.object.id, text = "Click to add text"}}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
 		w.format.typing_entry[0] = {id=w.format.selection.id, style={
 			bold=bits & deck.BOLD != 0, italic=bits & deck.ITALIC != 0, underline=bits & deck.UNDERLINE != 0}}
 	}
+	first_layer := n
 	if err == .None && headline != 0 {
 		w.elements[n] = {
 			info   = {id = headline, role = ROLE_HEADLINE},
@@ -1019,6 +1043,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = box_bounds(w, body)}
 	n += 1
 	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
+	n = first_layer+finish_layers(w, s, slide_bounds, w.elements[first_layer:], n-first_layer, headline, body.object.id, .Editor)
+	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	n += notes_pane_elements(w, w.elements[n:])
 	if w.box.selected != 0 {
 		field, _ := box_snapshot(w, w.box.selected)
@@ -1086,6 +1112,7 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
 	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
+	if w.placement.active && !w.presenting && w.file.prompt == .None { return place_pointer(w, ev) }
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
 	if ev.phase == .Press { w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id) }
 	if ev.phase != .Press || !w.thumbs.navigating {
@@ -1127,6 +1154,7 @@ window_agent_edit :: proc(
 
 window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {
 	w := (^Window)(user_data)
+	if edit == "insert_text_box" { return bridge.map_deck_error(bridge.insert_box_edit(w.doc, target, arg.rect, {}, false).err) }
 	if edit == bridge.EDIT_SET_RECT {
 		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
 	}
@@ -1141,6 +1169,7 @@ window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edi
 
 window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Revision, bool) {
 	w := (^Window)(user_data)
+	if s := deck.slide_by_id(w.doc, deck.Slide_Id(id)); s != nil { return s.layer_revision, true }
 	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil { return sh.revision, true }
 	title, err := deck.snapshot(w.doc, id)
 	return title.revision, err == .None

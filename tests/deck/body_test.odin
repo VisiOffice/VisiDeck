@@ -169,7 +169,7 @@ test_body_survives_reorder_and_reopen :: proc(t: ^testing.T) {
 		{1, 2, FIRST, max(u64), ""},
 	})
 	defer delete(want)
-	expected := scenario.default_v7(want, {1,2,0}, true)
+	expected := scenario.default_v8(want, {1, 2, 0}, true)
 	defer delete(expected)
 	testing.expect_value(t, string(data), string(expected))
 
