@@ -41,4 +41,18 @@ thumbnail_rebuild_200_slides :: proc(t: ^testing.T) {
 	}
 	ms := f64(time.tick_since(started)) / f64(time.Millisecond) / RUNS
 	fmt.printfln("Thumbnail rebuild: %.3f ms/frame (%d slides, 600 shapes, %d visible slides, %d page changes; canvas build + resolve)", ms, count, OUTLINE_PAGE_SIZE, RUNS)
+	// Measure the first frame after a commit separately: revision-dependent
+	// driver and view IDs are also synchronized on this path.
+	edit_time: time.Duration
+	for i in 0..<40 {
+		field, _ := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
+		change := deck.commit(w.doc, deck.target_of(field), i % 2 == 0 ? "Edit" : "Edited", PERSON)
+		if !testing.expect(t, change.changed) { return }
+		tick := time.tick_now()
+		frame, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+		if !testing.expect(t, ok) { return }
+		dagda.frame_destroy(&frame)
+		edit_time += time.tick_since(tick)
+	}
+	fmt.printfln("First frame after a title edit: %.3f ms/frame (40 revisions)", f64(edit_time) / f64(time.Millisecond) / 40)
 }

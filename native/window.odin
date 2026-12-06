@@ -439,12 +439,30 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	return
 }
 
+// The document reserves both its live IDs and those needed for undo or
+// future slides. Build a set once per revision for all view allocations.
+reserve_document_ids :: proc(ids: ^deck.Ids, occupied: ^map[dagda.Object_Id]bool) {
+	occupied^[0] = true
+	for id in ids.structural[:ids.n] { occupied^[dagda.Object_Id(id)] = true }
+	for id in ids.notes[:ids.note_count] { occupied^[dagda.Object_Id(id)] = true }
+	for id in ids.bodies[:ids.body_count] { occupied^[dagda.Object_Id(id)] = true }
+	for id in ids.shapes { occupied^[dagda.Object_Id(id)] = true }
+	for &removed in ids.deleted {
+		s := &removed.slide
+		occupied^[dagda.Object_Id(s.id)] = true
+		occupied^[s.title.info.id] = true
+		occupied^[s.body.info.id] = true
+		occupied^[s.notes.info.id] = true
+	}
+}
+
 // Keep surviving view IDs. A load may claim one outright, and deleting
 // or restoring a slide changes the set of IDs reserved for future growth.
 sync_view_ids :: proc(w: ^Window) {
 	doc_ids := deck.reserved_ids(w.doc)
 	used := make(map[dagda.Object_Id]bool)
 	defer delete(used)
+	reserve_document_ids(&doc_ids, &used)
 	highest: u64
 	for id in doc_ids.structural[:doc_ids.n] {
 		highest = max(highest, id)
@@ -453,18 +471,18 @@ sync_view_ids :: proc(w: ^Window) {
 	// structural frontier, so deleting a neighbour preserves caret identity.
 	next := dagda.Object_Id(highest < 1 << 31 ? 1 << 32 : highest / 2)
 	view, n := view_ids(w)
-	keep :: proc(id: ^dagda.Object_Id, reserved: ^deck.Ids, used: ^map[dagda.Object_Id]bool) {
-		if deck.ids_has(reserved, u64(id^)) {
+	keep :: proc(id: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
+		if used^[id^] {
 			id^ = 0
 		} else if id^ != 0 {
 			used^[id^] = true
 		}
 	}
-	assign :: proc(id, next: ^dagda.Object_Id, reserved: ^deck.Ids, used: ^map[dagda.Object_Id]bool) {
+	assign :: proc(id, next: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
 		if id^ != 0 {
 			return
 		}
-		for used^[next^] || deck.ids_has(reserved, u64(next^)) {
+		for used^[next^] {
 			next^ += 1
 		}
 		id^ = next^
@@ -472,25 +490,25 @@ sync_view_ids :: proc(w: ^Window) {
 		next^ += 1
 	}
 	for &field in w.fields[:w.count] {
-		keep(&field.headline, &doc_ids, &used)
+		keep(&field.headline, &used)
 		for &id in field.row_ids {
-			keep(&id, &doc_ids, &used)
+			keep(&id, &used)
 		}
 	}
 	for id in view[:n] {
-		keep(id, &doc_ids, &used)
+		keep(id, &used)
 	}
 	for &field in w.fields[:w.count] {
-		assign(&field.headline, &next, &doc_ids, &used)
+		assign(&field.headline, &next, &used)
 		for &id in field.row_ids {
-			assign(&id, &next, &doc_ids, &used)
+			assign(&id, &next, &used)
 		}
 	}
 	for id in view[:n] {
-		assign(id, &next, &doc_ids, &used)
+		assign(id, &next, &used)
 	}
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
-	thumbnail_namespace(w, &doc_ids, &used)
+	thumbnail_namespace(w, used)
 }
 
 // window_sync brings the window's fields into line with the deck as it

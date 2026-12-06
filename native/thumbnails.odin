@@ -30,25 +30,13 @@ Thumbnails :: struct {
 // XOR preserves object identity through reordering, restacking and pagination.
 // Choose a namespace disjoint from every live, undoable, future and view ID.
 // Usually the first mask works, including for decks with arbitrary 64-bit IDs.
-thumbnail_namespace :: proc(w: ^Window, ids: ^deck.Ids, occupied: ^map[dagda.Object_Id]bool) {
-	occupied^[0] = true
-	for id in ids.structural[:ids.n] { occupied^[dagda.Object_Id(id)] = true }
-	for id in ids.notes[:ids.note_count] { occupied^[dagda.Object_Id(id)] = true }
-	for id in ids.bodies[:ids.body_count] { occupied^[dagda.Object_Id(id)] = true }
-	for id in ids.shapes { occupied^[dagda.Object_Id(id)] = true }
-	for &removed in ids.deleted {
-		s := &removed.slide
-		occupied^[dagda.Object_Id(s.id)] = true
-		occupied^[s.title.info.id] = true
-		occupied^[s.body.info.id] = true
-		occupied^[s.notes.info.id] = true
-	}
+thumbnail_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
 	mask := w.thumbs.mask
 	for {
 		if mask != 0 {
 			free := true
-			for id in occupied^ {
-				if occupied^[id ~ mask] {
+			for id in occupied {
+				if occupied[id ~ mask] {
 					free = false
 					break
 				}
