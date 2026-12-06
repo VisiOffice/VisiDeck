@@ -237,7 +237,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline and body; then the toolbar. The menus are not canvas
 // elements: the host draws them.
-ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 8 + len(TOOLBAR_COMMANDS), PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: max(OUTLINE_PAGE_SIZE + 2 + 8 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -250,6 +250,7 @@ Field :: struct {
 WINDOW_MAX_EDITS :: bridge.MAX_EDITS
 
 Window :: struct {
+	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
 	bridge:     bridge.Bridge,
@@ -370,7 +371,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: 7 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
+VIEW_ID_COUNT :: BOX_DECORATIONS + 7 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT - 3
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -415,6 +416,11 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	when TEST_ADD_SLIDE {
 		ids[n] = &w.debug_status_id
+		n += 1
+	}
+	for &color in w.box.decorations {
+		color.role = .Selection
+		ids[n] = &color.id
 		n += 1
 	}
 	return
@@ -485,6 +491,9 @@ sync_view_ids :: proc(w: ^Window) {
 // editing state means anything then.
 window_sync :: proc(w: ^Window) {
 	order, count := deck.slide_order(w.doc)
+	if w.count == 0 {
+		w.box.selected, w.box.drag = 0, {}
+	}
 	if w.count == 0 || w.ids_revision != w.doc.revision {
 		fresh: [deck.MAX_SLIDES]Field
 		for slide, i in order[:count] {
@@ -888,6 +897,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	recovery_flush(w)
 	window_sync(w)
 	if w.presenting {
+		w.box.selected, w.box.drag, w.box.zones = 0, {}, {}
 		return present_canvas(w)
 	}
 	// This first editor frame covers Escape, the Exit button and the end
@@ -933,18 +943,24 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.elements[n] = {info = {id = w.slide_id, role = ROLE_SLIDE}, kind = .Label, bounds = SLIDE_BOUNDS}
 	n += 1
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
-	if headline := headline_id(w, title.object.id); err == .None && headline != 0 {
+	body, _ := deck.find_body(w.doc, w.selected)
+	headline := headline_id(w, title.object.id)
+	box_sync(w, title, body, headline)
+	if err == .None && headline != 0 {
 		w.elements[n] = {
 			info   = {id = headline, role = ROLE_HEADLINE},
 			kind   = .Label,
 			text   = title.text,
-			bounds = deck.slide_bounds(title.rect, SLIDE_BOUNDS),
+			bounds = box_bounds(w, title),
 		}
 		n += 1
 	}
-	body, _ := deck.find_body(w.doc, w.selected)
-	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = deck.slide_bounds(body.rect, SLIDE_BOUNDS)}
+	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = box_bounds(w, body)}
 	n += 1
+	if w.box.selected != 0 {
+		field := w.box.selected == title.object.id ? title : body
+		n += box_decorations(w, box_bounds(w, field), w.elements[n:])
+	}
 	// Everything so far is under the toolbar and moves up when it is
 	// hidden.
 	lift := content_lift(w)
@@ -999,12 +1015,13 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
 	if ev.phase != .Press || !ev.has_target || !is_title(w, ev.target_id) {
-		return false
+		return box_changed
 	}
 	title, err := deck.snapshot(w.doc, ev.target_id)
 	if err != .None || title.slide == w.selected {
-		return false
+		return box_changed
 	}
 	w.selected = title.slide
 	return true
@@ -1061,7 +1078,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		canvas                = window_canvas,
 		handle                = window_action,
 		on_pointer            = window_pointer,
-		on_key                = present_key,
+		on_key                = box_key,
 		on_undo               = window_undo,
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,
@@ -1069,7 +1086,9 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,
 		on_hover              = present_hover,
-		pointer_shape         = present_pointer_shape,
+		pointer_shape         = box_pointer_shape,
+		edge_zones            = w.box.zones[:],
+		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
 		label_styles          = w.present.label_styles[:],
 		edits                 = driver.Edit_Source {

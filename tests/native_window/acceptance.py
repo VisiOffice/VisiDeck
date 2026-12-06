@@ -3487,6 +3487,175 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
     print("[bullets] both markers, nested levels and painted hanging indents; saved source round-tripped")
 
 
+def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    doc = tmp / "drag.vdeck"
+    write_document(doc, [(1, 2, "Layout")])
+    choice = tmp / "drag-export-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def body():
+        return agent.one(BODY_ROLE)
+
+    def rect():
+        w.settle()
+        return body()["canvas_bounds"]
+
+    def point(x, y):
+        el = body()
+        b, logical = el["bounds"], el["canvas_bounds"]
+        scale = b["width"] / logical["width"]
+        return b["x"] + x * scale, b["y"] + y * scale
+
+    def pointer(event, p):
+        w.control(f"{event} {p[0]:.3f} {p[1]:.3f}")
+
+    def drag(start, dx, dy):
+        # Coordinates stay relative to the original box throughout capture.
+        a = point(*start)
+        b = point(start[0] + dx, start[1] + dy)
+        pointer("down", a)
+        pointer("move", b)
+        pointer("up", b)
+        w.settle()
+
+    def close_to(value, expected):
+        assert abs(value - expected) < 0.04, (value, expected)
+
+    def pdf_origin(name):
+        path = tmp / f"drag-{name}.pdf"
+        choice.write_text(str(path))
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        w.settle()
+        xml = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(path), "-"]))
+        word, = [el for el in xml.iter() if el.tag.endswith("word") and el.text.startswith("ab")]
+        return float(word.attrib["xMin"]), float(word.attrib["yMin"])
+
+    def presented():
+        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        b = agent.one(PRESENT_BODY_ROLE)["canvas_bounds"]
+        sheet = agent.one("present.slide")["canvas_bounds"]
+        w.key("escape")
+        w.settle()
+        return b, sheet
+
+    try:
+        code, _ = agent.rename("commit", body()["id"], agent.revision(body()["id"]), "abcd")
+        assert code == 0
+        original = rect()
+        before_present, _ = presented()
+        before_pdf = pdf_origin("before") if shutil.which("pdftotext") else None
+        for where, shape in [((30, 20), "Text"), ((1, 25), "Move"), ((2, 2), "Resize_NW_SE"),
+                             ((original["width"] - 2, 2), "Resize_NE_SW"),
+                             ((original["width"] / 2, 2), "Resize_NS"),
+                             ((2, original["height"] / 2), "Resize_EW")]:
+            pointer("move", point(*where))
+            wait_for_cursor(w, shape)
+
+        pointer("click", point(1, 25))
+        assert agent.one("box.frame")["canvas_bounds"] == original
+        handles = agent.elements("box.handle")
+        assert len({e["id"] for e in handles if e["kind"] == "handle"}) == 8
+        sheet = agent.one("canvas.slide")["bounds"]
+        w.click(sheet["x"] + 10, sheet["y"] + 15)
+        w.settle()
+        assert not agent.any("box.frame") and not agent.any("box.handle")
+
+        pointer("click", point(1, 25))
+        for key, step in (("right", 1), ("shift+left", -10)):
+            revision, depth = agent.status()
+            w.key(key)
+            close_to(rect()["x"], original["x"] + step * 9525 * 804 / 12192000)
+            assert agent.status() == (revision + 1, depth + 1)
+            w.key("ctrl+z")
+            assert rect() == original
+
+        # A captured move updates only the canvas until release.
+        start, mid, end = point(1, 25), point(9, 32), point(21, 35)
+        revision, depth = agent.status()
+        pointer("down", start)
+        pointer("move", mid)
+        close_to(rect()["x"], original["x"] + 8)
+        assert agent.status() == (revision, depth)
+        pointer("move", end)
+        pointer("up", end)
+        moved = rect()
+        close_to(moved["x"], original["x"] + 20)
+        close_to(moved["y"], original["y"] + 10)
+        assert agent.status() == (revision + 1, depth + 1)
+        w.key("ctrl+z")
+        assert rect() == original
+        w.key("ctrl+shift+z")
+        assert rect() == moved
+
+        drag((moved["width"] - 2, moved["height"] - 2), -32, -18)
+        resized = rect()
+        close_to(resized["width"], moved["width"] - 32)
+        close_to(resized["height"], moved["height"] - 18)
+        assert (resized["x"], resized["y"]) == (moved["x"], moved["y"])
+        revision, depth = agent.status()
+        start, end = point(1, 25), point(25, 45)
+        pointer("down", start)
+        pointer("move", end)
+        assert rect() != resized
+        w.key("escape")
+        pointer("up", end)
+        assert rect() == resized and agent.status() == (revision, depth)
+
+        w.click(*point(30, 20))
+        w.key("end")
+        w.key("left", 2)
+        drag((1, 25), 5, 4)
+        w.text("X")
+        w.settle()
+        assert body()["text"] == "abXcd"
+        w.preedit("kana")
+        drag((1, 25), 3, 2)
+        code, reply = agent.rename("commit", body()["id"], agent.revision(body()["id"]), "interrupt")
+        assert code != 0 and reply["error"] == "Busy_Composing", reply
+        w.text("Y")
+        w.settle()
+        assert body()["text"] == "abXYcd"
+
+        final = rect()
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w.quit() == 0
+        w = Window(binary, sock, capture, doc, save_as_file=choice)
+        assert rect() == final and body()["text"] == "abXYcd"
+        after, show_sheet = presented()
+        for coord, dimension in (("x", "width"), ("y", "height")):
+            slide = agent.one("canvas.slide")["canvas_bounds"]
+            close_to(after[coord] - before_present[coord],
+                     (final[coord] - original[coord]) * show_sheet[dimension] / slide[dimension])
+            close_to(after[dimension], before_present[dimension] * final[dimension] / original[dimension])
+        if before_pdf:
+            after_pdf = pdf_origin("after")
+            close_to(after_pdf[0] - before_pdf[0], (final["x"] - original["x"]) * 960 / 804)
+            close_to(after_pdf[1] - before_pdf[1], (final["y"] - original["y"]) * 540 / 452.25)
+
+        # The body transform in PowerPoint uses the exact saved EMU integers.
+        data = doc.read_bytes()
+        title_len, = struct.unpack_from("<I", data, 32)
+        body_at = 36 + title_len
+        body_len, = struct.unpack_from("<I", data, body_at + 8)
+        saved_rect = struct.unpack_from("<4i", data, body_at + 12 + body_len + 16)
+        pptx = tmp / "drag.pptx"
+        choice.write_text(str(pptx))
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        w.settle()
+        with zipfile.ZipFile(pptx) as archive:
+            page = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
+            shape, = [sp for sp in page.findall(".//{*}sp") if sp.findtext(".//{*}t") == "abXYcd"]
+            off, ext = shape.find(".//{*}xfrm")
+            assert tuple(int(v) for v in (off.get("x"), off.get("y"), ext.get("cx"), ext.get("cy"))) == saved_rect
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[box drag] cursor shapes, selection, drag history, resize, cancel, nudge, caret, IME, reopen, Present and exports passed")
+
+
 def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "layout-choice"
     w = Window(binary, sock, capture, save_as_file=choice)
@@ -4099,6 +4268,7 @@ def main() -> int:
         check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)
