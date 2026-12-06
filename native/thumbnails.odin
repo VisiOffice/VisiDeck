@@ -78,6 +78,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot, count: int, 
 
 	for field, i in ([2]^deck.Field{&s.title, &s.body}) {
 		id := field.info.id ~ mask
+		w.format.styled[3+2*slot+i] = styled_entry(id,field.format)
 		rect := field.rect
 		if field.info.id == w.box.drag.target.id { rect = w.box.drag.preview }
 		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)

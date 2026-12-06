@@ -88,12 +88,12 @@ recovery_watch :: proc(w: ^Window) {
 	}
 }
 
-recovery_init :: proc(r: ^Recovery, w: ^Window, dir: string) {
+recovery_init :: proc(r: ^Recovery, w: ^Window, dir: string, offer := true) {
 	r.dir = dir
 	r.session = time.time_to_unix_nano(time.now())
 	w.recovery = r
 	recovery_watch(w)
-	recovery_offer(w)
+	if offer { recovery_offer(w) }
 }
 
 recovery_start :: proc(w: ^Window, handle: sdlhost.Rebuild_Handle) {

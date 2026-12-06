@@ -34,6 +34,7 @@ LEGACY_DOCUMENT_EXTENSION :: ".visideck"
 
 PICTURE_FILTERS := [1]sdl.DialogFileFilter{{name="PNG or JPEG picture", pattern="png;jpg;jpeg"}}
 DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}}
+OPEN_FILTERS := [2]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}, {name = "PowerPoint text import", pattern = "pptx"}}
 PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
 PPTX_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PowerPoint presentation", pattern = "pptx"}}
 
@@ -116,7 +117,7 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	case .Picture:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(PICTURE_FILTERS[:]), len(PICTURE_FILTERS), nil, false)
 	case .Open:
-		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start, false)
+		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(OPEN_FILTERS[:]), len(OPEN_FILTERS), start, false)
 	case .Save, .Guard_Save:
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(DOCUMENT_FILTERS[:]), len(DOCUMENT_FILTERS), start)
 	case .Export_PDF:

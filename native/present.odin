@@ -497,12 +497,17 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		w.elements[n] = slide_background(w, w.present.sheet_id, ROLE_PRESENT_SLIDE, PRESENT_SHEET)
 		n += 1
 		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
+		s := deck.slide_by_id(w.doc,w.present.slide)
+		w.format.styled[0] = styled_entry(w.present.title_id,s.title.format)
 		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
 		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, PRESENT_SHEET, PRESENT_TITLE)}
 		n += 1
 		body, _ := deck.find_body(w.doc, w.present.slide)
 		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
-		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = bullet_label(&w.present.bullets, body.text, bounds.width), bounds = bounds}
+		label := bullet_label(&w.present.bullets, body.text, bounds.width, s.body.format)
+		body_format := w.present.bullets.transformed ? w.present.bullets.format : s.body.format
+		w.format.styled[1] = styled_entry(w.present.body_id, body_format)
+		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = label, bounds = bounds}
 		n += 1
 	}
 	w.label_styles[0] = w.present.label_styles[0]

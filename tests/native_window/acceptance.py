@@ -210,7 +210,7 @@ class Agent:
     def revision(self, title_id: int) -> int:
         code, reply = self.call("edits", str(title_id))
         assert code == 0 and reply["id"] == title_id, (code, reply)
-        assert reply["edits"] == [{"name": EDIT, "argument": "text"}, {"name": "set_rect", "argument": "rect"}], reply
+        assert reply["edits"] == [{"name": EDIT, "argument": "text"}, {"name": "set_rect", "argument": "rect"}, {"name": "set_character_style", "argument": "text"}, {"name": "set_paragraph_alignment", "argument": "text"}], reply
         return reply["revision"]
 
     def rename(self, op: str, title_id: int, base_revision: int, text: str) -> tuple[int, dict]:
@@ -252,6 +252,7 @@ COMMAND_MENUS = {
     "deck.delete_slide": "Slide",
     "slide.layout": "Slide",
     "slide.reset": "Slide",
+    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -1051,7 +1052,7 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
-    assert version in (1, 2, 3, 4, 5, 6), version
+    assert version in (1, 2, 3, 4, 5, 6, 7), version
     at, slides = 16, []
     for _ in range(count):
         slide, title, size = struct.unpack_from("<QQI", raw, at)
@@ -1072,7 +1073,12 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
             at += 1  # Reset layout
         if version >= 4:
             shapes, = struct.unpack_from("<I", raw, at)
-            at += 4 + shapes * 74
+            at += 4 + (shapes & 0x7fffffff) * 74
+            if shapes >> 31:
+                assert version == 7
+                for _ in range(3):
+                    runs, aligns = struct.unpack_from("<II", raw, at)
+                    at += 8 + runs * 9 + aligns * 5
         slides.append((slide, title, text, body, body_text))
     asset_end = len(raw) - 4 - int(version >= 6)
     while version >= 4 and at < asset_end:
@@ -1324,7 +1330,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (6, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (7, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1332,7 +1338,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (6, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (7, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -1724,7 +1730,7 @@ def outline_fits(agent: Agent) -> None:
     assert mark["kind"] == "frame", mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
-    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design"], titles
+    assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format"], titles
     for title in titles:
         assert on_screen(title) and title["bounds"]["y"] + title["bounds"]["height"] <= HOST_MENU_BAR, title
     for role in COMMAND_MENUS:
@@ -2183,7 +2189,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (6, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (7, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -2402,7 +2408,7 @@ class CompactMenu(Duplicate):
         w.settle()
         assert self.body() == "abXYcd", self.body()
         w.key("f10")
-        w.key("left", 4)
+        w.key("left", 5)
         w.settle()
         toggle, _, _, _ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
@@ -2411,7 +2417,7 @@ class CompactMenu(Duplicate):
         assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
         assert agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"] == row_y
         assert agent.status() == (deck_revision + 2, depth + 2), agent.status()
-        print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left twice and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
+        print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left five times and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
 
         # A row's menu over B while A's body has the caret.
         b_title = 6
@@ -3132,7 +3138,7 @@ class PresentMode(Duplicate):
         w.settle()
         assert not agent.any(PRESENT_TITLE_ROLE) and self.marked_row() == 0
         assert agent.status() == status
-        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design"]
+        assert [el["text"] for el in agent.elements(MENU_TITLE_ROLE)] == ["File", "Edit", "View", "Slide", "Insert", "Design", "Format"]
 
         # A different slide was focused before that show. Its caret must
         # not be applied to the first slide that is now on the canvas.
@@ -3434,7 +3440,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 6 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 7 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3568,7 +3574,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 6 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 7 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
@@ -3748,6 +3754,125 @@ def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path,
     print("[editor] themed fields, notes toggle, thumbnail arrows, nudges, focus clearing, shape deletion and hover tooltip passed")
 
 
+def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    choice = tmp / "format-picker"
+    pptx = tmp / "formatted.pptx"
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, save_as_file=choice)
+    def toggle(name):
+        return agent.one("toolbar." + name)["toggle"]
+
+    def menu(role):
+        click_command(w, agent, agent.one(role))
+
+    try:
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(*middle(headline))
+        w.key("ctrl+a")
+        w.text("Red Blue")
+        w.key("home")
+        w.key("shift+right", 3)
+        revision, depth = agent.status()
+        w.key("ctrl+b")
+        w.settle()
+        assert agent.status() == (revision+1, depth+1) and toggle("bold") == "on"
+        w.key("shift+right", 2)
+        w.settle()
+        assert toggle("bold") == "mixed"
+        menu("format.bold")
+        assert toggle("bold") == "on"
+        w.key("ctrl+z")
+        w.settle()
+        assert toggle("bold") == "mixed"
+        w.key("home")
+        w.key("shift+right", 3)
+        w.key("ctrl+i")
+        w.key("ctrl+u")
+        w.key("home")
+        # Collapse the selection before measuring the rightmost glyph pixel.
+        thumb = agent.elements("thumbnail.title")[0]["bounds"]
+        image = w.screenshot("formatted-left")
+        left = image.ink_right_edge(headline["bounds"], dark=True)
+        thumb_left = image.ink_right_edge(thumb, dark=True)
+        menu(PRESENT_ROLE)
+        present = agent.one(PRESENT_TITLE_ROLE)["bounds"]
+        show_left = w.screenshot("present-formatted-left").ink_right_edge(present, dark=True)
+        w.key("escape")
+        w.settle()
+        menu("format.align_center")
+        image = w.screenshot("formatted-center")
+        centred = image.ink_right_edge(headline["bounds"], dark=True)
+        assert centred > left + headline["bounds"]["width"] / 5, (left, centred, headline)
+        assert image.ink_right_edge(thumb, dark=True) > thumb_left + thumb["width"] / 5
+        menu(PRESENT_ROLE)
+        show_center = w.screenshot("present-formatted-center").ink_right_edge(present, dark=True)
+        assert show_center > show_left + present["width"] / 5, (show_left, show_center, present)
+        w.key("escape")
+        w.settle()
+        w.key("home")
+        w.key("right", 2)
+        w.preedit("候")
+        w.text("x")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Rexd Blue"
+        pdf = tmp / "formatted.pdf"
+        choice.write_text(str(pdf))
+        menu("deck.export_pdf")
+        # The page stream contains distinct text runs. Inspect the first
+        # page after decompression to verify the styled drawing operators.
+        if shutil.which("qpdf"):
+            plain = subprocess.check_output(["qpdf", "--qdf", "--stream-data=uncompress",
+                                             "--object-streams=disable", str(pdf), "-"])
+            assert b"0.212 1" in plain and b" w 2 Tr" in plain
+        if shutil.which("pdftotext"):
+            xml = ET.fromstring(subprocess.check_output(["pdftotext", "-bbox", str(pdf), "-"]))
+            word = next(e for e in xml.iter() if e.tag.endswith("}word") and e.text == "Rexd")
+            assert float(word.get("xMin")) > 300, word.attrib
+        choice.write_text(str(pptx))
+        menu("deck.export_pptx")
+        with zipfile.ZipFile(pptx) as archive:
+            slide = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
+        ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+        paragraph = slide.find(".//a:p", ns)
+        assert paragraph.find("a:pPr", ns).get("algn") == "ctr"
+        r = paragraph.find("a:r", ns)
+        assert r.find("a:t", ns).text == "Rexd"
+        props = r.find("a:rPr", ns)
+        assert (props.get("b"), props.get("i"), props.get("u")) == ("1", "1", "sng")
+        w.close()
+        w = Window(binary, sock, capture, pptx)
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == "Rexd Blue"
+        assert w.screenshot("imported-center").ink_right_edge(headline["bounds"], dark=True) > left + headline["bounds"]["width"] / 5
+        w.click(*middle(headline))
+        w.key("home")
+        w.key("shift+right", 4)
+        w.settle()
+        assert [toggle(name) for name in ("bold", "italic", "underline")] == ["on"] * 3
+        w.key("shift+right")
+        w.settle()
+        assert toggle("bold") == "mixed"
+
+        field = agent.elements(TITLE_ROLE)[0]["id"]
+        rev = agent.revision(field)
+        args = (str(field), "set_character_style", str(rev), "text", "0,4,bold,off")
+        before = agent.status()
+        assert agent.call("preview", *args)[0] == 0 and agent.status() == before
+        assert agent.call("commit", *args)[0] == 0
+        code, stale = agent.call("commit", *args)
+        assert code != 0 and "stale" in str(stale).lower()
+        w.settle()
+        assert toggle("bold") == "off"
+        w.key("end")
+        w.click(*middle(agent.one("toolbar.bold")))
+        w.text("!")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Rexd Blue!" and toggle("bold") == "on"
+    finally:
+        w.close()
+    print("[format] shortcuts, Format menu, mixed selection, centred pixels, IME and PowerPoint reimport passed")
+
+
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "theme-v5.vdeck"
     title, body = b"Deck title", b"Body text"
@@ -3814,7 +3939,7 @@ def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         w.key("ctrl+s")
         w.settle()
         saved = doc.read_bytes()
-        assert struct.unpack_from("<I", saved, 8)[0] == 6 and saved[-5] == 1
+        assert struct.unpack_from("<I", saved, 8)[0] == 7 and saved[-5] == 1
         assert w.quit() == 0
         w = Window(binary, sock, capture, doc, save_as_file=choice)
         check_editor("Office Dark")
@@ -5068,6 +5193,7 @@ def main() -> int:
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
         check_thumbnails(binary, client, sock, capture_dir, tmp)
         check_editor_features(binary, client, sock, capture_dir, tmp)
+        check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)

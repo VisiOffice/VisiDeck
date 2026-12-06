@@ -508,3 +508,30 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	title_pos := strings.index(raw[slide_start:], `<p:ph type="title"/>`)
 	testing.expect(t, slide_start >= 0 && pic_pos >= 0 && title_pos > pic_pos)
 }
+
+@(test)
+test_styled_pptx_reimport :: proc(t: ^testing.T) {
+	d, imported: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"First", "Second"}), deck.Error.None)
+	defer deck.destroy(&d)
+	defer deck.destroy(&imported)
+	s := deck.slide_by_id(&d, d.order[0])
+	for f in ([3]^deck.Field{&s.title, &s.body, &s.notes}) {
+		testing.expect(t, deck.commit(&d, {f.info.id, f.revision}, "Zoë & co\nNext", {}).changed)
+		for bit in ([3]u8{deck.BOLD, deck.ITALIC, deck.UNDERLINE}) {
+			testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start=0, end=4, bit=bit, enabled=true}, {}).changed)
+		}
+		testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start=10, end=10, align=.Right}, {}).changed)
+	}
+	pptx, err := exporter.export_pptx_bytes(&d)
+	defer delete(pptx)
+	testing.expect_value(t, err, exporter.Error.None)
+	if !testing.expect(t, exporter.import_pptx(&imported, pptx)) { return }
+	copy := deck.slide_by_id(&imported, imported.order[0])
+	for f in ([3]^deck.Field{&copy.title, &copy.body, &copy.notes}) {
+		testing.expect_value(t, string(f.text), "Zoë & co\nNext")
+		testing.expect(t, deck.format_equal(f.format, s.title.format))
+	}
+	testing.expect(t, !exporter.import_pptx(&imported, pptx[:16]))
+	testing.expect_value(t, string(copy.title.text), "Zoë & co\nNext")
+}

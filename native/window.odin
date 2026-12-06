@@ -238,9 +238,10 @@ Field :: struct {
 	row_ids:  [Slide_Command]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 3 * deck.MAX_SLIDES + 2 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 7 * deck.MAX_SLIDES + 4 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
+	format: Format_View,
 	shapes: Shape_View,
 	thumbs: Thumbnails,
 	theme_ids: [deck.Theme]dagda.Object_Id,
@@ -288,7 +289,7 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)]dagda.Tooltip,
-	notes_toggle: [1]dagda.Toggle_Button,
+	notes_toggle: [4]dagda.Toggle_Button,
 	field_colors: [3]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -412,6 +413,8 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += 1
 	ids[n] = &w.page_down_id
 	n += 1
+	for &id in w.format.ids { ids[n]=&id; n+=1 }
+	for &id in w.toolbar_ids[TOOLBAR_PRESENT+1:] { ids[n]=&id; n+=1 }
 	for &id in w.file.view_ids {
 		ids[n] = &id
 		n += 1
@@ -938,6 +941,7 @@ outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
+	w.format.styled={}
 	recovery_flush(w)
 	for i in 0 ..< THUMB_GRAPHIC_START + w.thumbs.graphics_used {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
@@ -969,6 +973,10 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
 	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
+	s := deck.slide_by_id(w.doc,w.selected)
+	w.format.styled[0] = styled_entry(headline,s.title.format)
+	w.format.styled[1] = styled_entry(s.body.info.id,s.body.format)
+	w.format.styled[2] = styled_entry(s.notes.info.id,s.notes.format)
 	box_sync(w, title, body, headline)
 	for slide, slot in order[start:end] {
 		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, count, w.elements[n:])
@@ -1032,7 +1040,10 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	if !found {
 		return false
 	}
-	res := deck.commit(w.doc, deck.target_of(snapshot), new_text, PERSON)
+	splice: Maybe(deck.Text_Splice)
+	if w.format.pending_id == field { splice=w.format.pending }
+	w.format.pending_id=0
+	res := deck.commit(w.doc, deck.target_of(snapshot), new_text, PERSON,splice)
 	return res.err == .None && res.changed
 }
 
@@ -1103,12 +1114,15 @@ window_agent_edit :: proc(
 }
 
 window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {
+	w := (^Window)(user_data)
 	if edit == bridge.EDIT_SET_RECT {
-		w := (^Window)(user_data)
 		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
 	}
+	if edit == bridge.CHAR_STYLE || edit == bridge.PARA_ALIGN {
+		return bridge.map_deck_error(bridge.format_edit(w.doc, target, edit, arg.text, {}, false).err)
+	}
 	if edit != bridge.EDIT_REPLACE_TEXT {
-		return bridge.map_deck_error(bridge.shape_edit((^Window)(user_data).doc, target, edit, arg.text, {}, false).err)
+		return bridge.map_deck_error(bridge.shape_edit(w.doc, target, edit, arg.text, {}, false).err)
 	}
 	return .Applied
 }
@@ -1161,7 +1175,8 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.multiline[:1],
-		on_text_before_commit = body_before_commit,
+		styled_texts          = w.format.styled[:],
+		on_text_before_commit = format_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],
 		menus_hidden          = &w.presenting,

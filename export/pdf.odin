@@ -579,11 +579,13 @@ emit_text_line :: proc(
 	x, baseline_y: f32,
 	font_pt: f32,
 	prefix := "",
+	bits: u8 = 0,
 ) {
 	if len(prefix) == 0 && len(line) == 0 {
 		return
 	}
-	fmt.sbprintf(sb, "BT 1 0 0 1 %.2f %.2f Tm\n", x, baseline_y)
+	fmt.sbprintf(sb, "BT 1 0 %.3f 1 %.2f %.2f Tm\n", bits & deck.ITALIC != 0 ? 0.212 : 0.0, x, baseline_y)
+	if bits & deck.BOLD != 0 { fmt.sbprintf(sb,"%.3f w 2 Tr\n", font_pt*0.032) }
 	cur_font := -1
 	in_hex := false
 	emit_part :: proc(sb: ^strings.Builder, active_fonts: []Active_Font, part: string, font_pt: f32, cur_font: ^int, in_hex: ^bool) {
@@ -619,6 +621,30 @@ emit_text_line :: proc(
 }
 
 @(private = "file")
+// Wrapped lines borrow slices of the source field. Locate each run in the
+// original UTF-8 text even when a bullet prefix or wrap space was omitted.
+emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "") {
+	if len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,active,line,x,y,pt,prefix); return }
+	start := len(line)>0 ? int(uintptr(raw_data(line))-uintptr(raw_data(f.text))) : 0
+	a := deck.alignment_at(f.format,deck.paragraph_at(string(f.text),start))
+	prefix_w := measure_text_pt(fonts,prefix,pt)
+	spare := max(0,width-prefix_w-measure_text_pt(fonts,line,pt))
+	pen := x + (a == .Center ? spare/2 : a == .Right ? spare : 0)
+	if prefix!="" { emit_text_line(b,active,prefix,pen,y,pt); pen+=prefix_w }
+	for at:=0; at<len(line); {
+		bits, next := deck.style_segment(f.format, start+at, start+len(line))
+		end := next - start
+		part := line[at:end]
+		w := measure_text_pt(fonts,part,pt)
+		fmt.sbprintf(b,"q %.4f %.4f %.4f RG\n",f32(color.r)/255,f32(color.g)/255,f32(color.b)/255)
+		emit_text_line(b,active,part,pen,y,pt,bits=bits)
+		if bits&deck.UNDERLINE!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y-pt*0.12,w,pt*0.055) }
+		strings.write_string(b,"Q\n")
+		pen+=w
+		at=end
+	}
+}
+
 PDF_EMU_PER_PT :: f32(12700)
 
 // Cubic Bezier control-point factor for a quarter-circle arc: 4*(sqrt(2)-1)/3.
@@ -893,6 +919,7 @@ emit_slide_stream :: proc(
 	primary_ascent_ratio: f32,
 	title: deck.Field_Snapshot,
 	body: deck.Field_Snapshot,
+	slide: ^deck.Slide,
 	shapes: []deck.Shape,
 	pdf_images: []PDF_Image,
 	alpha_states: []PDF_Alpha_State,
@@ -933,7 +960,7 @@ emit_slide_stream :: proc(
 		if y < PAGE_HEIGHT - title_box.y - title_box.height {
 			break
 		}
-		emit_text_line(cb, active_fonts, line, title_box.x, y, TITLE_FONT_PT)
+		emit_field_line(cb,fonts,active_fonts,&slide.title,line,title_box.x,y,TITLE_FONT_PT,title_box.width,colors.title)
 		y -= TITLE_LINE_PT
 	}
 
@@ -950,9 +977,9 @@ emit_slide_stream :: proc(
 			break
 		}
 		if line.is_bullet {
-			emit_text_line(cb, active_fonts, line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT, prefix = "• ")
+			emit_field_line(cb,fonts,active_fonts,&slide.body,line.text,body_box.x+(line.x-MARGIN_X),body_y,BODY_FONT_PT,body_box.width-(line.x-MARGIN_X),colors.body, prefix = "• ")
 		} else if len(line.text) > 0 {
-			emit_text_line(cb, active_fonts, line.text, body_box.x + (line.x - MARGIN_X), body_y, BODY_FONT_PT)
+			emit_field_line(cb,fonts,active_fonts,&slide.body,line.text,body_box.x+(line.x-MARGIN_X),body_y,BODY_FONT_PT,body_box.width-(line.x-MARGIN_X),colors.body)
 		}
 		body_y -= BODY_LINE_PT
 	}
@@ -1259,7 +1286,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		defer strings.builder_destroy(&cb)
 
 		if !include_notes {
-			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 		} else {
 			// Portrait notes page: white sheet, scaled 16:9 slide preview in
 			// the upper half with a light frame, speaker notes below.
@@ -1271,7 +1298,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
 			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
-			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 			strings.write_string(&cb, "Q\n")
 			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 
@@ -1286,7 +1313,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 						break
 					}
 					if len(line) > 0 {
-						emit_text_line(&cb, active_fonts[:], line, NOTES_MARGIN_X, ny, NOTES_FONT_PT)
+						emit_field_line(&cb,fonts[:],active_fonts[:],&slide.notes,line,NOTES_MARGIN_X,ny,NOTES_FONT_PT,preview_w,{36,41,54,255})
 					}
 					ny -= NOTES_LINE_PT
 				}

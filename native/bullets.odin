@@ -6,6 +6,7 @@ import "core:unicode/utf8"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import exporter "../export"
+import deck "../deck"
 
 // A bullet is plain paragraph syntax. Each pair of initial ASCII spaces
 // adds one level. All offsets refer to bytes in the original document.
@@ -16,9 +17,12 @@ bullet_prefix :: proc(line: string) -> (level, content_at: int, ok: bool) {
 Bullet_Layout :: struct {
 	font: sdlhost.Font,
 	text: strings.Builder,
+	format: deck.Formatting,
+	transformed: bool,
 }
 
 bullet_layout_destroy :: proc(layout: ^Bullet_Layout) {
+	deck.free_format(layout.format)
 	sdlhost.font_destroy(&layout.font)
 	strings.builder_destroy(&layout.text)
 }
@@ -54,7 +58,23 @@ write_bullet_spaces :: proc(b: ^strings.Builder, count: int) {
 	}
 }
 
-write_bullet :: proc(layout: ^Bullet_Layout, text: string, level: int, width: f32) {
+// Map a copied source range to its displayed bytes. Added markers and
+// hanging indents have no source range.
+bullet_copy :: proc(layout: ^Bullet_Layout, text: string, offset: int, format: deck.Formatting) {
+	at := strings.builder_len(layout.text)
+	for run in format.runs {
+		if run.start >= offset+len(text) { break }
+		lo, hi := max(offset,run.start), min(offset+len(text),run.end)
+		if hi>lo { deck.add_run(&layout.format,at+lo-offset,at+hi-offset,deck.style_bits(run.style)) }
+	}
+	strings.write_string(&layout.text,text)
+}
+
+bullet_align :: proc(layout: ^Bullet_Layout, paragraph: int, align: dagda.Label_H_Align) {
+	if align != .Left { append(&layout.format.aligns,dagda.Text_Paragraph_Align{paragraph,align}) }
+}
+
+write_bullet :: proc(layout: ^Bullet_Layout, text: string, level: int, width: f32, offset: int, format: deck.Formatting, paragraph: ^int, align: dagda.Label_H_Align) {
 	font, b := &layout.font, &layout.text
 	space := max(f32(1), sdlhost.font_measure_width(font, " ", 24))
 	marker := sdlhost.font_measure_width(font, "• ", 24)
@@ -67,10 +87,12 @@ write_bullet :: proc(layout: ^Bullet_Layout, text: string, level: int, width: f3
 	line_width := available - marker
 	for len(remaining) > 0 {
 		end := bullet_wrap_at(font, remaining, line_width)
-		strings.write_string(b, remaining[:end])
+		bullet_copy(layout,remaining[:end],offset+len(text)-len(remaining),format)
 		remaining = strings.trim_left(remaining[end:], " ")
 		if len(remaining) > 0 {
 			strings.write_byte(b, '\n')
+			paragraph^ += 1
+			bullet_align(layout,paragraph^,align)
 			write_bullet_spaces(b, indent + hanging)
 			line_width = available - f32(hanging) * space
 		}
@@ -79,9 +101,12 @@ write_bullet :: proc(layout: ^Bullet_Layout, text: string, level: int, width: f3
 
 // Only the rendered label receives soft breaks and markers. Borrow plain
 // bodies directly, and keep formatted text alive until the next frame.
-bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32) -> string {
+bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32, format: deck.Formatting = {}) -> string {
 	strings.builder_reset(&layout.text)
-	formatted := false
+	layout.transformed = false
+	clear(&layout.format.runs)
+	clear(&layout.format.aligns)
+	source_paragraph, display_paragraph := 0, 0
 	start := 0
 	for start < len(source) {
 		end := start
@@ -91,16 +116,23 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32) 
 		line := source[start:end]
 		level, at, bullet := bullet_prefix(line)
 		if bullet {
-			if !formatted {
+			if !layout.transformed {
 				if !layout.font.loaded && !sdlhost.font_init(&layout.font) {
 					return source
 				}
-				strings.write_string(&layout.text, source[:start])
-				formatted = true
+				bullet_copy(layout,source[:start],0,format)
+				for a in format.aligns {
+					if a.paragraph>=source_paragraph { break }
+					append(&layout.format.aligns,a)
+				}
+				layout.transformed = true
 			}
-			write_bullet(layout, line[at:], level, bounds_width - 32)
-		} else if formatted {
-			strings.write_string(&layout.text, line)
+			align := deck.alignment_at(format,source_paragraph)
+			bullet_align(layout,display_paragraph,align)
+			write_bullet(layout,line[at:],level,bounds_width-32,start+at,format,&display_paragraph,align)
+		} else if layout.transformed {
+			bullet_align(layout,display_paragraph,deck.alignment_at(format,source_paragraph))
+			bullet_copy(layout,line,start,format)
 		}
 		start = end
 		if start < len(source) {
@@ -108,12 +140,14 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32) 
 			if source[end] == '\r' && start < len(source) && source[start] == '\n' {
 				start += 1
 			}
-			if formatted {
-				strings.write_string(&layout.text, source[end:start])
+			display_paragraph += 1
+			source_paragraph += 1
+			if layout.transformed {
+				bullet_copy(layout,source[end:start],end,format)
 			}
 		}
 	}
-	if !formatted {
+	if !layout.transformed {
 		return source
 	}
 	// Dagda centres labels with no hard break. A final empty display line

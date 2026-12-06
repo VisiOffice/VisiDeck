@@ -99,8 +99,8 @@ test_discover_preview_stale_retry_and_undo :: proc(t: ^testing.T) {
 
 	found_edits: [4]dagda.Advertised_Edit
 	written, total := dagda.edits_for(bridge.advertised_edits(&b), title_b_id, found_edits[:])
-	testing.expect_value(t, written, 2)
-	testing.expect_value(t, total, 2)
+	testing.expect_value(t, written, 4)
+	testing.expect_value(t, total, 4)
 	testing.expect_value(t, found_edits[0].object_id, title_b_id)
 	testing.expect_value(t, found_edits[0].edit, bridge.EDIT_REPLACE_TEXT)
 	testing.expect_value(t, found_edits[0].argument, dagda.Edit_Argument_Kind.Text)
@@ -402,7 +402,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 10)
+	testing.expect_value(t, len(earlier), 22)
 	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
@@ -415,8 +415,8 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 20)
-	testing.expect_value(t, len(earlier), 10)
+	testing.expect_value(t, len(now), 44)
+	testing.expect_value(t, len(earlier), 22)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
 	for edit, i in now[:2*len(want)] {
 		if i % 2 == 0 {
@@ -488,7 +488,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, err, deck.Error.None)
 	testing.expect_value(t, d.revision, revision + 1)
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 15)
+	testing.expect_value(t, len(now), 33)
 	testing.expect_value(t, now[0].object_id, first_title)
 	testing.expect_value(t, now[1].object_id, first_body)
 	testing.expect_value(t, now[2].object_id, copy.object.id)
@@ -562,6 +562,10 @@ test_shape_discovery_spans_slides_and_grows_past_the_field_table :: proc(t: ^tes
 	}
 	_, full := deck.insert_shape(&d, d.order[0], shape, {})
 	testing.expect_value(t, full, deck.Error.Deck_Full)
+	for _ in 1..<deck.MAX_SLIDE_SHAPES {
+		_, e := deck.insert_shape(&d, d.order[1], shape, {})
+		testing.expect_value(t, e, deck.Error.None)
+	}
 	last, err := deck.insert_shape(&d, d.order[1], shape, {})
 	testing.expect_value(t, err, deck.Error.None)
 	all := bridge.advertised_edits(&b)
@@ -571,4 +575,27 @@ test_shape_discovery_spans_slides_and_grows_past_the_field_table :: proc(t: ^tes
 	res := bridge.commit(&b, target, "set_corner_radius", dagda.argument_text("60"), {})
 	testing.expect(t, res.changed)
 	testing.expect_value(t, sh.corner_radius, 60)
+}
+
+@(test)
+test_format_edits_preview_reject_stale_and_commit :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	s := deck.slide_by_id(&d,d.order[0])
+	for name,i in ([2]string{bridge.CHAR_STYLE,bridge.PARA_ALIGN}) {
+		target := dagda.Action_Target{s.title.info.id,s.title.revision}
+		arg := dagda.argument_text(i==0 ? "0,2,bold,on" : "0,0,center")
+		prev,checked := bridge.preview(&b,target,name,arg)
+		testing.expect_value(t,checked.result,dagda.Edit_Result.Applied)
+		dagda.preview_destroy(&prev)
+		testing.expect_value(t,s.title.revision,target.base_revision)
+		testing.expect(t,bridge.commit(&b,target,name,arg,AGENT).changed)
+		_,stale := bridge.preview(&b,target,name,arg)
+		testing.expect_value(t,stale.result,dagda.Edit_Result.Stale_Revision)
+		testing.expect_value(t,bridge.commit(&b,target,name,arg,AGENT).result,dagda.Edit_Result.Stale_Revision)
+	}
 }

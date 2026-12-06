@@ -102,7 +102,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 
 	// A title and a body are advertised for every slide, the title first.
 	advertised := bridge.advertised_edits(&b)
-	if len(advertised) != 5 * COUNT {
+	if len(advertised) != 11 * COUNT {
 		return 0, .Not_All_Advertised
 	}
 	for want, i in created {
@@ -164,7 +164,7 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v6(FIXTURE, {0,5,1,2,3,4}, true)
+	expected := codec_scenario.default_v7(FIXTURE, {0,5,1,2,3,4}, true)
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ

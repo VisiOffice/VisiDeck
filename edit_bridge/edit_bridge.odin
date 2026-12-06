@@ -10,7 +10,7 @@ EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: 5 * deck.MAX_SLIDES
+MAX_EDITS :: 11 * deck.MAX_SLIDES
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -93,6 +93,16 @@ advertise_fields :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on:
 		edits[extra_at] = {object_id = slide.notes.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
 		extra_at += 1
 	}
+	for id in order[:n] {
+		s := deck.slide_by_id(d,id)
+		for f in ([3]^deck.Field{&s.title,&s.body,&s.notes}) {
+			if f==&s.body && body_on!=0 && body_on!=id { continue }
+			for name in ([2]string{CHAR_STYLE, PARA_ALIGN}) {
+				edits[extra_at] = {object_id=f.info.id,edit=name,argument=.Text}
+				extra_at+=1
+			}
+		}
+	}
 	return extra_at
 }
 
@@ -125,7 +135,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := 5*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
+	max_edits := 11*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
 	} else {
@@ -245,6 +255,8 @@ preview :: proc(
 	check: deck.Commit_Result
 	if edit == EDIT_SET_RECT {
 		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
+	} else if edit == CHAR_STYLE || edit == PARA_ALIGN {
+		check = format_edit(b.d,target,edit,arg.text,{},false)
 	} else if edit != EDIT_REPLACE_TEXT {
 		check = shape_edit(b.d, target, edit, arg.text, {}, false)
 	} else {
@@ -284,6 +296,8 @@ handle_edit :: proc(
 
 	if edit == EDIT_SET_RECT {
 		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
+	} else if edit == CHAR_STYLE || edit == PARA_ALIGN {
+		ctx.commit_res = format_edit(ctx.d,target,edit,arg.text,ctx.actor,true)
 	} else if edit != EDIT_REPLACE_TEXT {
 		ctx.commit_res = shape_edit(ctx.d, target, edit, arg.text, ctx.actor, true)
 	} else {

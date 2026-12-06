@@ -1,6 +1,8 @@
 package main
 
 import "core:os"
+import "core:strings"
+import exporter "../export"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -27,7 +29,7 @@ FILE_ID_MESSAGE :: FILE_ID_RECENT_0 + RECENT_MAX
 FILE_ID_PROMPT_LABEL :: FILE_ID_MESSAGE + 1
 FILE_VIEW_ID_COUNT :: FILE_ID_PROMPT_LABEL + 1
 RECENT_MAX :: 8
-FILE_SHORTCUT_SLOTS :: 4
+FILE_SHORTCUT_SLOTS :: 7
 
 ROLE_FILE_PROMPT :: "file.prompt"
 ROLE_FILE_PROMPT_SAVE :: "file.prompt_save"
@@ -175,6 +177,9 @@ file_sync :: proc(w: ^Window) {
 	w.shortcuts[1] = {item_id = command_id(w, .Save_As)^, shortcut = .Save_As}
 	w.shortcuts[2] = {item_id = command_id(w, .Open)^, shortcut = .Open}
 	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .New}
+	w.shortcuts[4] = {item_id=command_id(w,.Bold)^,shortcut=.Bold}
+	w.shortcuts[5] = {item_id=command_id(w,.Italic)^,shortcut=.Italic}
+	w.shortcuts[6] = {item_id=command_id(w,.Underline)^,shortcut=.Underline}
 }
 
 // --- New and Open ---
@@ -226,6 +231,7 @@ file_do_new :: proc(w: ^Window) {
 	deck.destroy(w.doc)
 	w.doc^ = fresh
 	recovery_watch(w)
+	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	w.count = 0
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[0]
@@ -240,6 +246,18 @@ file_do_new :: proc(w: ^Window) {
 	w.file.pending = .None
 	file_set_message(w, "")
 	window_sync(w)
+}
+
+is_pptx :: proc(path: string) -> bool {
+	return len(path) >= 5 && strings.equal_fold(path[len(path)-5:], ".pptx")
+}
+
+load_document_bytes :: proc(doc: ^deck.Deck, path: string, bytes: []u8) -> deck.Codec_Error {
+	if is_pptx(path) {
+		if exporter.import_pptx(doc, bytes) { return .None }
+		return .Corrupt
+	}
+	return deck.load(doc, bytes)
 }
 
 // file_do_open_path opens the document at path over the live deck
@@ -257,24 +275,27 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		return false
 	}
 	defer delete(bytes)
-	if err := deck.load(w.doc, bytes); err != .None {
+	if err := load_document_bytes(w.doc, path, bytes); err != .None {
 		file_set_message(w, "That file is not a VisiDeck document this build can open.")
 		return false
 	}
+	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	w.box.selected, w.box.drag = 0, {}
+	imported := is_pptx(path)
 	window_adopt_path(w, path)
-	w.saved_revision = w.doc.revision
+	file_add_recent(w, w.path)
+	if imported { window_adopt_path(w, "") }
+	w.saved_revision = imported ? 0 : w.doc.revision
 	w.save_tried = false
 	w.save_error = .None
 	w.export_tried = false
 	w.export_error = .None
 	w.status_is_export = false
-	file_add_recent(w, w.path)
 	w.file.prompt = .None
 	w.file.pending = .None
 	file_set_message(w, "")
 	window_sync(w)
-	recovery_offer(w)
+	if !imported { recovery_offer(w) }
 	return true
 }
 

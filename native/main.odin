@@ -90,7 +90,7 @@ run :: proc() -> int {
 			fmt.eprintf("could not read %q: %v\n", document, read_err)
 			return 1
 		}
-		err := deck.load(&doc, bytes)
+		err := load_document_bytes(&doc, document, bytes)
 		delete(bytes)
 		if err != .None {
 			fmt.eprintf("could not open %q: %v\n", document, err)
@@ -108,10 +108,11 @@ run :: proc() -> int {
 		return 1
 	}
 	// An untitled deck has no path yet: Save As gives it one.
-	if !window_set_document(&window, document, save_document) {
+	if !window_set_document(&window, is_pptx(document) ? "" : document, save_document) {
 		fmt.eprintf("the path %q is too long\n", document)
 		return 1
 	}
+	if is_pptx(document) { window.saved_revision = 0 }
 	defer strings.builder_destroy(&window.bullet_edit_text)
 	defer bullet_layout_destroy(&window.present.bullets)
 	defer present_timer_cancel()
@@ -120,7 +121,7 @@ run :: proc() -> int {
 	dir := recovery_directory()
 	defer delete(dir)
 	recovery: Recovery
-	recovery_init(&recovery, &window, dir)
+	recovery_init(&recovery, &window, dir, offer = !is_pptx(document))
 	defer recovery_destroy(&window)
 	app := window_app(&window)
 	choose: Choose_Proc = choose_with_dialog

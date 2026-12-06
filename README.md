@@ -46,6 +46,12 @@ Choose a palette from **Design**. The current theme is marked in the menu.
 Changing it updates every slide and sets the default colours for new shapes.
 Shapes already in the deck keep their individual colours.
 
+Select text in a title, body or speaker note and use **Ctrl+B**, **Ctrl+I** or
+**Ctrl+U** to format it. The Format menu also aligns whole paragraphs.
+File > Open can import title, body and notes placeholders from a PowerPoint
+presentation, including these styles and alignments. Save As gives the
+imported text its own VisiDeck file.
+
 ### Where files go
 
 Decks live wherever you save them. Save As adds `.vdeck` when you enter a name
@@ -77,7 +83,7 @@ in [packaging/aur](packaging/aur/).
 
 ## What is here
 
-`deck/` holds one to 200 slides, each with a title box, a body box and plain-text speaker notes. A new
+`deck/` holds one to 200 slides, each with a title box, a body box and speaker notes. A new
 deck starts with two slides. `add_slide` appends a slide, `duplicate_slide`
 inserts a copy after its source, and `delete_slide` removes a slide by ID.
 Deleting the last slide returns `Last_Slide`.
@@ -112,7 +118,7 @@ Ownership of every returned string is documented on the type that carries it in
 `load`). It touches memory only, so the same code and the same bytes serve the
 native build and `js_wasm32`; reading and writing files is the caller's job.
 
-Saves write format version 6. Each slide record contains the slide ID, its title
+Saves write format version 7. Each slide record contains the slide ID, its title
 and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 shapes
 in back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
 document stores each referenced image once. Every
@@ -127,8 +133,9 @@ also receive an empty body. A v3 slide keeps its layout and notes and starts wit
 an empty shape list. V4 retains its shapes and pictures. V1–v4 slides use
 Title and Content for Reset Slide. Their stored positions are preserved.
 Version 6 stores a one-byte deck theme before the CRC-32. Documents from v1
-through v5 open as Office Light. Earlier readers report `Unsupported_Version`
-when opening a v6 file.
+through v5 open as Office Light. Version 7 stores character styles as UTF-8 byte
+ranges and alignment by paragraph. Documents from v1 through v6 open with plain,
+left-aligned text. Earlier readers report `Unsupported_Version` for v7 files.
 
 On reopen:
 

@@ -159,15 +159,19 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 // A press inside an editable field is handled by Dagda before window_pointer.
 editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -> bool {
 	w := (^Window)(data)
-	if !selection.active { return false }
+	prior := w.format.selection
+	w.format.selection = selection
+	moved := prior.id!=selection.id || prior.active!=selection.active || prior.anchor!=selection.anchor || prior.caret!=selection.caret
+	if moved { w.format.typing=nil }
+	if !selection.active { return moved }
 	w.thumbs.navigating = false
-	if w.box.selected == 0 { return false }
+	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)
 	if ok && field.object.id != w.box.selected {
 		w.box.selected, w.box.drag = 0, {}
 		return true
 	}
-	return false
+	return moved
 }
 
 box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool) -> bool {

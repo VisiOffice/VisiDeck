@@ -309,7 +309,7 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	defer delete(four_v2)
 	for doc, n in ([2][]u8{three, four}) {
 		order_of_notes := [4]int{0,1,2,3}
-		want := scenario.default_v6(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
+		want := scenario.default_v7(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
 		defer delete(want)
 		d: deck.Deck
 		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)

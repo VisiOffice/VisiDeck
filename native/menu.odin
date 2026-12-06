@@ -49,6 +49,7 @@ Command :: enum {
 	Delete, Layout, Reset,
 	Rectangle, Ellipse, Line, Picture,
 	Office_Light, Office_Dark, Slate, Ocean, Sand,
+	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right,
 }
 
 Menu :: enum {
@@ -57,13 +58,13 @@ Menu :: enum {
 	View,
 	Slide,
 	Insert,
-	Design,
+	Design, Format,
 }
 
 MENU_TITLES :: [Menu]string {
 	.File  = "File",
 	.Insert = "Insert",
-	.Design = "Design",
+	.Design = "Design", .Format = "Format",
 	.Edit  = "Edit",
 	.View  = "View",
 	.Slide = "Slide",
@@ -73,6 +74,7 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Bold=.Format, .Italic=.Format, .Underline=.Format, .Align_Left=.Format, .Align_Center=.Format, .Align_Right=.Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
 	.Shape_Delete=.Edit, .Forward=.Edit, .Backward=.Edit,
@@ -97,7 +99,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
+TOOLBAR_COMMANDS :: [7]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -105,6 +107,7 @@ TOOLBAR_COMMANDS :: [4]Command{.Save, .Undo, .Add_Slide, .Present}
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Bold="format.bold", .Italic="format.italic", .Underline="format.underline", .Align_Left="format.align_left", .Align_Center="format.align_center", .Align_Right="format.align_right",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
 	.Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
@@ -130,7 +133,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [4]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present"}
+TOOLBAR_ROLES :: [7]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -154,11 +157,15 @@ TOOLBAR_Y :: f32(36)
 TOOLBAR_HEIGHT :: f32(32)
 // How far everything under the toolbar moves up when it is hidden.
 TOOLBAR_STEP :: f32(36)
-TOOLBAR_BOUNDS :: [4]dagda.Rect {
+TOOLBAR_BOUNDS :: [7]dagda.Rect {
 	{x = 16, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
 	{x = 112, y = TOOLBAR_Y, width = 88, height = TOOLBAR_HEIGHT},
 	{x = 208, y = TOOLBAR_Y, width = 152, height = TOOLBAR_HEIGHT},
 	{x = 368, y = TOOLBAR_Y, width = 104, height = TOOLBAR_HEIGHT},
+	{x = 488, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
+	{x = 536, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
+	{x = 584, y = TOOLBAR_Y, width = 40, height = TOOLBAR_HEIGHT},
+
 }
 
 // The commands on an outline row's context menu, in its order. They act
@@ -202,6 +209,7 @@ Menus :: struct {
 // command_id is where the window keeps the ID of a command's menu item.
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
+	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
@@ -252,6 +260,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return false
 	}
 	switch command {
+	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
+		f,_,_ := format_selection(w)
+		return w.file.prompt == .None && f != nil
 	case .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
 		return s != nil && w.file.prompt == .None && w.choosing == .None && len(s.shapes) < deck.MAX_SLIDE_SHAPES && (command != .Picture || w.choose != nil)
@@ -315,6 +326,12 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 
 command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
+	case .Bold: return "Bold"
+	case .Italic: return "Italic"
+	case .Underline: return "Underline"
+	case .Align_Left: return "Align Left"
+	case .Align_Center: return "Align Center"
+	case .Align_Right: return "Align Right"
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return theme_label(w, command_theme(command))
 	case .Layout: return "Layout…"
@@ -374,6 +391,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	}
 	w.slide_layout.slide = 0
 	switch command {
+	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
@@ -601,6 +619,12 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		text := command_label(w, command)
 		w.tooltips[i] = {id = w.toolbar_ids[i], text = text, command = command_id(w, command)^}
 		available := command_available(w, command)
+		if command >= .Bold && command <= .Underline {
+			slot := int(command)-int(Command.Bold)
+			labels := [3]string{"B","I","U"}
+			text = labels[slot]
+			w.notes_toggle[1+slot] = {id=w.toolbar_ids[i],state=format_button_state(w,1<<uint(slot))}
+		}
 		// The toolbar says why there is no adding, as the control did.
 		if command == .Add_Slide && !available {
 			text = DECK_FULL_LABEL

@@ -117,6 +117,7 @@ Error :: enum {
 
 // Text and revision belong to the field. Only title and body have a box.
 Title :: struct {
+	format: Formatting,
 	info:     dagda.Object_Info,
 	revision: dagda.Revision,
 	text:     []u8,
@@ -145,6 +146,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
 	shape: Shape_Change,
@@ -164,6 +166,7 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	format: Formatting,
 	layout: Layout_Change,
 	theme: Theme_Change,
 	expected_layout: Slide_Layout,
@@ -371,10 +374,12 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 
 clear_history :: proc(deck: ^Deck) {
 	for change in deck.history {
+		free_format(change.format)
 		delete(change.before, deck.allocator)
 	}
 	for removed in deck.deleted {
 		delete(removed.slide.shapes)
+		for field in ([3]Field{removed.slide.title,removed.slide.body,removed.slide.notes}) { free_format(field.format) }
 		delete(removed.slide.title.text, deck.allocator)
 		delete(removed.slide.body.text, deck.allocator)
 		delete(removed.slide.notes.text, deck.allocator)
@@ -389,6 +394,7 @@ destroy :: proc(deck: ^Deck) {
 	delete(deck.shape_ids)
 	for &slide in deck.slides {
 		delete(slide.shapes)
+		for field in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(field.format) }
 		delete(slide.title.text, deck.allocator)
 		delete(slide.body.text, deck.allocator)
 		delete(slide.notes.text, deck.allocator)
@@ -397,6 +403,7 @@ destroy :: proc(deck: ^Deck) {
 	delete(deck.deleted)
 	delete(deck.history)
 	for entry in deck.redo {
+		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
 	delete(deck.redo)
@@ -822,16 +829,26 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 			return {}, .Alloc_Failed
 		}
 	}
+	formats: [3]Formatting
+	for field, i in ([3]Field{from.title,from.body,from.notes}) {
+		f, e := clone_format(field.format,deck.allocator)
+		if e != .None {
+			for prior in formats[:i] { free_format(prior) }
+			delete(shapes); delete(title,deck.allocator); delete(body,deck.allocator); delete(notes,deck.allocator)
+			return {},e
+		}
+		formats[i] = f
+	}
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
 	slide := free_slide_slot(deck)
 	slide^ = {
 		id = Slide_Id(slide_id),
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = title, rect = from.title.rect},
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, format = formats[0], text = title, rect = from.title.rect},
 		layout = from.layout,
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, text = body, rect = from.body.rect},
-		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, format = formats[1], text = body, rect = from.body.rect},
+		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes, format = formats[2]},
 	}
 	slide.shapes = shapes
 	for original in from.shapes {
@@ -1046,7 +1063,7 @@ preview_destroy :: proc(p: ^Preview) {
 // failed allocation) leaves text, revisions, history and observers
 // untouched. Committing the text already there succeeds without
 // advancing a revision, recording history or emitting an event.
-commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor: Actor) -> Commit_Result {
+commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor: Actor, splice: Maybe(Text_Splice) = nil) -> Commit_Result {
 	title, check := resolve(deck, target)
 	if title == nil {
 		return {err = check}
@@ -1057,26 +1074,34 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	if !utf8.valid_string(new_text) {
 		return {err = .Invalid_Text, revision = title.revision}
 	}
-	if new_text == string(title.text) {
+	same_text := new_text == string(title.text)
+	if same_text && splice == nil { return {revision = title.revision} }
+	format, err := splice_format(title, new_text, splice, deck.allocator)
+	if err != .None { return {err = err, revision = title.revision} }
+	if same_text && format_equal(title.format, format) {
+		free_format(format)
 		return {revision = title.revision}
 	}
 	storage, clone_err := clone_text(new_text, deck.allocator)
 	if clone_err != .None {
+		free_format(format)
 		return {err = clone_err, revision = title.revision}
 	}
-	return commit_field(deck, title, storage, title.rect, false, actor)
+	return commit_field(deck, title, storage, title.rect, false, actor, format)
 }
 
-commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, geometry: bool, actor: Actor) -> Commit_Result {
+commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, geometry: bool, actor: Actor, format: Formatting = {}) -> Commit_Result {
 	// Make room for the history entry before changing anything, so a
 	// failed allocation cannot leave a commit without its undo step.
 	if len(deck.history) == cap(deck.history) {
 		if reserve(&deck.history, max(8, 2 * cap(deck.history))) != nil {
+			free_format(format)
 			delete(storage, deck.allocator)
 			return {err = .Alloc_Failed, revision = field.revision}
 		}
 	}
 	if !reserve_undo_entry(deck) {
+		free_format(format)
 		delete(storage, deck.allocator)
 		return {err = .Alloc_Failed, revision = field.revision}
 	}
@@ -1088,12 +1113,14 @@ commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, 
 			object = field.info.id,
 			before_revision = field.revision,
 			after_revision = field.revision + 1,
+			format = geometry ? Formatting{} : field.format,
 			before = geometry ? nil : field.text,
 			before_rect = field.rect, geometry = geometry,
 		},
 	)
 	if !geometry {
 		field.text = storage
+		field.format = format
 	}
 	field.rect = rect
 	field.revision += 1
@@ -1126,6 +1153,7 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 	for i := len(deck.redo) - 1; i >= 0; i -= 1 {
 		if deck.redo[i].actor.author == author {
 			check_images = check_images || deck.redo[i].kind == .Shape_Edit
+			free_format(deck.redo[i].format)
 			delete(deck.redo[i].text, deck.allocator)
 			ordered_remove(&deck.redo, i)
 		}
@@ -1166,8 +1194,8 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 		for &sh in slide.shapes { sh.revision = deck.revision }
 		append(&deck.redo, Redo_Entry{
 			expected_layout = slide.layout, shape_hash = shape_list_hash(slide.shapes[:]), kind = .Delete_Slide, actor = actor, object = object,
-			expected_notes_hash = text_hash(slide.notes.text), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
-			expected_hash = text_hash(slide.title.text), expected_body_hash = text_hash(slide.body.text),
+			expected_notes_hash = field_hash(&slide.notes), expected_rect = slide.title.rect, expected_body_rect = slide.body.rect,
+			expected_hash = field_hash(&slide.title), expected_body_hash = field_hash(&slide.body),
 		})
 		notify(deck, {kind = .Undo, deck_revision = deck.revision, actor = actor, slide = slide.id, title = snapshot_of(slide)})
 		return {object = object, revision = deck.revision, restored_slide = slide.id}
@@ -1177,6 +1205,7 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 
 clear_all_redo :: proc(deck: ^Deck) {
 	for entry in deck.redo {
+		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
 	clear(&deck.redo)
@@ -1222,11 +1251,13 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	// The text being undone away is redo's to reapply: ownership moves
 	// to the redo entry, and commit keeps redo's capacity ahead of
 	// history's, so undo still needs no allocation.
+	redo_format: Formatting
 	redo_text: []u8
 	redo_rect := title.rect
 	if change.geometry {
 		title.rect = change.before_rect
 	} else {
+		redo_format, title.format = title.format, change.format
 		redo_text = title.text
 		title.text = change.before
 	}
@@ -1242,9 +1273,9 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 			before_revision = change.before_revision,
 			after_revision = change.after_revision,
 			expected_text_len = len(title.text),
-			expected_hash = text_hash(title.text),
+			expected_hash = field_hash(title),
 			geometry = change.geometry, rect = redo_rect, expected_rect = title.rect,
-			text = redo_text,
+			text = redo_text, format = redo_format,
 		},
 	)
 	// A redo entry waiting on the state this undo's change had
@@ -1292,7 +1323,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		slide := slide_by_id(deck, id)
 		if slide == nil || deck.count == MIN_SLIDES ||
 		   slide.layout != entry.expected_layout || slide.title.rect != entry.expected_rect || slide.body.rect != entry.expected_body_rect ||
-		   text_hash(slide.notes.text) != entry.expected_notes_hash || text_hash(slide.title.text) != entry.expected_hash || text_hash(slide.body.text) != entry.expected_body_hash {
+		   field_hash(&slide.notes) != entry.expected_notes_hash || field_hash(&slide.title) != entry.expected_hash || field_hash(&slide.body) != entry.expected_body_hash {
 			return {err = .Redo_Conflict, object = entry.object, revision = deck.revision}
 		}
 		if shape_list_hash(slide.shapes[:]) != entry.shape_hash { return {err=.Redo_Conflict, object=entry.object} }
@@ -1304,7 +1335,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Redo_Conflict, object = entry.object}
 	}
 	same_state := title.revision == entry.expected_revision ||
-		(title.rect == entry.expected_rect && len(title.text) == entry.expected_text_len && text_hash(title.text) == entry.expected_hash)
+		(title.rect == entry.expected_rect && len(title.text) == entry.expected_text_len && field_hash(title) == entry.expected_hash)
 	if !same_state {
 		return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
 	}
@@ -1313,12 +1344,14 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			return {err = .Alloc_Failed, object = entry.object, revision = title.revision}
 		}
 	}
+	old_format: Formatting
 	before: []u8
 	before_rect := title.rect
 	before_revision := title.revision
 	if entry.geometry {
 		title.rect = entry.rect
 	} else {
+		old_format, title.format = title.format, entry.format
 		before = title.text
 		title.text = entry.text
 	}
@@ -1332,7 +1365,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			object = entry.object,
 			before_revision = before_revision,
 			after_revision = title.revision,
-			before = before, geometry = entry.geometry, before_rect = before_rect,
+			format = old_format, before = before, geometry = entry.geometry, before_rect = before_rect,
 		},
 	)
 	// A redo entry waiting on the state this change originally

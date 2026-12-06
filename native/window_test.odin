@@ -65,7 +65,7 @@ offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, 
 		}
 		out: [2]dagda.Advertised_Edit
 		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
-		if written != 2 || total != 2 || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
+		if written != 2 || total != 4 || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
 			return {}, -1
 		}
 		titles[count] = edit.object_id
@@ -137,7 +137,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		field, err := deck.snapshot(&f.doc, edit.object_id)
 		testing.expect_value(t, err, deck.Error.None)
 		if field.object.role == deck.ROLE_NOTES {
-			testing.expect_value(t, edit.edit, bridge.EDIT_REPLACE_TEXT)
+			testing.expect(t, edit.edit == bridge.EDIT_REPLACE_TEXT || edit.edit == bridge.CHAR_STYLE || edit.edit == bridge.PARA_ALIGN)
 		} else {
 			testing.expect(t, edit.object_id == f.a.object.id || edit.object_id == f.b.object.id || edit.object_id == body.object.id)
 		}
@@ -1475,9 +1475,9 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	app := window_app(w)
 
 	// Four menus, each listing its commands in order under their roles.
-	testing.expect_value(t, len(app.menus), 6)
-	want := [6][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}}
-	titles := [6]string{"File", "Edit", "View", "Slide", "Insert", "Design"}
+	testing.expect_value(t, len(app.menus), 7)
+	want := [7][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Shape_Delete, .Forward, .Backward}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand}, {.Bold,.Italic,.Underline,.Align_Left,.Align_Center,.Align_Right}}
+	titles := [7]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
 		testing.expect_value(t, menu.text, titles[i])

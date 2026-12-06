@@ -606,125 +606,54 @@ build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 }
 
 @(private = "file")
-write_text_run_start :: proc(b: ^strings.Builder, size: int, color: dagda.Color) {
-	fmt.sbprintf(b, `<a:r><a:rPr lang="en-US" sz="%d"><a:solidFill>`, size)
-	write_srgb_clr(b, color)
-	strings.write_string(b, `</a:solidFill></a:rPr><a:t>`)
-}
-
-@(private = "file")
-write_title_paragraphs :: proc(b: ^strings.Builder, text: string, color: dagda.Color) {
-	if len(text) == 0 {
-		strings.write_string(b, `<a:p><a:endParaRPr lang="en-US" sz="3600"/></a:p>`)
-		return
-	}
-	start := 0
-	for start < len(text) {
+write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, bullets := false) {
+	text := string(field.text)
+	start, paragraph, run := 0, 0, 0
+	for {
 		end := start
-		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-			end += 1
-		}
-		line := text[start:end]
-		strings.write_string(b, `<a:p>`)
-		if len(line) > 0 {
-			write_text_run_start(b, 3600, color)
-			xml_write_escaped(b, line)
-			strings.write_string(b, `</a:t></a:r>`)
-		} else {
-			strings.write_string(b, `<a:endParaRPr lang="en-US" sz="3600"/>`)
-		}
-		strings.write_string(b, `</a:p>`)
-		start = end
-		if start < len(text) {
-			start += 1
-			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
-				start += 1
+		for end<len(text) && text[end]!='\n' && text[end]!='\r' { end+=1 }
+		align := deck.alignment_at(field.format,paragraph)
+		aligns := [dagda.Label_H_Align]string{.Left="l",.Center="ctr",.Right="r"}
+		fmt.sbprintf(b,`<a:p><a:pPr algn="%s"`,aligns[align])
+		at := start
+		level,prefix,bullet := bullet_prefix(text[start:end])
+		if bullets && bullet {
+			level = min(level,8)
+			fmt.sbprintf(b,` lvl="%d" marL="%d" indent="%d"><a:buChar char="•"/></a:pPr>`,level,PPTX_BULLET_BASE_MARL+i64(level)*PPTX_BULLET_STEP_MARL,PPTX_BULLET_INDENT)
+			at+=prefix
+		} else if bullets {
+			strings.write_string(b,` marL="0" indent="0"><a:buNone/></a:pPr>`)
+		} else { strings.write_string(b,"/>") }
+		if at==end { fmt.sbprintf(b,`<a:endParaRPr lang="en-US" sz="%d"/>`,size) }
+		for at<end {
+			for run<len(field.format.runs) && field.format.runs[run].end<=at { run+=1 }
+			next := end
+			bits: u8
+			if run<len(field.format.runs) {
+				r := field.format.runs[run]
+				if at<r.start { next=min(next,r.start) } else { next=min(next,r.end); bits=deck.style_bits(r.style) }
 			}
+			fmt.sbprintf(b,`<a:r><a:rPr lang="en-US" sz="%d"`,size)
+			if bits&deck.BOLD!=0 { strings.write_string(b,` b="1"`) }
+			if bits&deck.ITALIC!=0 { strings.write_string(b,` i="1"`) }
+			if bits&deck.UNDERLINE!=0 { strings.write_string(b,` u="sng"`) }
+			strings.write_string(b,"><a:solidFill>")
+			write_srgb_clr(b,color)
+			strings.write_string(b,"</a:solidFill></a:rPr><a:t>")
+			xml_write_escaped(b,text[at:next])
+			strings.write_string(b,"</a:t></a:r>")
+			at=next
 		}
+		strings.write_string(b,"</a:p>")
+		if end==len(text) { break }
+		start=end+1
+		if text[end]=='\r' && start<len(text) && text[start]=='\n' { start+=1 }
+		paragraph+=1
 	}
 }
 
 @(private = "file")
-write_body_paragraphs :: proc(b: ^strings.Builder, text: string, color: dagda.Color) {
-	if len(text) == 0 {
-		strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr><a:endParaRPr lang="en-US" sz="2200"/></a:p>`)
-		return
-	}
-	start := 0
-	for start < len(text) {
-		end := start
-		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-			end += 1
-		}
-		line := text[start:end]
-		if level, at, is_bullet := bullet_prefix(line); is_bullet {
-			lvl := min(level, 8)
-			mar_l := PPTX_BULLET_BASE_MARL + i64(lvl) * PPTX_BULLET_STEP_MARL
-			content := line[at:]
-			fmt.sbprintf(b, `<a:p><a:pPr lvl="%d" marL="%d" indent="%d"><a:buChar char="•"/></a:pPr>`, lvl, mar_l, PPTX_BULLET_INDENT)
-			if len(content) > 0 {
-				write_text_run_start(b, 2200, color)
-				xml_write_escaped(b, content)
-				strings.write_string(b, `</a:t></a:r>`)
-			} else {
-				strings.write_string(b, `<a:endParaRPr lang="en-US" sz="2200"/>`)
-			}
-			strings.write_string(b, `</a:p>`)
-		} else {
-			strings.write_string(b, `<a:p><a:pPr marL="0" indent="0"><a:buNone/></a:pPr>`)
-			if len(line) > 0 {
-				write_text_run_start(b, 2200, color)
-				xml_write_escaped(b, line)
-				strings.write_string(b, `</a:t></a:r>`)
-			} else {
-				strings.write_string(b, `<a:endParaRPr lang="en-US" sz="2200"/>`)
-			}
-			strings.write_string(b, `</a:p>`)
-		}
-		start = end
-		if start < len(text) {
-			start += 1
-			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
-				start += 1
-			}
-		}
-	}
-}
-
-@(private = "file")
-write_notes_paragraphs :: proc(b: ^strings.Builder, text: string) {
-	if len(text) == 0 {
-		strings.write_string(b, `<a:p><a:endParaRPr lang="en-US" sz="1200"/></a:p>`)
-		return
-	}
-	start := 0
-	for start < len(text) {
-		end := start
-		for end < len(text) && text[end] != '\n' && text[end] != '\r' {
-			end += 1
-		}
-		line := text[start:end]
-		strings.write_string(b, `<a:p>`)
-		if len(line) > 0 {
-			strings.write_string(b, `<a:r><a:rPr lang="en-US" sz="1200"/><a:t>`)
-			xml_write_escaped(b, line)
-			strings.write_string(b, `</a:t></a:r>`)
-		} else {
-			strings.write_string(b, `<a:endParaRPr lang="en-US" sz="1200"/>`)
-		}
-		strings.write_string(b, `</a:p>`)
-		start = end
-		if start < len(text) {
-			start += 1
-			if text[end] == '\r' && start < len(text) && text[start] == '\n' {
-				start += 1
-			}
-		}
-	}
-}
-
-@(private = "file")
-build_notes_slide_xml :: proc(b: ^strings.Builder, notes_text: string) {
+build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
@@ -734,7 +663,7 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes_text: string) {
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>` + "\n")
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_notes_paragraphs(b, notes_text)
+	write_field_paragraphs(b,notes,1200,{0,0,0,255})
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
@@ -747,7 +676,7 @@ build_slide_xml :: proc(
 	colors: deck.Palette,
 	b: ^strings.Builder,
 	placement: PPTX_Slide_Placement,
-	title_text, body_text: string,
+	title, body: ^deck.Field,
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
 	slide_media: []PPTX_Slide_Media,
@@ -765,12 +694,12 @@ build_slide_xml :: proc(
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.title)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_title_paragraphs(b, title_text, colors.title)
+	write_field_paragraphs(b,title,3600,colors.title)
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.body)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>`)
-	write_body_paragraphs(b, body_text, colors.body)
+	write_field_paragraphs(b,body,2200,colors.body,true)
 	strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
@@ -808,8 +737,8 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 		delete(media)
 	}
 	for slide_id, i in order[:count] {
-		notes, nerr := deck.find_notes(d, slide_id)
-		if nerr == .None && len(notes.text) > 0 {
+		slide := deck.slide_by_id(d, slide_id)
+		if len(slide.notes.text) > 0 || len(slide.notes.format.aligns) > 0 {
 			slide_has_notes[i] = true
 			any_notes = true
 		}
@@ -880,8 +809,6 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 	path_buf: [64]u8
 	for slide_id, i in order[:count] {
 		slide_num := i + 1
-		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
-		body, _ := deck.find_body(d, slide_id)
 		placement := pptx_slide_placement(d, slide_id)
 		slide := deck.slide_by_id(d, slide_id)
 		shapes := slide != nil ? slide.shapes[:] : nil
@@ -909,7 +836,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(deck.palette(d.theme), &xml, placement, title.text, body.text, shapes, media[:], slide_media[:])
+		build_slide_xml(deck.palette(d.theme), &xml, placement, &slide.title, &slide.body, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 
@@ -918,8 +845,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 		zip_add_string(&z, rels_path, strings.to_string(xml))
 
 		if slide_has_notes[i] {
-			notes, _ := deck.find_notes(d, slide_id)
-			build_notes_slide_xml(&xml, notes.text)
+			build_notes_slide_xml(&xml, &slide.notes)
 			notes_path := fmt.bprintf(path_buf[:], "ppt/notesSlides/notesSlide%d.xml", slide_num)
 			zip_add_string(&z, notes_path, strings.to_string(xml))
 
