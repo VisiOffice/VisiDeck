@@ -402,7 +402,7 @@ Run the same checks with the offscreen driver using
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
 
-### Dagda issue draft — transparent editable field backgrounds
+### Transparent editable field backgrounds
 
 On Dagda v0.4.5 (`c699bf4`), put a magenta `.Rectangle` behind a `.Label`.
 Include the label ID in `App.editable_text_targets` and set its
@@ -411,3 +411,4 @@ software renderer the field interior turns black. Pixels away from the text
 and caret should retain the underlying magenta when focused and unfocused.
 The captioned-photo acceptance scenario reproduces this with a PNG under the
 label. Present and the thumbnail show the image through the caption.
+[Dagda issue #206](https://github.com/dagda-framework/dagda/issues/206)
