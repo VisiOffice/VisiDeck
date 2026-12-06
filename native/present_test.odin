@@ -513,3 +513,108 @@ test_present_follows_its_slide_when_the_order_changes :: proc(t: ^testing.T) {
 	testing.expect_value(t, p.title, SECOND)
 	testing.expect_value(t, p.position, "3 of 6")
 }
+
+// Present styles slide titles and bodies without boxes or borders (title larger
+// than body, sized in canvas units) and draws the end screen as centred grey
+// plain text with no slide sheet.
+@(test)
+test_present_label_styles :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	order := six_slides(t, &f)
+	w.selected = order[5]
+
+	app := window_app(w)
+	testing.expect(t, len(app.label_styles) == len(w.present.label_styles))
+
+	testing.expect(t, present_enter(w, order[5]))
+	_ = window_canvas(w)
+
+	title_entry := app.label_styles[0]
+	body_entry := app.label_styles[1]
+	testing.expect_value(t, title_entry.id, w.present.title_id)
+	testing.expect_value(t, body_entry.id, w.present.body_id)
+	testing.expect_value(t, title_entry.style.box, Maybe(dagda.Label_Box)(.None))
+	testing.expect_value(t, body_entry.style.box, Maybe(dagda.Label_Box)(.None))
+	title_size, has_title_size := dagda.label_style_font_size(title_entry.style)
+	body_size, has_body_size := dagda.label_style_font_size(body_entry.style)
+	testing.expect(t, has_title_size && has_body_size)
+	testing.expect(t, title_size > body_size)
+	testing.expect_value(t, title_size, PRESENT_TITLE_FONT_SIZE)
+	testing.expect_value(t, body_size, PRESENT_BODY_FONT_SIZE)
+	testing.expect_value(t, title_entry.style.align, Maybe(dagda.Label_H_Align)(.Left))
+	testing.expect_value(t, body_entry.style.align, Maybe(dagda.Label_H_Align)(.Left))
+	testing.expect_value(t, body_entry.style.valign, Maybe(dagda.Label_V_Align)(.Top))
+
+	// Step forward to the end screen: centred grey plain text, no slide sheet.
+	testing.expect(t, present_step(w, 1))
+	canvas := window_canvas(w)
+	for el in canvas.elements {
+		testing.expect(t, el.info.role != ROLE_PRESENT_SLIDE)
+	}
+	end_entry := app.label_styles[0]
+	testing.expect_value(t, end_entry.id, w.present.title_id)
+	testing.expect_value(t, end_entry.style.box, Maybe(dagda.Label_Box)(.None))
+	testing.expect_value(t, end_entry.style.color, Maybe(dagda.Color)(PRESENT_END_COLOR))
+	testing.expect_value(t, end_entry.style.align, Maybe(dagda.Label_H_Align)(.Center))
+	testing.expect_value(t, end_entry.style.valign, Maybe(dagda.Label_V_Align)(.Middle))
+	testing.expect_value(t, app.label_styles[1].id, dagda.Object_Id(0))
+
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, app.label_styles[0].id, dagda.Object_Id(0))
+	testing.expect_value(t, app.label_styles[1].id, dagda.Object_Id(0))
+}
+
+// In full-screen Present, pointer_shape hides the pointer whenever the corner
+// controls bar is hidden, shows it on pointer motion, hides it again after the
+// timeout, and restores it when leaving full screen or Present.
+@(test)
+test_present_idle_pointer_shape :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	test_clock_ms = 5000
+	w.present.clock = fake_present_clock
+
+	app := window_app(w)
+	testing.expect(t, app.pointer_shape != nil)
+	ev := sdlhost.Hover_Event{point = {400, 300}, has_target = true, target_id = w.present.sheet_id}
+
+	// Editor mode keeps Auto.
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+
+	// Windowed Present (fullscreen not granted yet) keeps Auto.
+	testing.expect(t, present_enter(w, w.selected))
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+
+	// Fullscreen Present hides controls and pointer on entry.
+	testing.expect(t, present_fullscreen(w, true))
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Hidden)
+
+	// Pointer motion reveals controls and restores Auto.
+	present_hover(w, ev)
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+
+	// Still visible just before timeout, then Hidden once timeout expires.
+	test_clock_ms += i64(PRESENT_CONTROLS_TIMEOUT_MS) - 1
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+	test_clock_ms += 1
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Hidden)
+
+	// Losing fullscreen restores Auto.
+	testing.expect(t, present_fullscreen(w, false))
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+
+	// Re-entering fullscreen hides again, and exiting Present restores Auto.
+	testing.expect(t, present_fullscreen(w, true))
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Hidden)
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, app.pointer_shape(w, ev), sdlhost.Pointer_Shape.Auto)
+}

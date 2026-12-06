@@ -2718,6 +2718,82 @@ PRESENT_BODY_ROLE = "present.body"
 PRESENT_END_ROLE = "present.end"
 PRESENT_CONTROL_ROLES = ("present.previous", "present.position", "present.next", "present.exit")
 
+LABEL_BORDER = (56, 65, 84)
+LABEL_FILL = (31, 36, 47)
+CANVAS_BG = (26, 31, 42)
+PRESENT_END_GREY = (164, 170, 182)
+
+
+def border_pixel_count(image: Image, bounds: dict, colour: tuple[int, int, int], tolerance: int = 4) -> int:
+    x0 = max(0, math.floor(bounds["x"]))
+    y0 = max(0, math.floor(bounds["y"]))
+    x1 = min(image.width, math.ceil(bounds["x"] + bounds["width"]))
+    y1 = min(image.height, math.ceil(bounds["y"] + bounds["height"]))
+    count = 0
+    for y in range(y0, y1):
+        row = image.rows[y]
+        on_h_edge = (y - y0) < 2 or (y1 - 1 - y) < 2
+        for x in range(x0, x1):
+            if not on_h_edge and (x - x0) >= 2 and (x1 - 1 - x) >= 2:
+                continue
+            i = x * image.bpp
+            p = (row[i], row[i + 1], row[i + 2])
+            if close(p, colour, tolerance=tolerance):
+                count += 1
+    return count
+
+
+def wait_for_cursor(w: Window, want: str, timeout: float = 3.0) -> dict[str, str]:
+    deadline = time.monotonic() + timeout
+    info: dict[str, str] = {}
+    while time.monotonic() < deadline:
+        info = window_info_fields(w.control_reply("window-info"))
+        if info.get("cursor") == want:
+            return info
+        time.sleep(0.02)
+    raise AssertionError(f"expected cursor={want!r}, last window-info={info}")
+
+
+def check_present_end_screen_pixels(image: Image, end_el: dict) -> None:
+    """Verify the end screen has no slide-box or border pixels, a uniform dark
+    canvas fill, and centred grey text."""
+    style = end_el.get("style") or {}
+    assert style.get("box") == "none", end_el
+    assert style.get("align") == "center", end_el
+    assert style.get("valign") == "middle", end_el
+    eb = end_el["bounds"]
+    ex0, ey0 = math.floor(eb["x"]), math.floor(eb["y"])
+    ex1, ey1 = math.ceil(eb["x"] + eb["width"]), math.ceil(eb["y"] + eb["height"])
+
+    assert border_pixel_count(image, eb, LABEL_BORDER, tolerance=2) == 0, f"end screen label has border pixels ({image.path})"
+    border_px = 0
+    sheet_fill_px = 0
+    non_dark_outside = 0
+    grey_xs: list[int] = []
+    for y in range(image.height):
+        row = image.rows[y]
+        in_end_y = ey0 <= y < ey1
+        for x in range(image.width):
+            i = x * image.bpp
+            p = (row[i], row[i + 1], row[i + 2])
+            if in_end_y and ex0 <= x < ex1:
+                if close(p, PRESENT_END_GREY, tolerance=16):
+                    grey_xs.append(x)
+            else:
+                if close(p, LABEL_BORDER, tolerance=2):
+                    border_px += 1
+                if close(p, LABEL_FILL, tolerance=2):
+                    sheet_fill_px += 1
+                if max(p) > 45:
+                    non_dark_outside += 1
+    assert border_px == 0, f"end screen must not draw border pixels: got {border_px} ({image.path})"
+    assert sheet_fill_px == 0, f"end screen must not draw a slide sheet box: got {sheet_fill_px} ({image.path})"
+    assert non_dark_outside == 0, f"end screen background must be uniformly dark outside text: {non_dark_outside} bright px ({image.path})"
+    assert len(grey_xs) > 20, f"end screen missing grey text pixels ({image.path})"
+    ink_mid = (min(grey_xs) + max(grey_xs)) / 2.0
+    box_mid = eb["x"] + eb["width"] / 2.0
+    assert abs(ink_mid - box_mid) <= 8.0, f"end screen text not centred: ink_mid={ink_mid:.1f} box_mid={box_mid:.1f} ({image.path})"
+
 
 def window_info_fields(reply: str) -> dict[str, str]:
     fields: dict[str, str] = {}
@@ -2787,8 +2863,13 @@ class PresentMode(Duplicate):
             assert kinds == ("button", "button", "button", "button"), kinds
         image = self.window.screenshot(f"present-{name}")
         title = agent.one(PRESENT_TITLE_ROLE)
+        assert (title.get("style") or {}).get("box") == "none", title
+        assert border_pixel_count(image, title["bounds"], LABEL_BORDER) == 0, f"border pixels around title ({image.path})"
         assert image.ink_right_edge(title["bounds"]) > title["bounds"]["x"] + 12, f"the title is not painted ({image.path})"
         body = agent.one(PRESENT_BODY_ROLE)
+        assert (body.get("style") or {}).get("box") == "none", body
+        assert (title.get("style") or {}).get("font_size", 0) > (body.get("style") or {}).get("font_size", 0), (title, body)
+        assert border_pixel_count(image, body["bounds"], LABEL_BORDER) == 0, f"border pixels around body ({image.path})"
         assert image.ink_right_edge(body["bounds"]) > body["bounds"]["x"] + 12, image.path
         assert not agent.any(MENU_TITLE_ROLE) and not open_items(agent)
         sheet = agent.one("present.slide")["bounds"]
@@ -2990,12 +3071,22 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert abs(sheet["width"] / sheet["height"] - 16.0 / 9.0) < 0.02, sheet
         assert abs(sheet["width"] - win_w) <= 2.0 or abs(sheet["height"] - win_h) <= 2.0, (sheet, win_w, win_h)
 
-        # Controls absent in full screen before any pointer motion.
+        # Controls and system pointer absent/hidden in full screen before any pointer motion.
         for role in PRESENT_CONTROL_ROLES:
             assert not agent.any(role), (role, agent.any(role))
+        wait_for_cursor(w, "Hidden")
+
+        # Present title and body have no box or border pixels.
+        slide_img = w.screenshot("present-v037-slide")
+        title_el = agent.one(PRESENT_TITLE_ROLE)
+        body_el = agent.one(PRESENT_BODY_ROLE)
+        assert (title_el.get("style") or {}).get("box") == "none", title_el
+        assert (body_el.get("style") or {}).get("box") == "none", body_el
+        assert border_pixel_count(slide_img, title_el["bounds"], LABEL_BORDER) == 0, slide_img.path
+        assert border_pixel_count(slide_img, body_el["bounds"], LABEL_BORDER) == 0, slide_img.path
 
         # Keys navigate while the bar is hidden (bar stays hidden).
-        first_title = agent.one(PRESENT_TITLE_ROLE)["text"]
+        first_title = title_el["text"]
         w.key("space")
         w.settle()
         second_title = agent.one(PRESENT_TITLE_ROLE)["text"]
@@ -3003,39 +3094,44 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         for role in PRESENT_CONTROL_ROLES:
             assert not agent.any(role), (role, agent.any(role))
 
-        # Pointer move shows all four controls as uniform buttons in a corner.
+        # Pointer move shows all four controls as uniform buttons in a corner and restores cursor.
         w.control("move 400.00 300.00")
         deadline = time.monotonic() + 3.0
         while not all(agent.any(r) for r in PRESENT_CONTROL_ROLES):
             assert time.monotonic() < deadline, "controls did not appear after pointer move"
             time.sleep(0.01)
+        wait_for_cursor(w, "Default")
         kinds = tuple(agent.one(r)["kind"] for r in PRESENT_CONTROL_ROLES)
         assert kinds == ("button", "button", "button", "button"), kinds
         assert agent.one("present.position")["text"] == "2 of 4"
 
-        # After the short timeout (1500ms) with no motion, controls disappear again.
+        # After the short timeout (1500ms) with no motion, controls and cursor hide again.
         deadline = time.monotonic() + 3.0
         while any(agent.any(r) for r in PRESENT_CONTROL_ROLES):
             assert time.monotonic() < deadline, "controls did not hide after timeout"
             time.sleep(0.02)
+        wait_for_cursor(w, "Hidden")
 
-        # Forward past the last slide shows "End of slide show"; one more forward exits.
+        # Forward past the last slide shows dark "End of slide show" with centred grey text; one more forward exits.
         w.key("end")
         w.settle()
         assert agent.one(PRESENT_TITLE_ROLE)["text"] == "Fourth slide"
         w.key("right")
         w.settle()
-        assert agent.one(PRESENT_END_ROLE)["text"] == "End of slide show"
+        end_el = agent.one(PRESENT_END_ROLE)
+        assert end_el["text"] == "End of slide show"
         assert not agent.any(PRESENT_TITLE_ROLE) and not agent.any(PRESENT_BODY_ROLE)
+        check_present_end_screen_pixels(w.screenshot("present-v037-end"), end_el)
         w.key("space")
         w.settle()
         assert not agent.any(PRESENT_END_ROLE) and not agent.any(PRESENT_TITLE_ROLE)
+        wait_for_cursor(w, "Default")
         assert agent.one(HEADLINE_ROLE)["text"] == "Fourth slide"
         assert agent.status() == status, (agent.status(), status)
         assert w.quit() == 0
     finally:
         w.close()
-    print("[present polish] 16:9 fill, fullscreen hover show/hide timeout, hidden-bar keys, and end screen -> exit passed")
+    print("[present polish] 16:9 fill, borderless slide text, dark end screen, cursor Hidden/Default timeout, hidden-bar keys, and end screen -> exit passed")
 
 
 def normal_build_has_no_add_slide_flag(normal: Path, acceptance: Path, tmp: Path) -> None:

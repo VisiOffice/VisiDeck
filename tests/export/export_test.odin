@@ -277,3 +277,99 @@ test_export_pptx_follows_stored_box_geometry :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(text, `<a:off x="1000000" y="2000000"/><a:ext cx="5000000" cy="3000000"/>`), "moved body not written at its stored EMU")
 	testing.expect(t, strings.contains(text, `<a:off x="727881" y="2365612"/>`), "default body missing on the unmoved slide")
 }
+
+@(test)
+test_export_pptx_speaker_notes :: proc(t: ^testing.T) {
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"Intro", "Silent"}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&d)
+	_, add_err := deck.add_slide(&d, "Closing", {author = 1, origin = .Human})
+	if !testing.expect_value(t, add_err, deck.Error.None) {
+		return
+	}
+	order, count := deck.slide_order(&d)
+	testing.expect_value(t, count, 3)
+
+	n0, err0 := deck.find_notes(&d, order[0])
+	testing.expect_value(t, err0, deck.Error.None)
+	testing.expect_value(t, deck.commit(&d, deck.target_of(n0), "Mention Zoë & <Q4> café\r\n\nSecond note line", {author = 1, origin = .Human}).err, deck.Error.None)
+
+	n2, err2 := deck.find_notes(&d, order[2])
+	testing.expect_value(t, err2, deck.Error.None)
+	testing.expect_value(t, deck.commit(&d, deck.target_of(n2), "Wrap up: \"Q&A\"", {author = 1, origin = .Human}).err, deck.Error.None)
+
+	a, err_a := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, err_a, exporter.Error.None) {
+		return
+	}
+	defer delete(a)
+	b, err_b := exporter.export_pptx_bytes(&d)
+	if !testing.expect_value(t, err_b, exporter.Error.None) {
+		return
+	}
+	defer delete(b)
+	testing.expect(t, slice.equal(a, b), "PPTX with speaker notes must be byte-identical across runs")
+
+	raw := string(a)
+	for entry in ([]string{
+		"ppt/notesMasters/notesMaster1.xml",
+		"ppt/notesMasters/_rels/notesMaster1.xml.rels",
+		"ppt/notesSlides/notesSlide1.xml",
+		"ppt/notesSlides/_rels/notesSlide1.xml.rels",
+		"ppt/notesSlides/notesSlide3.xml",
+		"ppt/notesSlides/_rels/notesSlide3.xml.rels",
+	}) {
+		testing.expectf(t, strings.contains(raw, entry), "missing PPTX notes entry %q", entry)
+	}
+	testing.expect(t, !strings.contains(raw, "notesSlide2.xml"), "slide without notes should not emit notesSlide2.xml")
+	testing.expect(t, strings.contains(raw, "<p:notesMasterIdLst>"))
+	testing.expect(t, strings.contains(raw, "presentationml.notesMaster+xml"))
+	testing.expect(t, strings.contains(raw, "presentationml.notesSlide+xml"))
+	testing.expect(t, strings.contains(raw, "Mention Zoë &amp; &lt;Q4&gt; café"))
+	testing.expect(t, strings.contains(raw, "Second note line"))
+	testing.expect(t, strings.contains(raw, "Wrap up: &quot;Q&amp;A&quot;"))
+}
+
+@(test)
+test_export_pdf_notes_pages_opt_in :: proc(t: ^testing.T) {
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"Opening", "Closing"}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&d)
+	order, _ := deck.slide_order(&d)
+	n0, _ := deck.find_notes(&d, order[0])
+	testing.expect_value(t, deck.commit(&d, deck.target_of(n0), "Private speaker note — Zoë ✓", {author = 1, origin = .Human}).err, deck.Error.None)
+
+	slides_only, err1 := exporter.export_pdf_bytes(&d)
+	if !testing.expect_value(t, err1, exporter.Error.None) {
+		return
+	}
+	defer delete(slides_only)
+	testing.expect(t, strings.contains(string(slides_only), "/MediaBox [0 0 960.00 540.00]"))
+	testing.expect(t, strings.contains(string(slides_only), "/Count 2"))
+
+	notes_pdf, err2 := exporter.export_pdf_notes_bytes(&d)
+	if !testing.expect_value(t, err2, exporter.Error.None) {
+		return
+	}
+	defer delete(notes_pdf)
+	testing.expect(t, strings.contains(string(notes_pdf), "/MediaBox [0 0 612.00 792.00]"))
+	testing.expect(t, strings.contains(string(notes_pdf), "/Count 2"))
+	testing.expect(t, len(notes_pdf) < 80_000)
+
+	path := "/tmp/visideck_export_pdf_notes_unit_test.pdf"
+	_ = os.remove(path)
+	defer _ = os.remove(path)
+	if !testing.expect_value(t, exporter.export_pdf_notes_file(&d, path), exporter.Error.None) {
+		return
+	}
+	disk, rerr := os.read_entire_file(path, context.allocator)
+	if !testing.expect(t, rerr == nil) {
+		return
+	}
+	defer delete(disk)
+	testing.expect(t, strings.has_prefix(string(disk), "%PDF-1.4\n"))
+}

@@ -190,6 +190,66 @@ def check_bullets(cli: Path, tmp: Path) -> None:
     print(f"PASS  bullets ({len(visual) - 1} body lines, step={step1:.2f}pt, hanging={visual[6][0] - x_wrap0:.2f}pt)")
 
 
+def write_document_v3(path: Path, slides: list[tuple[int, int, str, int, str, int, str]]) -> None:
+    default_title_rect = (727_881, 909_851, 10_736_239, 1_213_134)
+    default_body_rect = (727_881, 2_365_612, 10_736_239, 3_882_030)
+    body = b"VISIDECK" + struct.pack("<II", 3, len(slides))
+    for slide_id, title_id, title, body_id, body_text, notes_id, notes_text in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        nb = notes_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+        body += struct.pack("<8i", *default_title_rect, *default_body_rect)
+        body += struct.pack("<QI", notes_id, len(nb)) + nb
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def check_notes_opt_in(cli: Path, tmp: Path) -> None:
+    doc = tmp / "notes-v3.vdeck"
+    slides_pdf = tmp / "notes-slides-only.pdf"
+    notes_pdf = tmp / "notes-pages.pdf"
+    write_document_v3(
+        doc,
+        [
+            (1, 2, "Opening slide", 3, "Public bullet", 10, "Speaker reminder: mention Zoë & café ✓"),
+            (4, 5, "Second slide", 6, "Summary", 11, ""),
+        ],
+    )
+    # Default export is slides-only: 960x540 and omits speaker notes.
+    run([str(cli), str(doc), str(slides_pdf)])
+    slides_text = run(["pdftotext", str(slides_pdf), "-"])
+    assert "Opening slide" in slides_text and "Public bullet" in slides_text, slides_text
+    assert "Speaker reminder" not in slides_text, slides_text
+    if shutil.which("pdfinfo"):
+        info = run(["pdfinfo", str(slides_pdf)])
+        m_size = re.search(r"^Page size:\s+([0-9.]+)\s+x\s+([0-9.]+)\s+pts", info, re.MULTILINE)
+        assert m_size and abs(float(m_size.group(1)) - 960.0) < 0.1 and abs(float(m_size.group(2)) - 540.0) < 0.1, info
+
+    # Opt-in --notes export produces portrait notes pages with slide + notes text.
+    run([str(cli), str(doc), str(notes_pdf), "--notes"])
+    extracted = run(["pdftotext", str(notes_pdf), "-"])
+    pages = extracted.split("\f")
+    if pages and pages[-1] == "":
+        pages.pop()
+    assert len(pages) == 2, pages
+    assert "Opening slide" in pages[0] and "Public bullet" in pages[0], pages[0]
+    assert "Speaker reminder: mention Zoë & café ✓" in pages[0], pages[0]
+    assert "Second slide" in pages[1] and "Summary" in pages[1], pages[1]
+    assert "Speaker reminder" not in pages[1], pages[1]
+    if shutil.which("pdfinfo"):
+        info = run(["pdfinfo", str(notes_pdf)])
+        m_size = re.search(r"^Page size:\s+([0-9.]+)\s+x\s+([0-9.]+)\s+pts", info, re.MULTILINE)
+        assert m_size and abs(float(m_size.group(1)) - 612.0) < 0.1 and abs(float(m_size.group(2)) - 792.0) < 0.1, info
+    if shutil.which("gs"):
+        gs_res = subprocess.run(
+            ["gs", "-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=nullpage", str(notes_pdf)],
+            capture_output=True, text=True, check=False,
+        )
+        assert gs_res.returncode == 0 and not gs_res.stderr.strip(), (gs_res.stdout, gs_res.stderr)
+    print("PASS  notes-opt-in (default slides-only 960x540 omits notes; --notes 612x792 includes notes)")
+
+
 def main() -> int:
     if not shutil.which("pdftotext"):
         print("pdftotext is required for export PDF test", file=sys.stderr)
@@ -202,6 +262,7 @@ def main() -> int:
         check_fixture(cli, tmp, "two-slides-body-v2.vdeck", EXPECTED_TWO_SLIDES)
         check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
         check_bullets(cli, tmp)
+        check_notes_opt_in(cli, tmp)
     return 0
 
 

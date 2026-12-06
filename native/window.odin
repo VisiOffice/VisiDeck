@@ -1057,7 +1057,9 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,
 		on_hover              = present_hover,
+		pointer_shape         = present_pointer_shape,
 		editing_colors        = EDITING_COLORS,
+		label_styles          = w.present.label_styles[:],
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,

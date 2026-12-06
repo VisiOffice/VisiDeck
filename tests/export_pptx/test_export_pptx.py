@@ -223,6 +223,115 @@ def check_bullets_and_escaping(cli: Path, tmp: Path) -> None:
     print(f"PASS  bullets-pptx (lvl 0/1/2 XML + LibreOffice PDF + deterministic verified)")
 
 
+def write_document_v3(path: Path, slides: list[tuple[int, int, str, int, str, int, str]]) -> None:
+    default_title_rect = (727_881, 909_851, 10_736_239, 1_213_134)
+    default_body_rect = (727_881, 2_365_612, 10_736_239, 3_882_030)
+    body = b"VISIDECK" + struct.pack("<II", 3, len(slides))
+    for slide_id, title_id, title, body_id, body_text, notes_id, notes_text in slides:
+        tb = title.encode("utf-8")
+        bb = body_text.encode("utf-8")
+        nb = notes_text.encode("utf-8")
+        body += struct.pack("<QQI", slide_id, title_id, len(tb)) + tb
+        body += struct.pack("<QI", body_id, len(bb)) + bb
+        body += struct.pack("<8i", *default_title_rect, *default_body_rect)
+        body += struct.pack("<QI", notes_id, len(nb)) + nb
+    path.write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def verify_libreoffice_notes(pptx_path: Path, tmp: Path, expected_notes: list[list[str]], name: str) -> None:
+    soffice = shutil.which("soffice")
+    if not soffice:
+        print(f"SKIP  {name}: LibreOffice notes check skipped ('soffice' not found)")
+        return
+    out_dir = tmp / f"lo-odp-{pptx_path.stem}"
+    profile_dir = tmp / f"lo-odp-profile-{pptx_path.stem}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["HOME"] = str(profile_dir)
+    run(
+        [
+            soffice,
+            f"-env:UserInstallation=file://{profile_dir}",
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "odp",
+            "--outdir",
+            str(out_dir),
+            str(pptx_path),
+        ],
+        env=env,
+    )
+    odp_path = out_dir / (pptx_path.stem + ".odp")
+    assert odp_path.exists(), f"LibreOffice did not produce {odp_path}"
+    with zipfile.ZipFile(odp_path, "r") as zf:
+        content = ET.fromstring(zf.read("content.xml"))
+    draw_ns = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+    pres_ns = "{urn:oasis:names:tc:opendocument:xmlns:presentation:1.0}"
+    pages = list(content.iter(f"{draw_ns}page"))
+    assert len(pages) == len(expected_notes), f"{name}: expected {len(expected_notes)} ODP pages, got {len(pages)}"
+    for idx, (page, want_lines) in enumerate(zip(pages, expected_notes), start=1):
+        notes_el = page.find(f"{pres_ns}notes")
+        got_text = "".join(notes_el.itertext()) if notes_el is not None else ""
+        for want in want_lines:
+            assert want in got_text, (
+                f"{name} slide {idx}: LibreOffice ODP notes missing {want!r}; got {got_text!r}"
+            )
+        if not want_lines:
+            assert got_text.strip() == "", f"{name} slide {idx}: expected empty notes, got {got_text!r}"
+
+
+def check_speaker_notes(cli: Path, tmp: Path) -> None:
+    doc = tmp / "speaker-notes-v3.vdeck"
+    out1 = tmp / "speaker-notes.pptx"
+    out2 = tmp / "speaker-notes-2.pptx"
+    write_document_v3(
+        doc,
+        [
+            (1, 2, "Opening", 3, "- Point A", 10, "Remind audience about Zoë's <Q4> & café demo\nSecond line of notes"),
+            (4, 5, "No notes slide", 6, "Plain body", 11, ""),
+            (7, 8, "Closing", 9, "- Q&A", 12, 'Final note: "thank you"'),
+        ],
+    )
+    run([str(cli), str(doc), str(out1)])
+    run([str(cli), str(doc), str(out2)])
+    assert out1.read_bytes() == out2.read_bytes(), "speaker notes PPTX is not deterministic"
+    verify_zip_and_xml(out1, 3)
+
+    with zipfile.ZipFile(out1, "r") as zf:
+        names = zf.namelist()
+        assert "ppt/notesMasters/notesMaster1.xml" in names, names
+        assert "ppt/notesMasters/_rels/notesMaster1.xml.rels" in names, names
+        assert "ppt/notesSlides/notesSlide1.xml" in names, names
+        assert "ppt/notesSlides/_rels/notesSlide1.xml.rels" in names, names
+        assert "ppt/notesSlides/notesSlide2.xml" not in names, names
+        assert "ppt/notesSlides/notesSlide3.xml" in names, names
+        assert "ppt/notesSlides/_rels/notesSlide3.xml.rels" in names, names
+
+    verify_libreoffice_pdf(
+        out1,
+        tmp,
+        [
+            ["Opening", "Point A"],
+            ["No notes slide", "Plain body"],
+            ["Closing", "Q&A"],
+        ],
+        "speaker-notes",
+    )
+    verify_libreoffice_notes(
+        out1,
+        tmp,
+        [
+            ["Remind audience about Zoë's <Q4> & café demo", "Second line of notes"],
+            [],
+            ['Final note: "thank you"'],
+        ],
+        "speaker-notes",
+    )
+    print("PASS  speaker-notes (notesMaster + notesSlides + LibreOffice ODP notes round-trip + deterministic verified)")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="visideck-pptx-test-") as td:
         tmp = Path(td)
@@ -232,6 +341,7 @@ def main() -> int:
         check_fixture(cli, tmp, "two-slides-body-v2.vdeck", EXPECTED_TWO_SLIDES)
         check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
         check_bullets_and_escaping(cli, tmp)
+        check_speaker_notes(cli, tmp)
     return 0
 
 
