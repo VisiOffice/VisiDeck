@@ -184,6 +184,8 @@ test_export_pptx_deterministic_bullets_and_xml_escaping :: proc(t: ^testing.T) {
 	}
 	defer deck.destroy(&d)
 
+	testing.expect(t, deck.set_default_font(&d, "Liberation Serif", {}).changed)
+	testing.expect(t, deck.set_theme(&d, .Office_Dark, {}).changed)
 	order, count := deck.slide_order(&d)
 	testing.expect_value(t, count, 2)
 	body0, _ := deck.find_body(&d, order[0])
@@ -224,6 +226,7 @@ test_export_pptx_deterministic_bullets_and_xml_escaping :: proc(t: ^testing.T) {
 	}) {
 		testing.expectf(t, strings.contains(raw, entry), "missing PPTX entry %q", entry)
 	}
+	testing.expect(t, strings.contains(raw, `<a:lvl2pPr><a:defRPr sz="2200"><a:solidFill><a:srgbClr val="D9DFEA"/></a:solidFill><a:latin typeface="Liberation Serif"/></a:defRPr></a:lvl2pPr>`))
 	// Stored ZIP contains XML verbatim: check escaping, UTF-8, bullets, and levels.
 	testing.expect(t, strings.contains(raw, "Zoë &amp; Café &lt;Q4&gt;"))
 	testing.expect(t, strings.contains(raw, "Next &quot;Steps&quot; &amp; &apos;Notes&apos;"))

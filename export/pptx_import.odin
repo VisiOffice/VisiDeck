@@ -311,6 +311,9 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					}
 					has_placeholder = true
 					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
+				} else if !import_graphic(doc, id, rect, d, s) {
+					// Some producers attach an empty text body to a graphic.
+					return false
 				}
 			}
 		}

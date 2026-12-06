@@ -611,11 +611,17 @@ write_latin :: proc(b:^strings.Builder,name:string) {
 }
 
 write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, fonts:^deck.Font_Table, bullets := false) {
-	fmt.sbprintf(b,`<a:lstStyle><a:lvl1pPr><a:defRPr sz="%d"><a:solidFill>`,size)
-	write_srgb_clr(b,color)
-	strings.write_string(b,"</a:solidFill>")
-	write_latin(b,deck.font_name(fonts,fonts.default_family))
-	strings.write_string(b,"</a:defRPr></a:lvl1pPr></a:lstStyle>")
+	// Each DrawingML list level inherits independently from the slide master.
+	// Body bullets can use all nine. Other text only uses the first level.
+	strings.write_string(b, "<a:lstStyle>")
+	for level in 1 ..= (bullets ? 9 : 1) {
+		fmt.sbprintf(b, `<a:lvl%dpPr><a:defRPr sz="%d"><a:solidFill>`, level, size)
+		write_srgb_clr(b, color)
+		strings.write_string(b, "</a:solidFill>")
+		write_latin(b, deck.font_name(fonts, fonts.default_family))
+		fmt.sbprintf(b, "</a:defRPr></a:lvl%dpPr>", level)
+	}
+	strings.write_string(b, "</a:lstStyle>")
 	text := string(field.text)
 	start, paragraph := 0, 0
 	for {

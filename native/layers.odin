@@ -110,7 +110,9 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
 		w.box_styles_used += 1
 		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, f32(box.default_points)*sheet.width/960), valign = .Top, align = .Left}}
-		set_styled(w,at,id,f.format,sheet.width/960,w.label_styles[at].style.font_size.? or_else 0,len(f.text))
+		// Read-only labels already use the box default from their label style.
+		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
+		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text))
 		if view == .Editor {
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = 3, handle_size = BOX_HANDLE_SIZE}
