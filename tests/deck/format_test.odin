@@ -148,7 +148,7 @@ test_v8_box_defaults_and_v9_appearance_round_trip :: proc(t:^testing.T) {
 @(test)
 test_list_change_preserves_each_paragraph_format_and_history :: proc(t: ^testing.T) {
 	d: deck.Deck
-	testing.expect_value(t, deck.init(&d, {"List"}), deck.Error.None)
+	testing.expect_value(t, deck.init(&d, {"List", "Second"}), deck.Error.None)
 	defer deck.destroy(&d)
 	f := &deck.slide_by_id(&d, d.order[0]).body
 	id := f.info.id
