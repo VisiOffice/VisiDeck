@@ -195,8 +195,8 @@ Menus :: struct {
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
 	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
-	rows:       [OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
-	row_items:  [OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
+	rows:       [2*OUTLINE_PAGE_SIZE]sdlhost.Context_Menu,
+	row_items:  [2*OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
 }
 
 // command_id is where the window keeps the ID of a command's menu item.
@@ -508,10 +508,10 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
-	for row in w.menus.rows {
+	for row, slot in w.menus.rows {
 		for item, i in row.items {
 			if item.info.id == id {
-				title, err := deck.snapshot(w.doc, row.target_id)
+				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
 				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
 			}
 		}
@@ -575,6 +575,16 @@ menus_sync :: proc(w: ^Window) {
 			}
 		}
 		w.menus.rows[slot] = {target_id = field.title, items = w.menus.row_items[slot][:]}
+		// The slide number is the keyboard focus target for the same thumbnail.
+		alias := slot + OUTLINE_PAGE_SIZE
+		roles := [Slide_Command]string{.Duplicate="thumbnail.duplicate_slide", .Delete="thumbnail.delete_slide", .Move_Up="thumbnail.move_up", .Move_Down="thumbnail.move_down"}
+		for cmd in Slide_Command {
+			item := w.menus.row_items[slot][int(cmd)]
+			item.info = {id=item.info.id ~ w.thumbs.mask, role=roles[cmd]}
+			w.menus.row_items[alias][int(cmd)] = item
+		}
+		s := deck.slide_by_id(w.doc, slide)
+		w.menus.rows[alias] = {target_id=s.notes.info.id ~ w.thumbs.mask, items=w.menus.row_items[alias][:]}
 	}
 	file_sync(w)
 }

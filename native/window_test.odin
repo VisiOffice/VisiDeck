@@ -23,11 +23,17 @@ Fixture :: struct {
 	chooser_start_path: string,
 }
 
+test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
+	storage := new(Canvas_Storage)
+	testing.cleanup(t, proc(data: rawptr) {free((^Canvas_Storage)(data))}, storage)
+	return storage
+}
+
 start :: proc(t: ^testing.T, f: ^Fixture) -> bool {
 	if !testing.expect_value(t, deck.init(&f.doc, {FIRST, SECOND}), deck.Error.None) {
 		return false
 	}
-	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+	if !testing.expect(t, window_init(&f.window, &f.doc, test_canvas_storage(t))) {
 		return false
 	}
 	order, _ := deck.slide_order(&f.doc)
@@ -288,7 +294,7 @@ start_loaded :: proc(t: ^testing.T, f: ^Fixture, slides: [deck.SLIDE_COUNT]Saved
 	if !testing.expect_value(t, deck.load(&f.doc, buf[:at]), deck.Codec_Error.None) {
 		return false
 	}
-	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+	if !testing.expect(t, window_init(&f.window, &f.doc, test_canvas_storage(t))) {
 		deck.destroy(&f.doc)
 		return false
 	}
@@ -353,7 +359,7 @@ expect_fields_map_to_their_titles :: proc(t: ^testing.T, f: ^Fixture, loc := #ca
 
 		// Both fields are the host's to edit, and both reach this title.
 		for field in ([]dagda.Object_Id{id, headline}) {
-			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), loc = loc)
+			testing.expect_value(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), field == headline, loc = loc)
 			mapped, maps := field_snapshot(&f.window, field)
 			testing.expect(t, maps, loc = loc)
 			testing.expect_value(t, mapped.object.id, id, loc = loc)
@@ -436,7 +442,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 	}
 	defer deck.destroy(&doc)
 	w: Window
-	if !testing.expect(t, window_init(&w, &doc), loc = loc) {
+	if !testing.expect(t, window_init(&w, &doc, test_canvas_storage(t)), loc = loc) {
 		return
 	}
 	count := len(want_titles)
@@ -448,7 +454,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 	// Agent discovery and the host's editable fields follow the count.
 	titles_offered, offered_count := offered(app)
 	testing.expect_value(t, offered_count, count, loc = loc)
-	testing.expect_value(t, editable_count(app), 1 + 2 * count, loc = loc)
+	testing.expect_value(t, editable_count(app), 2, loc = loc)
 	for title, i in want_titles {
 		testing.expect_value(t, titles_offered[i], title, loc = loc)
 	}
@@ -515,7 +521,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 		// Both fields are the host's to edit and reach this title. The
 		// title is an edit target; its headline is not.
 		for field in ([]dagda.Object_Id{title, headline}) {
-			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), loc = loc)
+			testing.expect_value(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), field == headline, loc = loc)
 			mapped, maps := field_snapshot(&w, field)
 			testing.expect(t, maps, loc = loc)
 			testing.expect_value(t, mapped.object.id, title, loc = loc)
@@ -658,9 +664,9 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	titles_offered, count := offered(app)
 	testing.expect_value(t, count, 3)
 	testing.expect_value(t, titles_offered, [deck.MAX_SLIDES]dagda.Object_Id{0 = a, 1 = b, 2 = c})
-	testing.expect_value(t, editable_count(app), 1 + 6)
-	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, c))
-	testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline))
+	testing.expect_value(t, editable_count(app), 2)
+	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, c))
+	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline))
 	testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, f.window.slide_id))
 	revision, known := app.edits.revision_of(app.edits.user_data, c)
 	testing.expect(t, known)
@@ -695,7 +701,7 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 	testing.expect_value(t, headline_id(&f.window, c), headline)
 	_, count = offered(app)
 	testing.expect_value(t, count, 4)
-	testing.expect_value(t, editable_count(app), 1 + 8)
+	testing.expect_value(t, editable_count(app), 2)
 	rows: [deck.MAX_SLIDES]dagda.Object_Id
 	rows[0], rows[1], rows[2], rows[3] = a, b, c, fourth.object.id
 	for n in 4 ..< deck.MAX_SLIDES {
@@ -705,9 +711,9 @@ test_slide_added_while_open_is_editable_through_the_hosts_lists :: proc(t: ^test
 		expect_resolves(t, &f.window, rows[:min(n + 1, OUTLINE_PAGE_SIZE)])
 		_, count = offered(app)
 		testing.expect_value(t, count, n + 1)
-		testing.expect_value(t, editable_count(app), 1 + 2 * (n + 1))
-		testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, more.object.id))
-		testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline_id(&f.window, more.object.id)))
+		testing.expect_value(t, editable_count(app), 2)
+		testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, more.object.id))
+		testing.expect(t, !sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, headline_id(&f.window, more.object.id)))
 	}
 	testing.expect(t, ids_of(&f.window, {a, b}) == before)
 	testing.expect_value(t, headline_id(&f.window, c), headline)
@@ -756,7 +762,7 @@ test_new_title_id_does_not_land_on_a_view_element :: proc(t: ^testing.T) {
 	// Each title's row and headline reach that title and no other.
 	for title in ([]dagda.Object_Id{2, 4, 6, 8}) {
 		for field in ([]dagda.Object_Id{title, headline_id(&f.window, title)}) {
-			testing.expect(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field))
+			testing.expect_value(t, sdlhost.text_edit_is_target(app.text_edit, app.editable_text_targets, field), field == f.window.editable[0])
 			mapped, maps := field_snapshot(&f.window, field)
 			testing.expect(t, maps)
 			testing.expect_value(t, mapped.object.id, title)
@@ -1035,7 +1041,7 @@ test_move_up_and_down_follow_the_selected_slide :: proc(t: ^testing.T) {
 		return
 	}
 	defer deck.destroy(&f.doc)
-	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+	if !testing.expect(t, window_init(&f.window, &f.doc, test_canvas_storage(t))) {
 		return
 	}
 	w := &f.window
@@ -1160,7 +1166,15 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 				}
 				for other in resolved.elements[:i] {
 					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY || el.info.role == "body.placeholder" || el.info.role == "title.placeholder") && other.info.role == ROLE_SLIDE
-					testing.expectf(t, on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
+					same_thumb := false
+					for slot in 0..<min(count,OUTLINE_PAGE_SIZE) {
+						tile := thumbnail_bounds(slot,count)
+						inside :: proc(r, t: dagda.Rect) -> bool {
+							return r.x >= t.x-0.01 && r.y >= t.y-0.01 && r.x+r.width <= t.x+t.width+0.01 && r.y+r.height <= t.y+t.height+0.01
+						}
+						if inside(el.canvas_bounds,tile) && inside(other.canvas_bounds,tile) { same_thumb = true; break }
+					}
+					testing.expectf(t, same_thumb || on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
 			}
 			page_start := position / OUTLINE_PAGE_SIZE * OUTLINE_PAGE_SIZE
@@ -1172,7 +1186,7 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 			testing.expect_value(t, mark.info.role, ROLE_SELECTED)
 			testing.expect_value(t, mark.canvas_bounds.y, row.canvas_bounds.y)
 			testing.expect_value(t, mark.canvas_bounds.height, row.canvas_bounds.height)
-			testing.expect_value(t, row.canvas_bounds.y, OUTLINE_ROW.y + f32(position - page_start) * (count > OUTLINE_PAGE_SIZE ? 36 : OUTLINE_ROW_STEP))
+			testing.expect_value(t, row.canvas_bounds.y, thumbnail_bounds(position-page_start, count).y)
 			if count == deck.SLIDE_COUNT && position == 0 {
 				first = placed(t, w, resolved)
 			}
@@ -1505,7 +1519,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect(t, found)
 		testing.expect_value(t, el.info.role, toolbar_roles[i])
 		testing.expect_value(t, el.kind == .Button, command_available(w, command))
-		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= OUTLINE_ROW.y)
+		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= OUTLINE_TOP)
 		testing.expect(t, el.canvas_bounds.x > left)
 		left = el.canvas_bounds.x + el.canvas_bounds.width
 	}
@@ -1517,7 +1531,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 			for id in w.toolbar_ids {
 				on_toolbar ||= el.info.id == id
 			}
-			testing.expectf(t, on_toolbar || el.info.id == w.status_present_id || el.info.id == w.status_notes_id, "%v is a button outside the toolbar and status bar", el.info)
+			testing.expectf(t, on_toolbar || el.info.role == "thumbnail.number" || el.info.id == w.status_present_id || el.info.id == w.status_notes_id, "%v is a button outside the toolbar and status bar", el.info)
 		}
 	}
 }
@@ -1662,18 +1676,18 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 		return
 	}
 	defer deck.destroy(&f.doc)
-	if !testing.expect(t, window_init(&f.window, &f.doc)) {
+	if !testing.expect(t, window_init(&f.window, &f.doc, test_canvas_storage(t))) {
 		return
 	}
 	w := &f.window
 	window_canvas(w)
 	app := window_app(w)
-	testing.expect_value(t, len(app.context_menus), OUTLINE_PAGE_SIZE)
+	testing.expect_value(t, len(app.context_menus), 2*OUTLINE_PAGE_SIZE)
 	labels := SLIDE_COMMAND_LABELS
 	roles := SLIDE_COMMAND_ROLES
 	// One menu per slide, aimed at its row; the rest aim at nothing.
 	aimed := 0
-	for row in app.context_menus {
+	for row in app.context_menus[:OUTLINE_PAGE_SIZE] {
 		if row.target_id == 0 {
 			for item in row.items {
 				testing.expect(t, !item.enabled)

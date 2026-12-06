@@ -1,5 +1,5 @@
-// The VisiDeck window as one Dagda canvas: one page of outline rows and
-// the selected slide's headline, both editable through Dagda's SDL host.
+// The VisiDeck window as one Dagda canvas: one page of thumbnails and
+// the selected slide’s editable headline and body.
 //
 // The host owns focus, the caret, selection, input-method composition
 // and painting. This file owns what is VisiDeck's: which slide is
@@ -24,20 +24,11 @@ AGENT :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Agent}
 
 WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
 
-// Across the top are the host's menu bar and, under it, the toolbar; see
-// menu.odin. Below them the window is two columns. The left one is the
-// outline. Its current page contains the selected slide. On multi-page
-// decks the rows are slightly shorter to leave room for the page buttons.
-//
-// These are where things are with the toolbar showing. With it hidden
-// the outline and slide are TOOLBAR_STEP higher; see content_lift.
+// Thumbnail geometry is in canvas units with the toolbar visible.
+// content_lift moves both the panel and the editor sheet up when it hides.
 OUTLINE_PAGE_SIZE :: 12
-OUTLINE_ROW :: dagda.Rect{x = 16, y = 80, width = 328, height = 36}
-OUTLINE_ROW_STEP :: f32(40)
-// A bar in the margin beside the selected slide's row. Rows look alike,
-// and in a long outline several can read the same, so the row itself
-// cannot say which slide is on the canvas.
-SELECTED_MARK :: dagda.Rect{x = 4, y = 80, width = 8, height = 36}
+OUTLINE_TOP :: f32(80)
+
 ADD_SLIDE_LABEL :: "Add Slide"
 DUPLICATE_LABEL :: "Duplicate"
 MOVE_UP_LABEL :: "Move Up"
@@ -233,11 +224,11 @@ ROLE_EXPORT_PPTX :: "deck.export_pptx"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
-// Room for one page of outline rows and its buttons, the mark beside the
+// Room for one page of thumbnails and its buttons, the mark beside the
 // selected one, the status bar, the acceptance readout, the slide sheet,
 // headline, body, notes pane and placeholder; then the toolbar. The menus
 // are not canvas elements: the host draws them.
-ELEMENT_COUNT :: 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -251,6 +242,7 @@ WINDOW_MAX_EDITS :: 3 * deck.MAX_SLIDES + 2 + (1 + len(bridge.SHAPE_EDITS)) * de
 
 Window :: struct {
 	shapes: Shape_View,
+	thumbs: Thumbnails,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	box: Box_Edit,
@@ -302,7 +294,7 @@ Window :: struct {
 	// Whether the speaker-notes pane is shown in the editor (kept for the session).
 	notes_shown: bool,
 	// Label styles borrowed by sdlhost.App.label_styles (slots 0..1 Present, slots 2..4 editor placeholders).
-	label_styles: [5]dagda.Label_Style_Entry,
+	label_styles: [THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE]dagda.Label_Style_Entry,
 	// The presentation, while there is one; see present.odin.
 	presenting:  bool,
 	present_focus_id: dagda.Object_Id,
@@ -339,16 +331,13 @@ Window :: struct {
 	// see file_lifecycle.odin.
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
-	// Every field the host may edit: each outline row, each headline, and the selected
-	// slide's body and speaker notes.
-	// The host holds the whole array, so the entries a smaller deck
-	// does not need repeat the first one, which changes nothing.
+	// Locally editable fields on the selected slide. The host borrows these slots.
 	multiline: [2]dagda.Object_Id,
-	editable:   [2 * deck.MAX_SLIDES + 2]dagda.Object_Id,
+	editable:   [3]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
-	elements:   [ELEMENT_COUNT]dagda.Canvas_Element,
+	elements:   []dagda.Canvas_Element,
 	position_buf: [32]u8,
 	debug_status_buf: [64]u8,
 }
@@ -442,7 +431,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &id
 		n += 1
 	}
-	for &color in w.box.decorations {
+	for &color in w.box.decorations[:BOX_DECORATIONS] {
 		color.role = .Selection
 		ids[n] = &color.id
 		n += 1
@@ -471,14 +460,15 @@ sync_view_ids :: proc(w: ^Window) {
 			used^[id^] = true
 		}
 	}
-	assign :: proc(id, next: ^dagda.Object_Id, reserved: ^deck.Ids, used: map[dagda.Object_Id]bool) {
+	assign :: proc(id, next: ^dagda.Object_Id, reserved: ^deck.Ids, used: ^map[dagda.Object_Id]bool) {
 		if id^ != 0 {
 			return
 		}
-		for used[next^] || deck.ids_has(reserved, u64(next^)) {
+		for used^[next^] || deck.ids_has(reserved, u64(next^)) {
 			next^ += 1
 		}
 		id^ = next^
+		used^[id^] = true
 		next^ += 1
 	}
 	for &field in w.fields[:w.count] {
@@ -491,14 +481,16 @@ sync_view_ids :: proc(w: ^Window) {
 		keep(id, &doc_ids, &used)
 	}
 	for &field in w.fields[:w.count] {
-		assign(&field.headline, &next, &doc_ids, used)
+		assign(&field.headline, &next, &doc_ids, &used)
 		for &id in field.row_ids {
-			assign(&id, &next, &doc_ids, used)
+			assign(&id, &next, &doc_ids, &used)
 		}
 	}
 	for id in view[:n] {
-		assign(id, &next, &doc_ids, used)
+		assign(id, &next, &doc_ids, &used)
 	}
+	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
+	thumbnail_namespace(w, &doc_ids, &used)
 }
 
 // window_sync brings the window's fields into line with the deck as it
@@ -535,30 +527,22 @@ window_sync :: proc(w: ^Window) {
 		w.selected = order[0]
 	}
 
-	for &id in w.editable {
-		id = w.fields[0].title
-	}
-	for field, i in w.fields[:count] {
-		w.editable[i] = field.title
-		w.editable[count + i] = field.headline
-	}
-	// Keep all titles advertised across page changes, along with the selected body and (when shown) notes.
 	body, _ := deck.find_body(w.doc, w.selected)
 	notes, _ := deck.find_notes(w.doc, w.selected)
-	w.multiline[0] = body.object.id
-	w.multiline[1] = notes.object.id
-	w.editable[2 * count] = body.object.id
-	if w.notes_shown {
-		w.editable[2 * count + 1] = notes.object.id
-	}
+	w.multiline = {body.object.id, notes.object.id}
+	w.editable = {w.fields[deck.slide_index(w.doc, w.selected)].headline, body.object.id,
+	              w.notes_shown ? notes.object.id : body.object.id}
 	for &entry in w.advertised[:w.edit_count] { entry = {} }
 	w.edit_count = bridge.advertise_into(w.doc, w.advertised[:], w.selected)
 	menus_sync(w)
 }
 
-window_init :: proc(w: ^Window, doc: ^deck.Deck) -> bool {
+window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bool {
 	w^ = {}
 	w.doc = doc
+	w.elements = storage.elements[:]
+	w.shapes.graphics = storage.graphics[:]
+	w.shapes.images = storage.images[:]
 	order, count := deck.slide_order(doc)
 	if count == 0 {
 		return false
@@ -873,6 +857,12 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	if action != .Activate {
 		return false
 	}
+	if !w.presenting && w.file.prompt == .None {
+		if s, field := deck.field_by_id(w.doc, id ~ w.thumbs.mask); field != nil && field == &s.notes {
+			w.selected, w.thumbs.navigating = s.id, true
+			return true
+		}
+	}
 	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
 		return true
 	}
@@ -928,7 +918,12 @@ outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	recovery_flush(w)
-	w.shapes.graphics, w.shapes.images, w.shapes.zones = {}, {}, {}
+	for i in 0 ..< THUMB_GRAPHIC_START + w.thumbs.graphics_used {
+		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
+	}
+	w.thumbs.graphics_used = 0
+	w.shapes.zones = {}
+	for &style in w.label_styles[THUMB_STYLES_START:] { style = {} }
 	window_sync(w)
 	if w.presenting {
 		w.slide_layout.slide = 0
@@ -949,14 +944,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	order, count := deck.slide_order(w.doc)
 	index, start, end := outline_page(w)
 	paged := count > OUTLINE_PAGE_SIZE
-	step := paged ? f32(36) : OUTLINE_ROW_STEP
-	for slide, i in order[start:end] {
-		title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)
-		row := OUTLINE_ROW
-		row.y += f32(i) * step
-		row.height = step - 4
-		w.elements[n] = {info = title.object, kind = .Label, text = title.text, bounds = row}
-		n += 1
+	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
+	body, _ := deck.find_body(w.doc, w.selected)
+	headline := headline_id(w, title.object.id)
+	box_sync(w, title, body, headline)
+	for slide, slot in order[start:end] {
+		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, count, w.elements[n:])
 	}
 	if paged {
 		w.elements[n] = {
@@ -972,18 +965,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		n += 1
 	}
-	mark := SELECTED_MARK
-	mark.y += f32(index - start) * step
-	mark.height = step - 4
-	w.elements[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Label, bounds = mark}
-	n += 1
 	slide_bounds := editor_slide_bounds(w)
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
-	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
-	body, _ := deck.find_body(w.doc, w.selected)
-	headline := headline_id(w, title.object.id)
-	box_sync(w, title, body, headline)
 	n += layout_hints(w, title, body, w.elements[n:])
 	if err == .None && headline != 0 {
 		w.elements[n] = {
@@ -1058,7 +1042,8 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
-	if ev.phase != .Press || !ev.has_target || !is_title(w, ev.target_id) {
+	if ev.phase == .Press { w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id) }
+	if ev.phase != .Press || !w.thumbs.navigating {
 		return box_changed
 	}
 	title, err := deck.snapshot(w.doc, ev.target_id)

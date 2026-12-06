@@ -37,7 +37,7 @@ only_entry :: proc(t: ^testing.T, dir, name: string, loc := #caller_location) {
 four :: proc(t: ^testing.T, f: ^Fixture) -> bool {
 	buf: [256]u8
 	doc := document(buf[:], {{5, 6, "Troisième — café"}, {3, 4, "b"}, {1, 2, "c"}, {7, 8, "Fourth slide"}})
-	return testing.expect_value(t, deck.load(&f.doc, doc), deck.Codec_Error.None) && testing.expect(t, window_init(&f.window, &f.doc))
+	return testing.expect_value(t, deck.load(&f.doc, doc), deck.Codec_Error.None) && testing.expect(t, window_init(&f.window, &f.doc, test_canvas_storage(t)))
 }
 
 @(test)

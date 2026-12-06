@@ -25,7 +25,7 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
 1. Launch **VisiDeck** from your applications menu or run `~/.local/bin/visideck`.
    The untitled deck starts with two slides.
 2. Click the first headline and replace it with your title. Click the body
-   below to add text. Select the second slide in the outline to edit it, or
+   below to add text. Click the second numbered thumbnail to select its slide, or
    choose **Slide > Add Slide** to add another.
 3. Choose **File > Save As** and enter a filename such as
    `First deck.vdeck` in the folder of your choice. **Ctrl+S** saves later

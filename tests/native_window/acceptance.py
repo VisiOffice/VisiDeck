@@ -292,10 +292,23 @@ def open_menu(window: "Window", agent: "Agent", text: str) -> dict:
     return title
 
 
+def thumbnail_title(agent, tile):
+    rows = agent.elements(TITLE_ROLE)
+    slot = next(i for i, row in enumerate(rows) if row["id"] == tile["id"])
+    return agent.elements("thumbnail.title")[slot]
+
+
+def assert_thumbnail_title(agent, image, tile, text):
+    label = thumbnail_title(agent, tile)
+    assert label["text"] == text and label["style"]["box"] == "none", label
+    if text:
+        assert any(max(p) < 170 for _, _, p in image.pixels(label["bounds"])), (label, image.path)
+
+
 def open_items(agent: "Agent") -> list[dict]:
     """The items of whichever menu is open, top to bottom: none when no
     menu is."""
-    items = [el for el in agent.elements() if el["role"] in COMMAND_MENUS or el["role"] in ROW_ROLES or el["role"] == "file.recent"]
+    items = [el for el in agent.elements() if el["role"] in COMMAND_MENUS or el["role"].replace("thumbnail.", "outline.") in ROW_ROLES or el["role"] == "file.recent"]
     return sorted((el for el in items if on_screen(el)), key=lambda el: el["bounds"]["y"])
 
 
@@ -447,10 +460,17 @@ class Acceptance:
         return self.agent.one(HEADLINE_ROLE)
 
     def click_boundary(self, el: dict, prefix: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            self.window.click(*middle(el))
+            self.window.settle()
+            el = self.headline()
         self.window.click(self.metrics.boundary_x(el, prefix), self.metrics.mid_y(el))
 
     def expect_painted(self, image: Image, el: dict, text: str) -> None:
         """The field's glyphs end where the painter would end this exact text."""
+        if el["role"] == TITLE_ROLE:
+            assert_thumbnail_title(self.agent, image, el, text)
+            return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         got = image.ink_right_edge(el["bounds"])
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
@@ -531,7 +551,7 @@ class Acceptance:
         revision += 1
         self.expect_title("agent-rename", CAFE, revision)
         before, after = "Caf|" + E_ACUTE + " menu", "Caf" + E_ACUTE + "| menu"
-        for view in (self.row, self.headline):
+        for view in (self.headline,):
             el = view()
             start, end = self.metrics.boundary_x(el, "Caf"), self.metrics.boundary_x(el, "Caf" + E_ACUTE)
             assert end - start >= 6, "the accented letter has no width to sweep across"
@@ -622,7 +642,7 @@ class Acceptance:
         print(f"[5] one commit at revision {r + 1}; the agent's commit at {r} was stale; one undo restored the title at {r + 2}")
 
     def conflicting_rename(self) -> None:
-        for view in (self.row, self.headline):
+        for view in (self.headline,):
             field = view()
             self.click_boundary(field, "Next")
             r = self.agent.revision(self.b)
@@ -665,9 +685,9 @@ class Acceptance:
         self.click_boundary(headline, "Next")
         self.window.preedit("ab")
         # A click in the other field for the same title leaves the composition where it is.
-        self.click_boundary(row, "Ne")
-        image = self.window.screenshot("click-other-field-while-composing")
-        assert image.count(headline["bounds"], PREEDIT_BG) > 20 and image.count(row["bounds"], FOCUS_BORDER) == 0
+        self.window.click(*middle(row))
+        image = self.window.screenshot("click-thumbnail-while-composing")
+        assert image.count(headline["bounds"], PREEDIT_BG) == 0 and self.agent.status() == status
         # A click in the composing field cancels the preedit and places the caret.
         self.click_boundary(headline, "Next ")
         image = self.window.screenshot("click-same-field-while-composing")
@@ -718,9 +738,16 @@ class HighIds:
         return self.agent.one(HEADLINE_ROLE)
 
     def click_boundary(self, el: dict, prefix: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            self.window.click(*middle(el))
+            self.window.settle()
+            el = self.headline()
         self.window.click(self.metrics.boundary_x(el, prefix), self.metrics.mid_y(el))
 
     def painted(self, image: Image, el: dict, text: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            assert_thumbnail_title(self.agent, image, el, text)
+            return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         got = image.ink_right_edge(el["bounds"])
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
@@ -847,6 +874,9 @@ class FourSlides:
         self.titles = [title for _, title, _ in FOUR]
 
     def painted(self, image: Image, el: dict, text: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            assert_thumbnail_title(self.agent, image, el, text)
+            return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         if want > el["bounds"]["x"] + el["bounds"]["width"]:
             return  # wider than its field; the host does not clip, so there is no edge to find inside it
@@ -887,7 +917,7 @@ class FourSlides:
 
         # Select slide 7 by its outline row, the fourth.
         row = self.agent.title(8)
-        self.window.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        self.window.click(*middle(row))
         self.expect("slide-7-selected", 8, texts, revisions, 0)
 
         # Edit title 8 from the canvas headline.
@@ -957,7 +987,7 @@ class MoveSlide(FourSlides):
 
         # Select slide 7, the last: it cannot go down.
         row = agent.title(8)
-        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        w.click(*middle(row))
         self.headline_id = agent.one(HEADLINE_ROLE)["id"]
         self.state("move-selected-last", [6, 4, 2, 8], deck_revision, texts, ones, 0)
         self.available(up=True, down=False)
@@ -1103,7 +1133,7 @@ class SaveDocument(MoveSlide):
 
         # Move slide 7 up once and rename its title in the headline.
         row = agent.title(8)
-        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        w.click(*middle(row))
         self.headline_id = agent.one(HEADLINE_ROLE)["id"]
         self.click_middle(agent.one(MOVE_UP_ROLE))
         self.state("save-moved", [6, 4, 8, 2], 2, texts, ones, 0)
@@ -1157,7 +1187,7 @@ class SaveDocument(MoveSlide):
         texts[8] = self.RENAMED
         on_disk = path.read_bytes()
         row = agent.title(8)
-        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        w.click(*middle(row))
         self.headline_id = agent.one(HEADLINE_ROLE)["id"]
         headline = agent.one(HEADLINE_ROLE)
         w.click(self.metrics.boundary_x(headline, "Quatr"), self.metrics.mid_y(headline))
@@ -1252,9 +1282,7 @@ class SixSlides:
             assert self.agent.one(HEADLINE_ROLE)["text"] == selected, self.agent.one(HEADLINE_ROLE)
         image = self.window.screenshot(f"six-slides-{name}")
         for el in self.agent.elements(TITLE_ROLE):
-            want_edge = self.metrics.text_x(el) + self.metrics.width(el, el["text"])
-            got = image.ink_right_edge(el["bounds"])
-            assert abs(got - want_edge) <= 4, f"row {el['id']} does not paint {el['text']!r}: ink ends at {got}, want {want_edge:.1f} ({image.path})"
+            assert_thumbnail_title(self.agent, image, el, el["text"])
 
     def edit(self, path: Path) -> None:
         w, agent = self.window, self.agent
@@ -1266,7 +1294,7 @@ class SixSlides:
         # Select the sixth slide from its row.
         row = agent.title(10)
         assert row == agent.elements(TITLE_ROLE)[5], "title 10 is not the sixth row"
-        w.click(self.metrics.boundary_x(row, row["text"]), self.metrics.mid_y(row))
+        w.click(*middle(row))
         headline = agent.one(HEADLINE_ROLE)
         assert headline["text"] == "Next steps", headline
         up, down = agent.one(MOVE_UP_ROLE), agent.one(MOVE_DOWN_ROLE)
@@ -1448,7 +1476,7 @@ class SaveAs(SaveDocument):
         texts = {title: text for _, title, text in FOUR}
         assert self.save_kind() == "button"
         row = agent.title(8)
-        w.click(self.metrics.boundary_x(row, texts[8]), self.metrics.mid_y(row))
+        w.click(*middle(row))
         self.type_in_headline("Fourth", "!")
         deadline = time.monotonic() + 5
         while agent.title(8)["text"] != "Fourth! slide":
@@ -1551,6 +1579,9 @@ class LiveAdd:
         self.expected_title = expected_title
 
     def painted(self, image: Image, el: dict, text: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            assert_thumbnail_title(self.agent, image, el, text)
+            return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         got = image.ink_right_edge(el["bounds"])
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
@@ -1578,7 +1609,7 @@ class LiveAdd:
 
         # Select the second slide, select "steps" in its headline and compose over it.
         row_b = agent.title(b)
-        w.click(self.metrics.boundary_x(row_b, b_text), self.metrics.mid_y(row_b))
+        w.click(*middle(row_b))
         headline = agent.one(HEADLINE_ROLE)
         assert headline["text"] == b_text and headline["id"] not in (a, b), headline
         w.click(self.metrics.boundary_x(headline, "Next "), self.metrics.mid_y(headline))
@@ -1635,7 +1666,7 @@ class LiveAdd:
 
         # Select the new row and type in its headline.
         row_new = agent.title(new)
-        w.click(self.metrics.boundary_x(row_new, self.ADDED), self.metrics.mid_y(row_new))
+        w.click(*middle(row_new))
         new_headline = agent.one(HEADLINE_ROLE)
         assert new_headline["text"].encode() == self.ADDED.encode(), new_headline
         assert new_headline["id"] not in (a, b, new, headline["id"], *view_ids.values()), new_headline
@@ -1669,6 +1700,11 @@ CAPACITY = 200
 PAGE_SIZE = 12
 
 
+def rects_overlap(a, b):
+    return (max(a["x"], b["x"]) < min(a["x"]+a["width"], b["x"]+b["width"]) and
+            max(a["y"], b["y"]) < min(a["y"]+a["height"], b["y"]+b["height"]))
+
+
 def outline_fits(agent: Agent) -> None:
     """Every slide has a row that is wholly on screen, the rows run top to
     bottom without touching, the last ends above the status line, and
@@ -1678,14 +1714,14 @@ def outline_fits(agent: Agent) -> None:
     status = agent.one(POSITION_ROLE)
     for el in rows:
         assert el["visible_canvas_bounds"] == el["canvas_bounds"], f"a row is partly off screen: {el}"
-    for above, below in zip(rows, rows[1:]):
-        assert above["bounds"]["y"] + above["bounds"]["height"] <= below["bounds"]["y"], (above, below)
+    for i, row in enumerate(rows):
+        assert all(not rects_overlap(row["bounds"], other["bounds"]) for other in rows[:i]), row
     assert rows[-1]["bounds"]["y"] + rows[-1]["bounds"]["height"] <= status["bounds"]["y"], "the outline runs into the status line"
     # The mark in the margin is beside the row of the slide on the canvas.
     mark = agent.one("outline.selected")
-    beside = [el for el in rows if el["bounds"]["y"] == mark["bounds"]["y"]]
+    beside = [el for el in rows if el["bounds"] == mark["bounds"]]
     assert len(beside) == 1 and beside[0]["text"] == agent.one(HEADLINE_ROLE)["text"], (mark, beside)
-    assert mark["bounds"]["x"] + mark["bounds"]["width"] <= beside[0]["bounds"]["x"], mark
+    assert mark["kind"] == "frame", mark
     top = rows[0]["bounds"]["y"]
     titles = agent.elements(MENU_TITLE_ROLE)
     assert [el["text"] for el in titles] == ["File", "Edit", "View", "Slide", "Insert", "Design"], titles
@@ -1712,6 +1748,9 @@ class AddButton:
         self.window, self.agent, self.metrics = window, agent, metrics
 
     def painted(self, image: Image, el: dict, text: str) -> None:
+        if el["role"] == TITLE_ROLE:
+            assert_thumbnail_title(self.agent, image, el, text)
+            return
         want = self.metrics.text_x(el) + self.metrics.width(el, text)
         got = image.ink_right_edge(el["bounds"])
         assert abs(got - want) <= 4, f"{el['role']} does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
@@ -1814,7 +1853,7 @@ class AddButton:
             self.click_middle(agent.one(ADD_ROLE))
             self.wait_rows(count)
             rows = agent.elements(TITLE_ROLE)
-            assert rows[:-1] == earlier, "adding a slide moved or changed an earlier row"
+            assert [(r["id"], r["text"]) for r in rows[:-1]] == [(r["id"], r["text"]) for r in earlier]
             assert rows[-1]["id"] == 2 * count and rows[-1]["text"] == UNTITLED, rows[-1]
             assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
             outline_fits(agent)
@@ -1826,9 +1865,12 @@ class AddButton:
         # controls on screen, and the first can be reached again.
         rows = agent.elements(TITLE_ROLE)
         last = rows[-1]
-        w.click(self.metrics.boundary_x(rows[0], rows[0]["text"]), self.metrics.mid_y(rows[0]))
+        w.click(*middle(rows[0]))
+        w.settle()
         assert agent.one(HEADLINE_ROLE)["text"] == rows[0]["text"]
-        w.click(self.metrics.boundary_x(last, UNTITLED), self.metrics.mid_y(last))
+        w.click(*middle(last))
+        w.settle()
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
         w.key("ctrl+a")
         w.text("Twelfth")
         assert agent.title(last["id"])["text"] == "Twelfth" and agent.one(HEADLINE_ROLE)["text"] == "Twelfth"
@@ -1884,7 +1926,7 @@ class ButtonWhileComposing(AddButton):
         w, agent = self.window, self.agent
         row = agent.title(4)
         assert row["text"] == "Next steps"
-        w.click(self.metrics.boundary_x(row, "Next steps"), self.metrics.mid_y(row))
+        w.click(*middle(row))
         headline = agent.one(HEADLINE_ROLE)
         assert headline["text"] == "Next steps", headline
         w.click(self.metrics.boundary_x(headline, "Next "), self.metrics.mid_y(headline))
@@ -1949,7 +1991,7 @@ class ButtonWhileComposing(AddButton):
         assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
         # Back on the original slide: the committed title, no preedit, nothing to undo.
         row = agent.title(4)
-        w.click(self.metrics.boundary_x(row, "Next steps"), self.metrics.mid_y(row))
+        w.click(*middle(row))
         back = agent.one(HEADLINE_ROLE)
         assert back["id"] == headline["id"] and back["text"] == "Next steps", back
         image = w.screenshot("person-add-back-on-original")
@@ -1970,7 +2012,7 @@ class ButtonWhileComposing(AddButton):
         assert agent.one(HEADLINE_ROLE)["text"] == UNTITLED
         # Clicking a row still selects its slide.
         row = agent.title(2)
-        w.click(self.metrics.boundary_x(row, "Quarterly"), self.metrics.mid_y(row))
+        w.click(*middle(row))
         assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
         assert self.titles()[2] == (6, UNTITLED, deck_revision + 1) and agent.status() == (deck_revision + 1, undo_depth)
         print(f"[keyboard] Shift+Tab to the button and one {key}: one slide (title 6 {UNTITLED!r}), selected; clicking a row afterwards selects that row's slide as before")
@@ -2031,9 +2073,7 @@ class Duplicate(AddButton):
     def marked_row(self) -> int:
         """Which row the mark in the margin is beside, counting from zero."""
         mark = self.agent.one("outline.selected")
-        ys = [el["bounds"]["y"] for el in self.agent.elements(TITLE_ROLE)]
-        assert mark["bounds"]["y"] in ys, (mark, ys)
-        return ys.index(mark["bounds"]["y"])
+        return next(i for i, el in enumerate(self.agent.elements(TITLE_ROLE)) if el["bounds"] == mark["bounds"])
 
     def edit(self, path: Path) -> None:
         w, agent = self.window, self.agent
@@ -2265,7 +2305,7 @@ class CompactMenu(Duplicate):
         for role in COMMAND_MENUS:
             (item,) = agent.elements(role)
             assert not on_screen(item), item
-        buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None]
+        buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None and el["role"] != "thumbnail.number"]
         assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present", STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
@@ -2277,7 +2317,7 @@ class CompactMenu(Duplicate):
         # From the first title, reverse traversal reaches the toolbar without
         # entering the body, where Tab and Shift+Tab now change indentation.
         deck_revision, depth = agent.status()
-        self.select(2)
+        w.click(*middle(agent.elements("thumbnail.number")[0]))
         w.key("shift+tab", 4)
         w.key("enter")
         self.wait_rows(7)
@@ -2497,12 +2537,15 @@ class CompactMenu(Duplicate):
         first = self.order()[0]
         row = agent.title(first)
         text = row["text"]
-        w.click(self.metrics.boundary_x(row, text), self.metrics.mid_y(row))
-        w.key("ctrl+a")
-        w.key("right")
+        # Tab backwards from the headline through the enabled page controls
+        # and the numbered thumbnails to focus the first slide number.
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("shift+tab", len(self.order()))
         w.key("shift+f10")
         w.settle()
-        self.expect_popup(row, ("button", "label", "button", "button"))
+        items = open_items(agent)
+        assert [el["text"] for el in items] == list(ROW_TEXTS), items
+        assert [el["kind"] for el in items] == ["button", "label", "button", "button"]
         deck_revision, depth = agent.status()
         w.key("down")
         w.key("up")
@@ -2511,8 +2554,8 @@ class CompactMenu(Duplicate):
         assert self.closed() and agent.status() == (deck_revision, depth)
         w.text("!")
         w.settle()
-        assert agent.title(first)["text"] == text + "!", agent.title(first)
-        print("[compact] Shift+F10 on the focused first row opened its menu beside it, Move Up unavailable; Down and Up moved between the two available items; Escape closed it and ! went to the end of the row's title")
+        assert agent.title(first)["text"] == text, "typing on a focused thumbnail edited the slide"
+        print("[compact] Shift+F10 on the focused first row opened its menu beside it, Move Up unavailable; Down and Up moved between the two available items; Escape closed it and typing left the title alone")
 
         # The last row: Move Down is unavailable, and the menu opens inside
         # the window however near the bottom it is.
@@ -2610,8 +2653,8 @@ def check_delete(window: Window, agent: Agent, metrics: Metrics) -> None:
         return [el["id"] for el in agent.elements(TITLE_ROLE)]
 
     def selected():
-        mark = agent.one("outline.selected")["bounds"]["y"]
-        return next(el["id"] for el in agent.elements(TITLE_ROLE) if el["bounds"]["y"] == mark)
+        mark = agent.one("outline.selected")["bounds"]
+        return next(el["id"] for el in agent.elements(TITLE_ROLE) if el["bounds"] == mark)
 
     # A, B, C. Delete B, then C at the end. Both undo operations
     # restore and select the original slide.
@@ -3540,6 +3583,92 @@ THEME_COLORS = {
     "Ocean": ("E4F5FA", "08354C", "154C61", "2087A2"),
     "Sand": ("F8EEDB", "452F1D", "63452F", "C78246"),
 }
+
+
+def check_thumbnails(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    doc = tmp / "thumbnail-panel.vdeck"
+    write_document(doc, [(2*i-1, 2*i, f"Slide {i}") for i in range(1, 201)])
+    chooser = tmp / "thumbnail-picture-choice"
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc, save_as_file=chooser)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def backgrounds():
+        return agent.elements("thumbnail.background")
+
+    def check_background(name):
+        rgb = tuple(bytes.fromhex(THEME_COLORS[name][0]))
+        image = w.screenshot("thumbnails-" + name.replace(" ", "-"))
+        sheets = backgrounds()
+        assert len(sheets) == PAGE_SIZE
+        for sheet in sheets:
+            b = sheet["bounds"]
+            assert abs(b["width"] - b["height"] * 16/9) < 1
+            assert image.count(b, rgb) > b["width"] * b["height"] / 2, sheet
+
+    try:
+        check_background("Office Light")
+        sheets = backgrounds()
+        tiles = agent.elements(TITLE_ROLE)
+        w.click(*middle(tiles[1]))
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 2"
+        assert agent.one("outline.selected")["bounds"] == sheets[1]["bounds"]
+        before = agent.status()
+        w.text("ignored")
+        w.settle()
+        assert agent.status() == before and agent.title(tiles[1]["id"])["text"] == "Slide 2"
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("ctrl+a")
+        w.text("Thumbnail title")
+        w.settle()
+        assert_thumbnail_title(agent, w.screenshot("thumbnail-typing"), tiles[1], "Thumbnail title")
+        command("design.ocean")
+        check_background("Ocean")
+
+        command("insert.rectangle")
+        mini = agent.one("thumbnail.rectangle")
+        accent = tuple(bytes.fromhex(THEME_COLORS["Ocean"][3]))
+        assert w.screenshot("thumbnail-shape").count(mini["bounds"], accent) > 10
+        x, y = middle(agent.one("shape.rectangle"))
+        dx = agent.one(SLIDE_ROLE)["bounds"]["width"] / 8
+        w.control(f"down {x} {y}")
+        w.control(f"move {x+dx} {y}")
+        w.settle()
+        moved = agent.one("thumbnail.rectangle")["bounds"]
+        assert abs(moved["x"] - mini["bounds"]["x"] - sheets[1]["bounds"]["width"]/8) < 1
+        w.control(f"up {x+dx} {y}")
+        w.settle()
+        assert agent.one("thumbnail.rectangle")["bounds"] == moved
+        chooser.write_text(str(Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"))
+        command("insert.picture")
+        picture = agent.one("thumbnail.picture")
+        assert w.screenshot("thumbnail-picture").count(picture["bounds"], (226, 52, 131)) > 0
+
+        command(MOVE_UP_ROLE)
+        assert backgrounds()[0]["id"] == sheets[1]["id"]
+        assert agent.elements(TITLE_ROLE)[0]["id"] == tiles[1]["id"]
+        assert agent.one("thumbnail.rectangle")["id"] == mini["id"]
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.key("right")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1"
+        w.key("end")
+        w.settle()
+        assert [e["text"] for e in agent.elements("thumbnail.number")] == list(map(str, range(193, 201)))
+        assert len(backgrounds()) == 8 and not agent.any("thumbnail.rectangle")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 200"
+        w.key("pageup")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 188"
+        w.key("home")
+        w.settle()
+        assert backgrounds()[0]["id"] == sheets[1]["id"] and agent.one("thumbnail.picture")["id"] == picture["id"]
+    finally:
+        w.close()
+    print("[thumbnails] theme and shape pixels, live title and drag, embedded picture, selection, move and keyboard paging across 200 slides")
 
 
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -4859,6 +4988,7 @@ def main() -> int:
         check_bullet_editing(binary, client, sock, capture_dir)
         check_bullet_presentation(normal, client, sock, capture_dir, tmp)
         check_present_fullscreen_controls(binary, client, sock, capture_dir, tmp)
+        check_thumbnails(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)

@@ -100,7 +100,10 @@ run :: proc() -> int {
 	defer deck.destroy(&doc)
 
 	window: Window
-	if !window_init(&window, &doc) {
+	storage, storage_err := new(Canvas_Storage)
+	if storage_err != nil { return 1 }
+	defer free(storage)
+	if !window_init(&window, &doc, storage) {
 		fmt.eprintln("could not describe the deck to the window")
 		return 1
 	}

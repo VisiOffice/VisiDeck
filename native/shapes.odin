@@ -6,8 +6,8 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 Shape_View :: struct {
-	graphics: [deck.MAX_SLIDE_SHAPES+1]sdlhost.Graphic,
-	images: [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
+	graphics: []sdlhost.Graphic,
+	images: []sdlhost.Image_Source,
 	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
 	picture_slide: deck.Slide_Id,
@@ -91,7 +91,7 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	return false
 }
 
-shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out: []dagda.Canvas_Element, editor: bool) -> int {
+shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out: []dagda.Canvas_Element, editor: bool, thumbnail := false) -> int {
 	s := deck.slide_by_id(w.doc, slide)
 	if s == nil {
 		return 0
@@ -101,19 +101,30 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 	scale := sheet.width / deck.SLIDE_WIDTH_EMU
 	for sh, i in s.shapes {
 		rect := sh.rect
-		if editor && sh.id == w.box.drag.target.id {
+		if (editor || thumbnail) && sh.id == w.box.drag.target.id {
 			rect = w.box.drag.preview
 		}
-		out[i] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = deck.slide_bounds(rect, sheet)}
-		g := sdlhost.Graphic{id = sh.id, fill = sh.fill, stroke = sh.outline, stroke_width = f32(sh.outline_width)*scale,
+		id, role := sh.id, roles[sh.kind]
+		bounds := deck.slide_bounds(rect, sheet)
+		at := i
+		if thumbnail {
+			id = id ~ w.thumbs.mask
+			names := [deck.Shape_Kind]string{.Rectangle="thumbnail.rectangle", .Ellipse="thumbnail.ellipse", .Picture="thumbnail.picture", .Line="thumbnail.line"}
+			role = names[sh.kind]
+			bounds = thumbnail_clip(bounds, sheet)
+			at = THUMB_GRAPHIC_START + w.thumbs.graphics_used
+			w.thumbs.graphics_used += 1
+		}
+		out[i] = {info={id=id, role=role}, kind=kinds[sh.kind], bounds=bounds}
+		g := sdlhost.Graphic{id=id, fill = sh.fill, stroke = sh.outline, stroke_width = f32(sh.outline_width)*scale,
 			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},
 			end = {f32((sh.line_ends>>2)&1), f32((sh.line_ends>>3)&1)}}
 		if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
 			g.image_id = deck.get_u64(pic.hash[:], 0)
-			w.shapes.images[i] = {id = g.image_id, bytes = pic.bytes, format = pic.bytes[0]==0x89 ? .PNG : .JPEG}
+			w.shapes.images[at] = {id = g.image_id, bytes = pic.bytes, format = pic.bytes[0]==0x89 ? .PNG : .JPEG}
 		}
-		w.shapes.graphics[i] = g
+		w.shapes.graphics[at] = g
 		if editor {
 			w.shapes.zones[i+2] = {id = sh.id, band = 3, handle_size = BOX_HANDLE_SIZE}
 		}

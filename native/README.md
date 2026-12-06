@@ -1,12 +1,14 @@
 # VisiDeck native window (Linux)
 
-A window over the headless deck in `../deck`: an outline row for every
-slide's title, beside a fixed-aspect slide showing the selected slide's
-headline and multiline body. Dagda's SDL host (`sdlhost.run`) runs the window. VisiDeck describes
-the deck to it and takes finished edits back.
+The side panel previews the deck beside the selected slide. Each numbered
+thumbnail shows the theme, text boxes, shapes and embedded pictures. A blue
+frame marks the selection.
 
-- Click an outline row to select that slide and edit its title there.
-- Click the headline on the slide to edit the same title there.
+- Click a thumbnail to select its slide. Left and Right step through the
+  deck, Home and End select its endpoints, and Page Up and Page Down skip
+  twelve slides. Tab to a slide number and press Enter to select it.
+- Click the headline on the slide to edit its title. Its thumbnail updates
+  as you type.
 - Click the body below the headline to edit its text. Enter splits a line,
   Backspace at the beginning of a line joins it, and Ctrl+V pastes multiple
   lines in one undo step. The body retains its document ID across moves.
@@ -17,8 +19,8 @@ the deck to it and takes finished edits back.
   between menus; Enter runs the item; Escape closes the menu. A click on the
   title again, or anywhere else, closes it. However a menu closes, the
   keyboard is back where it was, with the caret and any composition.
-- Right-click an outline row, or press Shift+F10 while its title has the
-  keyboard, for Duplicate Slide, Move Up, Move Down and Delete Slide.
+- Right-click an outline row, or press Shift+F10 while its slide number has
+  keyboard focus, for Duplicate Slide, Move Up, Move Down and Delete Slide.
   Opening the menu leaves the current slide selected.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
   "Untitled slide". It is selected, so its headline is on the slide to click
@@ -131,8 +133,8 @@ use the platform file picker. Save As suggests `.vdeck` and adds it to a name
 without an extension. Older `.visideck` files still open and Save keeps their
 original paths.
 
-A document holds 1 to 200 slides. The outline shows up to twelve rows in
-presentation order. For larger decks, Page Up and Page Down select the
+A document holds 1 to 200 slides. The panel shows up to twelve previews in presentation
+order, filling one column before the next. For larger decks, Page Up and Page Down select the
 corresponding row on the adjacent page, stopping at the last slide on a
 short final page. Each button is disabled at its end of the deck. The page
 follows the selection after adding, moving, deleting or restoring a slide.
@@ -196,8 +198,8 @@ move or end a presentation, which are the person's view and not the deck.
 
 Every outline row has a menu: Duplicate Slide, Move Up, Move Down and Delete Slide (roles
 `outline.duplicate_slide`, `outline.move_up`, `outline.move_down`, `outline.delete_slide`), acting on
-that row's slide. The window binds its twelve host menu slots to the visible
-rows. Each menu targets the slide's title ID and its commands keep their IDs
+that row's slide. The window binds menus to the visible thumbnails and slide numbers.
+The thumbnail targets the slide's title ID and its commands keep their IDs
 across reordering and paging. Dagda closes a popup if its row leaves the page.
 
 | Item | One activation | Available |

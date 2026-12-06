@@ -24,7 +24,7 @@ Box_Edit :: struct {
 	selected: dagda.Object_Id, // document field, including for the canvas headline
 	drag: Box_Drag,
 
-	decorations: [BOX_DECORATIONS]sdlhost.Decoration_Color,
+	decorations: [BOX_DECORATIONS+1]sdlhost.Decoration_Color,
 }
 
 // The fixed end of a resize stays fixed. Bounds use i64 because both ends
@@ -161,6 +161,7 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
+	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
 	if key == .Escape && w.slide_layout.slide != 0 {
 		w.slide_layout.slide = 0
 		return true
