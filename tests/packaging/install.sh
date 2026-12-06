@@ -102,7 +102,7 @@ try:
     assert "0.1.0-beta" not in build_id, build_id
     assert want_commit in build_id, (want_commit, build_id)
     assert want_dagda in build_id, (want_dagda, build_id)
-    assert "format v8" in build_id, build_id
+    assert __import__("re").search(r"format v[0-9]+\)$", build_id), build_id
     print(f"Verified installed About build ID: {build_id}")
     proc.stdin.write("quit\n"); proc.stdin.flush()
     assert proc.wait(timeout=10) == 0

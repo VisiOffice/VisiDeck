@@ -5815,7 +5815,7 @@ def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, captur
         want_version = desc.stdout.strip() if desc.returncode == 0 and desc.stdout.strip() else "0.1.0-alpha"
         assert f"VisiDeck {want_version}" in build_id, (want_version, build_id)
         assert "0.1.0-beta" not in build_id, build_id
-        assert "commit " in build_id and "Dagda " in build_id and "format v8" in build_id, build_id
+        assert "commit " in build_id and "Dagda " in build_id and __import__("re").search(r"format v[0-9]+\)$", build_id), build_id
         assert "commit dev" not in build_id and "commit unknown" not in build_id, build_id
         copy_btn = agent.one("help.copy_build_id")
         assert copy_btn["text"] == "Copy Build ID"

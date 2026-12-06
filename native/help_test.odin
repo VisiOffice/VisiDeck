@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "dagda:dagda"
@@ -108,7 +109,7 @@ test_help_about_dialog_and_copy_build_id :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(build_id_el.text, VISIDECK_VERSION))
 	testing.expect(t, strings.contains(build_id_el.text, VISIDECK_COMMIT))
 	testing.expect(t, strings.contains(build_id_el.text, VISIDECK_DAGDA_VERSION))
-	testing.expect(t, strings.contains(build_id_el.text, "format v8"))
+	testing.expect(t, strings.contains(build_id_el.text, fmt.tprintf("format v%d", deck.FORMAT_VERSION)))
 
 	// Copy Build ID copies the exact build string and flips button label.
 	changed, handled := help_action(&f.window, help_id(&f.window, HELP_ID_COPY))
