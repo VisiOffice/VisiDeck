@@ -253,3 +253,93 @@ staged_save_keeps_image_bytes_alive_after_document_replacement :: proc(t: ^testi
 	testing.expect_value(t, deck.finish_staged_save(&stage), deck.Codec_Error.None)
 	testing.expect_value(t, string(stage.data), string(expected))
 }
+
+@(test)
+replace_picture_fits_frame_keeps_order_undoes_and_drops_unused_bytes :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	d := &f.d
+	png := #load("../fixtures/shape-tile.png", []u8)
+	jpeg := #load("../fixtures/shape-tile.jpg", []u8)
+	testing.expect_value(t, deck.picture_extension(png), ".png")
+	testing.expect_value(t, deck.picture_extension(jpeg), ".jpg")
+	testing.expect_value(t, deck.picture_extension([]u8{'n', 'o', 'p', 'e'}), "")
+
+	// Place a picture between two shapes to check layer order stability.
+	r1, e1 := deck.insert_shape(d, f.slides[0], {kind = .Rectangle, rect = {100_000, 100_000, 500_000, 500_000}}, PERSON)
+	testing.expect_value(t, e1, deck.Error.None)
+	orig_frame := deck.Box_Rect{1_000_000, 1_500_000, 4_000_000, 2_000_000}
+	pic_id, e2 := deck.insert_shape(d, f.slides[0], {kind = .Picture, rect = orig_frame}, PERSON, png)
+	testing.expect_value(t, e2, deck.Error.None)
+	r2, e3 := deck.insert_shape(d, f.slides[0], {kind = .Ellipse, rect = {2_000_000, 2_000_000, 500_000, 500_000}}, PERSON)
+	testing.expect_value(t, e3, deck.Error.None)
+	s := deck.slide_by_id(d, f.slides[0])
+	orig_layer := deck.layer_index(s, pic_id)
+	_, sh, _ := deck.find_shape(d, pic_id)
+	orig_rev := sh.revision
+	orig_hash := sh.image
+	testing.expect_value(t, orig_hash, deck.picture_hash(png))
+
+	// Invalid bytes and stale revision are rejected without changing the deck.
+	hist := deck.history_len(d)
+	bad := deck.replace_picture(d, {id = pic_id, base_revision = orig_rev}, transmute([]u8)string("not an image"), PERSON)
+	testing.expect_value(t, bad.err, deck.Error.Invalid_Position)
+	stale := deck.replace_picture(d, {id = pic_id, base_revision = orig_rev - 1}, jpeg, PERSON)
+	testing.expect_value(t, stale.err, deck.Error.Stale_Revision)
+	testing.expect_value(t, deck.history_len(d), hist)
+
+	// Non-picture shape is rejected.
+	_, rsh, _ := deck.find_shape(d, r1)
+	testing.expect_value(t, deck.replace_picture(d, {id = r1, base_revision = rsh.revision}, jpeg, PERSON).err, deck.Error.Unknown_Object)
+
+	// Replace PNG with JPEG in one undo step: keeps ID and layer order, fits JPEG's aspect inside orig_frame.
+	res := deck.replace_picture(d, {id = pic_id, base_revision = orig_rev}, jpeg, PERSON)
+	testing.expect_value(t, res.err, deck.Error.None)
+	testing.expect(t, res.changed)
+	testing.expect_value(t, deck.history_len(d), hist + 1)
+	testing.expect_value(t, deck.layer_index(s, pic_id), orig_layer)
+	testing.expect_value(t, deck.layer_index(s, r1), orig_layer - 1)
+	testing.expect_value(t, deck.layer_index(s, r2), orig_layer + 1)
+	_, sh, _ = deck.find_shape(d, pic_id)
+	testing.expect_value(t, sh.image, deck.picture_hash(jpeg))
+	jw, jh, jok := deck.picture_dimensions(jpeg)
+	testing.expect(t, jok)
+	testing.expect_value(t, sh.rect, deck.fit_picture_in_frame(orig_frame, jw, jh))
+	testing.expect(t, sh.rect.x >= orig_frame.x && sh.rect.y >= orig_frame.y)
+	testing.expect(t, sh.rect.x + sh.rect.width <= orig_frame.x + orig_frame.width)
+	testing.expect(t, sh.rect.y + sh.rect.height <= orig_frame.y + orig_frame.height)
+
+	// Saving drops the replaced PNG's bytes because no live shape references it.
+	saved, serr := deck.save(d)
+	defer delete(saved)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	reopened: deck.Deck
+	defer deck.destroy(&reopened)
+	testing.expect_value(t, deck.load(&reopened, saved), deck.Codec_Error.None)
+	testing.expect_value(t, len(reopened.pictures), 1)
+	testing.expect_value(t, reopened.pictures[0].hash, deck.picture_hash(jpeg))
+
+	// Undo restores the original PNG and frame in one step; a new edit drops the unreferenced JPEG from d.pictures.
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	_, sh, _ = deck.find_shape(d, pic_id)
+	testing.expect_value(t, sh.image, orig_hash)
+	testing.expect_value(t, sh.rect, orig_frame)
+	testing.expect_value(t, deck.layer_index(s, pic_id), orig_layer)
+	// Trigger clear_redo -> collect_pictures drops JPEG since nothing in live/deleted/history/redo uses it.
+	testing.expect_value(t, deck.commit(d, {id = s.title.info.id, base_revision = s.title.revision}, "Changed", PERSON).err, deck.Error.None)
+	testing.expect(t, deck.picture_by_hash(d, deck.picture_hash(jpeg)) == nil)
+	testing.expect(t, deck.picture_by_hash(d, orig_hash) != nil)
+
+	// Fill Slide crop is reset when replacing: the new picture fits inside the visible slide rect.
+	_, sh, _ = deck.find_shape(d, pic_id)
+	fill_res := deck.fill_slide(d, {id = pic_id, base_revision = sh.revision}, PERSON)
+	testing.expect_value(t, fill_res.err, deck.Error.None)
+	_, sh, _ = deck.find_shape(d, pic_id)
+	rep_res := deck.replace_picture(d, {id = pic_id, base_revision = sh.revision}, jpeg, PERSON)
+	testing.expect_value(t, rep_res.err, deck.Error.None)
+	_, sh, _ = deck.find_shape(d, pic_id)
+	testing.expect(t, sh.rect.x >= 0 && sh.rect.y >= 0)
+	testing.expect(t, sh.rect.x + sh.rect.width <= deck.SLIDE_WIDTH_EMU)
+	testing.expect(t, sh.rect.y + sh.rect.height <= deck.SLIDE_HEIGHT_EMU)
+}

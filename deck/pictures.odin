@@ -1,9 +1,35 @@
 package deck
 
+import "core:image"
 import "core:math"
 import "dagda:dagda"
 
 SLIDE_RECT :: Box_Rect{0, 0, SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU}
+
+picture_extension :: proc(bytes: []u8) -> string {
+	#partial switch image.which_bytes(bytes) {
+	case .PNG:  return ".png"
+	case .JPEG: return ".jpg"
+	}
+	return ""
+}
+
+// Fit an image of width x height pixels proportionally inside frame, centred
+// in that box so the replacement keeps its frame without distortion.
+fit_picture_in_frame :: proc(frame: Box_Rect, width, height: int) -> Box_Rect {
+	if frame.width <= 0 || frame.height <= 0 || width <= 0 || height <= 0 {
+		return frame
+	}
+	scale := min(f64(frame.width)/f64(width), f64(frame.height)/f64(height))
+	rw := clamp(i32(math.round(f64(width)*scale)), 1, frame.width)
+	rh := clamp(i32(math.round(f64(height)*scale)), 1, frame.height)
+	return {
+		x      = frame.x + (frame.width - rw)/2,
+		y      = frame.y + (frame.height - rh)/2,
+		width  = rw,
+		height = rh,
+	}
+}
 
 // The document stores the full image rectangle. A crop is its intersection
 // with the slide, regardless of how the picture arrived at this position.
@@ -33,6 +59,49 @@ fill_slide :: proc(d: ^Deck, target: dagda.Action_Target, actor: Actor) -> Commi
 	next := sh^
 	next.rect = r
 	return modify_shape(d, target, next, index, actor)
+}
+
+// Replace an existing picture's image in place as one undo step, keeping its
+// ID, layer order and visible frame (resetting any off-slide crop) while
+// preserving the replacement's aspect ratio inside that frame.
+replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, actor: Actor) -> Commit_Result {
+	s, sh, index := find_shape(d, target.id)
+	if sh == nil || sh.kind != .Picture { return {err = .Unknown_Object} }
+	if sh.revision != target.base_revision { return {err = .Stale_Revision, revision = sh.revision} }
+	if len(bytes) > MAX_PICTURE_BYTES { return {err = .Picture_Too_Large, revision = sh.revision} }
+	width, height, ok := picture_dimensions(bytes)
+	if !ok { return {err = .Invalid_Position, revision = sh.revision} }
+
+	new_hash := picture_hash(bytes)
+	frame := visible_picture_rect(sh.rect)
+	if frame.width <= 0 || frame.height <= 0 { frame = sh.rect }
+	next := sh^
+	next.image = new_hash
+	next.rect = fit_picture_in_frame(frame, width, height)
+	if !valid_shape(next) { return {err = .Invalid_Position, revision = sh.revision} }
+	if next == sh^ { return {revision = sh.revision} }
+
+	existing := picture_by_hash(d, new_hash)
+	add_asset := existing == nil
+	d.pictures.allocator = d.allocator
+	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
+		return {err = .Alloc_Failed}
+	}
+	if add_asset {
+		if reserve(&d.pictures, len(d.pictures)+1) != nil {
+			return {err = .Alloc_Failed}
+		}
+		data, e := make([]u8, len(bytes), d.allocator)
+		if e != nil {
+			return {err = .Alloc_Failed}
+		}
+		copy(data, bytes)
+		append(&d.pictures, Picture{hash = new_hash, bytes = data})
+	} else if existing.validation == .Pending {
+		existing.validation = .Verified
+	}
+	apply_shape_change(d, s, {slide = s.id, before = sh^, after = next, from = index, to = index}, actor, .Commit)
+	return {revision = d.revision, changed = true}
 }
 
 // Use the axis with the larger relative change. A side drag therefore
