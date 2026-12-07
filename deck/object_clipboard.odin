@@ -121,7 +121,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 			return 0, .Alloc_Failed
 		}
 		copy(bytes, pic.bytes)
-		append(&d.pictures, Picture{pic.hash, bytes})
+		append(&d.pictures, Picture{hash=pic.hash, bytes=bytes, validation=pic.validation})
 	}
 	for item in g.items { d.shape_ids[u64(item.id)] = true }
 	d.fonts, d.shape_cursor = table, id
