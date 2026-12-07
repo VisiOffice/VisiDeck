@@ -53,7 +53,7 @@ Help_State :: struct {
 	copied:        bool,
 	open_url:      proc(url: string) -> bool,
 	copy_text:     proc(text: string) -> bool,
-	shortcuts_buf: [2048]u8,
+	shortcuts_buf: [3072]u8,
 	build_id_buf:  [256]u8,
 }
 
@@ -267,6 +267,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	}
 	append_line(&b, standard_shortcut_label(.Undo), command_label(w, .Undo))
 	when ODIN_OS == .Darwin {
+		primary :: "Cmd+"
 		if app.on_redo != nil {
 			append_line(&b, "Cmd+Shift+Z", command_label(w, .Redo))
 		}
@@ -274,7 +275,15 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Cmd+X / Cmd+C / Cmd+V", "Cut / Copy / Paste")
 			append_line(&b, "Cmd+Shift+V", command_label(w, .Paste_Plain))
 		}
+		if app.command_palette.enabled {
+			append_line(&b, "Cmd+Shift+P", "Command Palette (: for slides)")
+			append_line(&b, "Cmd+/", "Shortcut Sheet")
+		}
+		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
+			append_line(&b, "Ctrl+F2", "Menu mnemonics & KeyTips")
+		}
 	} else when ODIN_OS == .Windows {
+		primary :: "Ctrl+"
 		if app.on_redo != nil {
 			append_line(&b, "Ctrl+Y", command_label(w, .Redo))
 		}
@@ -282,7 +291,15 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
+		if app.command_palette.enabled {
+			append_line(&b, "Ctrl+Shift+P", "Command Palette (: for slides)")
+			append_line(&b, "Ctrl+/", "Shortcut Sheet")
+		}
+		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
+			append_line(&b, "Alt", "Menu mnemonics & KeyTips")
+		}
 	} else {
+		primary :: "Ctrl+"
 		if app.on_redo != nil {
 			append_line(&b, "Ctrl+Shift+Z", command_label(w, .Redo))
 		}
@@ -290,17 +307,32 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
+		if app.command_palette.enabled {
+			append_line(&b, "Ctrl+Shift+P", "Command Palette (: for slides)")
+			append_line(&b, "Ctrl+/", "Shortcut Sheet")
+		}
+		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
+			append_line(&b, "Alt", "Menu mnemonics & KeyTips")
+		}
 	}
+	append_line(&b, primary + "M / " + primary + "D", "Add Slide / Duplicate Slide")
+	append_line(&b, "F5 / Shift+F5", "Present from First / Current Slide")
+	append_line(&b, primary + "L / E / R", "Align Left / Center / Right")
+	append_line(&b, primary + "Shift+, / .", "Smaller / Larger Text")
 
 	strings.write_string(&b, "\nSelected Object:\n")
 	for bind in BOX_KEY_BINDINGS {
 		append_line(&b, bind.name, bind.desc)
 	}
+	append_line(&b, "Tab / Shift+Tab", "Cycle slide objects (canvas)")
+	append_line(&b, primary + "Enter", "Next text field on slide")
 
 	strings.write_string(&b, "\nPresent:\n")
 	for bind in PRESENT_KEY_BINDINGS {
 		append_line(&b, bind.name, bind.desc)
 	}
+	append_line(&b, "B / W", "Black / white screen")
+	append_line(&b, "Number, Enter", "Jump to numbered slide")
 
 	strings.write_string(&b, "\nSlide Sorter:\n")
 	for bind in SORTER_KEY_BINDINGS {

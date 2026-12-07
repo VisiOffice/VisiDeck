@@ -275,6 +275,13 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	// Present is the person's view. As with its on-screen controls, driver
 	// edit actions cannot advance, blank or exit the running show.
 	if w.presenting && inv.origin == .Driver { return false }
+	// Context menu items mapped to a named action (so Dagda displays their
+	// shortcut) must still act on the right-clicked row or object.
+	if inv.source == .Control && inv.control != 0 {
+		if changed, handled := menu_context_action(w, inv.control, inv.origin); handled {
+			return changed
+		}
+	}
 	for cmd in Command {
 		if inv.name == action_name(cmd) {
 			return command_run(w, cmd, inv.origin)

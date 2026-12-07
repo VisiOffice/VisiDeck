@@ -362,7 +362,7 @@ Saving and reopening preserves the original markers, spaces and line breaks.
 
 ### Clipboard and paste
 
-Dagda v0.10.0's text editor reads and writes plain UTF-8 text on the clipboard
+Dagda's text editor reads and writes plain UTF-8 text on the clipboard
 (`SDL_GetClipboardText` / `SDL_SetClipboardText`, or an in-memory clipboard
 under `--control-stdin`), and exposes read-only binary MIME reads on desktop
 through `sdlhost.has_clipboard_data` / `sdlhost.clipboard_data`
@@ -471,13 +471,31 @@ Shift+F5 presents from the current slide. Ctrl+L/E/R aligns text and
 Ctrl+Shift+comma/period decreases/increases its size. In Present, B and W
 toggle black and white screens. Type a slide number and press Enter to jump.
 
-Dagda v0.9 reserves Tab for focus traversal and body indentation, and consumes
-Ctrl+Enter in a focused field. The object-cycle and next-placeholder actions
-can be rebound. Selecting a placeholder this way selects its frame. Following
-the selection with the typing caret requires [Dagda #251](https://github.com/dagda-framework/dagda/issues/251).
+Press **Ctrl+Shift+P** (`Cmd+Shift+P` on macOS) to open the **command palette**,
+which searches every VisiDeck action and runs it in the current context. Type
+`:` to switch to the **Go to slide** search mode, filter slides by number or
+title, and select the chosen slide. Press **Ctrl+/** (`Cmd+/`) for the live
+**shortcut sheet**, grouped by menu and updated whenever `keymap.json` changes.
 
-Menu-bar rows and toolbar tooltips show the active binding. Dagda currently
-omits binding hints from right-click menus. [Dagda #252](https://github.com/dagda-framework/dagda/issues/252)
+Tap **Alt** on Linux and Windows (**Ctrl+F2** on macOS) for menu-bar focus,
+underlined menu mnemonics (File **F**, Edit **E**, View **V**, Slide **S**,
+Insert **I**, Design **D**, Format **O**, Arrange **A**, Help **H**), and
+toolbar **KeyTips** (**Z** Undo, **Y** Redo, **N** Add Slide, **L** Layout,
+**P** Present, **M** Speaker Notes, **T…** text formatting, **G…** object
+arrangement). `Alt+<letter>` opens a top-level menu directly, and typing an
+item's mnemonic chooses it.
+
+On the canvas with no text field focused (after clicking the slide or selecting
+an object), **Tab** and **Shift+Tab** cycle the slide's visible objects in layer
+order. Inside a multiline body, **Tab** and **Shift+Tab** keep indenting and
+outdenting bullets; elsewhere they traverse keyboard focus. **Ctrl+Enter**
+(`Cmd+Enter` on macOS) moves editing focus to the next visible text field on the
+slide (title, body, then any independent text boxes) via
+`sdlhost.request_text_focus`, placing the caret at the end of its text.
+
+Menu-bar rows, toolbar tooltips, and right-click context menus whose items map
+to a named action (such as Duplicate Slide on an outline row) show the active
+binding and follow live user keymap edits.
 
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose

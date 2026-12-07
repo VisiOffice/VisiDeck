@@ -90,15 +90,37 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		aux_bind(k,.Select_Slide,s.notes.info.id ~ w.thumbs.mask,true,arg)
 		for alias in ([2]int{slot,slot+OUTLINE_PAGE_SIZE}) {
 			for item, i in w.menus.rows[alias].items {
-				aux_bind(k, Aux(int(Aux.Row_Duplicate)+i), item.info.id, item.enabled,arg)
+				cmd := Slide_Command(i)
+				if cmd == .Duplicate {
+					k.controls[k.used] = {id = item.info.id, action = action_name(.Duplicate)}
+					k.used += 1
+				} else if cmd == .Delete {
+					k.controls[k.used] = {id = item.info.id, action = action_name(.Delete)}
+					k.used += 1
+				} else if s.id == w.selected && (cmd == .Move_Up || cmd == .Move_Down) {
+					k.controls[k.used] = {id = item.info.id, action = action_name(cmd == .Move_Up ? .Move_Up : .Move_Down)}
+					k.used += 1
+				} else {
+					aux_bind(k, Aux(int(Aux.Row_Duplicate)+i), item.info.id, item.enabled, arg)
+				}
 			}
 		}
 	}
+	sel := deck.slide_by_id(w.doc, w.selected)
+	sel_headline := sel != nil ? headline_id(w, sel.title.info.id) : 0
+	active := active_box(w)
+	arrange := ARRANGE_COMMANDS
 	for row, j in w.menus.rows[2*OUTLINE_PAGE_SIZE:] {
 		if len(row.items) == 0 { continue }
+		target_doc := (sel != nil && row.target_id == sel_headline) ? sel.title.info.id : row.target_id
 		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+j][:], "%d", row.target_id)
 		for item, i in row.items {
-			aux_bind(k, Aux(int(Aux.Object_Front)+i), item.info.id, item.enabled,arg)
+			if target_doc != 0 && target_doc == active {
+				k.controls[k.used] = {id = item.info.id, action = action_name(arrange[i])}
+				k.used += 1
+			} else {
+				aux_bind(k, Aux(int(Aux.Object_Front)+i), item.info.id, item.enabled, arg)
+			}
 		}
 	}
 }

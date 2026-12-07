@@ -597,6 +597,29 @@ slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Comma
 	return false
 }
 
+menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if id == 0 {
+		return false, false
+	}
+	for row, slot in w.menus.rows {
+		for item, i in row.items {
+			if item.info.id == id {
+				if slot >= 2*OUTLINE_PAGE_SIZE {
+					s := deck.slide_by_id(w.doc, w.selected)
+					target := row.target_id
+					if target == headline_id(w, s.title.info.id) { target = s.title.info.id }
+					select_frame(w, target)
+					commands := ARRANGE_COMMANDS
+					return run_layer_command(w, target, commands[i], action_actor(origin)), true
+				}
+				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
+				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
+			}
+		}
+	}
+	return false, false
+}
+
 // menu_action handles an activation of a toolbar button, a menu bar item
 // or an outline row's menu item, from the person or a driver. handled is
 // false for any other ID.
@@ -620,23 +643,7 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
-	for row, slot in w.menus.rows {
-		for item, i in row.items {
-			if item.info.id == id {
-				if slot >= 2*OUTLINE_PAGE_SIZE {
-					s := deck.slide_by_id(w.doc, w.selected)
-					target := row.target_id
-					if target == headline_id(w, s.title.info.id) { target = s.title.info.id }
-					select_frame(w, target)
-					commands := ARRANGE_COMMANDS
-					return run_layer_command(w, target, commands[i], action_actor(origin)), true
-				}
-				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
-				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
-			}
-		}
-	}
-	return false, false
+	return menu_context_action(w, id, origin)
 }
 
 // menus_init points the menu bar's menus at their items. It runs once,
