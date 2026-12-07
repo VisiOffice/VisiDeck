@@ -81,11 +81,23 @@ inspect :: proc(path: string) -> (exists: bool, perm: os.Permissions, err: Error
 // perm when set_mode is true, syncs and closes it, and renames it over path.
 // On any failure before rename, path is untouched and the temporary file is removed.
 write_bytes :: proc(path: string, data: []u8, set_mode: bool, perm: os.Permissions) -> Error {
+	temp, err := stage_bytes(path, data, set_mode, perm)
+	if err != .None { return err }
+	defer delete(temp)
+	if os.rename(temp, path) != nil {
+		os.remove(temp)
+		return .Replace_Failed
+	}
+	return .None
+}
+
+// Write and sync a sibling temporary file without publishing it. The caller
+// owns the returned name and must rename or remove the file.
+stage_bytes :: proc(path: string, data: []u8, set_mode: bool, perm: os.Permissions) -> (string, Error) {
 	file, temp, created := create_temp(path)
 	if !created {
-		return .Create_Failed
+		return "", .Create_Failed
 	}
-	defer delete(temp)
 
 	failed := Error.None
 	written := 0
@@ -108,11 +120,8 @@ write_bytes :: proc(path: string, data: []u8, set_mode: bool, perm: os.Permissio
 	}
 	if failed != .None {
 		_ = os.remove(temp)
-		return failed
+		delete(temp)
+		return "", failed
 	}
-	if os.rename(temp, path) != nil {
-		_ = os.remove(temp)
-		return .Replace_Failed
-	}
-	return .None
+	return temp, .None
 }

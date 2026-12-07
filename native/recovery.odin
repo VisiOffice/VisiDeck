@@ -15,6 +15,7 @@ import "core:time"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
+import aw "../atomic_write"
 
 RECOVERY_DELAY :: 2 * time.Second
 RECOVERY_WRITE_ERROR :: "Could not write the recovery copy."
@@ -23,6 +24,16 @@ Recovery_Metadata :: struct {
 	original_path: string,
 	pid:           i32,
 	timestamp:     i64, // Unix nanoseconds
+}
+
+// The writer owns a snapshot, never a reference into the live deck. Only
+// cancellation, completion and the final renames need its mutex.
+Recovery_Write :: struct {
+	dir, original, path: string,
+	data: []u8,
+	handle: sdlhost.Rebuild_Handle,
+	mutex: sync.Mutex,
+	cancelled, done, ok: bool,
 }
 
 Recovery :: struct {
@@ -34,7 +45,10 @@ Recovery :: struct {
 	corrupt:     bool,
 	restored:    bool,
 
-	// Only the deadline and wake-up state are shared with the worker.
+	write:       Recovery_Write,
+	writer:      ^thread.Thread,
+
+	// The debounce worker shares only deadline and wake-up state.
 	mutex:       sync.Mutex,
 	cond:        sync.Cond,
 	deadline:    time.Tick,
@@ -156,6 +170,10 @@ recovery_destroy :: proc(w: ^Window) {
 		thread.join(r.worker)
 		thread.destroy(r.worker)
 	}
+	if r.writer != nil {
+		thread.join(r.writer)
+		recovery_release_write(r)
+	}
 	recovery_release_offer(r)
 	delete(r.owned)
 	w.recovery = nil
@@ -186,6 +204,11 @@ recovery_clear :: proc(w: ^Window) {
 	if file_message(w) == RECOVERY_WRITE_ERROR {
 		file_set_message(w, "")
 	}
+	if r.writer != nil {
+		sync.mutex_lock(&r.write.mutex)
+		r.write.cancelled = true
+		sync.mutex_unlock(&r.write.mutex)
+	}
 	if r.owned != "" {
 		if !recovery_remove(r.owned) {
 			file_set_message(w, "Could not remove the recovery copy.")
@@ -195,45 +218,76 @@ recovery_clear :: proc(w: ^Window) {
 	}
 }
 
-recovery_publish :: proc(w: ^Window, data: []u8) -> bool {
+recovery_write_target :: proc(w: ^Window) -> (job: Recovery_Write, ok: bool) {
 	r := w.recovery
-	if r.dir == "" {
-		return false
-	}
-	dir_err := os.mkdir_all(r.dir, {.Read_User, .Write_User, .Execute_User})
-	if dir_err != nil && dir_err != os.General_Error.Exist {
-		return false
-	}
-	original := recovery_absolute(w.path)
-	defer delete(original)
-	if w.path != "" && original == "" {
-		return false
-	}
-	prefix := recovery_prefix(original)
+	if r.dir == "" { return }
+	job.original = recovery_absolute(w.path)
+	if w.path != "" && job.original == "" { return }
+	prefix := recovery_prefix(job.original)
 	defer delete(prefix)
-	// The session suffix also isolates concurrent editors of the same file.
-	path := fmt.aprintf("%s/%s%d-%d%s", r.dir, prefix, os.get_pid(), r.session, DOCUMENT_EXTENSION)
-	defer delete(path)
-	meta := fmt.aprintf("%s.json", path)
+	job.dir, job.handle = r.dir, r.handle
+	job.path = fmt.aprintf("%s/%s%d-%d%s", r.dir, prefix, os.get_pid(), r.session, DOCUMENT_EXTENSION)
+	return job, true
+}
+
+recovery_publish :: proc(job: ^Recovery_Write, data: []u8) -> bool {
+	dir_err := os.mkdir_all(job.dir, {.Read_User, .Write_User, .Execute_User})
+	if dir_err != nil && dir_err != os.General_Error.Exist { return false }
+	meta := fmt.aprintf("%s.json", job.path)
 	defer delete(meta)
-	metadata := Recovery_Metadata{original, i32(os.get_pid()), time.time_to_unix_nano(time.now())}
+	metadata := Recovery_Metadata{job.original, i32(os.get_pid()), time.time_to_unix_nano(time.now())}
 	encoded, err := json.marshal(metadata)
 	defer delete(encoded)
-	if err != nil || save_atomic_bytes(meta, encoded, true, SAVE_TEMP_PERMISSIONS) != .None {
+	if err != nil { return false }
+
+	// Stage and fsync both files without holding a lock used by the UI.
+	side, side_err := aw.stage_bytes(meta, encoded, true, SAVE_TEMP_PERMISSIONS)
+	if side_err != .None { return false }
+	defer delete(side)
+	side_staged := true
+	defer if side_staged { os.remove(side) }
+	doc, doc_err := aw.stage_bytes(job.path, data, true, SAVE_TEMP_PERMISSIONS)
+	if doc_err != .None { return false }
+	defer delete(doc)
+	doc_staged := true
+	defer if doc_staged { os.remove(doc) }
+
+	// Save, Discard or New can cancel while staging. Once the document
+	// rename succeeds, its metadata is already visible to crash recovery.
+	sync.mutex_lock(&job.mutex)
+	defer sync.mutex_unlock(&job.mutex)
+	if job.cancelled || os.rename(side, meta) != nil { return false }
+	side_staged = false
+	if os.rename(doc, job.path) != nil {
+		if !os.exists(job.path) { os.remove(meta) }
 		return false
 	}
-	// The rename publishing the document is last. A reader always has the
-	// identity before it sees a copy and uses the copy's mtime for freshness.
-	if save_atomic_bytes(path, data, true, SAVE_TEMP_PERMISSIONS) != .None {
-		if r.owned == "" {
-			os.remove(meta)
-		}
-		return false
-	}
-	if r.owned == "" {
-		r.owned = strings.clone(path)
-	}
+	doc_staged = false
 	return true
+}
+
+recovery_write_worker :: proc(job: ^Recovery_Write) {
+	deck.finish_save_snapshot(job.data)
+	ok := recovery_publish(job, job.data)
+	sync.mutex_lock(&job.mutex)
+	job.done, job.ok = true, ok
+	sync.mutex_unlock(&job.mutex)
+	if job.handle.id != 0 { sdlhost.request_rebuild(job.handle) }
+}
+
+// Called on the window thread after joining.
+recovery_release_write :: proc(r: ^Recovery) {
+	thread.destroy(r.writer)
+	delete(r.write.data)
+	delete(r.write.original)
+	delete(r.write.path)
+	r.writer, r.write = nil, {}
+}
+
+recovery_write_failed :: proc(w: ^Window) {
+	file_set_message(w, RECOVERY_WRITE_ERROR)
+	// Preserve the earlier debounce for an edit made during the write.
+	if !w.recovery.pending { recovery_schedule(w.recovery, 30 * time.Second) }
 }
 
 recovery_flush :: proc(w: ^Window) {
@@ -245,22 +299,49 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 	if r == nil {
 		return
 	}
+	if r.writer != nil {
+		sync.mutex_lock(&r.write.mutex)
+		done, ok, cancelled := r.write.done, r.write.ok, r.write.cancelled
+		sync.mutex_unlock(&r.write.mutex)
+		if !done { return }
+		thread.join(r.writer)
+		recovery_release_write(r)
+		if !cancelled {
+			if !ok {
+				recovery_write_failed(w)
+			} else if file_message(w) == RECOVERY_WRITE_ERROR {
+				file_set_message(w, "")
+			}
+		}
+	}
 	sync.mutex_lock(&r.mutex)
 	due := r.pending && time.tick_diff(r.deadline, now) >= 0
 	if due {
 		r.pending = false
 	}
 	sync.mutex_unlock(&r.mutex)
-	if due {
-		data, err := deck.save(w.doc)
-		defer delete(data)
-		if err != .None || !recovery_publish(w, data) {
-			file_set_message(w, RECOVERY_WRITE_ERROR)
-			recovery_schedule(r, 30 * time.Second)
-		} else if file_message(w) == RECOVERY_WRITE_ERROR {
-			file_set_message(w, "")
-		}
+	if !due { return }
+	job, valid := recovery_write_target(w)
+	if !valid { recovery_write_failed(w); return }
+	data, err := deck.save_snapshot(w.doc)
+	if err != .None {
+		delete(job.original)
+		delete(job.path)
+		recovery_write_failed(w)
+		return
 	}
+	job.data = data
+	r.write = job
+	r.writer = thread.create_and_start_with_poly_data(&r.write, recovery_write_worker)
+	if r.writer == nil {
+		delete(job.original)
+		delete(job.path)
+		delete(data)
+		r.write = {}
+		recovery_write_failed(w)
+		return
+	}
+	if r.owned == "" { r.owned = strings.clone(job.path) }
 }
 
 recovery_alive :: proc(pid: i32) -> bool {
@@ -390,10 +471,14 @@ recovery_action :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 			return true
 		}
 		// Publish under our PID before releasing the dead session's copy.
-		if !recovery_publish(w, data) {
+		job, valid := recovery_write_target(w)
+		defer delete(job.original)
+		defer delete(job.path)
+		if !valid || !recovery_publish(&job, data) {
 			file_set_message(w, "Could not claim the recovery copy.")
 			return true
 		}
+		if r.owned == "" { r.owned = strings.clone(job.path) }
 		if deck.load(w.doc, data) != .None {
 			recovery_clear(w)
 			file_set_message(w, "Could not load the recovery copy.")

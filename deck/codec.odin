@@ -60,6 +60,7 @@
 package deck
 
 import "core:hash"
+import "core:mem"
 import "core:unicode/utf8"
 import "dagda:dagda"
 
@@ -220,6 +221,31 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 	if len(dst) < size {
 		return 0, .Buffer_Too_Small
 	}
+	write_document_payload(deck, dst[:size], used)
+	finish_save_snapshot(dst[:size])
+	return size, .None
+}
+
+// Capture an owned snapshot while the deck is stable. The caller may finish
+// its checksum on another thread and must delete the buffer after use.
+save_snapshot :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: Codec_Error) {
+	used := live_picture_hashes(deck) or_return
+	defer delete(used)
+	size := saved_size_with_pictures(deck, used) or_return
+	alloc_err: mem.Allocator_Error
+	data, alloc_err = non_zero_make([]u8, size, allocator)
+	if alloc_err != nil { return nil, .Alloc_Failed }
+	write_document_payload(deck, data, used)
+	return data, .None
+}
+
+finish_save_snapshot :: proc(data: []u8) {
+	at := len(data) - FORMAT_CHECKSUM_SIZE
+	put_u32(data, at, hash.crc32(data[:at]))
+}
+
+@(private = "file")
+write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool) {
 	at := copy(dst, FORMAT_MAGIC)
 	at = put_u32(dst, at, FORMAT_VERSION)
 	at = put_u32(dst, at, u32(deck.count))
@@ -257,9 +283,7 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 	}
 	at = write_fonts(dst,at,&deck.fonts)
 	dst[at] = u8(deck.theme) | (deck.fonts.count == 0 ? 0 : 128)
-	at += FORMAT_THEME_SIZE
-	at = put_u32(dst, at, hash.crc32(dst[:at]))
-	return at, .None
+	assert(at + FORMAT_THEME_SIZE + FORMAT_CHECKSUM_SIZE == len(dst))
 }
 
 // save returns the deck's document in a new buffer the caller owns and
@@ -267,17 +291,9 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 // saving does not advance any revision. The sizes are checked before
 // anything is allocated.
 save :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: Codec_Error) {
-	size := saved_size(deck) or_return
-	storage, alloc_err := make([]u8, size, allocator)
-	if alloc_err != nil {
-		return nil, .Alloc_Failed
-	}
-	written, save_err := save_into(deck, storage)
-	if save_err != .None {
-		delete(storage, allocator)
-		return nil, save_err
-	}
-	return storage[:written], .None
+	data = save_snapshot(deck, allocator) or_return
+	finish_save_snapshot(data)
+	return data, .None
 }
 
 // One slide of a parsed document. body is zero and body_text empty for

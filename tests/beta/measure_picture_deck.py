@@ -111,7 +111,7 @@ class MemorySampler:
 
 
 def parse_vdeck_full(path: Path) -> dict:
-    """Verify CRC-32 and parse all slides, text fields, picture refs, and assets from a v7 .vdeck."""
+    """Verify CRC-32 and parse all slides, text fields, picture refs, and assets from the v7 fixture or its v8/v9 save."""
     raw = path.read_bytes()
     if len(raw) < 21 or raw[:8] != b"VISIDECK":
         raise AssertionError(f"{path}: invalid magic")
@@ -120,8 +120,8 @@ def parse_vdeck_full(path: Path) -> dict:
     if stored_crc != actual_crc:
         raise AssertionError(f"{path}: CRC mismatch (stored={stored_crc:#x}, actual={actual_crc:#x})")
     version, count = struct.unpack_from("<II", raw, 8)
-    if version != 7:
-        raise AssertionError(f"{path}: expected format v7, got v{version}")
+    if version not in (7, 8, 9):
+        raise AssertionError(f"{path}: unsupported format v{version}")
     at = 16
     slides = []
     for _ in range(count):
@@ -143,7 +143,8 @@ def parse_vdeck_full(path: Path) -> dict:
         (raw_shapes,) = struct.unpack_from("<I", raw, at)
         at += 4
         formatted = (raw_shapes & 0x80000000) != 0
-        shape_count = raw_shapes & 0x7FFFFFFF if formatted else raw_shapes
+        has_layers = version >= 8 and bool(raw_shapes & 0x40000000)
+        shape_count = raw_shapes & (0x3FFFFFFF if version >= 8 else 0x7FFFFFFF)
         pic_hashes = []
         for _ in range(shape_count):
             sid, kind, _ends = struct.unpack_from("<QBB", raw, at)
@@ -154,7 +155,10 @@ def parse_vdeck_full(path: Path) -> dict:
         if formatted:
             for _ in range(3):
                 runs, aligns = struct.unpack_from("<II", raw, at)
-                at += 8 + runs * 9 + aligns * 5
+                at += 8 + runs * (16 if version >= 9 else 9) + aligns * 5
+        if has_layers:
+            layer_bytes, = struct.unpack_from("<I", raw, at)
+            at += 4 + layer_bytes
         slides.append({
             "slide_id": slide_id,
             "title_id": title_id,
@@ -167,6 +171,11 @@ def parse_vdeck_full(path: Path) -> dict:
             "picture_hashes": pic_hashes,
         })
     assets_end = len(raw) - 5  # 1 byte theme + 4 bytes CRC
+    theme = raw[assets_end]
+    if version >= 9 and theme & 0x80:
+        font_bytes, = struct.unpack_from("<I", raw, assets_end - 4)
+        assets_end -= 4 + font_bytes
+        theme &= 0x7f
     assets: dict[str, int] = {}
     while at < assets_end:
         h = raw[at : at + 32]
@@ -179,7 +188,6 @@ def parse_vdeck_full(path: Path) -> dict:
         assets[h.hex()] = alen
     if at != assets_end:
         raise AssertionError(f"{path}: trailing bytes before theme ({at} != {assets_end})")
-    theme = raw[assets_end]
     return {
         "bytes": len(raw),
         "version": version,
@@ -411,9 +419,24 @@ def main() -> int:
         baseline_type_stats = summarize_ms(baseline_type_samples)
         print(f"[bench] baseline typing done: median={baseline_type_stats['median_ms']} ms max={baseline_type_stats['max_ms']} ms", flush=True)
 
-        # 3. Typing latency while autosave runs:
-        #    Wait 2.04s after the preceding edit completes so recovery_worker wakes
-        #    and runs recovery_flush synchronously on the UI thread as our keystrokes arrive.
+        # Probe the event loop throughout a whole debounce and publication. A
+        # read-only request leaves the debounce deadline alone, unlike typing.
+        _, old_mtime = latest_recovery_mtime(recovery_dir, win.proc.pid, work_deck)
+        win.text(" ")
+        probes = []
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            probes.append(win.settle())
+            _, mtime = latest_recovery_mtime(recovery_dir, win.proc.pid, work_deck)
+            if mtime > old_mtime:
+                break
+            time.sleep(0.005)
+        else:
+            raise AssertionError("autosave never published during UI latency check")
+        max_pause = max(probes)
+        print(f"[bench] maximum UI round trip through autosave: {max_pause:.1f} ms", flush=True)
+
+        # 3. Typing near the next autosave deadline.
         print("[bench] 3/7 typing during autosave...", flush=True)
         _, prev_rec_mt = latest_recovery_mtime(recovery_dir, win.proc.pid, work_deck)
         win.text(" ")
@@ -596,6 +619,7 @@ def main() -> int:
                 "cold_open_listening_ms": round(win.listening_ms, 2),
                 "cold_open_ms": round(cold_open_ms, 2),
                 "first_editable_slide_ms": round(first_editable_ms, 2),
+                "autosave_ui_max_ms": round(max_pause, 2),
                 "typing_baseline": baseline_type_stats,
                 "typing_during_autosave": autosave_type_stats,
                 "drag_baseline": {
@@ -647,6 +671,7 @@ def main() -> int:
         print(f"Peak memory (VmHWM):     {m['memory_mib']['peak_vm_hwm_overall']:.1f} MiB (open RSS={m['memory_mib']['after_open_rss']:.1f} MiB, autosave RSS={m['memory_mib']['after_autosave_rss']:.1f} MiB, save RSS={m['memory_mib']['after_save_rss']:.1f} MiB)")
         print(f"Recovery (SIGKILL->save):write={m['recovery']['confirmed_write_elapsed_ms']:.1f} ms, restore={m['recovery']['restore_ms']:.1f} ms, resave={m['recovery']['resave_ms']:.1f} ms; {m['recovery']['distinct_pictures_verified']}/{manifest['distinct_pictures']} pictures & {m['recovery']['total_picture_refs_verified']}/{manifest['total_picture_refs']} refs intact")
         print(f"Report written to {args.report}")
+        assert max_pause < 150, f"autosave blocked the UI for {max_pause:.1f} ms (limit 150 ms)"
     return 0
 
 

@@ -146,7 +146,7 @@ test_notes_commit_triggers_autosave_recovery_and_dirty_state :: proc(t: ^testing
 	testing.expect(t, r.pending)
 
 	// Flush past the recovery delay and verify the recovery file holds the notes.
-	recovery_flush_due(w, time.tick_add(r.deadline, time.Millisecond))
+	finish_due_write(w, time.tick_add(r.deadline, time.Millisecond))
 	testing.expect(t, r.owned != "")
 
 	bytes, read_err := os.read_entire_file(r.owned, context.allocator)

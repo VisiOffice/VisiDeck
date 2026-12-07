@@ -7,8 +7,17 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import "core:thread"
 import "dagda:dagda"
 import deck "../deck"
+
+finish_due_write :: proc(w: ^Window, deadline: time.Tick) {
+	recovery_flush_due(w, deadline)
+	if writer := w.recovery.writer; writer != nil {
+		thread.join(writer)
+		recovery_flush(w)
+	}
+}
 
 @(test)
 test_recovery_debounce_and_save :: proc(t: ^testing.T) {
@@ -48,7 +57,7 @@ test_recovery_debounce_and_save :: proc(t: ^testing.T) {
 		recovery_flush_due(w, time.tick_add(r.deadline, -time.Millisecond))
 		testing.expect(t, r.owned == "" && r.pending)
 	}
-	recovery_flush_due(w, r.deadline)
+	finish_due_write(w, r.deadline)
 	if !testing.expect(t, r.owned != "" && !r.pending) {
 		return
 	}
@@ -79,7 +88,7 @@ test_recovery_debounce_and_save :: proc(t: ^testing.T) {
 	testing.expect_value(t, window_save_as_chosen(w, path, true), Save_Error.None)
 	testing.expect(t, !os.exists(untitled) && !os.exists(meta) && !window_is_dirty(w))
 	testing.expect(t, window_commit(w, f.a.object.id, "named"))
-	recovery_flush_due(w, r.deadline)
+	finish_due_write(w, r.deadline)
 	prefix := recovery_prefix(path)
 	defer delete(prefix)
 	_, name := os.split_path(r.owned)
@@ -116,7 +125,7 @@ test_recovery_ownership_age_and_corruption :: proc(t: ^testing.T) {
 	defer recovery_destroy(w)
 
 	testing.expect(t, window_commit(w, f.a.object.id, "from a crashed window"))
-	recovery_flush_due(w, r.deadline)
+	finish_due_write(w, r.deadline)
 	if !testing.expect(t, r.owned != "") {
 		return
 	}
@@ -220,7 +229,7 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 	// scheduled write even if the chosen file no longer exists.
 	title, _ := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	testing.expect(t, window_commit(w, title.object.id, "new draft"))
-	recovery_flush_due(w, r.deadline)
+	finish_due_write(w, r.deadline)
 	if !testing.expect(t, os.exists(r.owned)) {
 		return
 	}
@@ -229,7 +238,7 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 	testing.expect(t, window_commit(w, title.object.id, "later change"))
 	testing.expect(t, file_request_open(w, "no-such-saved-deck"))
 	testing.expect(t, file_guard_choice(w, .Discard))
-	recovery_flush_due(w, r.deadline)
+	finish_due_write(w, r.deadline)
 	testing.expect(t, !os.exists(second) && r.owned == "" && !r.pending)
 
 	// The remaining older orphan has a damaged sidecar. Its filename still
@@ -242,4 +251,44 @@ test_recovery_newest_untitled_and_guard_discard :: proc(t: ^testing.T) {
 	testing.expect(t, !recovery_action(w, file_id(w, FILE_ID_PROMPT_SAVE)))
 	testing.expect(t, recovery_action(w, file_id(w, FILE_ID_PROMPT_DISCARD)))
 	testing.expect(t, !os.exists(old_side))
+}
+
+@(test)
+test_recovery_snapshot_edits_and_clear :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok { return }
+	defer scratch_done(dir)
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	r: Recovery
+	recovery_init(&r, w, dir)
+	defer recovery_destroy(w)
+
+	testing.expect(t, window_commit(w, f.a.object.id, "first snapshot"))
+	expected, err := deck.save(w.doc)
+	defer delete(expected)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	recovery_flush_due(w, r.deadline)
+	if !testing.expect(t, r.writer != nil) { return }
+	testing.expect(t, window_commit(w, f.a.object.id, "newer edit"))
+	thread.join(r.writer)
+	recovery_flush(w)
+	actual, read_err := os.read_entire_file(r.owned, context.allocator)
+	defer delete(actual)
+	testing.expect(t, read_err == nil && bytes.equal(actual, expected) && r.pending)
+
+	// Clearing before the window receives the second write's completion
+	// must also work if its last rename raced the clear.
+	recovery_flush_due(w, r.deadline)
+	if !testing.expect(t, r.writer != nil) { return }
+	path := strings.clone(r.owned)
+	defer delete(path)
+	side := fmt.aprintf("%s.json", path)
+	defer delete(side)
+	recovery_clear(w)
+	thread.join(r.writer)
+	recovery_flush(w)
+	testing.expect(t, !os.exists(path) && !os.exists(side) && r.owned == "" && !r.pending)
 }
