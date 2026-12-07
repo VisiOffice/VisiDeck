@@ -1110,8 +1110,11 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 	if !utf8.valid_string(new_text) {
 		return {err = .Invalid_Text, revision = title.revision}
 	}
-	if h,ok:=splice.?; ok {
-		if style,has:=h.style.?; has && !valid_character(style,deck.fonts.count) { return {err=.Invalid_Text,revision=title.revision} }
+	if h, ok := splice.?; ok {
+		if style, has := h.style.?; has && !valid_character(style, deck.fonts.count) { return {err = .Invalid_Text, revision = title.revision} }
+		for r in h.runs {
+			if !valid_character(r.style, deck.fonts.count) { return {err = .Invalid_Text, revision = title.revision} }
+		}
 	}
 	same_text := new_text == string(title.text)
 	if same_text && splice == nil { return {revision = title.revision} }

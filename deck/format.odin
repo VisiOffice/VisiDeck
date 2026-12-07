@@ -192,13 +192,26 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 }
 
 // Replace a known range. The exact edit range matters when identical letters
-// on either side of the caret have different formatting.
-Text_Splice :: struct { start, end: int, style: Maybe(Character) }
+// on either side of the caret have different formatting. Optional runs carry
+// character styles relative to the inserted bytes [0, inserted).
+Text_Splice :: struct { start, end: int, style: Maybe(Character), runs: []Run }
+
+slice_character_at :: proc(runs: []Run, at: int, fallback: Character) -> Character {
+	lo, hi := 0, len(runs)
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if runs[mid].end <= at { lo = mid + 1 } else { hi = mid }
+	}
+	if lo < len(runs) && at >= runs[lo].start {
+		return runs[lo].style
+	}
+	return fallback
+}
 
 splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), alloc: mem.Allocator) -> (out: Formatting, err: Error) {
 	old := string(field.text)
 	h, exact := hint.?
-	if len(field.format.runs) == 0 && len(field.format.aligns) == 0 && (h.style.? or_else Character{}) == {} { return }
+	if len(field.format.runs) == 0 && len(field.format.aligns) == 0 && (h.style.? or_else Character{}) == {} && len(h.runs) == 0 { return }
 	lo, hi := h.start, h.end
 	inserted := len(next) - (len(old) - (hi - lo))
 	if !exact || lo < 0 || hi < lo || hi > len(old) || inserted < 0 || lo + inserted > len(next) || old[:lo] != next[:lo] || old[hi:] != next[lo + inserted:] {
@@ -208,6 +221,7 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 		suffix := 0
 		for suffix < min(len(old), len(next)) - lo && old[len(old) - 1 - suffix] == next[len(next) - 1 - suffix] { suffix += 1 }
 		hi, inserted = len(old) - suffix, len(next) - lo - suffix
+		h.runs = nil
 	}
 	typing := h.style.? or_else character_at(field.format, hi > lo ? lo : max(0, lo - 1))
 	out.runs.allocator, out.aligns.allocator = alloc, alloc
@@ -236,7 +250,13 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 		if !ok { break }
 		at := g.byte_index
 		bits := typing
-		if at < lo { bits = character_at(field.format, at) } else if at >= lo + inserted { bits = character_at(field.format, at - inserted + hi - lo) }
+		if at < lo {
+			bits = character_at(field.format, at)
+		} else if at >= lo + inserted {
+			bits = character_at(field.format, at - inserted + hi - lo)
+		} else if len(h.runs) > 0 {
+			bits = slice_character_at(h.runs, at - lo, typing)
+		}
 		if !add_character(&out, at, at + len(cluster), bits) { free_format(out); return {}, .Alloc_Failed }
 	}
 	return
