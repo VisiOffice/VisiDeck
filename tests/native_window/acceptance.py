@@ -3532,6 +3532,7 @@ def check_bullet_editing(binary: Path, client: Path, sock: Path, capture: Path) 
         w.key("ctrl+v")
         w.key("ctrl+a")
         assert agent.one("toolbar.bullets")["toggle"] == "mixed"
+        assert agent.one("toolbar.align_left")["toggle"] == "on"
         for role, before, after in (
             ("format.bullets", "one\n• two", "- one\n• two"),
             ("toolbar.increase_indent", "- one\n• two", "  - one\n  • two"),
@@ -4610,6 +4611,8 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         assert not agent.any(HEADLINE_ROLE) and not agent.any(BODY_ROLE)
         command("insert.picture")
         picture = agent.one("shape.picture")["id"]
+        list_controls = {"toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent"}
+        assert list_controls.isdisjoint(e["role"] for e in agent.elements())
         assert agent.any("toolbar.fill_slide") and agent.any("toolbar.back")
         assert not agent.any("toolbar.font_family") and not agent.any("toolbar.fill")
         w.click(*middle(agent.one("toolbar.fill_slide")))
@@ -4665,8 +4668,9 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         assert not agent.any("toolbar.fill_slide") and not agent.any("toolbar.back")
         w.control("resize 760x600")
         w.key("ctrl+a")
-        controls = sorted((e["bounds"] for e in agent.elements() if e["role"].startswith("toolbar.")),
-                          key=lambda b: b["x"])
+        toolbar = [e for e in agent.elements() if e["role"].startswith("toolbar.")]
+        assert list_controls <= {e["role"] for e in toolbar}
+        controls = sorted((e["bounds"] for e in toolbar), key=lambda b: b["x"])
         assert all(0 <= b["x"] < b["x"] + b["width"] <= 760 for b in controls)
         assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(controls, controls[1:]))
         w.click(*middle(agent.one("toolbar.bold")))

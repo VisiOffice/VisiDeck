@@ -201,9 +201,8 @@ body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> 
 }
 
 list_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
-	field, lo, hi = format_selection(w)
-	if field == nil || field.info.role != deck.ROLE_BODY || w.file.prompt != .None ||
-	   w.sorter.active || w.box.selected != 0 && w.box.selected != field.info.id {
+	field, lo, hi = appearance_selection(w)
+	if field == nil || field.info.role != deck.ROLE_BODY || w.file.prompt != .None || w.sorter.active {
 		return nil, 0, 0
 	}
 	return
