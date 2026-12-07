@@ -46,6 +46,8 @@ build_defines=(
   "-define:VISIDECK_DAGDA_VERSION=$dagda_ver"
 )
 
+release_flags=(-o:speed "${build_defines[@]}")
+
 case "${1:-}" in
   test)
     shift
@@ -56,7 +58,7 @@ case "${1:-}" in
     "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck-acceptance" \
       -define:VISIDECK_TEST_ADD_SLIDE=true \
       -define:VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS=1500 "${build_defines[@]}" "$@"
-    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "${build_defines[@]}" "$@"
+    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "${release_flags[@]}" "$@"
     "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$out/dagda-client"
     "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"
     export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
@@ -69,7 +71,7 @@ case "${1:-}" in
     ;;
   build)
     shift
-    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "${build_defines[@]}" "$@"
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "${release_flags[@]}" "$@"
     ;;
   *)
     echo "usage: scripts/native.sh test|build [odin flags]" >&2

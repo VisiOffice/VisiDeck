@@ -17,7 +17,7 @@ odin=${ODIN:-odin}
 out="$root/build/beta"
 mkdir -p "$out"
 
-"$odin" build "$root/native" -collection:dagda="$dagda" -out:"$out/visideck"
+DAGDA_DIR="$dagda" "$root/scripts/native.sh" build
 "$odin" build "$dagda/examples/dagda-client" -collection:dagda="$dagda" -out:"$out/dagda-client"
 
 seed=${SEED:-20261206}
@@ -30,7 +30,7 @@ export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
 export DAGDA_CARET_BLINK="${DAGDA_CARET_BLINK:-0}"
 
 exec python3 "$root/tests/beta/measure_picture_deck.py" \
-  --binary "$out/visideck" \
+  --binary "$root/build/visideck" \
   --client "$out/dagda-client" \
   --deck "$deck" \
   --manifest "$manifest" \
