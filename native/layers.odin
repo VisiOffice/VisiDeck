@@ -29,7 +29,7 @@ place_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		rect := deck.Box_Rect{i32(min(x0, x1)*sx), i32(min(y0, y1)*sy), max(i32(BOX_MIN_EMU), i32(abs(x1-x0)*sx)), max(i32(BOX_MIN_EMU), i32(abs(y1-y0)*sy))}
 		if abs(x1-x0)<3 && abs(y1-y0)<3 { rect.width, rect.height = 3_810_000, 762_000 }
 		id, err := deck.insert_text_box(w.doc, w.selected, rect, PERSON)
-		if err == .None { w.box.selected = id; w.thumbs.navigating = false }
+		if err == .None { select_frame(w, id); w.thumbs.navigating = false }
 	}
 	return true
 }
@@ -97,7 +97,7 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 	case .Duplicate_Box:
 		b := deck.text_box(s, id)
 		copy, err := deck.insert_text_box(w.doc, s.id, box_offset(b.field.rect, .Border, 95250, 95250), actor, b)
-		if err == .None { w.box.selected = copy }
+		if err == .None { select_frame(w, copy) }
 		return err == .None
 	}
 	return deck.change_layer(w.doc, target, i, actor).changed

@@ -582,6 +582,9 @@ window_sync :: proc(w: ^Window) {
 			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
 		}
 	}
+	if w.box.ending_edit != 0 {
+		for &id in w.editable { if id == w.box.ending_edit { id = 0 } }
+	}
 	for &entry in w.advertised[:w.edit_count] { entry = {} }
 	w.edit_count = bridge.advertise_into(w.doc, w.advertised[:], w.selected)
 	menus_sync(w)

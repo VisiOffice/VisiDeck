@@ -23,8 +23,19 @@ Box_Drag :: struct {
 Box_Edit :: struct {
 	selected: dagda.Object_Id, // document field, including for the canvas headline
 	drag: Box_Drag,
+	ending_edit: dagda.Object_Id,
 
 	decorations: [BOX_DECORATIONS+1]sdlhost.Decoration_Color,
+}
+
+// The host reconciles its text session against the editable targets on rebuild.
+select_frame :: proc(w: ^Window, id: dagda.Object_Id, leave_text := false) {
+	w.box.selected = id
+	selection := w.format.selection
+	if selection.active {
+		field, ok := field_snapshot(w, selection.id)
+		if leave_text || !ok || field.object.id != id { w.box.ending_edit = selection.id }
+	}
 }
 
 // The fixed end of a resize stays fixed. Bounds use i64 because both ends
@@ -156,7 +167,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		if !ok || field.slide != w.selected {
 			return false
 		}
-		b.selected = field.object.id
+		select_frame(w, field.object.id)
 		b.drag = {target = deck.target_of(field), edge = edge, press = ev.point,
 		          original = field.rect, preview = field.rect}
 		return true
@@ -196,7 +207,7 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	w.format.selection = selection
 	moved := prior.id!=selection.id || prior.active!=selection.active || prior.anchor!=selection.anchor || prior.caret!=selection.caret
 	if moved { w.format.typing=nil; w.appearance.pending_family=nil }
-	if !selection.active { return moved }
+	if !selection.active { w.box.ending_edit = 0; return moved }
 	w.thumbs.navigating = false
 	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)

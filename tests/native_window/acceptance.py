@@ -5191,6 +5191,14 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
     try:
         code, _ = agent.rename("commit", body()["id"], agent.revision(body()["id"]), "abcd")
         assert code == 0
+        w.click(*point(30, 20))
+        title = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(title["x"] + 1, title["y"] + title["height"] / 3)
+        await_state(lambda: agent.one("box.frame")["canvas_bounds"] ==
+                    agent.one(HEADLINE_ROLE)["canvas_bounds"], "title frame selected")
+        w.text("X")
+        w.settle()
+        assert body()["text"] == "abcd", "selecting the title frame left the body editing"
         original = rect()
         before_present, _ = presented()
         before_pdf = pdf_origin("before") if shutil.which("pdftotext") else None

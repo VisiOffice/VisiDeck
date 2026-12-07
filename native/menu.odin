@@ -601,7 +601,7 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 					s := deck.slide_by_id(w.doc, w.selected)
 					target := row.target_id
 					if target == headline_id(w, s.title.info.id) { target = s.title.info.id }
-					w.box.selected = target
+					select_frame(w, target)
 					commands := ARRANGE_COMMANDS
 					return run_layer_command(w, target, commands[i], action_actor(origin)), true
 				}

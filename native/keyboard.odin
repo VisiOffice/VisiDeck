@@ -124,7 +124,8 @@ cycle_object :: proc(w: ^Window, step: int, placeholders: bool) -> bool {
 		i = (i+step+count)%count
 		next := placeholders ? (i == 0 ? s.title.info.id : s.body.info.id) : deck.layer_id(s,i)
 		if deck.layer_visible(s,next) {
-			w.box.selected, w.thumbs.navigating = next, false
+			select_frame(w, next)
+			w.thumbs.navigating = false
 			return true
 		}
 	}
