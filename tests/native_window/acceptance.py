@@ -4672,7 +4672,8 @@ def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Pa
     def widths(pixels):
         left, right = [None, None], [None, None]
         for x, (r, g, b) in pixels:
-            side = 0 if r - max(b, g) > 48 else 1 if b - max(r, g) > 48 else None
+            # The red spelling underline spans both text runs. Measure glyph ink alone.
+            side = 0 if g - max(r, b) > 48 else 1 if b - max(r, g) > 48 else None
             if side is None:
                 continue
             left[side] = x if left[side] is None else min(left[side], x)
@@ -4707,7 +4708,7 @@ def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Pa
         slide = agent.one(SLIDE_ROLE)["id"]
         commit(field, EDIT, "i" * 24)
         commit(field, "set_character_size", "0,24,32")
-        commit(field, "set_text_color", "0,12,#FF0000")
+        commit(field, "set_text_color", "0,12,#008000")
         commit(field, "set_text_color", "12,24,#0000FF")
         ui = snapshot("ui")
         commit(slide, "set_default_font", "Liberation Serif")
