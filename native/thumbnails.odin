@@ -20,6 +20,7 @@ Canvas_Storage :: struct {
 	box_spans: [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	labels: [LAYER_STYLES]dagda.Label_Style_Entry,
 	styled: [LAYER_STYLES]dagda.Styled_Text_Entry,
+	families: [LAYER_STYLES]sdlhost.Text_Family_Entry,
 	elements: [ELEMENT_COUNT]dagda.Canvas_Element,
 	graphics: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Graphic,
 	images: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Image_Source,

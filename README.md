@@ -100,7 +100,7 @@ in [packaging/aur](packaging/aur/).
 
 Text can inherit the deck font (Design → Default Font) or use an explicit family, point size and colour. Format controls apply to selected text or the next text typed at the caret. An independent box’s size is the default for its runs. A shape can have a transparent fill or outline. These settings save in document format v9.
 
-PPTX stores typeface names. When a recipient lacks the requested face, their presentation software chooses a locally installed substitute, which can change wrapping. The native editor, thumbnails and Present currently use Dagda’s configured face. PDF embeds subsets of the configured TrueType face and glyph fallbacks, so the recipient sees the exported metrics. Without a configured face the exporter tries Liberation Sans, Noto Sans and DejaVu Sans in that order.
+PPTX stores typeface names. When a recipient lacks the requested face, their presentation software chooses a locally installed substitute, which can change wrapping. The editor, thumbnails and Present use the deck default and each run’s installed font family. Dagda uses its UI font for a missing family. On Linux, PDF export uses fontconfig to find the requested TrueType face and embeds its glyphs. If the face is missing or unsupported, the exporter uses its configured primary font and glyph fallbacks.
 
 ## What is here
 

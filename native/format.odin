@@ -12,10 +12,12 @@ Format_View :: struct {
 	pending: deck.Text_Splice,
 	pending_id: dagda.Object_Id,
 	styled: []dagda.Styled_Text_Entry,
+	families: []sdlhost.Text_Family_Entry,
 }
 
-canvas_character :: proc(c:deck.Character, scale:f32) -> dagda.Text_Style {
+canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) -> dagda.Text_Style {
 	s := deck.run_style(c.bits)
+	if c.family != 0 { s.font_family = deck.font_name(fonts, c.family) }
 	if c.size != 0 { s.font_size = f32(c.size)*scale/100 }
 	if c.ink != 0 { s.color = deck.ink_color(c.ink,{}) }
 	return s
@@ -27,7 +29,7 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 	clear(spans)
 	if size>0 && length>0 { append(spans,dagda.Text_Style_Span{0,length,{font_size=size}}) }
 	for run in f.runs {
-		append(spans,dagda.Text_Style_Span{run.start,run.end,canvas_character(run.style,scale)})
+		append(spans,dagda.Text_Style_Span{run.start,run.end,canvas_character(run.style,scale,&w.doc.fonts)})
 	}
 	preview:=w.appearance.preview
 	if preview.id!=0 && preview.property==.Text && preview.start<preview.end {
@@ -35,6 +37,7 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 			append(spans,dagda.Text_Style_Span{preview.start,preview.end,{color=preview.color}})
 		}
 	}
+	w.format.families[slot] = {id=id, family=deck.font_name(&w.doc.fonts, w.doc.fonts.default_family)}
 	w.format.styled[slot] = {id=id,spans=spans[:],paragraph_aligns=f.aligns[:]}
 }
 

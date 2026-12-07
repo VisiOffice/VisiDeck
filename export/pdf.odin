@@ -96,6 +96,8 @@ Loaded_Font :: struct {
 	bytes: []u8,
 	ttf:   TTF_Font,
 	path:  string,
+	families: bit_set[0..=deck.MAX_FAMILIES], // index 0 is the deck default
+	named_only: bool,
 }
 
 @(private = "file")
@@ -112,11 +114,11 @@ load_ttf_file :: proc(path: string, allocator := context.allocator) -> (lf: Load
 		delete(bytes, allocator)
 		return {}, false
 	}
-	return Loaded_Font{bytes = bytes, ttf = ttf, path = path}, true
+	return Loaded_Font{bytes = bytes, ttf = ttf, path = strings.clone(path, allocator)}, true
 }
 
 @(private = "file")
-resolve_fonts :: proc(opts: Options, allocator := context.allocator) -> (fonts: [dynamic]Loaded_Font, err: Error) {
+resolve_fonts :: proc(opts: Options, allocator := context.allocator, table: ^deck.Font_Table = nil) -> (fonts: [dynamic]Loaded_Font, err: Error) {
 	fonts = make([dynamic]Loaded_Font, 0, 4, allocator)
 	primary: Loaded_Font
 	primary_ok := false
@@ -168,12 +170,64 @@ resolve_fonts :: proc(opts: Options, allocator := context.allocator) -> (fonts: 
 			add_fallback(&fonts, candidate, allocator)
 		}
 	}
+	if table != nil {
+		for index in 1 ..= int(table.count) {
+			name := deck.font_name(table, u8(index))
+			path := installed_truetype_path(name, allocator)
+			if path == "" { continue }
+			defer delete(path, allocator)
+			slot := -1
+			for lf, i in fonts {
+				if lf.path == path { slot = i; break }
+			}
+			if slot < 0 {
+				lf, ok := load_ttf_file(path, allocator)
+				if !ok { continue }
+				lf.named_only = true
+				slot = len(fonts)
+				append(&fonts, lf)
+			}
+			fonts[slot].families += {index}
+			if index == int(table.default_family) { fonts[slot].families += {0} }
+		}
+	}
 	return fonts, .None
 }
 
+// Fontconfig may return a substitute even when the requested family is
+// missing. Only embed an exact family match and a face our TTF reader supports.
 @(private = "file")
-font_for_rune :: proc(fonts: []Loaded_Font, ch: rune) -> (font_idx: int, gid: u16) {
+installed_truetype_path :: proc(name: string, allocator: mem.Allocator) -> string {
+	when ODIN_OS == .Linux {
+		state, out, errors, err := os.process_exec({
+			command = {"fc-match", "--format", "%{family}\n%{file}\n%{index}", "--", name},
+		}, allocator)
+		defer delete(out, allocator)
+		defer delete(errors, allocator)
+		if err != nil || !state.exited || state.exit_code != 0 { return "" }
+		lines := strings.split(string(out), "\n", allocator)
+		defer delete(lines, allocator)
+		if len(lines) != 3 || lines[2] != "0" { return "" }
+		names := lines[0]
+		for alias in strings.split_iterator(&names, ",") {
+			if strings.equal_fold(strings.trim_space(alias), strings.trim_space(name)) {
+				return strings.clone(lines[1], allocator)
+			}
+		}
+	}
+	return ""
+}
+
+@(private = "file")
+font_for_rune :: proc(fonts: []Loaded_Font, ch: rune, family: u8 = 0) -> (font_idx: int, gid: u16) {
 	for &lf, i in fonts {
+		if int(family) in lf.families {
+			if g := ttf_lookup_glyph(&lf.ttf, ch); g != 0 { return i, g }
+			break
+		}
+	}
+	for &lf, i in fonts {
+		if lf.named_only { continue }
 		if g := ttf_lookup_glyph(&lf.ttf, ch); g != 0 {
 			return i, g
 		}
@@ -182,17 +236,17 @@ font_for_rune :: proc(fonts: []Loaded_Font, ch: rune) -> (font_idx: int, gid: u1
 }
 
 @(private = "file")
-measure_rune_pt :: proc(fonts: []Loaded_Font, ch: rune, font_pt: f32) -> f32 {
-	fi, gid := font_for_rune(fonts, ch)
+measure_rune_pt :: proc(fonts: []Loaded_Font, ch: rune, font_pt: f32, family: u8 = 0) -> f32 {
+	fi, gid := font_for_rune(fonts, ch, family)
 	adv := ttf_advance_width(&fonts[fi].ttf, gid)
 	return f32(adv) * font_pt / f32(fonts[fi].ttf.units_per_em)
 }
 
 @(private = "file")
-measure_text_pt :: proc(fonts: []Loaded_Font, text: string, font_pt: f32) -> f32 {
+measure_text_pt :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, family: u8 = 0) -> f32 {
 	total: f32 = 0
 	for ch in text {
-		total += measure_rune_pt(fonts, ch, font_pt)
+		total += measure_rune_pt(fonts, ch, font_pt, family)
 	}
 	return total
 }
@@ -239,7 +293,8 @@ wrap_at_grapheme :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, width
 		if cluster == " " {
 			last_space = end
 		}
-		advance += measure_text_pt(fonts, cluster, pdf_point_at(field,text,end,font_pt))
+		style := pdf_character_at(field,text,end)
+		advance += measure_text_pt(fonts, cluster, style.size == 0 ? font_pt : f32(style.size)/100, style.family)
 		if advance > width {
 			if last_space > 0 {
 				return last_space
@@ -337,6 +392,7 @@ layout_body :: proc(
 	defer {
 		for lf in fonts {
 			delete(lf.bytes, allocator)
+			delete(lf.path, allocator)
 		}
 		delete(fonts)
 	}
@@ -375,7 +431,8 @@ wrap_paragraph :: proc(fonts: []Loaded_Font, text: string, font_pt: f32, max_w: 
 			if size <= 0 {
 				break
 			}
-			rw := measure_rune_pt(fonts, r, pdf_point_at(field,text,i,font_pt))
+			style := pdf_character_at(field,text,i)
+			rw := measure_rune_pt(fonts, r, style.size == 0 ? font_pt : f32(style.size)/100, style.family)
 			if width + rw > max_w && i > line_start {
 				if last_space_end > line_start {
 					i = last_space_end
@@ -574,12 +631,14 @@ Active_Font :: struct {
 @(private = "file")
 emit_text_line :: proc(
 	sb: ^strings.Builder,
+	fonts: []Loaded_Font,
 	active_fonts: []Active_Font,
 	line: string,
 	x, baseline_y: f32,
 	font_pt: f32,
 	prefix := "",
 	bits: u8 = 0,
+	family: u8 = 0,
 ) {
 	if len(prefix) == 0 && len(line) == 0 {
 		return
@@ -588,15 +647,15 @@ emit_text_line :: proc(
 	if bits & deck.BOLD != 0 { fmt.sbprintf(sb,"%.3f w 2 Tr\n", font_pt*0.032) }
 	cur_font := -1
 	in_hex := false
-	emit_part :: proc(sb: ^strings.Builder, active_fonts: []Active_Font, part: string, font_pt: f32, cur_font: ^int, in_hex: ^bool) {
+	emit_part :: proc(sb: ^strings.Builder, fonts: []Loaded_Font, family: u8, active_fonts: []Active_Font, part: string, font_pt: f32, cur_font: ^int, in_hex: ^bool) {
 		for ch in part {
-			// Find which active subset font owns this rune (primary always owns unmapped fallback runes).
+			source, _ := font_for_rune(fonts, ch, family)
 			fi := 0
 			gid: u16 = 0
 			for &af, idx in active_fonts {
-				if g, ok := af.subset.rune_to_gid[ch]; ok {
+				if af.src_idx == source {
 					fi = idx
-					gid = g
+					gid = af.subset.rune_to_gid[ch]
 					break
 				}
 			}
@@ -612,8 +671,8 @@ emit_text_line :: proc(
 			fmt.sbprintf(sb, "%04X", gid)
 		}
 	}
-	emit_part(sb, active_fonts, prefix, font_pt, &cur_font, &in_hex)
-	emit_part(sb, active_fonts, line, font_pt, &cur_font, &in_hex)
+	emit_part(sb, fonts, family, active_fonts, prefix, font_pt, &cur_font, &in_hex)
+	emit_part(sb, fonts, family, active_fonts, line, font_pt, &cur_font, &in_hex)
 	if in_hex {
 		strings.write_string(sb, "> Tj\n")
 	}
@@ -623,11 +682,10 @@ emit_text_line :: proc(
 @(private = "file")
 // Wrapped lines borrow slices of the source field. Locate each run in the
 // original UTF-8 text even when a bullet prefix or wrap space was omitted.
-pdf_point_at :: proc(field:^deck.Field,text:string,offset:int,base:f32) -> f32 {
-	if field==nil || len(field.format.runs)==0 || len(text)==0 { return base }
-	start:=int(uintptr(raw_data(text))-uintptr(raw_data(field.text)))
-	size:=deck.character_at(field.format,start+offset).size
-	return size==0 ? base : f32(size)/100
+pdf_character_at :: proc(field: ^deck.Field, text: string, offset: int) -> deck.Character {
+	if field == nil || len(field.format.runs) == 0 || len(text) == 0 { return {} }
+	start := int(uintptr(raw_data(text)) - uintptr(raw_data(field.text)))
+	return deck.character_at(field.format, start+offset)
 }
 
 line_points :: proc(field:^deck.Field,line:string,base:f32) -> f32 {
@@ -644,19 +702,19 @@ line_points :: proc(field:^deck.Field,line:string,base:f32) -> f32 {
 }
 
 emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "") {
-	if len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,active,line,x,y,pt,prefix); return }
+	if len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,fonts,active,line,x,y,pt,prefix); return }
 	start := len(line)>0 ? int(uintptr(raw_data(line))-uintptr(raw_data(f.text))) : 0
 	a := deck.alignment_at(f.format,deck.paragraph_at(string(f.text),start))
 	prefix_w := measure_text_pt(fonts,prefix,pt)
 	advance:f32
 	for at:=0;at<len(line); {
 		c,next:=deck.character_segment(f.format,start+at,start+len(line))
-		advance+=measure_text_pt(fonts,line[at:next-start],c.size==0 ? pt : f32(c.size)/100)
+		advance+=measure_text_pt(fonts,line[at:next-start],c.size==0 ? pt : f32(c.size)/100,c.family)
 		at=next-start
 	}
 	spare := max(0,width-prefix_w-advance)
 	pen := x + (a == .Center ? spare/2 : a == .Right ? spare : 0)
-	if prefix!="" { emit_text_line(b,active,prefix,pen,y,pt); pen+=prefix_w }
+	if prefix!="" { emit_text_line(b,fonts,active,prefix,pen,y,pt); pen+=prefix_w }
 	for at:=0; at<len(line); {
 		c, next := deck.character_segment(f.format, start+at, start+len(line))
 		end := next - start
@@ -664,10 +722,10 @@ emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Act
 		bits:=c.bits
 		points:=c.size==0 ? pt : f32(c.size)/100
 		ink:=deck.ink_color(c.ink,color)
-		w := measure_text_pt(fonts,part,points)
+		w := measure_text_pt(fonts,part,points,c.family)
 		fmt.sbprintf(b,"q %.4f %.4f %.4f RG\n",f32(ink.r)/255,f32(ink.g)/255,f32(ink.b)/255)
 		write_pdf_color(b,ink)
-		emit_text_line(b,active,part,pen,y,points,bits=bits)
+		emit_text_line(b,fonts,active,part,pen,y,points,bits=bits,family=c.family)
 		if bits&deck.UNDERLINE!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y-points*0.12,w,points*0.055) }
 		strings.write_string(b,"Q\n")
 		pen+=w
@@ -1054,13 +1112,14 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	if d == nil || deck.slide_count(d) == 0 {
 		return nil, .Empty_Deck
 	}
-	fonts, font_err := resolve_fonts(opts, allocator)
+	fonts, font_err := resolve_fonts(opts, allocator, &d.fonts)
 	if font_err != .None {
 		return nil, font_err
 	}
 	defer {
 		for lf in fonts {
 			delete(lf.bytes, allocator)
+			delete(lf.path, allocator)
 		}
 		delete(fonts)
 	}
@@ -1079,12 +1138,12 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	unmapped_runes := make([dynamic]rune, 0, 16, allocator)
 	defer delete(unmapped_runes)
 
-	collect_text :: proc(fonts: []Loaded_Font, per_font: [][dynamic]rune, unmapped: ^[dynamic]rune, text: string) {
-		for ch in text {
+	collect_text :: proc(fonts: []Loaded_Font, per_font: [][dynamic]rune, unmapped: ^[dynamic]rune, text: string, field: ^deck.Field = nil) {
+		for ch, offset in text {
 			if ch == '\n' || ch == '\r' {
 				continue
 			}
-			fi, gid := font_for_rune(fonts, ch)
+			fi, gid := font_for_rune(fonts, ch, pdf_character_at(field,text,offset).family)
 			if gid != 0 {
 				append(&per_font[fi], ch)
 			} else {
@@ -1093,7 +1152,8 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		}
 	}
 
-	collect_body :: proc(fonts: []Loaded_Font, per_font: [][dynamic]rune, unmapped: ^[dynamic]rune, text: string) {
+	collect_body :: proc(fonts: []Loaded_Font, per_font: [][dynamic]rune, unmapped: ^[dynamic]rune, field: ^deck.Field) {
+		text := string(field.text)
 		has_bullet := false
 		start := 0
 		for start < len(text) {
@@ -1104,9 +1164,9 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			line := text[start:end]
 			if _, at, ok := bullet_prefix(line); ok {
 				has_bullet = true
-				collect_text(fonts, per_font, unmapped, line[at:])
+				collect_text(fonts, per_font, unmapped, line[at:],field)
 			} else {
-				collect_text(fonts, per_font, unmapped, line)
+				collect_text(fonts, per_font, unmapped, line,field)
 			}
 			start = end
 			if start < len(text) {
@@ -1123,18 +1183,14 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 
 	order, count := deck.slide_order(d)
 	for slide_id in order[:count] {
-		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
-		body, _ := deck.find_body(d, slide_id)
-		collect_text(fonts[:], per_font_runes, &unmapped_runes, title.text)
-		collect_body(fonts[:], per_font_runes, &unmapped_runes, body.text)
-		for b in deck.slide_by_id(d, slide_id).boxes {
-			if b.live { collect_text(fonts[:], per_font_runes, &unmapped_runes, string(b.field.text)) }
+		slide := deck.slide_by_id(d, slide_id)
+		collect_text(fonts[:], per_font_runes, &unmapped_runes, string(slide.title.text), &slide.title)
+		collect_body(fonts[:], per_font_runes, &unmapped_runes, &slide.body)
+		for &box in slide.boxes {
+			if box.live { collect_text(fonts[:], per_font_runes, &unmapped_runes, string(box.field.text), &box.field) }
 		}
 		if include_notes {
-			notes, nerr := deck.find_notes(d, slide_id)
-			if nerr == .None && len(notes.text) > 0 {
-				collect_text(fonts[:], per_font_runes, &unmapped_runes, notes.text)
-			}
+			collect_text(fonts[:], per_font_runes, &unmapped_runes, string(slide.notes.text), &slide.notes)
 		}
 	}
 

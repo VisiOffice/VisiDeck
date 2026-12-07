@@ -22,13 +22,10 @@
 // centred grey text.
 package main
 
-import "base:runtime"
 import "core:fmt"
-import "core:sync"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
-import sdl "vendor:sdl3"
 
 PRESENT_LABEL :: "Present"
 PRESENT_FIRST_LABEL :: "Present from First Slide"
@@ -107,84 +104,43 @@ Presentation :: struct {
 	// Fullscreen auto-hide control bar state.
 	controls_shown:   bool,
 	controls_hide_at: i64,
+	hide_timer: sdlhost.Timer_Id,
 	// Optional monotonic millisecond clock for deterministic unit tests;
-	// nil uses sdl.GetTicks().
+	// nil uses the host clock.
 	clock:            proc() -> i64,
 	// Per-ID styles borrowed by sdlhost.App.label_styles; refreshed in
 	// present_canvas on every Present rebuild.
 	label_styles:     [2]dagda.Label_Style_Entry,
 }
 
-// One-shot SDL timer that wakes the host thread when the fullscreen control
-// bar timeout expires. Holds only the rebuild handle (never ^Window), and
-// never calls SDL_RemoveTimer while holding mu.
-Present_Timer :: struct {
-	mu:     sync.Mutex,
-	handle: sdlhost.Rebuild_Handle,
-	id:     sdl.TimerID,
-}
-
-present_timer: Present_Timer
-
 present_now_ms :: proc(w: ^Window) -> i64 {
-	if w.present.clock != nil {
-		return w.present.clock()
-	}
-	return i64(sdl.GetTicks())
+	if w.present.clock != nil { return w.present.clock() }
+	return i64(sdlhost.host_now_ms())
 }
 
-present_timer_fired :: proc "c" (_: rawptr, id: sdl.TimerID, _: u32) -> u32 {
-	context = runtime.default_context()
-	sync.lock(&present_timer.mu)
-	handle := present_timer.handle
-	if present_timer.id == id {
-		present_timer.id = 0
-	}
-	sync.unlock(&present_timer.mu)
-	if handle.id != 0 {
-		_ = sdlhost.request_rebuild(handle)
-	}
-	return 0
+present_timer_fired :: proc(data: rawptr, id: sdlhost.Timer_Id) -> bool {
+	w := (^Window)(data)
+	if w.present.hide_timer != id { return false }
+	w.present.hide_timer = 0
+	w.present.controls_shown = false
+	return true
 }
 
-present_timer_cancel :: proc() {
-	sync.lock(&present_timer.mu)
-	old := present_timer.id
-	present_timer.id = 0
-	sync.unlock(&present_timer.mu)
-	if old != 0 {
-		_ = sdl.RemoveTimer(old)
+present_timer_cancel :: proc(w: ^Window) {
+	if w.present.hide_timer != 0 {
+		sdlhost.cancel_timer(w.present.hide_timer)
+		w.present.hide_timer = 0
 	}
-}
-
-present_timer_arm :: proc(w: ^Window, delay_ms: i64) {
-	handle := w.file.handle
-	if handle.id == 0 || w.present.clock != nil {
-		return
-	}
-	present_timer_cancel()
-	sync.lock(&present_timer.mu)
-	present_timer.handle = handle
-	sync.unlock(&present_timer.mu)
-	wait := u32(max(delay_ms, i64(1)))
-	id := sdl.AddTimer(wait, present_timer_fired, nil)
-	sync.lock(&present_timer.mu)
-	present_timer.id = id
-	sync.unlock(&present_timer.mu)
-}
-
-present_timer_active :: proc() -> bool {
-	sync.lock(&present_timer.mu)
-	active := present_timer.id != 0
-	sync.unlock(&present_timer.mu)
-	return active
 }
 
 present_show_controls :: proc(w: ^Window) {
 	was_shown := w.present.controls_shown
 	w.present.controls_shown = true
 	w.present.controls_hide_at = present_now_ms(w) + i64(PRESENT_CONTROLS_TIMEOUT_MS)
-	present_timer_arm(w, i64(PRESENT_CONTROLS_TIMEOUT_MS))
+	present_timer_cancel(w)
+	if w.present.clock == nil {
+		w.present.hide_timer = sdlhost.set_timer(PRESENT_CONTROLS_TIMEOUT_MS, present_timer_fired, w)
+	}
 	if !was_shown && w.file.handle.id != 0 {
 		_ = sdlhost.request_rebuild(w.file.handle)
 	}
@@ -204,9 +160,6 @@ present_controls_visible :: proc(w: ^Window) -> bool {
 	if remaining <= 0 {
 		w.present.controls_shown = false
 		return false
-	}
-	if !present_timer_active() {
-		present_timer_arm(w, remaining)
 	}
 	return true
 }
@@ -250,7 +203,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
 	for &style in w.label_styles { style = {} }
-	present_timer_cancel()
+	present_timer_cancel(w)
 	present_request_fullscreen(w, true)
 	return true
 }
@@ -273,7 +226,7 @@ present_exit :: proc(w: ^Window) -> bool {
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
 	for &style in w.label_styles { style = {} }
-	present_timer_cancel()
+	present_timer_cancel(w)
 	present_request_fullscreen(w, false)
 	return true
 }
@@ -298,7 +251,7 @@ present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
 	for &style in w.label_styles { style = {} }
-	present_timer_cancel()
+	present_timer_cancel(w)
 	return true
 }
 

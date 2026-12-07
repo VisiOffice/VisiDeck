@@ -601,6 +601,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.span_storage = &storage.box_spans
 	w.label_styles = storage.labels[:]
 	w.format.styled = storage.styled[:]
+	w.format.families = storage.families[:]
 	w.shapes.graphics = storage.graphics[:]
 	w.shapes.images = storage.images[:]
 	w.shapes.picture_views = &storage.picture_views
@@ -991,6 +992,7 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	for &entry in w.format.styled { entry = {} }
+	for &entry in w.format.families { entry = {} }
 	w.shapes.picture_views.frame += 1
 	defer prune_picture_views(w.shapes.picture_views)
 	w.box_styles_used = 0
@@ -1040,7 +1042,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += 1
 	w.placeholders = {0 = {id = headline, text = "Click to add title"}, 1 = {id = body.object.id, text = "Click to add text"}}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
-		style := canvas_character(bits,slide_bounds.width/960)
+		style := canvas_character(bits,slide_bounds.width/960,&w.doc.fonts)
+		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = family }
 		// Preedit inherits surrounding runs. An explicit off must override that inheritance.
 		style.bold = bits.bits & deck.BOLD != 0
 		style.italic = bits.bits & deck.ITALIC != 0
@@ -1259,6 +1262,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.multiline[:1],
 		styled_texts          = w.format.styled[:],
+		text_families         = w.format.families[:],
 		on_text_before_commit = format_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],

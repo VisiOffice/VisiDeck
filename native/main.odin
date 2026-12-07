@@ -123,7 +123,6 @@ run :: proc() -> int {
 	if is_pptx(document) { window.saved_revision = 0 }
 	defer strings.builder_destroy(&window.bullet_edit_text)
 	defer bullet_layout_destroy(&window.present.bullets)
-	defer present_timer_cancel()
 	window_set_pdf_exporter(&window, export_pdf_document)
 	window_set_pptx_exporter(&window, export_pptx_document)
 	dir := recovery_directory()

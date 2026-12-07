@@ -56,11 +56,13 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
         opened = [str(document)] if document and positional else (["--open", str(document)] if document else [])
+        if driven_clock:
+            opened.append("--driven-clock")
         if add_file:
             opened += ["--test-add-slide", str(add_file)]
         if save_as_file:
@@ -3198,7 +3200,7 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
     screen and then exits without changing deck revision or undo history."""
     doc = tmp / "present-timeout.vdeck"
     shutil.copyfile(FOUR_SLIDES, doc)
-    w = Window(binary, sock, capture_dir, doc)
+    w = Window(binary, sock, capture_dir, doc, driven_clock=True)
     agent = Agent(client, sock)
     try:
         status = agent.status()
@@ -3241,11 +3243,11 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert all(e["kind"] == "button" for e in bar.values()), bar
         assert bar["present.position"]["text"] == "2 of 4"
 
-        # After the short timeout (1500ms) with no motion, controls and cursor hide again.
-        deadline = time.monotonic() + 3.0
-        while present_controls(agent):
-            assert time.monotonic() < deadline, "controls did not hide after timeout"
-            time.sleep(0.02)
+        # The bar is visible until the exact deadline on the driven host clock.
+        assert agent.call("clock", "+1499")[0] == 0
+        assert present_controls(agent)
+        assert agent.call("clock", "+1")[0] == 0
+        assert not present_controls(agent)
         wait_for_cursor(w, "Hidden")
 
         # Forward past the last slide shows dark "End of slide show" with centred grey text; one more forward exits.
@@ -4509,6 +4511,79 @@ def await_state(predicate, description, timeout=6):
             return value
         assert time.monotonic() < deadline, description
         time.sleep(0.015)
+
+
+def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    # The two coloured ranges contain identical glyphs. Their painted widths
+    # distinguish proportional and monospaced faces even in a thumbnail.
+    chooser = tmp / "family-export-path"
+    w = Window(binary, sock, capture, save_as_file=chooser)
+    agent = Agent(client, sock)
+
+    def commit(target, operation, value):
+        code, info = agent.call("edits", str(target))
+        assert code == 0, info
+        code, result = agent.call("commit", str(target), operation, str(info["revision"]), "text", value)
+        assert code == 0, result
+
+    def widths(pixels):
+        left, right = [None, None], [None, None]
+        for x, (r, g, b) in pixels:
+            side = 0 if r - max(b, g) > 48 else 1 if b - max(r, g) > 48 else None
+            if side is None:
+                continue
+            left[side] = x if left[side] is None else min(left[side], x)
+            right[side] = x if right[side] is None else max(right[side], x)
+        assert None not in left, left
+        return tuple(r - l + 1 for l, r in zip(left, right))
+
+    def screen(image, role):
+        box = agent.elements(role)[0]["bounds"]
+        return widths((x, rgb) for x, _, rgb in image.pixels(box))
+
+    def snapshot(name):
+        image = w.screenshot("family-editor-" + name)
+        result = {"editor": screen(image, BODY_ROLE), "thumbnail": screen(image, "thumbnail.body")}
+        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        result["Present"] = screen(w.screenshot("family-present-" + name), PRESENT_BODY_ROLE)
+        w.key("escape")
+        await_state(lambda: agent.any(BODY_ROLE), "editor after family check")
+        pdf = tmp / ("family-" + name + ".pdf")
+        chooser.write_text(str(pdf))
+        click_command(w, agent, agent.one("deck.export_pdf"))
+        await_state(lambda: pdf.exists() and pdf.read_bytes().endswith(b"%%EOF\n"), name + " PDF")
+        ppm = subprocess.check_output(["pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-r", "72", str(pdf)])
+        magic, size, limit, rgb = ppm.split(b"\n", 3)
+        assert magic == b"P6" and limit == b"255"
+        width = int(size.split()[0])
+        result["PDF"] = widths((i // 3 % width, rgb[i:i+3]) for i in range(0, len(rgb), 3))
+        return result
+
+    try:
+        field = agent.one(BODY_ROLE)["id"]
+        slide = agent.one(SLIDE_ROLE)["id"]
+        commit(field, EDIT, "i" * 24)
+        commit(field, "set_character_size", "0,24,32")
+        commit(field, "set_text_color", "0,12,#FF0000")
+        commit(field, "set_text_color", "12,24,#0000FF")
+        ui = snapshot("ui")
+        commit(slide, "set_default_font", "Liberation Serif")
+        serif = snapshot("serif")
+        commit(slide, "set_default_font", "Liberation Mono")
+        mono = snapshot("mono")
+        commit(field, "set_font_family", "0,12,Liberation Serif")
+        mixed = snapshot("mixed")
+        commit(field, "set_font_family", "0,12,VisiDeck Missing Test Family")
+        missing = snapshot("missing")
+        for surface in ui:
+            narrow, wide = serif[surface], mono[surface]
+            assert wide[0] > narrow[0] * 1.3, (surface, narrow, wide)
+            for got, want in ((mixed[surface], (narrow[0], wide[1])),
+                              (missing[surface], (ui[surface][0], wide[1]))):
+                assert all(abs(a-b) <= 1 for a,b in zip(got, want)), (surface, got, want)
+    finally:
+        w.close()
+    print("[font families] editor, thumbnail, Present and PDF pixels distinguish inherited, explicit and missing faces")
 
 
 def check_caption_appearance(w, agent, doc, tmp, choice):
@@ -6210,6 +6285,7 @@ def main() -> int:
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
+        check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
