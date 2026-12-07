@@ -4,11 +4,13 @@
 // and placeholder framing.
 package main
 
+import "core:c"
 import "core:fmt"
 import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/controls"
 import "dagda:dagda/sdlhost"
+import sdl "vendor:sdl3"
 import deck "../deck"
 
 DEFAULT_WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
@@ -82,10 +84,12 @@ Chrome_State :: struct {
 	toolbar_rows:   int,
 	status_rows:    int,
 
-	// Hover feedback for thumbnail cards and filled placeholders.
-	hovered_id:          dagda.Object_Id,
-	hovered_thumb:       deck.Slide_Id,
-	hovered_placeholder: dagda.Object_Id,
+	// Hover feedback for thumbnail cards.
+	hovered_id:    dagda.Object_Id,
+	hovered_thumb: deck.Slide_Id,
+
+	// Optional display-scale override for headless unit tests (0 = query SDL).
+	device_scale_override: f32,
 
 	// Allocated chrome element IDs (assigned in sync_view_ids).
 	toolbar_bg_id:        dagda.Object_Id,
@@ -516,13 +520,65 @@ chrome_slide_border_element :: proc(w: ^Window, slide: dagda.Rect, out: []dagda.
 	return 1
 }
 
+// Query the active SDL window's logical-to-device pixel scale, matching Dagda's
+// host_render_scale (output pixels / logical viewport points). Falls back to 1
+// when running headless without an SDL window.
+chrome_device_scale :: proc(w: ^Window) -> (sx, sy: f32) {
+	if w.chrome.device_scale_override > 0 {
+		return w.chrome.device_scale_override, w.chrome.device_scale_override
+	}
+	if w.viewport.width > 0 && w.viewport.height > 0 && sdl.WasInit({.VIDEO}) != {} {
+		count: c.int
+		wins := sdl.GetWindows(&count)
+		if wins != nil {
+			defer sdl.free(wins)
+			for i in 0 ..< int(count) {
+				win := wins[i]
+				if win == nil { continue }
+				if ren := sdl.GetRenderer(win); ren != nil {
+					out_w, out_h: c.int
+					if sdl.GetCurrentRenderOutputSize(ren, &out_w, &out_h) && out_w > 0 && out_h > 0 {
+						return f32(out_w) / w.viewport.width, f32(out_h) / w.viewport.height
+					}
+				}
+				if d := sdl.GetWindowPixelDensity(win); d > 0 {
+					return d, d
+				}
+			}
+		}
+	}
+	return 1, 1
+}
+
+// Snap a nominal logical stroke width to a whole number of device pixels at
+// `scale` so all four edges of a frame draw with identical device-pixel
+// thickness at 1x, 1.25x, 1.5x and 2x display scale.
+chrome_snap_stroke_width :: proc(nominal_px, scale: f32) -> f32 {
+	s := scale > 0 ? scale : 1
+	dev_px := max(f32(1), math.floor(nominal_px * s + 0.5))
+	return dev_px / s
+}
+
+// Snap a rectangle's four edges to exact device-pixel boundaries at (sx, sy)
+// so 1 px dashed strokes sit squarely on device pixel rows/columns across
+// software and GPU renderers.
+chrome_snap_rect_device :: proc(r: dagda.Rect, sx, sy: f32) -> dagda.Rect {
+	ix := sx > 0 ? sx : 1
+	iy := sy > 0 ? sy : 1
+	x0 := math.floor(r.x * ix) / ix
+	y0 := math.floor(r.y * iy) / iy
+	x1 := math.ceil((r.x + r.width) * ix) / ix
+	y1 := math.ceil((r.y + r.height) * iy) / iy
+	return {x0, y0, max(1 / ix, x1 - x0), max(1 / iy, y1 - y0)}
+}
+
 // Emit placeholder frame decorations for title (slot 0) and body (slot 1):
 // Dagda #239 drops the hardcoded unfocused text-field border (Field_Editing_Colors.border = {0,0,0,0}),
-// so VisiDeck draws its own token-styled .Frame decorations (#240) with zero mask strips:
+// so VisiDeck draws its own token-styled .Frame decorations (#240) with zero mask strips,
+// matching PowerPoint:
 // - Focused or box-selected: skip (focus border / box_decorations accent frame replaces it).
-// - Hovered (empty or filled): solid hover frame replacing any dashed frame.
-// - Empty and idle: dashed stroke frame using VisiDeck tokens.
-// - Filled and idle: no frame.
+// - Empty and idle: dashed stroke frame using VisiDeck tokens (whole-pixel device stroke).
+// - Filled and idle (including hovered): no frame.
 chrome_placeholder_overlays :: proc(
 	w: ^Window,
 	s: ^deck.Slide,
@@ -546,7 +602,8 @@ chrome_placeholder_overlays :: proc(
 			255,
 		}
 	}
-	hover_col := slide_tokens.border_strong
+	sx, sy := chrome_device_scale(w)
+	dash_stroke := chrome_snap_stroke_width(1, (sx + sy) * 0.5)
 
 	fields := [2]struct {
 		view_id: dagda.Object_Id,
@@ -560,7 +617,7 @@ chrome_placeholder_overlays :: proc(
 	}
 
 	for info, slot in fields {
-		if !info.visible || info.view_id == 0 {
+		if !info.visible || info.view_id == 0 || !info.empty {
 			continue
 		}
 		if object_selected(w, info.doc_id) {
@@ -573,33 +630,17 @@ chrome_placeholder_overlays :: proc(
 		if r.width < 4 || r.height < 4 || n >= len(out) {
 			continue
 		}
-		// Snap the overlay frame to whole canvas pixels so 1 px dashed strokes
-		// (#240) sit squarely on pixel rows/columns across software and GPU
-		// renderers instead of dropping fractional 1 px horizontal quads.
-		rx0 := math.floor(r.x)
-		ry0 := math.floor(r.y)
-		r = {rx0, ry0, math.ceil(r.x + r.width) - rx0, math.ceil(r.y + r.height) - ry0}
-		hovered := c.hovered_placeholder == info.view_id
+		r = chrome_snap_rect_device(r, sx, sy)
 		fid := c.placeholder_frame_ids[slot]
-		if hovered {
-			chrome_add_graphic(w, {
-				id           = fid,
-				stroke       = hover_col,
-				stroke_width = 1.5,
-			})
-			out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
-			n += 1
-		} else if info.empty {
-			chrome_add_graphic(w, {
-				id           = fid,
-				stroke       = dash_col,
-				stroke_width = 1,
-				dash_length  = PLACEHOLDER_DASH_LEN,
-				dash_gap     = PLACEHOLDER_DASH_GAP,
-			})
-			out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
-			n += 1
-		}
+		chrome_add_graphic(w, {
+			id           = fid,
+			stroke       = dash_col,
+			stroke_width = dash_stroke,
+			dash_length  = PLACEHOLDER_DASH_LEN,
+			dash_gap     = PLACEHOLDER_DASH_GAP,
+		})
+		out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
+		n += 1
 	}
 	return n
 }
@@ -695,7 +736,7 @@ window_appearance_changed :: proc(user_data: rawptr, _: dagda.System_Appearance)
 }
 
 // App.on_hover callback: routes to Present auto-hide while presenting, and tracks
-// thumbnail and placeholder hover states in the editor.
+// thumbnail hover state in the editor.
 window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	w := (^Window)(user_data)
 	if w.presenting {
@@ -705,33 +746,23 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	c := &w.chrome
 	target := ev.has_target ? ev.target_id : 0
 	next_thumb: deck.Slide_Id
-	next_ph: dagda.Object_Id
 
 	if target != 0 && !w.sorter.active && w.file.prompt == .None {
-		if s := deck.slide_by_id(w.doc, w.selected); s != nil {
-			hl := headline_id(w, s.title.info.id)
-			if target == hl || target == s.body.info.id {
-				next_ph = target
-			}
-		}
 		// Thumbnail card hover (hit target is s.title.info.id or masked notes/bg).
-		if next_ph == 0 {
-			if s, f := deck.field_by_id(w.doc, target); f != nil && f == &s.title {
+		if s, f := deck.field_by_id(w.doc, target); f != nil && f == &s.title {
+			next_thumb = s.id
+		} else if unmasked := target ~ w.thumbs.mask; unmasked != 0 {
+			if s, f := deck.field_by_id(w.doc, unmasked); f != nil && f == &s.notes {
 				next_thumb = s.id
-			} else if unmasked := target ~ w.thumbs.mask; unmasked != 0 {
-				if s, f := deck.field_by_id(w.doc, unmasked); f != nil && f == &s.notes {
-					next_thumb = s.id
-				} else if s2 := deck.slide_by_id(w.doc, deck.Slide_Id(unmasked)); s2 != nil {
-					next_thumb = s2.id
-				}
+			} else if s2 := deck.slide_by_id(w.doc, deck.Slide_Id(unmasked)); s2 != nil {
+				next_thumb = s2.id
 			}
 		}
 	}
 
-	changed := next_thumb != c.hovered_thumb || next_ph != c.hovered_placeholder
+	changed := next_thumb != c.hovered_thumb
 	c.hovered_id = target
 	c.hovered_thumb = next_thumb
-	c.hovered_placeholder = next_ph
 	if changed && w.file.handle.id != 0 {
 		_ = sdlhost.request_rebuild(w.file.handle)
 	}

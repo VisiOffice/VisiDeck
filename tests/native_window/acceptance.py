@@ -6550,21 +6550,21 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
 
 def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     """Placeholder frames (#239/#240), host chrome theming (#238), and disabled
-    toolbar buttons (#243): pixel verification on all four edges at 1x, 1.5x and 2x."""
+    toolbar buttons (#243): verify no hover frame and equal painted thickness on
+    all four edges for empty and selected states across 1x, 1.25x, 1.5x and 2x."""
     doc = tmp / "placeholder-frames.vdeck"
     write_document(doc, [(1, 2, "")])
     SLIDE_BG = (250, 251, 254)
     DASH_LIGHT = (164, 171, 182)
-    HOVER_LIGHT = (115, 125, 141)
     ACCENT_DARK = (47, 107, 224)
     LIGHT_SURFACE = (255, 255, 255)
     DARK_SURFACE = (30, 34, 42)
     LIGHT_CONTROL = (255, 255, 255)
     DARK_CONTROL = (42, 48, 59)
 
-    def edge_samples(image: Image, box: dict, target: tuple[int, int, int], tol: int = 18) -> dict[str, tuple[int, int]]:
-        """For each of the four sides (top, bottom, left, right), return (matching, total)
-        sample steps along the edge, skipping corner/handle regions."""
+    def edge_thicknesses(image: Image, box: dict, target: tuple[int, int, int], tol: int = 18) -> dict[str, tuple[int, int, set[int]]]:
+        """For each of the four sides (top, bottom, left, right), return
+        (matching_samples, total_samples, observed_thicknesses_in_px)."""
         x0, y0 = int(round(box["x"])), int(round(box["y"]))
         x1, y1 = int(round(box["x"] + box["width"])) - 1, int(round(box["y"] + box["height"])) - 1
         margin_x = max(14, int(box["width"] * 0.12))
@@ -6572,29 +6572,48 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
         # Avoid middle handles (width ~8px around midpoint) on selection frames.
         mid_x, mid_y = (x0 + x1) // 2, (y0 + y1) // 2
 
-        def hit_band(xs, ys) -> bool:
-            for py in ys:
-                if py < 0 or py >= image.height:
-                    continue
-                row = image.rows[py]
-                for px in xs:
-                    if px < 0 or px >= image.width:
-                        continue
-                    off = px * image.bpp
-                    p = (row[off], row[off + 1], row[off + 2])
-                    if close(p, target, tol):
-                        return True
-            return False
+        def pixel_matches(px: int, py: int) -> bool:
+            if px < 0 or px >= image.width or py < 0 or py >= image.height:
+                return False
+            row = image.rows[py]
+            off = px * image.bpp
+            return close((row[off], row[off + 1], row[off + 2]), target, tol)
+
+        def measure_span(coords) -> int:
+            best, cur = 0, 0
+            for px, py in coords:
+                if pixel_matches(px, py):
+                    cur += 1
+                    if cur > best:
+                        best = cur
+                else:
+                    cur = 0
+            return best
 
         horiz_xs = [x for x in range(x0 + margin_x, x1 - margin_x + 1, 2) if abs(x - mid_x) > 8]
         vert_ys = [y for y in range(y0 + margin_y, y1 - margin_y + 1, 2) if abs(y - mid_y) > 8]
         assert len(horiz_xs) >= 12 and len(vert_ys) >= 6, (box, len(horiz_xs), len(vert_ys))
+
+        def summarize(runs: list[int]) -> tuple[int, int, set[int]]:
+            nonzero = [t for t in runs if t > 0]
+            return len(nonzero), len(runs), set(nonzero)
+
         return {
-            "top": (sum(1 for x in horiz_xs if hit_band((x,), range(y0 - 2, y0 + 4))), len(horiz_xs)),
-            "bottom": (sum(1 for x in horiz_xs if hit_band((x,), range(y1 - 3, y1 + 3))), len(horiz_xs)),
-            "left": (sum(1 for y in vert_ys if hit_band(range(x0 - 2, x0 + 4), (y,))), len(vert_ys)),
-            "right": (sum(1 for y in vert_ys if hit_band(range(x1 - 3, x1 + 3), (y,))), len(vert_ys)),
+            "top": summarize([measure_span((x, y) for y in range(y0 - 3, y0 + 8)) for x in horiz_xs]),
+            "bottom": summarize([measure_span((x, y) for y in range(y1 - 7, y1 + 4)) for x in horiz_xs]),
+            "left": summarize([measure_span((x, y) for x in range(x0 - 3, x0 + 8)) for y in vert_ys]),
+            "right": summarize([measure_span((x, y) for x in range(x1 - 7, x1 + 4)) for y in vert_ys]),
         }
+
+    def assert_equal_thickness(stats: dict[str, tuple[int, int, set[int]]], min_px: int, context: str) -> int:
+        all_px: set[int] = set()
+        for side, (_, _, widths) in stats.items():
+            assert len(widths) == 1, f"{context} {side} has uneven thickness: {stats}"
+            all_px |= widths
+        assert len(all_px) == 1, f"{context} edges differ in thickness: {stats}"
+        thickness = next(iter(all_px))
+        assert thickness >= min_px, f"{context} thickness {thickness} < {min_px}: {stats}"
+        return thickness
 
     def edge_non_bg(image: Image, box: dict, bg: tuple[int, int, int] = SLIDE_BG, tol: int = 8) -> dict[str, int]:
         x0, y0 = int(round(box["x"])), int(round(box["y"]))
@@ -6618,12 +6637,13 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
             "right": count_band((x, y) for y in range(y0 + margin_y, y1 - margin_y + 1, 2) for x in range(x1 - 1, x1 + 2)),
         }
 
-    scales = ((1.0, 1180, 612), (1.5, 1770, 918), (2.0, 2360, 1224))
+    scales = ((1.0, 1180, 612), (1.25, 1475, 765), (1.5, 1770, 918), (2.0, 2360, 1224))
     filled_doc = tmp / "placeholder-frames-filled.vdeck"
     write_document(filled_doc, [(1, 2, "Filled Title")])
 
-    # 1. Empty placeholders at 1x, 1.5x, 2x: dashed when idle, replaced by solid hover,
-    #    replaced by solid accent selection frame on all four sides.
+    # 1. Empty placeholders at 1x, 1.25x, 1.5x, 2x: dashed when idle with equal edge
+    #    thickness, unchanged on hover (no hover frame), replaced by equal-thickness
+    #    solid accent selection frame on all four sides when selected.
     for scale, width, height in scales:
         tag = f"{scale:g}x"
         w = Window(binary, sock, capture, doc, size=f"{width}x{height}")
@@ -6645,33 +6665,39 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
 
             idle = w.screenshot(f"ph-empty-idle-{tag}")
             for name, box in (("headline", hl), ("body", bd)):
-                stats = edge_samples(idle, box, DASH_LIGHT)
-                for side, (hits, total) in stats.items():
+                stats = edge_thicknesses(idle, box, DASH_LIGHT)
+                for side, (hits, total, _) in stats.items():
                     ratio = hits / total
                     assert 0.20 <= ratio <= 0.85, f"empty {name} {side} not dashed at {tag}: {stats} ({idle.path})"
+                assert_equal_thickness(stats, 1, f"empty {name} idle at {tag} ({idle.path})")
 
-            # Hover replaces the dashed frame with a solid hover frame on all 4 sides.
+            # Hovering an empty placeholder keeps its dashed frame (no hover frame).
             w.control(f"move {hl['x'] + hl['width'] * 0.5:.1f} {hl['y'] + hl['height'] * 0.5:.1f}")
             w.settle()
             hov = w.screenshot(f"ph-empty-hover-{tag}")
-            hstats = edge_samples(hov, hl, HOVER_LIGHT)
-            for side, (hits, total) in hstats.items():
-                assert hits / total >= 0.90, f"empty hover {side} clipped or dashed at {tag}: {hstats} ({hov.path})"
+            hstats = edge_thicknesses(hov, hl, DASH_LIGHT)
+            for side, (hits, total, _) in hstats.items():
+                ratio = hits / total
+                assert 0.20 <= ratio <= 0.85, f"empty hover {side} did not stay dashed at {tag}: {hstats} ({hov.path})"
+            assert_equal_thickness(hstats, 1, f"empty headline hover at {tag} ({hov.path})")
 
-            # Selection frame (box-select via border click) replaces the dashed frame on all 4 sides.
+            # Selection frame (box-select via border click) replaces the dashed frame with
+            # equal whole-pixel thickness on all 4 sides.
             w.control("move 10 50")
             w.click(hl["x"] + 1.0, hl["y"] + hl["height"] * 0.5)
             w.settle()
             assert agent.any("box.frame"), f"box.frame missing at {tag}"
             sel = w.screenshot(f"ph-empty-select-{tag}")
-            sstats = edge_samples(sel, hl, ACCENT_DARK)
-            for side, (hits, total) in sstats.items():
+            sstats = edge_thicknesses(sel, hl, ACCENT_DARK)
+            for side, (hits, total, _) in sstats.items():
                 assert hits / total >= 0.90, f"empty select {side} clipped at {tag}: {sstats} ({sel.path})"
+            assert_equal_thickness(sstats, 2, f"empty headline select at {tag} ({sel.path})")
             assert w.quit() == 0
         finally:
             w.close()
 
-    # 2. Filled placeholders at 1x, 1.5x, 2x: frameless when idle, 4-edge hover & select frames.
+    # 2. Filled placeholders at 1x, 1.25x, 1.5x, 2x: frameless when idle AND when hovered
+    #    (no hover frame), equal-thickness 4-edge selection frame when selected.
     #    Also verify #238 host chrome theming in Light and Dark at 1x.
     for scale, width, height in scales:
         tag = f"{scale:g}x"
@@ -6696,23 +6722,23 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
                 bad = edge_non_bg(idle, box)
                 assert all(v == 0 for v in bad.values()), f"filled {name} has idle frame pixels at {tag}: {bad} ({idle.path})"
 
-            # Hover brings up a 4-sided solid frame on the filled placeholder.
+            # Hovering a filled placeholder draws NO hover frame.
             w.control(f"move {hl['x'] + hl['width'] * 0.5:.1f} {hl['y'] + hl['height'] * 0.5:.1f}")
             w.settle()
             hov = w.screenshot(f"ph-filled-hover-{tag}")
-            hstats = edge_samples(hov, hl, HOVER_LIGHT)
-            for side, (hits, total) in hstats.items():
-                assert hits / total >= 0.90, f"filled hover {side} clipped at {tag}: {hstats} ({hov.path})"
+            hbad = edge_non_bg(hov, hl)
+            assert all(v == 0 for v in hbad.values()), f"filled headline drew a hover frame at {tag}: {hbad} ({hov.path})"
 
-            # Selection frame paints all 4 sides cleanly on the filled placeholder.
+            # Selection frame paints all 4 sides cleanly with equal whole-pixel thickness.
             w.control("move 10 50")
             w.click(hl["x"] + 1.0, hl["y"] + hl["height"] * 0.5)
             w.settle()
             assert agent.any("box.frame"), f"filled box.frame missing at {tag}"
             sel = w.screenshot(f"ph-filled-select-{tag}")
-            sstats = edge_samples(sel, hl, ACCENT_DARK)
-            for side, (hits, total) in sstats.items():
+            sstats = edge_thicknesses(sel, hl, ACCENT_DARK)
+            for side, (hits, total, _) in sstats.items():
                 assert hits / total >= 0.90, f"filled select {side} clipped at {tag}: {sstats} ({sel.path})"
+            assert_equal_thickness(sstats, 2, f"filled headline select at {tag} ({sel.path})")
 
             if scale == 1.0:
                 # 3. #238 Host chrome theming: menu bar and dropdown triggers follow Light and Dark tokens.
@@ -6731,7 +6757,7 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
             assert w.quit() == 0
         finally:
             w.close()
-    print("[placeholder frames] dashed empty frames, frameless filled placeholders, 4-edge hover & selection frames at 1x/1.5x/2x, host Light/Dark chrome theming, and disabled toolbar buttons passed")
+    print("[placeholder frames] dashed empty frames, no hover frame, equal 4-edge thickness for empty & selected states at 1x/1.25x/1.5x/2x, host Light/Dark chrome theming, and disabled toolbar buttons passed")
 
 
 def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:

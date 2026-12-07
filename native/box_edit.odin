@@ -138,10 +138,11 @@ box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, 
 	ids: [BOX_DECORATIONS]dagda.Object_Id
 	if index == 0 { for color, i in w.box.decorations[: BOX_DECORATIONS] { ids[i] = color.id } }
 	else { copy(ids[:], w.box.extra_ids[(index - 1) * BOX_DECORATIONS: index * BOX_DECORATIONS]) }
+	sx, sy := chrome_device_scale(w)
 	chrome_add_graphic(w, {
 		id = ids[0],
 		stroke       = w.chrome.tokens.accent,
-		stroke_width = 2,
+		stroke_width = chrome_snap_stroke_width(2, (sx + sy) * 0.5),
 	})
 	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = r}
 	for edge, i in BOX_HANDLES {

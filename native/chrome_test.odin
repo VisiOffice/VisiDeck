@@ -153,33 +153,76 @@ test_placeholder_frames_host_theming_and_disabled_buttons :: proc(t: ^testing.T)
 	g_body, g_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
 	testing.expect(t, g_ok && g_body.dash_length > 0 && g_body.dash_gap > 0 && g_body.stroke.a == 255)
 
-	// Hovering an empty placeholder replaces the dashed frame with a solid hover frame.
+	// PowerPoint behavior: hovering an empty or filled placeholder does NOT emit a hover frame.
 	s0 := deck.slide_by_id(w.doc, w.selected)
-	w.chrome.hovered_placeholder = s0.body.info.id
-	_ = window_canvas(w)
-	g_hover, gh_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
-	testing.expect(t, gh_ok && g_hover.dash_length == 0 && g_hover.dash_gap == 0 && g_hover.stroke_width >= 1.5)
-
-	// Hovering a filled placeholder shows its solid hover frame.
 	hl := headline_id(w, s0.title.info.id)
-	w.chrome.hovered_placeholder = hl
+	window_hover(w, {has_target = true, target_id = s0.body.info.id})
 	_ = window_canvas(w)
-	g_thover, gth_ok := find_graphic(w, w.chrome.placeholder_frame_ids[0])
-	testing.expect(t, gth_ok && g_thover.dash_length == 0 && g_thover.stroke_width >= 1.5)
+	g_empty_hov, geh_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
+	testing.expect(t, geh_ok && g_empty_hov.dash_length > 0 && g_empty_hov.dash_gap > 0)
+	window_hover(w, {has_target = true, target_id = hl})
+	hov_canvas := window_canvas(w)
+	hov_frame, hov_ok := dagda.resolve_canvas(hov_canvas, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, hov_ok)
+	defer dagda.frame_destroy(&hov_frame)
+	_, has_title_on_hover := dagda.find(hov_frame, w.chrome.placeholder_frame_ids[0])
+	testing.expect(t, !has_title_on_hover)
 
-	// Selecting the empty body suppresses its placeholder frame and paints accent box.frame.
-	w.chrome.hovered_placeholder = 0
-	w.box.selected = s0.body.info.id
+	// Selecting the empty body suppresses its placeholder frame and paints accent box.frame
+	// with a whole-pixel device stroke width across 1x, 1.25x, 1.5x and 2x display scales.
+	span_px :: proc(start, delta: f32) -> int {
+		return int(math.ceil(start + delta - 0.5) - math.ceil(start - 0.5))
+	}
+	scales := [4]f32{1.0, 1.25, 1.5, 2.0}
+	want_sel_px := [4]int{2, 3, 3, 4}
+	want_dash_px := [4]int{1, 1, 2, 2}
+	for scale, si in scales {
+		w.chrome.device_scale_override = scale
+		w.box.selected = 0
+		ec := window_canvas(w)
+		ef, eok := dagda.resolve_canvas(ec, DEFAULT_WINDOW_SIZE)
+		testing.expect(t, eok)
+		eb, eb_found := dagda.find(ef, w.chrome.placeholder_frame_ids[1])
+		testing.expect(t, eb_found)
+		gd, gd_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
+		testing.expect(t, gd_ok)
+		d_px := gd.stroke_width * scale
+		testing.expect_value(t, d_px, f32(want_dash_px[si]))
+		bx, by, bw, bh := eb.bounds.x * scale, eb.bounds.y * scale, eb.bounds.width * scale, eb.bounds.height * scale
+		t_px := span_px(by, d_px)
+		b_px := span_px(by + bh - d_px, d_px)
+		l_px := span_px(bx, d_px)
+		r_px := span_px(bx + bw - d_px, d_px)
+		testing.expect(t, t_px == want_dash_px[si] && t_px == b_px && t_px == l_px && t_px == r_px)
+		dagda.frame_destroy(&ef)
+
+		w.box.selected = s0.body.info.id
+		sc := window_canvas(w)
+		sf, sok := dagda.resolve_canvas(sc, DEFAULT_WINDOW_SIZE)
+		testing.expect(t, sok)
+		_, has_body_ph_when_sel := dagda.find(sf, w.chrome.placeholder_frame_ids[1])
+		testing.expect(t, !has_body_ph_when_sel)
+		sb, sb_found := dagda.find(sf, w.box.decorations[0].id)
+		testing.expect(t, sb_found)
+		gs, gs_ok := find_graphic(w, w.box.decorations[0].id)
+		testing.expect(t, gs_ok && gs.stroke == w.chrome.tokens.accent)
+		sd_px := gs.stroke_width * scale
+		testing.expect_value(t, sd_px, f32(want_sel_px[si]))
+		sx0, sy0, sw0, sh0 := sb.bounds.x * scale, sb.bounds.y * scale, sb.bounds.width * scale, sb.bounds.height * scale
+		st := span_px(sy0, sd_px)
+		sb_px := span_px(sy0 + sh0 - sd_px, sd_px)
+		sl := span_px(sx0, sd_px)
+		sr := span_px(sx0 + sw0 - sd_px, sd_px)
+		testing.expect(t, st == want_sel_px[si] && st == sb_px && st == sl && st == sr)
+		dagda.frame_destroy(&sf)
+	}
+	w.chrome.device_scale_override = 0
+
+	// #243: disabled Undo/Redo stay .Button with disabled=true and have disabled_text token.
 	sel_canvas := window_canvas(w)
 	sel_frame, sel_ok := dagda.resolve_canvas(sel_canvas, DEFAULT_WINDOW_SIZE)
 	testing.expect(t, sel_ok)
 	defer dagda.frame_destroy(&sel_frame)
-	_, has_body_ph_when_sel := dagda.find(sel_frame, w.chrome.placeholder_frame_ids[1])
-	testing.expect(t, !has_body_ph_when_sel)
-	g_sel, gsel_ok := find_graphic(w, w.box.decorations[0].id)
-	testing.expect(t, gsel_ok && g_sel.stroke == w.chrome.tokens.accent && g_sel.stroke_width == 2)
-
-	// #243: disabled Undo/Redo stay .Button with disabled=true and have disabled_text token.
 	undo_el, undo_found := dagda.find(sel_frame, w.toolbar_ids[0])
 	testing.expect(t, undo_found && undo_el.kind == .Button && undo_el.disabled && .Activate not_in undo_el.actions)
 }
