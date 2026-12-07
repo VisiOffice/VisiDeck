@@ -133,6 +133,9 @@ cycle_object :: proc(w: ^Window, step: int, placeholders: bool) -> bool {
 
 keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	w := (^Window)(data)
+	// Present is the person's view. As with its on-screen controls, driver
+	// edit actions cannot advance, blank or exit the running show.
+	if w.presenting && inv.origin == .Driver { return false }
 	for cmd in Command {
 		if inv.name == action_name(cmd) {
 			return command_run(w, cmd, inv.origin)
@@ -143,7 +146,6 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	}
 	for nav in NAVIGATION {
 		if inv.name == nav.name {
-			if inv.origin == .Driver && w.presenting { return false }
 			return navigation_key(data, nav.key, nav.mods, inv.repeat, inv.origin)
 		}
 	}

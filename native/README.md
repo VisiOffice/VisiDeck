@@ -432,6 +432,9 @@ Ctrl+Enter in a focused field. The object-cycle and next-placeholder actions
 can be rebound. Selecting a placeholder this way selects its frame. Following
 the selection with the typing caret requires [Dagda #251](https://github.com/dagda-framework/dagda/issues/251).
 
+Menu-bar rows and toolbar tooltips show the active binding. Dagda currently
+omits binding hints from right-click menus. [Dagda #252](https://github.com/dagda-framework/dagda/issues/252)
+
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose
 a correction. The replacement is one undoable text edit.

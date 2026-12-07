@@ -4558,6 +4558,9 @@ def check_key_dispatch(binary: Path, client: Path, sock: Path, capture: Path, tm
         w.text("Last slide")
         press("f5")
         await_state(lambda: agent.one("present.title")["text"] == "Quarterly results", "F5 from start")
+        # Driver edits must leave the person's running presentation alone.
+        agent.call("raw", json.dumps({"op": "perform", "action": "present.black"}))
+        assert agent.any("present.title") and not agent.any("present.blank")
         for key, color in (("b", (0, 0, 0)), ("w", (255, 255, 255))):
             press(key)
             blank = agent.one("present.blank")["bounds"]
@@ -4610,6 +4613,17 @@ def check_key_dispatch(binary: Path, client: Path, sock: Path, capture: Path, tm
         assert abs(shape()["x"] - x0 - 11*step) < 0.02 and agent.status()[1] == depth + 2
         press("ctrl+z")
         assert abs(shape()["x"] - x0 - step) < 0.02
+
+        # With the object selected, Ctrl+Enter reaches the app and cycles
+        # the title and body frames. Dagda #251 covers text input focus.
+        press("ctrl+enter")
+        title_frame = agent.one("box.frame")["canvas_bounds"]
+        press("ctrl+enter")
+        body_frame = agent.one("box.frame")["canvas_bounds"]
+        assert title_frame["y"] < body_frame["y"]
+        press("ctrl+enter")
+        assert agent.one("box.frame")["canvas_bounds"] == title_frame
+        w.click(*middle(agent.one("shape.rectangle")))
 
         # #251: Dagda reserves Tab for focus traversal. Exercise the same
         # object actions with a live user binding, including backwards.
