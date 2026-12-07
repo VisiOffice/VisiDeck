@@ -4516,8 +4516,12 @@ def await_state(predicate, description, timeout=6):
 def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     # The two coloured ranges contain identical glyphs. Their painted widths
     # distinguish proportional and monospaced faces even in a thumbnail.
+    from unittest.mock import patch
+
     chooser = tmp / "family-export-path"
-    w = Window(binary, sock, capture, save_as_file=chooser)
+    # Dummy and offscreen disable installed-font lookup by default.
+    with patch.dict(os.environ, DAGDA_FONT_SYSTEM="1"):
+        w = Window(binary, sock, capture, save_as_file=chooser)
     agent = Agent(client, sock)
 
     def commit(target, operation, value):
@@ -4573,6 +4577,8 @@ def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Pa
         mono = snapshot("mono")
         commit(field, "set_font_family", "0,12,Liberation Serif")
         mixed = snapshot("mixed")
+        embedded = subprocess.check_output(["pdffonts", str(tmp / "family-mixed.pdf")], text=True)
+        assert "LiberationSerif" in embedded and "LiberationMono" in embedded, embedded
         commit(field, "set_font_family", "0,12,VisiDeck Missing Test Family")
         missing = snapshot("missing")
         for surface in ui:
@@ -6191,7 +6197,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as present_dir:
             copy = Path(present_dir) / "project update.vdeck"
             shutil.copyfile(SIX_SLIDES, copy)
-            window = Window(binary, sock, capture_dir, copy)
+            window = Window(binary, sock, capture_dir, copy, driven_clock=True)
             PresentMode(window, Agent(client, sock), Metrics(measure)).run(copy, capture_dir)
             code = window.quit()
             window = None

@@ -7,7 +7,7 @@ The headless document model for VisiDeck, written in Odin on top of
 
 ### Install on Linux
 
-From this checkout on x86-64 Linux, install Git, Clang, SDL3, FreeType,
+From this checkout on x86-64 Linux, install Git, Clang, SDL3, FreeType, fontconfig,
 a TrueType font such as Liberation Sans, Python 3, curl and tar. On Arch,
 the SDL3 and FreeType packages are `sdl3` and `freetype2`. Then run
 

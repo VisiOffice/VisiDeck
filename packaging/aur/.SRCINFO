@@ -11,6 +11,7 @@ pkgbase = visideck-git
 	depends = glibc
 	depends = sdl3
 	depends = freetype2
+	depends = fontconfig
 	depends = ttf-liberation
 	depends = hicolor-icon-theme
 	depends = desktop-file-utils
