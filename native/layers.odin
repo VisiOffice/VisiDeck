@@ -144,10 +144,6 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
 OBJECT_TOP_CAP :: 13
-// Dagda v0.11.0 scans every App.submenus entry for each menu row on every
-// frame, so its cost follows this capacity, not the number of objects.
-// Objects past the first OBJECT_SUBMENU_OBJECTS on a slide get a flat menu.
-OBJECT_SUBMENU_OBJECTS :: 16
 OBJECT_CONTROLS_MAX :: 13
 
 Object_Menu_Kind :: enum {
@@ -184,7 +180,6 @@ Object_Menu_Action :: enum {
 Object_Menu_Slot :: struct {
 	owner_id:    dagda.Object_Id,
 	kind:        Object_Menu_Kind,
-	flat:        bool, // no submenu block this sync: arrange items are top-level
 	top_count:   int,
 	top:         [OBJECT_TOP_CAP]sdlhost.Menu_Item,
 	top_ops:     [OBJECT_TOP_CAP]Object_Menu_Action,
@@ -198,7 +193,7 @@ Object_Menu_Slot :: struct {
 Object_Menus :: struct {
 	rows:     [2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS]sdlhost.Context_Menu,
 	// Entry 0 holds Slide > Layout; entries 1.. hold packed per-object submenus.
-	submenus: [1+OBJECT_SUBMENU_OBJECTS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
+	submenus: [1+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
 	slots:    [deck.MAX_LAYERS]Object_Menu_Slot,
 }
 
@@ -356,23 +351,13 @@ object_menu_sync :: proc(w: ^Window) {
 			add_top(slot, &n, .Change_Picture, "object.change_picture", "Change Picture…", object_menu_available(w, id, .Change_Picture))
 			add_top(slot, &n, .Save_As_Picture, "object.save_as_picture", "Save as Picture…", object_menu_available(w, id, .Save_As_Picture))
 		}
-		slot.flat = block >= OBJECT_SUBMENU_OBJECTS
-		front_id, back_id, align_id, fill_id, outline_id: dagda.Object_Id
-		if slot.flat {
-			add_top(slot, &n, .Front, "object.bring_to_front", "Bring to Front", object_menu_available(w, id, .Front))
-			add_top(slot, &n, .Forward, "object.bring_forward", "Bring Forward", object_menu_available(w, id, .Forward))
-			add_top(slot, &n, .Back, "object.send_to_back", "Send to Back", object_menu_available(w, id, .Back))
-			add_top(slot, &n, .Backward, "object.send_backward", "Send Backward", object_menu_available(w, id, .Backward))
-			add_top(slot, &n, .Center_On_Slide, "object.center_on_slide", "Center on Slide", object_menu_available(w, id, .Center_On_Slide))
-			add_top(slot, &n, .Middle_On_Slide, "object.middle_on_slide", "Middle on Slide", object_menu_available(w, id, .Middle_On_Slide))
-		} else {
-			front_id = add_top(slot, &n, .Front_Menu, "object.bring_to_front_menu", "Bring to Front", object_menu_available(w, id, .Front_Menu))
-			back_id = add_top(slot, &n, .Back_Menu, "object.send_to_back_menu", "Send to Back", object_menu_available(w, id, .Back_Menu))
-			align_id = add_top(slot, &n, .Align_Menu, "object.align_menu", "Align", object_menu_available(w, id, .Align_Menu))
-		}
+		front_id := add_top(slot, &n, .Front_Menu, "object.bring_to_front_menu", "Bring to Front", object_menu_available(w, id, .Front_Menu))
+		back_id := add_top(slot, &n, .Back_Menu, "object.send_to_back_menu", "Send to Back", object_menu_available(w, id, .Back_Menu))
+		align_id := add_top(slot, &n, .Align_Menu, "object.align_menu", "Align", object_menu_available(w, id, .Align_Menu))
+		fill_id, outline_id: dagda.Object_Id
 		if kind == .Picture {
 			add_top(slot, &n, .Fill_Slide, "object.fill_slide", "Fill Slide", object_menu_available(w, id, .Fill_Slide))
-		} else if !slot.flat {
+		} else {
 			fill_id = add_top(slot, &n, .Fill_Menu, "object.fill_menu", "Fill", object_menu_available(w, id, .Fill_Menu))
 			outline_id = add_top(slot, &n, .Outline_Menu, "object.outline_menu", "Outline", object_menu_available(w, id, .Outline_Menu))
 		}
@@ -389,7 +374,6 @@ object_menu_sync :: proc(w: ^Window) {
 		target := id == s.title.info.id ? headline_id(w, id) : id
 		w.menus.rows[2*OUTLINE_PAGE_SIZE+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
 		row_idx += 1
-		if slot.flat { continue }
 
 		base := 1 + block * OBJECT_SUBMENU_COUNT
 		block += 1
