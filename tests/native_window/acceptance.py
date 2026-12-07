@@ -5857,6 +5857,7 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         w.key("ctrl+v")
         pics_after_paste = wait_until(lambda: pictures_count(3), "3 pictures on slide 0 after paste")
         assert agent.status() == (before_paste[0] + 1, before_paste[1] + 1)
+        pasted_id = pics_after_paste[2]["id"]
         bp = pics_after_paste[2]["bounds"]
         assert abs((bp["y"] + bp["height"] / 2) - (sheet["y"] + sheet["height"] / 2)) < 2.0
         assert abs((bp["x"] + bp["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (bp, sheet)
@@ -5891,6 +5892,11 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         wait_until(lambda: role_text("file.message", "Choose a PNG or JPEG picture."), "unsupported picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
 
+        w.control(f"clipboard-file image/png {big_file}")
+        w.key("ctrl+v")
+        wait_until(lambda: role_text(SAVE_STATUS_ROLE, "Picture exceeds the 25 MB limit."), "oversized clipboard picture")
+        assert agent.status() == before and len(agent.elements("shape.picture")) == 3
+
         w.control(f"drop {cx:.2f} {cy:.2f} {big_file}")
         wait_until(lambda: role_text(SAVE_STATUS_ROLE, "Picture exceeds the 25 MB limit."), "oversized picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
@@ -5905,16 +5911,43 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
     finally:
         w.close()
 
-    # 7. Reopen in the normal production window and verify all pictures survived.
+    # The exported slide paints three instances although two share the same resource.
+    export_sock = tmp / "paste-export.sock"
+    export_window = Window(binary, export_sock, capture, saved_vdeck, save_as_file=save_as_file)
+    exporter = Agent(client, export_sock)
+    try:
+        for kind in ("pdf", "pptx"):
+            path = tmp / f"clipboard-pictures.{kind}"
+            save_as_file.write_text(str(path))
+            click_command(export_window, exporter, exporter.one("deck.export_" + kind))
+            wait_until(lambda: path.exists() and path.stat().st_size > 0, kind + " export")
+            if kind == "pptx":
+                with zipfile.ZipFile(path) as package:
+                    slide = ET.fromstring(package.read("ppt/slides/slide1.xml"))
+                    assert len(slide.findall(".//{*}pic")) == 3
+                    assert png_path.read_bytes() in [package.read(n) for n in package.namelist() if n.startswith("ppt/media/")]
+            elif shutil.which("pdfimages"):
+                listing = subprocess.check_output(["pdfimages", "-f", "1", "-l", "1", "-list", str(path)], text=True)
+                assert sum(row.split()[2:3] == ["image"] for row in listing.splitlines()) == 3, listing
+    finally:
+        export_window.close()
+
+    # Reopen in the normal production window and verify the pasted object in Present.
     reopen_sock = tmp / "drop-reopen.sock"
     w2 = Window(normal, reopen_sock, capture, saved_vdeck)
     agent2 = Agent(client, reopen_sock)
     try:
+        assert agent2.elements("shape.picture")[-1]["id"] == pasted_id
         assert len(agent2.elements("shape.picture")) == 3
         rows2 = agent2.elements(TITLE_ROLE)
         w2.click(*middle(rows2[1]))
-        w2.settle()
-        assert len(agent2.elements("shape.picture")) == 1
+        wait_until(lambda: len(agent2.any("shape.picture")) == 1, "reopened second slide")
+        w2.click(*middle(rows2[0]))
+        wait_until(lambda: len(agent2.any("shape.picture")) == 3, "reopened first slide")
+        click_command(w2, agent2, agent2.one(STATUS_PRESENT_ROLE))
+        pasted = next(e for e in agent2.elements("shape.picture") if e["id"] == pasted_id)
+        assert w2.screenshot("clipboard-picture-present").count(pasted["bounds"], (226, 52, 131)) > 20
+        w2.key("escape")
     finally:
         w2.close()
     print("[picture-drop] slide drop, thumbnail drop, sorter drop, centred paste, undo/redo, refusals, deduped save/reopen passed")

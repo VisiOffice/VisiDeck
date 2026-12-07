@@ -160,7 +160,7 @@ anything to undo.
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
 | Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text |
-| Edit | Paste | `edit.paste` | the focused field can paste clipboard text |
+| Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or a slide can accept a clipboard picture |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
