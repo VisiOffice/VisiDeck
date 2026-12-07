@@ -260,6 +260,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, chord, label)
 		}
 	}
+	append_line(&b, standard_shortcut_label(.Undo), command_label(w, .Undo))
 	when ODIN_OS == .Darwin {
 		if app.on_redo != nil {
 			append_line(&b, "Cmd+Shift+Z", command_label(w, .Redo))

@@ -29,7 +29,7 @@ FILE_ID_MESSAGE :: FILE_ID_RECENT_0 + RECENT_MAX
 FILE_ID_PROMPT_LABEL :: FILE_ID_MESSAGE + 1
 FILE_VIEW_ID_COUNT :: FILE_ID_PROMPT_LABEL + 1
 RECENT_MAX :: 8
-FILE_SHORTCUT_SLOTS :: 8
+FILE_SHORTCUT_SLOTS :: 7
 
 ROLE_FILE_PROMPT :: "file.prompt"
 ROLE_FILE_PROMPT_SAVE :: "file.prompt_save"
@@ -182,7 +182,6 @@ file_sync :: proc(w: ^Window) {
 	w.shortcuts[3] = {item_id = command_id(w, .New)^, shortcut = .New}
 	w.shortcuts[4] = {item_id=command_id(w,.Bold)^,shortcut=.Bold}
 	w.shortcuts[5] = {item_id=command_id(w,.Italic)^,shortcut=.Italic}
-	w.shortcuts[7] = {item_id=command_id(w,.Undo)^,shortcut=.Undo}
 	w.shortcuts[6] = {item_id=command_id(w,.Underline)^,shortcut=.Underline}
 }
 

@@ -405,3 +405,33 @@ Run the same checks with the offscreen driver using
 ### Transparent editable field backgrounds
 
 Dagda v0.6.0 composites an editable caption over the picture when its field background is transparent. The captioned-photo acceptance check samples the picture inside both the focused and unfocused field. [Dagda #206](https://github.com/dagda-framework/dagda/issues/206)
+
+### Keyboard bindings and spelling
+
+VisiDeck ships its app bindings in [keymap.json](keymap.json). On Linux, put
+overrides in `$XDG_CONFIG_HOME/visideck/keymap.json` (normally
+`~/.config/visideck/keymap.json`). Dagda reloads this file while VisiDeck is
+running. For example, to move Add Slide to Ctrl+Alt+M:
+
+```json
+{"bindings": [
+  {"keys": "primary-m", "action": null},
+  {"keys": "primary-alt-m", "action": "deck.add_slide"}
+]}
+```
+
+Use the driver's `actions` operation to read action names, arguments, availability
+and active bindings. `primary` is Ctrl on Linux and Windows and Cmd on macOS.
+Ctrl+M adds a slide, Ctrl+D duplicates it, F5 presents from the start, and
+Shift+F5 presents from the current slide. Ctrl+L/E/R aligns text and
+Ctrl+Shift+comma/period decreases/increases its size. In Present, B and W
+toggle black and white screens. Type a slide number and press Enter to jump.
+
+Dagda v0.9 reserves Tab for focus traversal and body indentation, and consumes
+Ctrl+Enter in a focused field. The object-cycle and next-placeholder actions
+can be rebound. Selecting a placeholder this way selects its frame. Following
+the selection with the typing caret requires [Dagda #251](https://github.com/dagda-framework/dagda/issues/251).
+
+Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
+Right-click a marked word, or press Shift+F10 with the caret in it, to choose
+a correction. The replacement is one undoable text edit.

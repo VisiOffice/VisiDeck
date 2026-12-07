@@ -129,6 +129,8 @@ run :: proc() -> int {
 	recovery_init(&recovery, &window, dir, offer = !is_pptx(document))
 	defer recovery_destroy(&window)
 	app := window_app(&window)
+	app.user_keymap_path = user_keymap_file()
+	defer delete(app.user_keymap_path)
 	choose: Choose_Proc = choose_with_dialog
 	when TEST_ADD_SLIDE {
 		if save_as_file != "" {

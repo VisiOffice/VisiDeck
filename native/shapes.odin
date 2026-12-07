@@ -51,10 +51,7 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	if command == .Text_Box { w.placement.active = true; w.placement.down = false; return true }
 	id := active_box(w)
 	if command == .Smaller_Text || command == .Larger_Text {
-		b := deck.text_box(deck.slide_by_id(w.doc, w.selected), id)
-		if b == nil { return false }
-		points := clamp(int(b.default_points)+(command == .Smaller_Text ? -2 : 2), 1, 400)
-		return deck.set_box_size(w.doc, {id, b.field.revision}, points, actor).changed
+		return step_font_size(w, command == .Larger_Text, actor)
 	}
 	return run_layer_command(w, id, command, actor)
 }

@@ -298,3 +298,25 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 	}
 	return .Refused
 }
+
+step_font_size :: proc(w: ^Window, grow: bool, actor: deck.Actor) -> bool {
+	f, lo, hi := appearance_selection(w)
+	if f == nil { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	box := deck.text_box(s, f.info.id)
+	step := grow ? 2 : -2
+	if box != nil && lo == hi && len(f.format.runs) == 0 && w.format.typing == nil {
+		return deck.set_box_size(w.doc, {f.info.id, f.revision}, clamp(int(box.default_points)+step, 1, 400), actor).changed
+	}
+	c := lo == hi ? caret_character(w, f, lo) : deck.character_at(f.format, lo)
+	size := int(c.size)
+	if size == 0 {
+		size = box != nil ? int(box.default_points)*100 : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
+	}
+	c.size = u16(clamp(size+step*100, 100, 40000))
+	if lo == hi {
+		w.format.typing = c
+		return true
+	}
+	return deck.edit_format(w.doc, {f.info.id, f.revision}, {start=lo, end=hi, property=.Size, value=c}, actor).changed
+}

@@ -1,0 +1,181 @@
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strconv"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
+import deck "../deck"
+
+DEFAULT_KEYMAP :: #load("keymap.json", string)
+
+Navigation :: struct {
+	name, label: string,
+	key: sdlhost.Key,
+	mods: sdlhost.Key_Mods,
+}
+NAVIGATION :: [?]Navigation{
+	{"navigate.left", "Move left", .Left, {}},
+	{"navigate.right", "Move right", .Right, {}},
+	{"navigate.up", "Move up", .Up, {}},
+	{"navigate.down", "Move down", .Down, {}},
+	{"object.nudge_left_far", "Nudge left further", .Left, {.Shift}},
+	{"object.nudge_right_far", "Nudge right further", .Right, {.Shift}},
+	{"object.nudge_up_far", "Nudge up further", .Up, {.Shift}},
+	{"object.nudge_down_far", "Nudge down further", .Down, {.Shift}},
+	{"navigate.first", "First", .Home, {}},
+	{"navigate.last", "Last", .End, {}},
+	{"navigate.page_up", "Page up", .PageUp, {}},
+	{"navigate.page_down", "Page down", .PageDown, {}},
+	{"navigate.advance", "Advance", .Space, {}},
+	{"navigate.cancel", "Cancel", .Escape, {}},
+	{"selection.delete", "Delete selection", .Delete, {}},
+}
+Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Next_Object="object.next", .Previous_Object="object.previous", .Next_Placeholder="slide.next_placeholder", .Black="present.black", .White="present.white", .Digit="present.digit", .Jump="present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Next_Object="Next object", .Previous_Object="Previous object", .Next_Placeholder="Next placeholder", .Black="Black screen", .White="White screen", .Digit="Enter slide number", .Jump="Go to numbered slide"}
+
+Keyboard :: struct {
+	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
+	controls: [len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+1+AUX_CONTROLS]sdlhost.Action_Control,
+	used: int,
+	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
+	contexts: [3+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+}
+
+user_keymap_file :: proc() -> string {
+	dir, err := os.user_config_dir(context.allocator)
+	if err != nil { return "" }
+	defer delete(dir)
+	return filepath.join({dir, "visideck", "keymap.json"}) or_else ""
+}
+
+action_name :: proc(cmd: Command) -> string {
+	#partial switch cmd {
+	case .Save: return "dagda.save"
+	case .Save_As: return "dagda.save_as"
+	case .New: return "dagda.new"
+	case .Open: return "dagda.open"
+	case .Bold: return "dagda.bold"
+	case .Italic: return "dagda.italic"
+	case .Underline: return "dagda.underline"
+	}
+	roles := COMMAND_ROLES
+	return roles[cmd]
+}
+
+keyboard_sync :: proc(w: ^Window) {
+	k := &w.keyboard
+	editor := !w.presenting && w.file.prompt == .None && w.help.dialog == .None && w.choosing == .None
+	for cmd in Command {
+		i := int(cmd)
+		name := action_name(cmd)
+		k.actions[i] = {name, command_label(w, cmd), !editor || !command_available(w, cmd)}
+		k.controls[i] = {id=command_id(w,cmd)^, action=name}
+	}
+	idx := len(Command)
+	for nav in NAVIGATION {
+		k.actions[idx] = {nav.name, nav.label, !w.presenting && !editor && nav.key != .Escape}
+		idx += 1
+	}
+	for op in Extra_Action {
+		active := op < .Black ? editor && !w.sorter.active : w.presenting
+		k.actions[idx] = {EXTRA_NAMES[op], EXTRA_LABELS[op], !active}
+		idx += 1
+	}
+	n := len(Command)
+	for cmd, i in TOOLBAR_COMMANDS {
+		k.controls[n] = {id=w.toolbar_ids[i], action=action_name(cmd)}
+		n += 1
+	}
+	k.controls[n] = {id=w.status_notes_id, action=action_name(.Toggle_Notes)}
+	n += 1
+	for item in w.slide_layout.items {
+		k.actions[idx] = {item.info.role, item.text, !editor || !item.enabled}
+		k.controls[n] = {id=item.info.id, action=item.info.role}
+		idx += 1
+		n += 1
+	}
+	aux_sync(w,n,editor)
+	for id, i in w.editable { k.contexts[i] = {id, "text"} }
+	_, start, end := outline_page(w)
+	for i in 0..<OUTLINE_PAGE_SIZE {
+		id: dagda.Object_Id
+		if start+i < end {
+			s := deck.slide_by_id(w.doc,w.doc.order[start+i])
+			id = s.notes.info.id ~ w.thumbs.mask
+		}
+		k.contexts[len(w.editable)+i] = {id,"thumbnails"}
+	}
+}
+
+// Cycle the visible object stack in drawing order. Placeholder navigation
+// uses title/body order independent of their z-order.
+cycle_object :: proc(w: ^Window, step: int, placeholders: bool) -> bool {
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil { return false }
+	id := active_box(w)
+	if f, _, _ := format_selection(w); f != nil && w.box.selected == 0 { id = f.info.id }
+	count := placeholders ? 2 : deck.layer_count(s)
+	i := placeholders ? (id == s.title.info.id ? 0 : id == s.body.info.id ? 1 : -1) : deck.layer_index(s, id)
+	if i < 0 && step < 0 { i = 0 }
+	for _ in 0..<count {
+		i = (i+step+count)%count
+		next := placeholders ? (i == 0 ? s.title.info.id : s.body.info.id) : deck.layer_id(s,i)
+		if deck.layer_visible(s,next) {
+			w.box.selected, w.thumbs.navigating = next, false
+			return true
+		}
+	}
+	return false
+}
+
+keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
+	w := (^Window)(data)
+	for cmd in Command {
+		if inv.name == action_name(cmd) {
+			return command_run(w, cmd, inv.origin)
+		}
+	}
+	for item in w.slide_layout.items {
+		if inv.name == item.info.role { return layout_action(w, item.info.id, action_actor(inv.origin)) }
+	}
+	for nav in NAVIGATION {
+		if inv.name == nav.name {
+			if inv.origin == .Driver && w.presenting { return false }
+			return navigation_key(data, nav.key, nav.mods, inv.repeat, inv.origin)
+		}
+	}
+	for op in Extra_Action {
+		if inv.name != EXTRA_NAMES[op] { continue }
+		switch op {
+		case .Next_Object, .Previous_Object, .Next_Placeholder:
+			return cycle_object(w, op == .Previous_Object ? -1 : 1, op == .Next_Placeholder)
+		case .Black, .White:
+			if inv.repeat { return false }
+			blank := op == .Black ? Blank_Screen.Black : Blank_Screen.White
+			w.present.blank = w.present.blank == blank ? .None : blank
+			w.present.number = 0
+			return true
+		case .Digit:
+			digit, ok := strconv.parse_int(inv.arg)
+			if inv.repeat || !ok || len(inv.arg) != 1 || digit < 0 || digit > 9 { return false }
+			w.present.number = min(deck.MAX_SLIDES+1, 10*w.present.number + digit)
+			return true
+		case .Jump:
+			number := w.present.number
+			w.present.number = 0
+			if number > 0 && number <= w.doc.count {
+				w.present.slide = w.doc.order[number-1]
+				w.present.at_end, w.present.blank = false, .None
+			}
+			return number != 0
+		}
+	}
+	return aux_perform(w,inv)
+}
+
+keyboard_status :: proc(_: rawptr, status: sdlhost.Keymap_Status) {
+	if !status.ok { fmt.eprintf("VisiDeck keymap %s: %s\n", status.path, status.error.message) }
+}

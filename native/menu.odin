@@ -295,9 +295,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Smaller_Text, .Larger_Text:
-		s := deck.slide_by_id(w.doc, w.selected)
-		b := deck.text_box(s, active_box(w))
-		return w.file.prompt == .None && !w.sorter.active && b != nil && b.live && (command == .Smaller_Text ? b.default_points>1 : b.default_points<400)
+		return appearance_available(w, .Size)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil

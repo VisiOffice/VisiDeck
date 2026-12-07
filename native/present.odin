@@ -84,7 +84,11 @@ Present_Control :: enum {
 // The sheet, the title, the body, the position and the three controls.
 PRESENT_ELEMENT_COUNT :: 4 + len(Present_Control)
 
+Blank_Screen :: enum {None, Black, White}
+
 Presentation :: struct {
+	blank: Blank_Screen,
+	number: int,
 	// The slide on screen. It is a slide ID, so it stays with its slide if
 	// the order changes while the deck is presented.
 	slide:            deck.Slide_Id,
@@ -196,6 +200,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	if _, _, found := slide_position(w, slide); !found {
 		return false
 	}
+	w.present.blank, w.present.number = .None, 0
 	w.presenting = true
 	w.present.slide = slide
 	w.present.at_end = false
@@ -399,6 +404,12 @@ present_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_O
 // bar when windowed or while pointer motion keeps it visible in full screen.
 present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	index, count := present_place(w)
+	if w.present.blank != .None {
+		color: dagda.Color = w.present.blank == .White ? {255,255,255,255} : {0,0,0,255}
+		w.shapes.graphics[0] = {id=w.present.sheet_id, fill=color}
+		w.elements[0] = {info={id=w.present.sheet_id, role="present.blank"}, kind=.Rectangle, bounds=PRESENT_SHEET}
+		return {size=PRESENT_CANVAS_SIZE, elements=w.elements[:1]}
+	}
 	n := 0
 	if w.present.at_end {
 		w.present.label_styles = {
@@ -472,7 +483,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	w.label_styles[0] = w.present.label_styles[0]
 	w.label_styles[1] = w.present.label_styles[1]
 	w.label_styles[2] = {}
-	if present_controls_visible(w) {
+	if present_controls_visible(w) && w.present.number == 0 {
 		position := w.present.at_end ? END_POSITION_LABEL : fmt.bprintf(w.present.position_buf[:], "%d of %d", index + 1, count)
 		w.elements[n] = {
 			info   = {id = w.present.control_ids[.Previous], role = ROLE_PRESENT_PREVIOUS},

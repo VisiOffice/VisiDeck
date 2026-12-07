@@ -11,6 +11,7 @@ import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/driver"
 import "dagda:dagda/sdlhost"
+import "dagda:dagda/spelldict"
 import deck "../deck"
 import bridge "../edit_bridge"
 import exporter "../export"
@@ -234,6 +235,7 @@ Field :: struct {
 WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
+	keyboard: Keyboard,
 	viewport:   dagda.Size,
 	chrome:     Chrome_State,
 	format: Format_View,
@@ -1019,6 +1021,7 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
+	defer keyboard_sync(w)
 	if vp, ok := sdlhost.current_viewport(); ok && vp.width > 0 && vp.height > 0 {
 		w.viewport = vp
 	} else if w.viewport.width <= 0 || w.viewport.height <= 0 {
@@ -1148,7 +1151,7 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	}
 	previous := w.doc.fonts
 	if hint,ok:=splice.?; ok {
-		if name,chosen:=w.appearance.pending_family.?; chosen {
+		if name,chosen:=w.format.pending_family.?; chosen {
 			style:=hint.style.? or_else deck.Character{}
 			id,accepted:=deck.intern_font(&w.doc.fonts,name)
 			if !accepted { return false }
@@ -1268,6 +1271,8 @@ window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Rev
 
 // window_app is the whole of VisiDeck's contract with the host. w must
 // outlive the returned value.
+SPELL_WORDS := [?]string{"VisiDeck", "Dagda"}
+
 window_app :: proc(w: ^Window) -> sdlhost.App {
 	return {
 		title                 = "VisiDeck",
@@ -1280,7 +1285,13 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_appearance         = window_appearance_changed,
 		on_file_drop          = window_file_drop,
 		on_paste              = window_paste,
-		on_key                = box_key,
+		actions               = w.keyboard.actions[:],
+		on_action             = keyboard_action,
+		action_controls       = w.keyboard.controls[:],
+		key_contexts          = w.keyboard.contexts[:],
+		keymap                = DEFAULT_KEYMAP,
+		on_keymap_status      = keyboard_status,
+		spell_check           = {targets=w.editable[:], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
 		on_undo               = window_undo,
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,

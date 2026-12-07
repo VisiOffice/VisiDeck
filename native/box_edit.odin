@@ -223,6 +223,10 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 }
 
 box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool) -> bool {
+	return navigation_key(data,key,mods,repeat,.Local)
+}
+
+navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool, origin: sdlhost.Action_Origin) -> bool {
 	w := (^Window)(data)
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
@@ -255,7 +259,7 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 		case .Nudge_Right: dx = step; matched = true
 		case .Nudge_Up:    dy = -step; matched = true
 		case .Nudge_Down:  dy = step; matched = true
-		case .Delete:      return command_run(w, .Shape_Delete, .Local)
+		case .Delete:      return command_run(w, .Shape_Delete, origin)
 		}
 		break
 	}
@@ -266,5 +270,5 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if !ok || field.slide != w.selected {
 		return false
 	}
-	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy), PERSON).changed
+	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy), action_actor(origin)).changed
 }
