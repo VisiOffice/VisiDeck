@@ -276,8 +276,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Cmd+Shift+V", command_label(w, .Paste_Plain))
 		}
 		if app.command_palette.enabled {
-			append_line(&b, "Cmd+Shift+P", "Command Palette (: for slides)")
-			append_line(&b, "Cmd+/", "Shortcut Sheet")
+			append_line(&b, "Cmd+Shift+P / Cmd+/", "Command Palette / Shortcut Sheet")
 		}
 		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
 			append_line(&b, "Ctrl+F2", "Menu mnemonics & KeyTips")
@@ -292,8 +291,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
 		if app.command_palette.enabled {
-			append_line(&b, "Ctrl+Shift+P", "Command Palette (: for slides)")
-			append_line(&b, "Ctrl+/", "Shortcut Sheet")
+			append_line(&b, "Ctrl+Shift+P / Ctrl+/", "Command Palette / Shortcut Sheet")
 		}
 		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
 			append_line(&b, "Alt", "Menu mnemonics & KeyTips")
@@ -308,17 +306,14 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
 		if app.command_palette.enabled {
-			append_line(&b, "Ctrl+Shift+P", "Command Palette (: for slides)")
-			append_line(&b, "Ctrl+/", "Shortcut Sheet")
+			append_line(&b, "Ctrl+Shift+P / Ctrl+/", "Command Palette / Shortcut Sheet")
 		}
 		if len(app.menu_access_keys) > 0 || len(app.key_tips) > 0 {
 			append_line(&b, "Alt", "Menu mnemonics & KeyTips")
 		}
 	}
 	append_line(&b, primary + "M / " + primary + "D", "Add Slide / Duplicate Slide")
-	append_line(&b, "F5 / Shift+F5", "Present from First / Current Slide")
-	append_line(&b, primary + "L / E / R", "Align Left / Center / Right")
-	append_line(&b, primary + "Shift+, / .", "Smaller / Larger Text")
+	append_line(&b, primary + "L / E / R; " + primary + "Shift+, / .", "Align / Text Size")
 
 	strings.write_string(&b, "\nSelected Object:\n")
 	for bind in BOX_KEY_BINDINGS {
@@ -331,8 +326,8 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	for bind in PRESENT_KEY_BINDINGS {
 		append_line(&b, bind.name, bind.desc)
 	}
-	append_line(&b, "B / W", "Black / white screen")
-	append_line(&b, "Number, Enter", "Jump to numbered slide")
+	append_line(&b, "F5 / Shift+F5", "Present from First / Current Slide")
+	append_line(&b, "B / W; Number, Enter", "Black / white; Jump to slide")
 
 	strings.write_string(&b, "\nSlide Sorter:\n")
 	for bind in SORTER_KEY_BINDINGS {
@@ -393,7 +388,7 @@ help_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	}
 	shortcuts := w.help.dialog == .Shortcuts
 	panel_id := help_id(w, shortcuts ? HELP_ID_SHORTCUTS_PANEL : HELP_ID_DIALOG_BG)
-	panel := dialog_bounds(w, shortcuts ? 840 : 640, shortcuts ? 520 : 238)
+	panel := dialog_bounds(w, shortcuts ? 840 : 640, shortcuts ? 560 : 238)
 	dialog_surface(w, out, {id=panel_id, role=ROLE_HELP_DIALOG_BG}, panel)
 	n = 2
 	pad := f32(20)
@@ -419,6 +414,9 @@ help_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		for part, i in texts {
 			px := dialog_font_size(w, part, col, w.chrome.control_px)
 			h := (1+f32(strings.count(part, "\n"))) * (1.35*px+1) + 24
+			if !stacked && w.chrome.text_scale <= 1.01 {
+				h = min(h, viewport.height)
+			}
 			r := dagda.Rect{stacked ? 0 : col*f32(i), stacked ? total_height : 0, col, h}
 			total_height = stacked ? total_height+h : max(total_height, h)
 			dialog_element(out, &n, w.help.scroll_labels[i], roles[i], .Label, part, r)
