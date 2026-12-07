@@ -143,12 +143,23 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 		return {err=.Invalid_Position, revision=field.revision}
 	}
 	if !apply || (lo == hi && op.property != .None) { return {revision = field.revision} }
+	f, changed, format_err := updated_format(d, field, op)
+	if format_err != .None || !changed { return {err = format_err, revision = field.revision} }
+	storage, e := clone_text(text, d.allocator)
+	if e != .None { free_format(f); return {err = e} }
+	return commit_field(d, field, storage, field.rect, false, actor, f)
+}
+
+// Build the replacement without publishing it; grouped formatting stages all fields first.
+updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting, bool, Error) {
+	text := string(field.text)
+	lo, hi := op.start, op.end
 	f: Formatting
 	f.runs.allocator, f.aligns.allocator = d.allocator, d.allocator
 	changed := false
 	if op.bit != 0 {
 		state := range_state(field.format, lo, hi, op.bit)
-		if lo == hi || (op.enabled && state == .On) || (!op.enabled && state == .Off) { return {revision = field.revision} }
+		if lo == hi || (op.enabled && state == .On) || (!op.enabled && state == .Off) { return {}, false, .None }
 		changed = true
 	}
 	for at := 0; at < len(text); {
@@ -164,7 +175,7 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 			}
 			changed = changed || before != style
 		}
-		if !add_character(&f, at, end, style) { free_format(f); return {err = .Alloc_Failed} }
+		if !add_character(&f, at, end, style) { free_format(f); return {}, false, .Alloc_Failed }
 		at = end
 	}
 	first := paragraph_at(text, lo)
@@ -173,13 +184,11 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 		a := alignment_at(field.format, i)
 		if op.bit == 0 && op.property == .None && first <= i && i <= last { changed = changed || a != op.align; a = op.align }
 		if a != .Left {
-			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{i, a}); e != nil { free_format(f); return {err = .Alloc_Failed} }
+			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{i, a}); e != nil { free_format(f); return {}, false, .Alloc_Failed }
 		}
 	}
-	if !changed { free_format(f); return {revision = field.revision} }
-	storage, e := clone_text(text, d.allocator)
-	if e != .None { free_format(f); return {err = e} }
-	return commit_field(d, field, storage, field.rect, false, actor, f)
+	if !changed { free_format(f); return {}, false, .None }
+	return f, true, .None
 }
 
 // Replace a known range. The exact edit range matters when identical letters

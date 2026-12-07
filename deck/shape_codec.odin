@@ -70,6 +70,7 @@ collect_pictures :: proc(d: ^Deck) {
 		}
 	}
 	for change in d.history {
+		for item in change.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if change.kind == .Shape_Edit {
 			if change.shape.before.kind == .Picture {
 				used[change.shape.before.image] = true
@@ -80,6 +81,7 @@ collect_pictures :: proc(d: ^Deck) {
 		}
 	}
 	for entry in d.redo {
+		for item in entry.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if entry.kind == .Shape_Edit {
 			if entry.shape.before.kind == .Picture {
 				used[entry.shape.before.image] = true

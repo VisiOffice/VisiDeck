@@ -1,0 +1,240 @@
+package deck
+
+import "dagda:dagda"
+
+// Payloads move between the document and history. Geometry and text changes
+// check only the properties they replace. A removal checks the whole object.
+Object_Edit :: struct {
+	id: dagda.Object_Id,
+	kind: enum {Geometry, Format, Clear, Presence},
+	rect, expected_rect: Box_Rect,
+	format: Formatting,
+	text: []u8,
+	hash: u64,
+	shape: Shape,
+	box: Text_Box,
+	is_box, insert: bool,
+	position, shape_position: int,
+	previous, next: dagda.Object_Id,
+	shape_previous, shape_next: dagda.Object_Id,
+	prior_revision: dagda.Revision,
+}
+Object_Group :: struct {slide: Slide_Id, items: [dynamic]Object_Edit}
+
+free_group :: proc(d: ^Deck, group: Object_Group) {
+	for item in group.items {
+		free_format(item.format)
+		delete(item.text, d.allocator)
+		free_format(item.box.field.format)
+		delete(item.box.field.text, d.allocator)
+	}
+	delete(group.items)
+}
+
+group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets: []dagda.Action_Target, rects: []Box_Rect, actor: Actor) -> Commit_Result {
+	if len(targets) != len(rects) { return {err = .Invalid_Position} }
+	g := Object_Group{slide = slide}
+	g.items.allocator = d.allocator
+	for t, i in targets {
+		check := check_box_rect(d, t, rects[i])
+		if check.err != .None { free_group(d, g); return check }
+		owner, _ := object_revision(d, t.id)
+		if owner == nil || owner.id != slide { free_group(d, g); return {err = .Unknown_Object} }
+		item := Object_Edit{id = t.id, rect = rects[i]}
+		if _, f := field_by_id(d, t.id); f != nil { item.expected_rect = f.rect }
+		else { _, sh, _ := find_shape(d, t.id); item.expected_rect = sh.rect }
+		if item.rect == item.expected_rect { continue }
+		if _, e := append(&g.items, item); e != nil { free_group(d, g); return {err = .Alloc_Failed} }
+	}
+	return commit_group(d, g, actor)
+}
+
+group_format :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, op: Format_Edit, actor: Actor) -> Commit_Result {
+	g := Object_Group{slide = slide}
+	g.items.allocator = d.allocator
+	if !valid_character(op.value, d.fonts.count) { return {err = .Invalid_Position} }
+	for id in ids {
+		owner, f := field_by_id(d, id)
+		if f == nil { continue }
+		if owner.id != slide { free_group(d, g); return {err = .Unknown_Object} }
+		edit := op
+		edit.start, edit.end = 0, len(f.text)
+		format, changed, err := updated_format(d, f, edit)
+		if err != .None { free_group(d, g); return {err = err} }
+		if !changed { continue }
+		if _, e := append(&g.items, Object_Edit{id = id, kind = .Format, hash = field_hash(f), format = format}); e != nil {
+			free_format(format); free_group(d, g); return {err = .Alloc_Failed}
+		}
+	}
+	return commit_group(d, g, actor)
+}
+
+group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: Actor) -> Commit_Result {
+	s := slide_by_id(d, slide)
+	if s == nil { return {err = .Unknown_Slide} }
+	g := Object_Group{slide = slide}
+	g.items.allocator = d.allocator
+	// Store stacking order so adjacent deleted objects can be reinserted in order.
+	for i in 0..<layer_count(s) {
+		id := layer_id(s, i)
+		selected := false
+		for target in ids { if target == id { selected = true; break } }
+		if !selected { continue }
+		item := Object_Edit{id = id, kind = .Presence, position = i}
+		if i > 0 { item.previous = layer_id(s, i - 1) }
+		if i + 1 < layer_count(s) { item.next = layer_id(s, i + 1) }
+		_, f := field_by_id(d, id)
+		if f != nil {
+			item.hash, item.expected_rect = field_hash(f), f.rect
+			if b := text_box(s, id); b != nil { item.is_box = true; item.box.default_points = b.default_points }
+			else {
+				if len(f.text) == 0 { continue }
+				item.kind = .Clear
+			}
+		} else {
+			_, sh, position := find_shape(d, id)
+			item.shape, item.shape_position = sh^, position
+			if position > 0 { item.shape_previous = s.shapes[position - 1].id }
+			if position + 1 < len(s.shapes) { item.shape_next = s.shapes[position + 1].id }
+		}
+		if _, e := append(&g.items, item); e != nil { free_group(d, g); return {err = .Alloc_Failed} }
+	}
+	return commit_group(d, g, actor)
+}
+
+group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
+	s := slide_by_id(d, g.slide)
+	if s == nil { return .Unknown_Slide }
+	add, shapes, boxes := 0, 0, 0
+	structural := false
+	for item, i in g.items {
+		for earlier in g.items[: i] { if earlier.id == item.id { return .Invalid_Position } }
+		at := layer_index(s, item.id)
+		if item.kind == .Presence {
+			structural = true
+			if item.insert {
+				if at >= 0 { return .Stale_Revision }
+				add += 1
+				if item.is_box { boxes += 1 } else { shapes += 1 }
+				continue
+			}
+		}
+		if at < 0 { return .Unknown_Object }
+		_, f := field_by_id(d, item.id)
+		_, sh, _ := find_shape(d, item.id)
+		switch item.kind {
+		case .Geometry:
+			if (f != nil ? f.rect : sh.rect) != item.expected_rect { return .Stale_Revision }
+		case .Format, .Clear:
+			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
+		case .Presence:
+			if item.is_box {
+				b := text_box(s, item.id)
+				if b == nil || b.default_points != item.box.default_points || b.field.rect != item.expected_rect || field_hash(&b.field) != item.hash { return .Stale_Revision }
+			} else {
+				if sh == nil { return .Unknown_Object }
+				expected := item.shape
+				expected.revision = sh.revision
+				if expected != sh^ { return .Stale_Revision }
+			}
+		}
+	}
+	if !structural { return .None }
+	if layer_count(s) + add > MAX_LAYERS { return .Deck_Full }
+	s.shapes.allocator, s.boxes.allocator = d.allocator, d.allocator
+	if reserve(&s.shapes, len(s.shapes) + shapes) != nil || reserve(&s.boxes, len(s.boxes) + boxes) != nil || !prepare_layers(s, d.allocator, add) { return .Alloc_Failed }
+	return .None
+}
+
+swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
+	s := slide_by_id(d, g.slide)
+	d.revision += 1
+	for &item in g.items {
+		_, f := field_by_id(d, item.id)
+		_, sh, shape_at := find_shape(d, item.id)
+		rect: ^Box_Rect
+		revision: ^dagda.Revision
+		if f != nil { rect, revision = &f.rect, &f.revision }
+		else if sh != nil { rect, revision = &sh.rect, &sh.revision }
+		if revision != nil {
+			prior := revision^
+			if kind != .Commit {
+				rebase_history(d, item.id, item.prior_revision, d.revision)
+				rebase_history(d, item.id, prior, d.revision)
+			}
+			item.prior_revision = prior
+			revision^ = d.revision
+		}
+		switch item.kind {
+		case .Geometry:
+			rect^, item.rect = item.rect, rect^
+			item.expected_rect = rect^
+		case .Format, .Clear:
+			f.format, item.format = item.format, f.format
+			if item.kind == .Clear { f.text, item.text = item.text, f.text }
+			item.hash = field_hash(f)
+		case .Presence:
+			if item.insert {
+				at := layer_index(s, item.previous)
+				if at >= 0 { at += 1 } else { at = layer_index(s, item.next); if at < 0 { at = min(item.position, len(s.layers)) } }
+				put_layer(s, item.id, -1, at)
+				if item.is_box {
+					rebase_history(d, item.id, item.prior_revision, d.revision)
+					item.box.field.revision = d.revision
+					append(&s.boxes, item.box)
+					item.box = Text_Box{default_points = item.box.default_points}
+				} else {
+					item.shape.revision = d.revision
+					at_shape := min(item.shape_position, len(s.shapes))
+					for other, index in s.shapes {
+						if other.id == item.shape_previous { at_shape = index + 1; break }
+						if other.id == item.shape_next { at_shape = index; break }
+					}
+					append(&s.shapes, item.shape)
+					copy(s.shapes[at_shape + 1:], s.shapes[at_shape: len(s.shapes) - 1])
+					s.shapes[at_shape] = item.shape
+				}
+			} else {
+				put_layer(s, item.id, layer_index(s, item.id), -1)
+				if item.is_box {
+					for b, i in s.boxes { if b.field.info.id == item.id { item.box = b; ordered_remove(&s.boxes, i); break } }
+				} else { ordered_remove(&s.shapes, shape_at) }
+			}
+			item.insert = !item.insert
+			s.layer_revision = d.revision
+		}
+	}
+}
+
+commit_group :: proc(d: ^Deck, g: Object_Group, actor: Actor) -> Commit_Result {
+	if len(g.items) == 0 { free_group(d, g); return {revision = d.revision} }
+	if !reserve_insert(d) { free_group(d, g); return {err = .Alloc_Failed} }
+	if err := group_prepare(d, g); err != .None { free_group(d, g); return {err = err} }
+	publish_group(d, g, actor)
+	return {changed = true, revision = d.revision}
+}
+
+publish_group :: proc(d: ^Deck, g: Object_Group, actor: Actor) {
+	swap_group(d, g, .Commit)
+	append(&d.history, Change{kind = .Group, object = dagda.Object_Id(g.slide), group = g, actor = actor})
+	clear_redo(d, actor.author)
+	notify(d, {kind = .Commit, slide = g.slide, actor = actor, deck_revision = d.revision})
+}
+
+replay_group :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_Result {
+	g := undoing ? d.history[index].group : d.redo[index].group
+	if err := group_prepare(d, g); err != .None { return {err = err == .Alloc_Failed ? err : undoing ? .Undo_Conflict : .Redo_Conflict} }
+	kind := undoing ? Change_Kind.Undo : Change_Kind.Redo
+	if !undoing && reserve(&d.history, len(d.history) + 1) != nil { return {err = .Alloc_Failed} }
+	swap_group(d, g, kind)
+	id := dagda.Object_Id(g.slide)
+	if undoing {
+		ordered_remove(&d.history, index)
+		append(&d.redo, Redo_Entry{kind = .Group, actor = actor, object = id, group = g})
+	} else {
+		ordered_remove(&d.redo, index)
+		append(&d.history, Change{kind = .Group, actor = actor, object = id, group = g})
+	}
+	notify(d, {kind = kind, slide = g.slide, actor = actor, deck_revision = d.revision})
+	return {object = id, revision = d.revision}
+}

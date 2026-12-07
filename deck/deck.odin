@@ -149,6 +149,7 @@ Deleted_Slide :: struct {
 // deck revisions. A commit names its field and records field revisions.
 // A commit owns the field's prior text in before.
 Change :: struct {
+	group: Object_Group,
 	layer: Layer_Change,
 	point_sizes: [2]u16,
 	inserted: Slide_State,
@@ -174,6 +175,7 @@ Change :: struct {
 // destroyed. expected_revision is the field's revision right after
 // the undo: redo applies only while the field is still there.
 Redo_Entry :: struct {
+	group: Object_Group,
 	layer: Layer_Change,
 	point_sizes: [2]u16,
 	move: Slide_Move,
@@ -227,7 +229,7 @@ Change_Kind :: enum {
 	Shape_Edit,
 	Layer_Edit, Box_Size,
 	Layout,
-	Theme, Default_Font,
+	Theme, Default_Font, Group,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -386,6 +388,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 
 clear_history :: proc(deck: ^Deck) {
 	for change in deck.history {
+		free_group(deck, change.group)
 		free_format(change.format)
 		delete(change.before, deck.allocator)
 	}
@@ -413,6 +416,7 @@ destroy :: proc(deck: ^Deck) {
 	delete(deck.deleted)
 	delete(deck.history)
 	for entry in deck.redo {
+		free_group(deck, entry.group)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1207,6 +1211,8 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 				}
 			}
 			check_images = check_images || deck.redo[i].kind == .Shape_Edit
+			free_group(deck, deck.redo[i].group)
+			check_images ||= deck.redo[i].kind == .Group
 			free_format(deck.redo[i].format)
 			delete(deck.redo[i].text, deck.allocator)
 			ordered_remove(&deck.redo, i)
@@ -1237,6 +1243,7 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 
 clear_all_redo :: proc(deck: ^Deck) {
 	for entry in deck.redo {
+		free_group(deck, entry.group)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1266,6 +1273,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		return {err = .Nothing_To_Undo}
 	}
 	change := deck.history[index]
+	if change.kind == .Group { return replay_group(deck, index, actor, true) }
 	if is_insert(change.kind) { return undo_insert(deck, index, actor) }
 	if change.kind == .Reorder { return replay_move(deck, index, actor, true) }
 	if change.kind == .Default_Font { return replay_font(deck, index, actor, true) }
@@ -1352,6 +1360,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		return {err = .Nothing_To_Redo}
 	}
 	entry := deck.redo[index]
+	if entry.kind == .Group { return replay_group(deck, index, actor, false) }
 	if is_insert(entry.kind) { return redo_insert(deck, index, actor) }
 	if entry.kind == .Reorder { return replay_move(deck, index, actor, false) }
 	if entry.kind == .Default_Font { return replay_font(deck, index, actor, false) }
