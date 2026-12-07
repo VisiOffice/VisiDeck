@@ -7025,6 +7025,224 @@ def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, captur
     print(f"[help-menu] Getting Started, Report a Problem, generated Keyboard Shortcuts, and About ({build_id}) passed")
 
 
+def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    from unittest.mock import patch
+
+    config = tmp / "v011-keyboard-config"
+    keymap = config / "visideck" / "keymap.json"
+    keymap.parent.mkdir(parents=True)
+    with patch.dict(os.environ, XDG_CONFIG_HOME=str(config)):
+        w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def action(name):
+        return next(a for a in raw("actions")["actions"] if a["name"] == name)
+
+    def focused_role() -> str:
+        path = raw("focus").get("path") or []
+        return path[0]["role"] if path else ""
+
+    def position(n, total):
+        await_state(lambda: agent.one("status.position")["text"] == f"Slide {n} of {total}", f"slide {n} of {total}")
+
+    try:
+        # 1. Command palette: open, search, run a command, Go to slide (:), and shortcut sheet (Ctrl+/).
+        position(1, 2)
+        w.key("ctrl+shift+p")
+        w.settle()
+        pal = raw("palette")
+        assert pal["surface"] == "commands", pal
+        names = {r["action"] for r in pal["rows"] if r["kind"] == "action"}
+        for expected in ("deck.add_slide", "edit.paste", "edit.paste_plain", "view.slide_sorter", "dagda.save"):
+            assert expected in names, (expected, sorted(names))
+        w.text("add sl")
+        w.settle()
+        pal_add = raw("palette")
+        assert pal_add["rows"][0]["action"] == "deck.add_slide", pal_add["rows"][:3]
+        w.key("enter")
+        w.settle()
+        assert raw("palette")["surface"] == "closed"
+        position(3, 3)
+
+        # Go to slide search mode by number and by title.
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text(":1")
+        w.settle()
+        pal_go = raw("palette")
+        assert pal_go["mode"] == ":", pal_go
+        assert len(pal_go["rows"]) == 1 and pal_go["rows"][0]["arg"] == "1" and "Quarterly results" in pal_go["rows"][0]["label"], pal_go["rows"]
+        w.key("enter")
+        w.settle()
+        position(1, 3)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text(":next")
+        w.settle()
+        pal_title = raw("palette")
+        assert len(pal_title["rows"]) == 1 and pal_title["rows"][0]["arg"] == "2" and "Next steps" in pal_title["rows"][0]["label"], pal_title["rows"]
+        w.key("enter")
+        w.settle()
+        position(2, 3)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Next steps"
+
+        # Shortcut sheet (Ctrl+/) opens grouped with live bindings, including Paste as Plain Text.
+        w.key("ctrl+slash")
+        w.settle()
+        sheet = raw("palette")
+        assert sheet["surface"] == "keymap", sheet
+        groups = {r["label"] for r in sheet["rows"] if r["kind"] == "group"}
+        assert {"File", "Edit", "Slide", "Help"} <= groups, groups
+        plain_row = next(r for r in sheet["rows"] if r["kind"] == "action" and r["action"] == "edit.paste_plain")
+        assert plain_row["keys"] == "Ctrl+Shift+V", plain_row
+        w.key("escape")
+        w.settle()
+        assert raw("palette")["surface"] == "closed"
+
+        # 2. Alt-tap menu mnemonics and toolbar KeyTips.
+        insp = raw("inspect")
+        titles = {e["text"]: e for e in insp["elements"] if e["role"] == "menu.title"}
+        assert titles["File"].get("access_key") == "f", titles["File"]
+        assert titles["Edit"].get("access_key") == "e", titles["Edit"]
+        assert titles["View"].get("access_key") == "v", titles["View"]
+        assert titles["Insert"].get("access_key") == "i", titles["Insert"]
+        assert titles["Format"].get("access_key") == "o", titles["Format"]
+        assert titles["Help"].get("access_key") == "h", titles["Help"]
+
+        w.key("alt")
+        w.settle()
+        h1 = raw("hints")
+        assert h1["active"] is True, h1
+        hint_keys = {h["keys"] for h in h1["hints"]}
+        assert {"F", "E", "V", "S", "I", "D", "O", "A", "H", "N", "L", "P", "M"} <= hint_keys, hint_keys
+        # Trigger Add Slide via toolbar KeyTip 'N'.
+        w.key("n")
+        w.settle()
+        assert raw("hints")["active"] is False
+        position(4, 4)
+
+        # Open Slide menu with Alt+S and delete slide 4 with item mnemonic 'D'.
+        w.key("alt+s")
+        w.settle()
+        h_slide = raw("hints")
+        assert h_slide["menu_open"] is True, h_slide
+        assert any(h["kind"] == "item" and h["keys"] == "D" for h in h_slide["hints"]), h_slide
+        w.key("d")
+        w.settle()
+        position(3, 3)
+
+        # Go back to slide 1 for canvas Tab cycling and Ctrl+Enter checks.
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text(":1")
+        w.key("enter")
+        w.settle()
+        position(1, 3)
+
+        # 3. Scoped Tab / Shift+Tab on canvas cycles slide objects in layer order,
+        # while Tab inside multiline body keeps indenting bullets.
+        click_command(w, agent, agent.one("insert.rectangle"))
+        click_command(w, agent, agent.one("insert.text_box"))
+        slide_bg = agent.one("canvas.slide")["bounds"]
+        w.click(int(slide_bg["x"] + slide_bg["width"] * 0.72), int(slide_bg["y"] + slide_bg["height"] * 0.75))
+        w.settle()
+        # Click empty slide background to clear selection and focus canvas.
+        w.click(int(slide_bg["x"] + 8), int(slide_bg["y"] + 8))
+        w.settle()
+        seen_frames = []
+        for _ in range(4):
+            w.key("tab")
+            w.settle()
+            seen_frames.append(agent.one("box.frame")["canvas_bounds"])
+        assert len({(round(b["x"], 1), round(b["y"], 1), round(b["width"], 1), round(b["height"], 1)) for b in seen_frames}) == 4, seen_frames
+        # Wrapping Tab returns to the first object; Shift+Tab steps back to the fourth.
+        w.key("tab")
+        w.settle()
+        assert agent.one("box.frame")["canvas_bounds"] == seen_frames[0]
+        w.key("shift+tab")
+        w.settle()
+        assert agent.one("box.frame")["canvas_bounds"] == seen_frames[3]
+
+        # Inside multiline body, Tab indents bullets rather than cycling objects.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.text("- item")
+        w.key("tab")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "  - item"
+        w.key("shift+tab")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "- item"
+
+        # 4. Scoped Ctrl+Enter moves editing focus title -> body -> text box -> title.
+        hl = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(int(hl["x"] + 24), int(hl["y"] + hl["height"] * 0.5))
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE, focused_role()
+        w.key("ctrl+enter")
+        w.settle()
+        assert focused_role() == BODY_ROLE, focused_role()
+        w.text(" body")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "- item body"
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+
+        w.key("ctrl+enter")
+        w.settle()
+        assert focused_role() == "slide.text_box", focused_role()
+        w.text("notebox")
+        w.settle()
+        assert agent.one("slide.text_box")["text"] == "notebox"
+
+        # 5. Ctrl+Shift+V (Paste as Plain Text) still works without clashing with Ctrl+Shift+P.
+        w.control("clipboard PlainOK")
+        w.key("ctrl+enter")
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE, focused_role()
+        w.text("!")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!"
+        w.key("ctrl+shift+v")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!PlainOK", agent.one(HEADLINE_ROLE)["text"]
+
+        # 6. Context menu shortcut labels (row menu Duplicate Slide shows Ctrl+D and
+        # follows user keymap reload, while still duplicating the right-clicked slide).
+        row2 = agent.elements(TITLE_ROLE)[1]
+        w.right_click(*middle(row2))
+        w.settle()
+        dup_item = next(e for e in open_items(agent) if e["role"] == "outline.duplicate_slide")
+        dup_ctrl = next(c for c in action("deck.duplicate_slide")["controls"] if c["id"] == dup_item["id"])
+        assert dup_ctrl["shown"] == "Ctrl+D", dup_ctrl
+        w.click(*middle(dup_item))
+        w.settle()
+        position(3, 4)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Next steps"
+
+        keymap.write_text(json.dumps({"bindings": [
+            {"keys": "primary-shift-d", "action": "deck.duplicate_slide"},
+        ]}))
+        await_state(lambda: action("deck.duplicate_slide")["keys"] == "Ctrl+Shift+D", "rebound duplicate shortcut")
+        row1 = agent.elements(TITLE_ROLE)[0]
+        w.right_click(*middle(row1))
+        w.settle()
+        dup_item2 = next(e for e in open_items(agent) if e["role"] == "outline.duplicate_slide")
+        dup_ctrl2 = next(c for c in action("deck.duplicate_slide")["controls"] if c["id"] == dup_item2["id"])
+        assert dup_ctrl2["shown"] == "Ctrl+Shift+D", dup_ctrl2
+        w.key("escape")
+        w.settle()
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[dagda v0.11 keyboard] command palette, Go to slide, shortcut sheet, Alt-tap mnemonics & KeyTips, canvas Tab cycling, Ctrl+Enter text focus, Ctrl+Shift+V, and context menu shortcuts passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -7245,6 +7463,7 @@ def main() -> int:
         check_window_design(binary, client, sock, capture_dir)
         check_plain_text_paste(binary, client, sock, capture_dir, tmp)
         check_placeholder_frames(binary, client, sock, capture_dir, tmp)
+        check_dagda_v011_keyboard(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

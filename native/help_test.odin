@@ -63,7 +63,7 @@ test_help_keyboard_shortcuts_generated_from_live_bindings :: proc(t: ^testing.T)
 	testing.expect(t, command_run(&f.window, .Keyboard_Shortcuts, .Local))
 	testing.expect_value(t, f.window.help.dialog, Help_Dialog.Shortcuts)
 
-	buf: [2048]u8
+	buf: [3072]u8
 	generated := help_format_shortcuts(&f.window, buf[:])
 	// Generated from w.shortcuts[:]
 	testing.expect(t, strings.contains(generated, "Save"))
@@ -71,6 +71,11 @@ test_help_keyboard_shortcuts_generated_from_live_bindings :: proc(t: ^testing.T)
 	testing.expect(t, strings.contains(generated, "Bold"))
 	testing.expect(t, strings.contains(generated, "Undo"))
 	testing.expect(t, strings.contains(generated, "Paste as Plain Text"))
+	testing.expect(t, strings.contains(generated, "Command Palette"))
+	testing.expect(t, strings.contains(generated, "Shortcut Sheet"))
+	testing.expect(t, strings.contains(generated, "KeyTips"))
+	testing.expect(t, strings.contains(generated, "Tab / Shift+Tab"))
+	testing.expect(t, strings.contains(generated, "Next text field on slide"))
 	// Generated from BOX_KEY_BINDINGS, PRESENT_KEY_BINDINGS, SORTER_KEY_BINDINGS
 	testing.expect(t, strings.contains(generated, "Nudge selected box left"))
 	testing.expect(t, strings.contains(generated, "Next slide"))
@@ -79,7 +84,7 @@ test_help_keyboard_shortcuts_generated_from_live_bindings :: proc(t: ^testing.T)
 	// Mutating a real shortcut slot changes the generated output immediately (proving it is not static).
 	orig := f.window.shortcuts[0]
 	f.window.shortcuts[0] = {}
-	buf2: [2048]u8
+	buf2: [3072]u8
 	without_save := help_format_shortcuts(&f.window, buf2[:])
 	f.window.shortcuts[0] = orig
 	testing.expect(t, !strings.contains(without_save, "Ctrl+S — Save") && !strings.contains(without_save, "Cmd+S — Save"))
