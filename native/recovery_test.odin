@@ -148,9 +148,12 @@ test_recovery_ownership_age_and_corruption :: proc(t: ^testing.T) {
 	testing.expect(t, recovery_action(w, file_id(w, FILE_ID_PROMPT_CANCEL)))
 	testing.expect(t, os.exists(copy_path) && window_close_request(w))
 
+	// A replacement while the prompt is open must be checked separately.
+	recovery_offer(w)
+	testing.expect(t, !r.corrupt && r.prepared.data != nil)
 	junk := []u8{0, 1, 2}
 	testing.expect_value(t, save_atomic_bytes(copy_path, junk, true, SAVE_TEMP_PERMISSIONS), Save_Error.None)
-	recovery_offer(w)
+	testing.expect(t, recovery_action(w, file_id(w, FILE_ID_PROMPT_SAVE)))
 	testing.expect(t, w.file.prompt == .Recovery && r.corrupt)
 	elements: [8]dagda.Canvas_Element
 	testing.expect_value(t, file_prompt_elements(w, elements[:]), 4)
@@ -291,4 +294,36 @@ test_recovery_snapshot_edits_and_clear :: proc(t: ^testing.T) {
 	thread.join(r.writer)
 	recovery_flush(w)
 	testing.expect(t, !os.exists(path) && !os.exists(side) && r.owned == "" && !r.pending)
+}
+
+@(test)
+invalid_pending_picture_preserves_the_last_good_recovery :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok { return }
+	defer scratch_done(dir)
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	r: Recovery
+	recovery_init(&r, w, dir)
+	defer recovery_destroy(w)
+	if !testing.expect(t, window_commit(w, f.a.object.id, "recover this edit")) { return }
+	finish_due_write(w, r.deadline)
+	before, err := os.read_entire_file(r.owned, context.allocator)
+	defer delete(before)
+	if !testing.expect_value(t, err, nil) { return }
+
+	_, insert_err := deck.insert_shape(w.doc, w.selected, default_shape(.Picture), PERSON, #load("../tests/fixtures/shape-tile.png", []u8))
+	if !testing.expect_value(t, insert_err, deck.Error.None) { return }
+	// Simulate a deferred image whose payload fails the decoder.
+	w.doc.pictures[0].bytes[12] = 'X'
+	w.doc.pictures[0].validation = .Pending
+	finish_due_write(w, r.deadline)
+	testing.expect_value(t, file_message(w), CORRUPT_PICTURE_MESSAGE)
+	testing.expect_value(t, w.doc.pictures[0].validation, deck.Picture_Validation.Invalid)
+	after, read_err := os.read_entire_file(r.owned, context.allocator)
+	defer delete(after)
+	testing.expect_value(t, read_err, nil)
+	testing.expect(t, bytes.equal(before, after))
 }

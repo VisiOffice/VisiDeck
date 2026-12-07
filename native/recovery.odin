@@ -30,7 +30,7 @@ Recovery_Metadata :: struct {
 // cancellation, completion and the final renames need its mutex.
 Recovery_Write :: struct {
 	dir, original, path: string,
-	data: []u8,
+	snapshot: deck.Staged_Save,
 	handle: sdlhost.Rebuild_Handle,
 	mutex: sync.Mutex,
 	cancelled, done, ok: bool,
@@ -42,6 +42,8 @@ Recovery :: struct {
 	owned:       string, // published by this window
 	offer:       string,
 	offer_lock:  ^os.File,
+	prepared:    deck.Prepared_Document,
+	offer_stat:  posix.stat_t,
 	corrupt:     bool,
 	restored:    bool,
 
@@ -154,6 +156,8 @@ recovery_release_offer :: proc(r: ^Recovery) {
 		os.close(r.offer_lock)
 		r.offer_lock = nil
 	}
+	delete(r.prepared.data)
+	r.prepared = {}
 	delete(r.offer)
 	r.offer = ""
 	r.corrupt = false
@@ -201,7 +205,7 @@ recovery_clear :: proc(w: ^Window) {
 	r.pending, r.notified = false, false
 	sync.cond_signal(&r.cond)
 	sync.mutex_unlock(&r.mutex)
-	if file_message(w) == RECOVERY_WRITE_ERROR {
+	if file_message(w) == RECOVERY_WRITE_ERROR || file_message(w) == CORRUPT_PICTURE_MESSAGE {
 		file_set_message(w, "")
 	}
 	if r.writer != nil {
@@ -267,8 +271,7 @@ recovery_publish :: proc(job: ^Recovery_Write, data: []u8) -> bool {
 }
 
 recovery_write_worker :: proc(job: ^Recovery_Write) {
-	deck.finish_save_snapshot(job.data)
-	ok := recovery_publish(job, job.data)
+	ok := deck.finish_staged_save(&job.snapshot) == .None && recovery_publish(job, job.snapshot.data)
 	sync.mutex_lock(&job.mutex)
 	job.done, job.ok = true, ok
 	sync.mutex_unlock(&job.mutex)
@@ -278,7 +281,8 @@ recovery_write_worker :: proc(job: ^Recovery_Write) {
 // Called on the window thread after joining.
 recovery_release_write :: proc(r: ^Recovery) {
 	thread.destroy(r.writer)
-	delete(r.write.data)
+	delete(r.write.snapshot.pending)
+	delete(r.write.snapshot.data)
 	delete(r.write.original)
 	delete(r.write.path)
 	r.writer, r.write = nil, {}
@@ -305,11 +309,21 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 		sync.mutex_unlock(&r.write.mutex)
 		if !done { return }
 		thread.join(r.writer)
+		corrupt := false
+		if !cancelled {
+			for checked in r.write.snapshot.pending {
+				if live := deck.picture_by_hash(w.doc, checked.hash); live != nil && live.validation == .Pending {
+					live.validation = checked.validation
+				}
+				if checked.validation == .Invalid { corrupt = true }
+			}
+		}
 		recovery_release_write(r)
 		if !cancelled {
 			if !ok {
 				recovery_write_failed(w)
-			} else if file_message(w) == RECOVERY_WRITE_ERROR {
+				if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
+			} else if file_message(w) == RECOVERY_WRITE_ERROR || file_message(w) == CORRUPT_PICTURE_MESSAGE {
 				file_set_message(w, "")
 			}
 		}
@@ -323,20 +337,22 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 	if !due { return }
 	job, valid := recovery_write_target(w)
 	if !valid { recovery_write_failed(w); return }
-	data, err := deck.save_snapshot(w.doc)
+	snapshot, err := deck.stage_save(w.doc)
 	if err != .None {
 		delete(job.original)
 		delete(job.path)
 		recovery_write_failed(w)
+		if err == .Corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
 		return
 	}
-	job.data = data
+	job.snapshot = snapshot
 	r.write = job
 	r.writer = thread.create_and_start_with_poly_data(&r.write, recovery_write_worker)
 	if r.writer == nil {
 		delete(job.original)
 		delete(job.path)
-		delete(data)
+		delete(snapshot.pending)
+		delete(snapshot.data)
 		r.write = {}
 		recovery_write_failed(w)
 		return
@@ -435,11 +451,13 @@ recovery_offer :: proc(w: ^Window) {
 	if r.offer == "" {
 		return
 	}
-	if !r.corrupt {
-		bytes, read_err := os.read_entire_file(r.offer, context.allocator)
-		defer delete(bytes)
-		_, _, decode_err := deck.parse(bytes)
-		r.corrupt = read_err != nil || decode_err != .None
+	if !r.corrupt && r.prepared.data == nil {
+		stat_ok := posix.fstat(posix.FD(os.fd(r.offer_lock)), &r.offer_stat) == .OK
+		bytes, read_err := os.read_entire_file(r.offer_lock, context.allocator)
+		err: deck.Codec_Error
+		if stat_ok && read_err == nil { r.prepared, err = deck.prepare_load(bytes) }
+		r.corrupt = !stat_ok || read_err != nil || err != .None
+		if r.corrupt { delete(bytes) }
 	}
 	w.file.prompt = .Recovery
 }
@@ -452,23 +470,28 @@ recovery_action :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		if r.corrupt {
 			return false
 		}
-		data, err := os.read_entire_file(r.offer, context.allocator)
-		defer delete(data)
-		_, _, invalid := deck.parse(data)
-		if err != nil || invalid != .None {
-			r.corrupt = true
+		// A non-cooperating writer may have changed or replaced the file
+		// while the prompt was open. Show the new offer before claiming it.
+		path := strings.clone_to_cstring(r.offer)
+		defer delete(path)
+		now: posix.stat_t
+		if posix.lstat(path, &now) != .OK || now.st_dev != r.offer_stat.st_dev ||
+		   now.st_ino != r.offer_stat.st_ino || now.st_ctim != r.offer_stat.st_ctim || now.st_size != r.offer_stat.st_size {
+			recovery_release_offer(r)
+			w.file.prompt = .None
+			recovery_offer(w)
 			return true
 		}
 		// Publish under our PID before releasing the dead session's copy.
 		job, valid := recovery_write_target(w)
 		defer delete(job.original)
 		defer delete(job.path)
-		if !valid || !recovery_publish(&job, data) {
+		if !valid || !recovery_publish(&job, r.prepared.data) {
 			file_set_message(w, "Could not claim the recovery copy.")
 			return true
 		}
 		if r.owned == "" { r.owned = strings.clone(job.path) }
-		if deck.load(w.doc, data) != .None {
+		if deck.load_prepared(w.doc, &r.prepared) != .None {
 			recovery_clear(w)
 			file_set_message(w, "Could not load the recovery copy.")
 			return true
