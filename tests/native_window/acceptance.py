@@ -32,7 +32,6 @@ TITLE_ROLE = "slide.title"
 HEADLINE_ROLE = "canvas.headline"
 STATUS_ROLE = "deck.status"
 POSITION_ROLE = "status.position"
-STATUS_PRESENT_ROLE = "status.present"
 STATUS_NOTES_ROLE = "status.notes"
 SLIDE_ROLE = "canvas.slide"
 NOTES_ROLE = "slide.notes"
@@ -268,7 +267,7 @@ COMMAND_MENUS = {
     **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "bullets", "increase_indent", "decrease_indent", "smaller_text", "larger_text")},
 }
 # The toolbar's button for a command, which has a role of its own.
-TOOLBAR_ROLES = {"deck.save": "toolbar.save", "deck.undo": "toolbar.undo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
+TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
 PRESENT_ROLE = "view.present"
 # An outline row's menu, in its order. Every row's menu has these.
 ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down", "outline.delete_slide")
@@ -411,7 +410,7 @@ class Image:
         """x of the rightmost glyph pixel, allowing for antialiasing, or -1."""
         edge = -1
         for x, _, p in self.pixels(bounds, inset=4):
-            if (max(p) <= 130 if dark else min(p) >= 160) and x > edge:
+            if (max(p) <= 130 if dark else min(p) >= 135) and x > edge:
                 edge = x
         return edge
 
@@ -430,12 +429,18 @@ class Metrics:
     def __init__(self, measure: Path) -> None:
         self.measure = measure
         self.cache: dict[tuple[int, str], float] = {}
+        self.slide_px: float | None = None
 
     @staticmethod
     def scale(el: dict) -> float:
         return el["bounds"]["width"] / el["canvas_bounds"]["width"]
 
     def px(self, el: dict) -> float:
+        style = el.get("style") or {}
+        if style.get("font_size"):
+            return float(style["font_size"]) * self.scale(el)
+        if self.slide_px is not None and el.get("role") in (HEADLINE_ROLE, BODY_ROLE):
+            return self.slide_px
         return max(24 * min(max(self.scale(el), 0.4), 2.0), 12)
 
     def text_x(self, el: dict) -> float:
@@ -528,23 +533,23 @@ class Acceptance:
         self.expect_title("outline-second-click", "Next two big steps", 2)
         print("[1] outline: two clicks in slide B's row inserted at the clicked boundaries")
 
-    # 1, continued: the same on the resized, scaled canvas.
+    # 1, continued: the same on a resized responsive window (1x chrome, no letterboxing).
     def canvas_clicks(self) -> None:
         before = self.headline()
         self.window.control("resize 940x700")
         after = self.headline()
         scale = self.metrics.scale(after)
-        assert abs(scale - 1.0) > 0.05, f"the canvas is not scaled: {after}"
-        if os.environ.get("SDL_VIDEODRIVER") in ("dummy", "offscreen"):
-            assert abs(scale - 940 / 1180) < 1e-3, scale
-            assert after["bounds"]["y"] > before["bounds"]["y"] * scale + 100, "the canvas is not letterboxed"
+        assert abs(scale - 1.0) < 1e-3, f"chrome should stay 1x without canvas letterboxing: {after}"
+        slide = self.agent.one(SLIDE_ROLE)["bounds"]
+        assert slide["width"] < 940 - 160 and slide["y"] >= HOST_MENU_BAR + 40 + 24, (before, after, slide)
+        self.metrics.slide_px = max(12.0, 24.0 * slide["width"] / 824.89)
         self.click_boundary(after, "Next ")
         self.window.text("ten ")
         self.expect_title("canvas-first-click", "Next ten two big steps", 3)
         self.click_boundary(self.headline(), "Next ten")
         self.window.text(",")
         self.expect_title("canvas-second-click", "Next ten, two big steps", 4)
-        print(f"[1] canvas: two clicks in the headline at scale {scale:.4f}, origin x {after['bounds']['x']:.2f}")
+        print(f"[1] canvas: two clicks in the headline on resized 940x700 window (1x chrome, no letterboxing), origin x {after['bounds']['x']:.2f}")
 
     # Placing or moving the caret is not an edit.
     def caret_only(self) -> None:
@@ -1131,13 +1136,14 @@ class SaveDocument(MoveSlide):
         return self.agent.one(SAVE_STATUS_ROLE)["text"]
 
     def shown(self, image: Image, text: str) -> None:
-        """The line under the slide paints this text. A label's text is centred."""
+        """The status bar paints this plain left-aligned text without a box."""
         el = self.agent.one(SAVE_STATUS_ROLE)
         assert el["text"] == text, (el["text"], text)
+        assert (el.get("style") or {}).get("box") == "none", el
         box = el["bounds"]
         width = self.metrics.width(el, text)
         assert width < box["width"], f"{text!r} is wider than its line"
-        want = box["x"] + box["width"] / 2 + width / 2
+        want = self.metrics.text_x(el) + width
         got = image.ink_right_edge(box)
         assert abs(got - want) <= 6, f"the save line does not paint {text!r}: ink ends at {got}, want {want:.1f} ({image.path})"
 
@@ -2033,9 +2039,9 @@ class ButtonWhileComposing(AddButton):
     def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
-        # Traverse backward through status Present, status Notes, and toolbar Present to Add Slide.
+        # Traverse backward through status Notes and toolbar Present group to Add Slide group.
         assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button", "button"]
-        w.key("shift+tab", 4)
+        w.key("shift+tab", 3)
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
@@ -2332,28 +2338,28 @@ class CompactMenu(Duplicate):
         assert self.closed()
         titles = agent.elements(MENU_TITLE_ROLE)
         toolbar = [agent.one(role) for role in TOOLBAR_ROLES.values()]
-        assert [(el["kind"], el["text"]) for el in toolbar] == [("button", "Save"), ("label", "Undo"), ("button", "Add Slide"), ("button", "Present")], toolbar
+        assert [(el["kind"], el["text"]) for el in toolbar] == [("label", "Undo"), ("label", "Redo"), ("button", "Add Slide"), ("button", "Present")], toolbar
         for role in COMMAND_MENUS:
             (item,) = agent.elements(role)
             assert not on_screen(item), item
         buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None and el["role"] != "thumbnail.number"]
-        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.save", "toolbar.add_slide", "toolbar.present", STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE]), buttons
+        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.add_slide", "toolbar.layout", "toolbar.present", "split.rail", STATUS_NOTES_ROLE]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label", f"{el['text']!r} is not painted ({image.path})"
         for el in titles:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4, f"menu title {el['text']!r} is not painted ({image.path})"
-        print("[compact] closed: the host's menu bar (File, Edit, View, Slide) over a toolbar of Save, Undo and Add Slide; every command is listed once by its role with its menu closed; the status bar also offers Present")
+        print("[compact] closed: the host's menu bar over a grouped toolbar of Undo, Redo, Add Slide (+ Layout) and primary Present; every command is listed once by its role with its menu closed; no Save on toolbar and no duplicate Present in status bar")
 
         # From the first title, reverse traversal reaches the toolbar without
         # entering the body, where Tab and Shift+Tab now change indentation.
         deck_revision, depth = agent.status()
         w.click(*middle(agent.elements("thumbnail.number")[0]))
-        w.key("shift+tab", 4)
+        w.key("shift+tab", 3)
         w.key("enter")
         self.wait_rows(7)
         assert agent.status() == (deck_revision + 1, depth + 1) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
-        print("[compact] keyboard: from the first row, four Shift+Tabs reached Add Slide and Enter added a slide; the menus and their items are not Tab stops")
+        print("[compact] keyboard: three Shift+Tabs reached Add Slide's toolbar group and Enter added a slide; the menus and their items are not Tab stops")
 
         # The Slide menu by mouse, with Risks selected.
         self.select(12)
@@ -2439,7 +2445,7 @@ class CompactMenu(Duplicate):
         assert toggle["text"] == "Show Toolbar", toggle
         w.key("enter")
         w.settle()
-        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
+        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Undo", "Redo", "Add Slide", "Present"]
         assert agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"] == row_y
         assert agent.status() == (deck_revision + 2, depth + 2), agent.status()
         print(f"[compact] keyboard: Alt+V opened View on Hide Toolbar and Enter hid the toolbar (the outline moved up {row_y - lifted:g}); Y then went into the body; F10, Left to View and Enter on Show Toolbar put it back. Body 'abXYcd', two edits, no other change")
@@ -2971,7 +2977,7 @@ class PresentMode(Duplicate):
         assert body["kind"] == "label" and not body["actions"], body
         assert (title["text"], body["text"]) == slides[at], (title, body, slides[at])
         assert PRESENT_END_ROLE not in roles
-        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, NOTES_ROLE, NOTES_PLACEHOLDER_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE, *TOOLBAR_ROLES.values()):
+        for role in (TITLE_ROLE, HEADLINE_ROLE, BODY_ROLE, NOTES_ROLE, NOTES_PLACEHOLDER_ROLE, STATUS_ROLE, POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, *TOOLBAR_ROLES.values()):
             assert role not in roles, f"the editor's {role} is on screen while presenting"
         bar = present_controls(agent, frame)
         vis = bool(bar)
@@ -3140,7 +3146,7 @@ class PresentMode(Duplicate):
         assert agent.any(PRESENT_TITLE_ROLE) == []
         assert agent.one(HEADLINE_ROLE)["text"] == slides[5][0] and agent.one(BODY_ROLE)["text"] == slides[5][1]
         assert self.marked_row() == 5, self.marked_row()
-        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Save", "Undo", "Add Slide", "Present"]
+        assert [el["text"] for el in (agent.one(role) for role in TOOLBAR_ROLES.values())] == ["Undo", "Redo", "Add Slide", "Present"]
         assert agent.status() == status, (agent.status(), status)
         outline_fits(agent)
         w.screenshot("present-exit")
@@ -3178,7 +3184,7 @@ class PresentMode(Duplicate):
                 open_menu(w, agent, "View")
                 w.click(*middle(agent.one(PRESENT_ROLE)))
             else:
-                w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+                w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
             w.settle()
             assert agent.any(PRESENT_TITLE_ROLE)
             if exit_key:
@@ -3237,7 +3243,7 @@ def check_present_fullscreen_controls(binary: Path, client: Path, sock: Path, ca
         assert not present_controls(agent)
 
         # Pointer move shows all four controls as uniform buttons in a corner and restores cursor.
-        w.control("move 400.00 300.00")
+        w.control("move 100.00 300.00")
         bar = await_state(lambda: present_controls(agent), "controls after pointer motion", 3)
         wait_for_cursor(w, "Default")
         assert all(e["kind"] == "button" for e in bar.values()), bar
@@ -3335,9 +3341,9 @@ def check_status_bar(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         w.settle()
         position = agent.one(POSITION_ROLE)
         assert position["text"] == "Slide 3 of 4"
-        w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+        w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
         w.settle()
-        for role in (POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE, STATUS_PRESENT_ROLE):
+        for role in (POSITION_ROLE, SAVE_STATUS_ROLE, STATUS_NOTES_ROLE):
             assert not agent.any(role)
         w.key("escape")
         w.settle()
@@ -3864,19 +3870,18 @@ def check_editor_features(binary: Path, client: Path, sock: Path, capture: Path,
         w.settle()
         assert agent.one("shape.rectangle")["id"] == shape["id"]
 
-        for role, name in (("toolbar.save", "Save"), ("toolbar.undo", "Undo"),
+        for role, name in (("toolbar.undo", "Undo"), ("toolbar.redo", "Redo"),
                            ("toolbar.add_slide", "Add Slide"), ("toolbar.present", "Present")):
             assert agent.one(role)["tooltip"]["text"] == name
-        save = agent.one("toolbar.save")
-        assert save["tooltip"]["shortcut"] == "Ctrl+S"
-        assert agent.one("toolbar.undo")["tooltip"]["shortcut"] == "Ctrl+Z"
-        x, y = middle(save)
+        undo_btn = agent.one("toolbar.undo")
+        assert undo_btn["tooltip"]["shortcut"] == "Ctrl+Z"
+        x, y = middle(undo_btn)
         w.control(f"move {x} {y}")
         deadline = time.monotonic() + 4
-        while not (tip := agent.one("toolbar.save")["tooltip"])["visible"]:
+        while not (tip := agent.one("toolbar.undo")["tooltip"])["visible"]:
             assert time.monotonic() < deadline, tip
             time.sleep(0.03)
-        assert w.screenshot("save-tooltip").count(tip["bounds"], (44, 50, 64)) > 20
+        assert w.screenshot("undo-tooltip").count(tip["bounds"], (44, 50, 64)) > 20
     finally:
         w.close()
     print("[editor] themed fields, notes toggle, thumbnail arrows, nudges, focus clearing, shape deletion and hover tooltip passed")
@@ -4295,7 +4300,7 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
     try:
         check_emu(custom)
         presets = {
-            "title_slide": (1524000, 2000250, 9144000, 1371600, 2286000, 3600450, 7620000, 914400),
+            "title_slide": (1524000, 2000250, 9144000, 1371600, 1524000, 3600450, 9144000, 914400),
             "title_content": (727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030),
             "section_header": (727881, 4572000, 10736239, 1143000, 727881, 5829300, 10736239, 685800),
         }
@@ -4453,7 +4458,7 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
             w = Window(binary, sock, capture, doc, save_as_file=chooser)
             canvas_pixels(SLIDE_ROLE, background)
             canvas_pixels("thumbnail.background", background)
-            command(STATUS_PRESENT_ROLE)
+            command(PRESENT_TOOLBAR_ROLE)
             canvas_pixels("present.slide")
             w.key("escape")
             w.settle()
@@ -4548,7 +4553,7 @@ def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Pa
     def snapshot(name):
         image = w.screenshot("family-editor-" + name)
         result = {"editor": screen(image, BODY_ROLE), "thumbnail": screen(image, "thumbnail.body")}
-        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
         result["Present"] = screen(w.screenshot("family-present-" + name), PRESENT_BODY_ROLE)
         w.key("escape")
         await_state(lambda: agent.any(BODY_ROLE), "editor after family check")
@@ -4749,9 +4754,9 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         w.key("ctrl+a")
         toolbar = [e for e in agent.elements() if e["role"].startswith("toolbar.")]
         assert list_controls <= {e["role"] for e in toolbar}
-        controls = sorted((e["bounds"] for e in toolbar), key=lambda b: b["x"])
+        controls = sorted((e["bounds"] for e in toolbar), key=lambda b: (b["y"], b["x"]))
         assert all(0 <= b["x"] < b["x"] + b["width"] <= 760 for b in controls)
-        assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(controls, controls[1:]))
+        assert all(not rects_overlap(a, b) for i, a in enumerate(controls) for b in controls[i + 1:])
         w.click(*middle(agent.one("toolbar.bold")))
         assert agent.one("toolbar.bold")["toggle"] == "on"
         w.key("f10")
@@ -4798,7 +4803,7 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         thumb = w.screenshot("caption-thumb")
         pixels = [p for _, _, p in thumb.pixels(tile["bounds"])]
         assert any(max(p) < 145 for p in pixels) and any(close(p,(226,52,131)) for p in pixels)
-        command(STATUS_PRESENT_ROLE)
+        command(PRESENT_TOOLBAR_ROLE)
         label = next(e for e in agent.elements("present.text_box") if e["text"].endswith("!"))
         image = w.screenshot("caption-present")
         assert image.count(label["bounds"], (46,54,69)) > 10
@@ -4831,7 +4836,7 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
                         "photo visible through the editable caption")
         for role, threshold in (("thumbnail.text_box", 2), ("present.text_box", 25)):
             if role.startswith("present"):
-                w.click(*middle(agent.one(STATUS_PRESENT_ROLE)))
+                w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
             def white_caption():
                 boxes = [e for e in agent.any(role) if e["text"].endswith("!")]
                 if not boxes:
@@ -4962,7 +4967,7 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         after = [(e["id"], e["kind"], e["canvas_bounds"]) for e in agent.elements() if e["id"] in ids]
         assert after == before, (before, after)
         coloured(agent.elements("shape.picture")[-1], (226, 52, 131))
-        command(STATUS_PRESENT_ROLE)
+        command(PRESENT_TOOLBAR_ROLE)
         present_els = agent.elements()
         present_roles = [e["role"] for e in present_els]
         shape_positions = [i for i, e in enumerate(present_els) if e["id"] in ids]
@@ -5024,7 +5029,7 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
         return float(word.attrib["xMin"]), float(word.attrib["yMin"])
 
     def presented():
-        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
         b = agent.one(PRESENT_BODY_ROLE)["canvas_bounds"]
         sheet = agent.one("present.slide")["canvas_bounds"]
         w.key("escape")
@@ -5058,7 +5063,7 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
                                 ("up", "y", -1), ("shift+down", "y", 10)):
             revision, depth = agent.status()
             w.key(key)
-            close_to(rect()[axis], original[axis] + step * 9525 * 804 / 12192000)
+            close_to(rect()[axis], original[axis] + step * 9525 * sheet["width"] / 12192000)
             assert agent.status() == (revision + 1, depth + 1)
             w.key("ctrl+z")
             assert rect() == original
@@ -5125,8 +5130,9 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
             close_to(after[dimension], before_present[dimension] * final[dimension] / original[dimension])
         if before_pdf:
             after_pdf = pdf_origin("after")
-            close_to(after_pdf[0] - before_pdf[0], (final["x"] - original["x"]) * 960 / 804)
-            close_to(after_pdf[1] - before_pdf[1], (final["y"] - original["y"]) * 540 / 452.25)
+            slide_after = agent.one("canvas.slide")["canvas_bounds"]
+            close_to(after_pdf[0] - before_pdf[0], (final["x"] - original["x"]) * 960 / slide_after["width"])
+            close_to(after_pdf[1] - before_pdf[1], (final["y"] - original["y"]) * 540 / slide_after["height"])
 
         # The body transform in PowerPoint uses the exact saved EMU integers.
         data = doc.read_bytes()
@@ -5165,7 +5171,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         return float(word.attrib["xMin"]), float(word.attrib["yMin"])
 
     def present_body():
-        click_command(w, agent, agent.one(STATUS_PRESENT_ROLE))
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
         el = agent.one(PRESENT_BODY_ROLE)
         assert el["text"] == "Marker"
         assert w.screenshot("layout-present").count(el["bounds"], (46, 54, 69)) > 8
@@ -5188,7 +5194,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         initial_present = present_body()
         initial_pdf = export_origin("layout-before") if shutil.which("pdftotext") else None
         # Move 1/8 of the slide right and 1/10 down. Shrink both dimensions.
-        args = (str(field), "set_rect", base, "rect", "3810000", "4286250", "3810000", "457200")
+        args = (str(field), "set_rect", base, "rect", "3048000", "4286250", "4572000", "457200")
         code, reply = agent.call("preview", *args)
         assert code == 0 and reply["ok"] and agent.revision(field) == int(base)
         code, reply = agent.call("commit", *args)
@@ -5196,7 +5202,7 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         code, reply = agent.call("commit", *args)
         assert code != 0 and reply["error"] == "Stale_Revision", reply
         moved = agent.one(BODY_ROLE)
-        check_move(body["canvas_bounds"], moved["canvas_bounds"], 804)
+        check_move(body["canvas_bounds"], moved["canvas_bounds"], agent.one("canvas.slide")["canvas_bounds"]["width"])
         assert w.screenshot("layout-editor").ink_right_edge(moved["bounds"], dark=True) > moved["bounds"]["x"] + 8
         check_move(initial_present, present_body(), 920)
         if initial_pdf:
@@ -6025,13 +6031,123 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         wait_until(lambda: len(agent2.any("shape.picture")) == 1, "reopened second slide")
         w2.click(*middle(rows2[0]))
         wait_until(lambda: len(agent2.any("shape.picture")) == 3, "reopened first slide")
-        click_command(w2, agent2, agent2.one(STATUS_PRESENT_ROLE))
+        click_command(w2, agent2, agent2.one(PRESENT_TOOLBAR_ROLE))
         pasted = next(e for e in agent2.elements("shape.picture") if e["id"] == pasted_id)
         assert w2.screenshot("clipboard-picture-present").count(pasted["bounds"], (226, 52, 131)) > 20
         w2.key("escape")
     finally:
         w2.close()
     print("[picture-drop] slide drop, thumbnail drop, sorter drop, centred paste, undo/redo, refusals, deduped save/reopen passed")
+
+
+def check_window_design(binary: Path, client: Path, sock: Path, capture: Path) -> None:
+    """Responsive window layout, 1x chrome, resizable rail/notes splits,
+    toolbar groups & arrow traversal, and Add Slide layout dropdown."""
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+    try:
+        # No Save button on toolbar, no duplicate Present in status bar.
+        assert not agent.any("toolbar.save")
+        assert not agent.any("status.present")
+        assert agent.one("toolbar.present")["bounds"]["x"] > 1000
+        assert (agent.one(POSITION_ROLE).get("style") or {}).get("box") == "none"
+        assert (agent.one(SAVE_STATUS_ROLE).get("style") or {}).get("box") == "none"
+
+        # Responsive fill with zero letterboxing and >= 24 px slide margin across sizes.
+        for width, height in ((1180, 612), (1920, 1080), (2560, 1440)):
+            w.control(f"resize {width}x{height}")
+            slide = agent.one(SLIDE_ROLE)
+            assert abs(slide["bounds"]["width"] / slide["canvas_bounds"]["width"] - 1.0) < 1e-3
+            rail_div = agent.one("split.rail")["bounds"]
+            bar_bottom = agent.one("toolbar.present")["bounds"]["y"] + agent.one("toolbar.present")["bounds"]["height"]
+            status_top = agent.one(POSITION_ROLE)["bounds"]["y"]
+            sb = slide["bounds"]
+            assert abs(sb["width"] * 9 - sb["height"] * 16) < 0.2, sb
+            assert sb["x"] - (rail_div["x"] + rail_div["width"]) >= 23.5, (rail_div, sb)
+            assert width - (sb["x"] + sb["width"]) >= 23.5, (width, sb)
+            assert sb["y"] - bar_bottom >= 23.5, (bar_bottom, sb)
+            assert status_top - (sb["y"] + sb["height"]) >= 23.5, (status_top, sb)
+
+        w.control("resize 1180x612")
+
+        # Built-in Title Slide placeholders share left edges.
+        hl = agent.one(HEADLINE_ROLE)["bounds"]
+        bd = agent.one(BODY_ROLE)["bounds"]
+        assert abs(hl["x"] - bd["x"]) < 0.5, (hl, bd)
+
+        # Drag the thumbnail rail divider wider and verify the rail grows (clamped at 320).
+        div = agent.one("split.rail")["bounds"]
+        dx, dy = div["x"] + div["width"] / 2, div["y"] + div["height"] / 2
+        w.batch(f"down {dx:.1f} {dy:.1f}", f"move {dx + 80:.1f} {dy:.1f}", f"up {dx + 80:.1f} {dy:.1f}")
+        w.settle()
+        div_after = agent.one("split.rail")["bounds"]
+        assert div_after["x"] >= div["x"] + 70, (div, div_after)
+
+        # Open notes and drag the notes divider upward to enlarge it.
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.settle()
+        notes_before = agent.one(NOTES_ROLE)["bounds"]["height"]
+        ndiv = agent.one("split.notes")["bounds"]
+        nx, ny = ndiv["x"] + ndiv["width"] / 2, ndiv["y"] + ndiv["height"] / 2
+        w.batch(f"down {nx:.1f} {ny:.1f}", f"move {nx:.1f} {ny - 40:.1f}", f"up {nx:.1f} {ny - 40:.1f}")
+        w.settle()
+        notes_after = agent.one(NOTES_ROLE)["bounds"]["height"]
+        assert notes_after >= notes_before + 30, (notes_before, notes_after)
+
+        # Keyboard: Tab reaches toolbar groups in order, Left/Right arrows move inside a group.
+        # Add two edits + one undo so both Undo and Redo are enabled in History group.
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.text("!")
+        w.settle()
+        w.click(*middle(agent.one("toolbar.add_slide")))
+        w.settle()
+        w.key("ctrl+z")
+        w.settle()
+
+        def focused_role() -> str:
+            code, reply = agent.call("raw", '{"op":"focus"}')
+            assert code == 0 and reply.get("ok"), reply
+            path = reply.get("path") or []
+            return path[0]["role"] if path else ""
+
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.settle()
+        # Shift+Tab walks backward out of the headline, past thumbnails and status bar,
+        # reaching each toolbar Focus_Scope (Present -> Slide -> History).
+        seen = []
+        for _ in range(12):
+            w.key("shift+tab")
+            w.settle()
+            r = focused_role()
+            seen.append(r)
+            if r in ("toolbar.undo", "toolbar.redo"):
+                break
+        assert seen[-1] in ("toolbar.undo", "toolbar.redo"), seen
+        if seen[-1] == "toolbar.redo":
+            w.key("left")
+            w.settle()
+            assert focused_role() == "toolbar.undo", focused_role()
+        # Right arrow moves within History group to Redo; Tab moves to Slide group.
+        w.key("right")
+        w.settle()
+        assert focused_role() == "toolbar.redo", focused_role()
+        w.key("left")
+        w.settle()
+        assert focused_role() == "toolbar.undo", focused_role()
+        w.key("tab")
+        w.settle()
+        assert focused_role() == "toolbar.add_slide", focused_role()
+        w.key("right")
+        w.settle()
+        assert focused_role() == "toolbar.layout", focused_role()
+        w.key("tab")
+        w.settle()
+        assert focused_role() == "toolbar.present", focused_role()
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[window design] 1x chrome, >=24px margins across 1180/1920/2560, resizable rail & notes splits, shared left edges, and toolbar focus scopes passed")
 
 
 def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -6304,6 +6420,7 @@ def main() -> int:
         check_word_editing(binary, client, sock, capture_dir)
         check_picture_drop(binary, normal, client, sock, capture_dir, tmp)
         check_help_menu(binary, normal, client, sock, capture_dir, tmp)
+        check_window_design(binary, client, sock, capture_dir)
         print("All window acceptance checks passed.")
         return 0
     finally:

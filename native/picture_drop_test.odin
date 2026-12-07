@@ -88,7 +88,7 @@ test_file_drop_on_thumbnail_and_sorter :: proc(t: ^testing.T) {
 	// Drop JPEG onto slide 1's thumbnail in the outline panel -> inserts centred on slide 1.
 	jpg_path := "tests/fixtures/shape-tile.jpg"
 	jpg_paths := [1]string{jpg_path}
-	thumb1 := thumbnail_bounds(1, count)
+	thumb1 := thumbnail_bounds(&f.window, 1, count, count)
 	pt1 := dagda.Point{x = thumb1.x + thumb1.width / 2, y = thumb1.y + thumb1.height / 2}
 	testing.expect(t, window_file_drop(&f.window, {paths = jpg_paths[:], point = pt1, in_canvas = true}))
 	s0 := deck.slide_by_id(&f.doc, s0_id)

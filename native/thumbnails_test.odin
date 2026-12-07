@@ -35,7 +35,7 @@ thumbnail_rebuild_200_slides :: proc(t: ^testing.T) {
 	started := time.tick_now()
 	for i in 0..<RUNS {
 		w.selected = order[(i % (count / OUTLINE_PAGE_SIZE))*OUTLINE_PAGE_SIZE]
-		frame, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+		frame, ok := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 		if !testing.expect(t, ok) { return }
 		dagda.frame_destroy(&frame)
 	}
@@ -45,7 +45,7 @@ thumbnail_rebuild_200_slides :: proc(t: ^testing.T) {
 	started = time.tick_now()
 	for i in 0..<RUNS {
 		w.selected = order[(i % (count / OUTLINE_PAGE_SIZE))*OUTLINE_PAGE_SIZE]
-		frame, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+		frame, ok := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 		if !testing.expect(t, ok) { return }
 		dagda.frame_destroy(&frame)
 	}
@@ -60,7 +60,7 @@ thumbnail_rebuild_200_slides :: proc(t: ^testing.T) {
 		change := deck.commit(w.doc, deck.target_of(field), i % 2 == 0 ? "Edit" : "Edited", PERSON)
 		if !testing.expect(t, change.changed) { return }
 		tick := time.tick_now()
-		frame, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+		frame, ok := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 		if !testing.expect(t, ok) { return }
 		dagda.frame_destroy(&frame)
 		edit_time += time.tick_since(tick)

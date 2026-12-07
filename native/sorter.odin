@@ -32,15 +32,23 @@ sorter_toggle :: proc(w: ^Window) -> bool {
 // Dagda resolves this logical canvas to the window. All positions and hits
 // use the same grid, including the incomplete last page.
 SORTER_MIN_CELL_WIDTH :: 260
-SORTER_COLUMNS :: clamp(int(WINDOW_SIZE.width-24)/SORTER_MIN_CELL_WIDTH, 1, OUTLINE_PAGE_SIZE)
+
+sorter_columns :: proc(w: ^Window) -> int {
+	vp_w := w.viewport.width > 0 ? w.viewport.width : DEFAULT_WINDOW_SIZE.width
+	return clamp(int(vp_w - 24) / SORTER_MIN_CELL_WIDTH, 1, OUTLINE_PAGE_SIZE)
+}
+
 sorter_tile :: proc(w: ^Window, slot: int) -> dagda.Rect {
-	cell_width := (WINDOW_SIZE.width - 24) / f32(SORTER_COLUMNS)
-	top := OUTLINE_TOP - content_lift(w)
-	rows :: (OUTLINE_PAGE_SIZE + SORTER_COLUMNS-1) / SORTER_COLUMNS
-	cell_height := (520 - top) / f32(rows)
-	width := min(cell_width-54, (cell_height-12)*16/9)
-	return {12 + cell_width*f32(slot%SORTER_COLUMNS) + 44,
-	        top + cell_height*f32(slot/SORTER_COLUMNS), width, width*9/16}
+	cols := sorter_columns(w)
+	vp_w := w.viewport.width > 0 ? w.viewport.width : DEFAULT_WINDOW_SIZE.width
+	cell_width := (vp_w - 24) / f32(cols)
+	top := w.chrome.toolbar_rect.y + w.chrome.toolbar_rect.height + 12
+	bottom := w.chrome.status_rect.y - w.chrome.button_h - 16
+	rows := (OUTLINE_PAGE_SIZE + cols - 1) / cols
+	cell_height := max(48, (bottom - top) / f32(rows))
+	width := max(48, min(cell_width - 54, (cell_height - 12) * 16 / 9))
+	return {12 + cell_width * f32(slot % cols) + 44,
+	        top + cell_height * f32(slot / cols), width, width * 9 / 16}
 }
 
 sorter_canvas :: proc(w: ^Window) -> dagda.Canvas {
@@ -49,22 +57,28 @@ sorter_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	}
 	selected, first, end := outline_page(w)
 	order, count := deck.slide_order(w.doc)
+	bar_h := toolbar_required_height(w)
+	st_h := status_bar_height(w, selected + 1, count)
+	chrome_compute_layout(w, bar_h, st_h)
 	// A keyboard-focusable command opens the selected slide with Enter.
-	w.elements[0] = {info={id=w.sorter.open, role="sorter.open"}, kind=.Button,
-	                 text="Open Slide", bounds={WINDOW_SIZE.width-140, 524, 124, 32}}
+	open_w := f32(124)
+	open_h := w.chrome.button_h
+	w.elements[0] = {info = {id = w.sorter.open, role = "sorter.open"}, kind = .Button,
+	                 text = "Open Slide", bounds = {w.viewport.width - open_w - 16, w.chrome.status_rect.y - open_h - 8, open_w, open_h}}
+	chrome_add_button_style(w, w.sorter.open, chrome_ghost_button_style(w))
 	n := 1
 	for id, slot in order[first:end] {
-		n += thumbnail_elements(w, deck.slide_by_id(w.doc,id), first+slot, slot, sorter_tile(w,slot), w.elements[n:])
+		n += thumbnail_elements(w, deck.slide_by_id(w.doc, id), first + slot, slot, sorter_tile(w, slot), w.elements[n:])
 	}
 	if d := w.sorter.drag; d.moving && d.gap >= 0 {
-		w.shapes.graphics[0] = {id=w.sorter.marker, fill={60,152,255,255}}
-		w.elements[n] = {info={id=w.sorter.marker, role="sorter.insertion"}, kind=.Rectangle, bounds=d.marker}
+		w.shapes.graphics[0] = {id = w.sorter.marker, fill = {60, 152, 255, 255}}
+		w.elements[n] = {info = {id = w.sorter.marker, role = "sorter.insertion"}, kind = .Rectangle, bounds = d.marker}
 		n += 1
 	}
 	n += page_elements(w, first, end, count, w.elements[n:])
 	n += toolbar_elements(w, w.elements[n:])
-	n += status_bar_elements(w, w.elements[n:], selected+1, count)
-	return {size=WINDOW_SIZE, elements=w.elements[:n]}
+	n += status_bar_elements(w, w.elements[n:], selected + 1, count)
+	return {size = w.viewport, elements = w.elements[:n]}
 }
 
 sorter_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
@@ -85,11 +99,12 @@ sorter_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
 		if bind.key != key {
 			continue
 		}
+		cols := sorter_columns(w)
 		switch bind.action {
 		case .Left:      at -= 1
 		case .Right:     at += 1
-		case .Up:        if at >= SORTER_COLUMNS { at -= SORTER_COLUMNS }
-		case .Down:      if (at/SORTER_COLUMNS+1)*SORTER_COLUMNS < w.doc.count { at = min(w.doc.count-1, at+SORTER_COLUMNS) }
+		case .Up:        if at >= cols { at -= cols }
+		case .Down:      if (at/cols+1)*cols < w.doc.count { at = min(w.doc.count-1, at+cols) }
 		case .First:     at = 0
 		case .Last:      at = w.doc.count-1
 		case .Page_Up:   at -= OUTLINE_PAGE_SIZE

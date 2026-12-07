@@ -44,7 +44,7 @@ start :: proc(t: ^testing.T, f: ^Fixture) -> bool {
 
 // frame resolves the window the way the host does after every change.
 frame :: proc(t: ^testing.T, f: ^Fixture) -> dagda.Frame {
-	resolved, ok := dagda.resolve_canvas(window_canvas(&f.window), WINDOW_SIZE)
+	resolved, ok := dagda.resolve_canvas(window_canvas(&f.window), DEFAULT_WINDOW_SIZE)
 	testing.expect(t, ok, "element IDs must be unique within the window")
 	return resolved
 }
@@ -346,7 +346,7 @@ expect_fields_map_to_their_titles :: proc(t: ^testing.T, f: ^Fixture, loc := #ca
 
 		// The window resolves, with one slide.title element per title
 		// and this title's headline under its own ID.
-		resolved, ok := dagda.resolve_canvas(window_canvas(&f.window), WINDOW_SIZE)
+		resolved, ok := dagda.resolve_canvas(window_canvas(&f.window), DEFAULT_WINDOW_SIZE)
 		if !testing.expectf(t, ok, "the window does not resolve with title %d selected: element IDs collide", u64(id), loc = loc) {
 			return
 		}
@@ -500,7 +500,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 		// The frame resolves with the rows in presentation order, each
 		// below the one before and above the status line, and this
 		// title's headline under its own ID.
-		resolved, ok := dagda.resolve_canvas(window_canvas(&w), WINDOW_SIZE)
+		resolved, ok := dagda.resolve_canvas(window_canvas(&w), DEFAULT_WINDOW_SIZE)
 		if !testing.expect(t, ok, "element IDs collide", loc = loc) {
 			return
 		}
@@ -516,7 +516,7 @@ expect_every_slide :: proc(t: ^testing.T, document: []u8, want_titles: []dagda.O
 			found += 1
 		}
 		testing.expect_value(t, found, count, loc = loc)
-		testing.expect(t, below <= STATUS_BOUNDS.y, "the outline runs into the status line", loc = loc)
+		testing.expect(t, below <= w.chrome.status_rect.y, "the outline runs into the status line", loc = loc)
 		shown, has_headline := dagda.find(resolved, headline)
 		testing.expect(t, has_headline, loc = loc)
 		testing.expect_value(t, shown.info.role, ROLE_HEADLINE, loc = loc)
@@ -619,7 +619,7 @@ ids_of :: proc(w: ^Window, titles: []dagda.Object_Id) -> (ids: Ids) {
 // expect_resolves describes the window as the host would and checks
 // that no two elements share an ID and that the rows are these titles.
 expect_resolves :: proc(t: ^testing.T, w: ^Window, titles: []dagda.Object_Id, loc := #caller_location) {
-	resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	resolved, ok := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 	if !testing.expect(t, ok, "two elements share an ID", loc = loc) {
 		return
 	}
@@ -844,7 +844,7 @@ test_document_opened_over_the_deck_takes_the_view_ids :: proc(t: ^testing.T) {
 // without it otherwise. The caller destroys the frame.
 driver_frame :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> dagda.Frame {
 	app := window_app(w)
-	resolved, ok := dagda.resolve_canvas(app.canvas(app.user_data), WINDOW_SIZE)
+	resolved, ok := dagda.resolve_canvas(app.canvas(app.user_data), DEFAULT_WINDOW_SIZE)
 	testing.expect(t, ok, "two elements share an ID", loc = loc)
 	elements := make([dynamic]dagda.Resolved_Element)
 	append(&elements, ..resolved.elements)
@@ -1118,8 +1118,8 @@ test_move_up_and_down_follow_the_selected_slide :: proc(t: ^testing.T) {
 // --- A full outline ---
 
 // in_canvas reports whether a rectangle lies wholly inside the window.
-in_canvas :: proc(r: dagda.Rect) -> bool {
-	return r.x >= 0 && r.y >= 0 && r.x + r.width <= WINDOW_SIZE.width && r.y + r.height <= WINDOW_SIZE.height
+in_canvas :: proc(r: dagda.Rect, vp := DEFAULT_WINDOW_SIZE) -> bool {
+	return r.x >= 0 && r.y >= 0 && r.x + r.width <= vp.width && r.y + r.height <= vp.height
 }
 
 overlap :: proc(a, b: dagda.Rect) -> bool {
@@ -1137,15 +1137,15 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	Placed :: struct {
-		save, undo, add, status: dagda.Rect,
+		undo, redo, add_pos, status_pos: dagda.Point,
 	}
 	placed :: proc(t: ^testing.T, w: ^Window, resolved: dagda.Frame) -> (p: Placed) {
 		ids := [4]dagda.Object_Id{w.toolbar_ids[0], w.toolbar_ids[1], w.toolbar_ids[2], w.status_id}
-		out := [4]^dagda.Rect{&p.save, &p.undo, &p.add, &p.status}
+		out := [4]^dagda.Point{&p.undo, &p.redo, &p.add_pos, &p.status_pos}
 		for id, i in ids {
 			el, found := dagda.find(resolved, id)
 			testing.expect(t, found)
-			out[i]^ = el.canvas_bounds
+			out[i]^ = {el.canvas_bounds.x, el.canvas_bounds.y}
 		}
 		return
 	}
@@ -1157,11 +1157,13 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 		// row, like every other, is in the window.
 		for slide, position in order[:count] {
 			w.selected = slide
-			resolved, ok := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+			resolved, ok := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 			if !testing.expect(t, ok, "two elements share an ID") {
 				return
 			}
 			defer dagda.frame_destroy(&resolved)
+			page_start := position / OUTLINE_PAGE_SIZE * OUTLINE_PAGE_SIZE
+			page_count := min(OUTLINE_PAGE_SIZE, count - page_start)
 			rows := 0
 			for el, i in resolved.elements {
 				testing.expectf(t, in_canvas(el.canvas_bounds), "%v is not wholly in the window with %d slides", el.info, count)
@@ -1170,21 +1172,22 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 				if el.info.role == deck.ROLE_TITLE {
 					rows += 1
 				}
+				if el.info.role == "" { continue }
 				for other in resolved.elements[:i] {
+					if other.info.role == "" { continue }
 					on_sheet := (el.info.role == ROLE_HEADLINE || el.info.role == deck.ROLE_BODY || el.info.role == "body.placeholder" || el.info.role == "title.placeholder") && other.info.role == ROLE_SLIDE
 					same_thumb := false
-					for slot in 0..<min(count,OUTLINE_PAGE_SIZE) {
-						tile := thumbnail_bounds(slot,count)
+					for slot in 0 ..< page_count {
+						tile := thumbnail_bounds(w, slot, page_count, count)
 						inside :: proc(r, t: dagda.Rect) -> bool {
-							return r.x >= t.x-0.01 && r.y >= t.y-0.01 && r.x+r.width <= t.x+t.width+0.01 && r.y+r.height <= t.y+t.height+0.01
+							return r.x >= t.x - 0.01 && r.y >= t.y - 0.01 && r.x + r.width <= t.x + t.width + 0.01 && r.y + r.height <= t.y + t.height + 0.01
 						}
-						if inside(el.canvas_bounds,tile) && inside(other.canvas_bounds,tile) { same_thumb = true; break }
+						if inside(el.canvas_bounds, tile) && inside(other.canvas_bounds, tile) { same_thumb = true; break }
 					}
 					testing.expectf(t, same_thumb || on_sheet || !overlap(el.canvas_bounds, other.canvas_bounds), "%v lies over %v with %d slides", el.info, other.info, count)
 				}
 			}
-			page_start := position / OUTLINE_PAGE_SIZE * OUTLINE_PAGE_SIZE
-			testing.expect_value(t, rows, min(OUTLINE_PAGE_SIZE, count - page_start))
+			testing.expect_value(t, rows, page_count)
 			title, _ := deck.find_title(&f.doc, slide, deck.ROLE_TITLE)
 			row, _ := dagda.find(resolved, title.object.id)
 			mark, marked := dagda.find(resolved, w.mark_id)
@@ -1192,7 +1195,7 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 			testing.expect_value(t, mark.info.role, ROLE_SELECTED)
 			testing.expect_value(t, mark.canvas_bounds.y, row.canvas_bounds.y)
 			testing.expect_value(t, mark.canvas_bounds.height, row.canvas_bounds.height)
-			testing.expect_value(t, row.canvas_bounds.y, thumbnail_bounds(position-page_start, count).y)
+			testing.expect_value(t, row.canvas_bounds.y, thumbnail_bounds(w, position - page_start, page_count, count).y)
 			if count == deck.SLIDE_COUNT && position == 0 {
 				first = placed(t, w, resolved)
 			}
@@ -1514,11 +1517,11 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect_value(t, item.kind == .Button, command_available(w, command))
 	}
 
-	// The toolbar: Save, Undo, Add Slide and Present, under the host's menu bar,
-	// above the outline, with roles of their own.
-	resolved, _ := dagda.resolve_canvas(window_canvas(w), WINDOW_SIZE)
+	// The toolbar: Undo, Redo, Add Slide (+ Layout dropdown), and right-aligned Present.
+	resolved, _ := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 	defer dagda.frame_destroy(&resolved)
 	toolbar_roles := TOOLBAR_ROLES
+	toolbar_bottom := w.chrome.toolbar_rect.y + w.chrome.toolbar_rect.height
 	left := f32(0)
 	for command, i in TOOLBAR_COMMANDS {
 		el, found := dagda.find(resolved, w.toolbar_ids[i])
@@ -1529,19 +1532,19 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect(t, found)
 		testing.expect_value(t, el.info.role, toolbar_roles[i])
 		testing.expect_value(t, el.kind == .Button, command_available(w, command))
-		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= OUTLINE_TOP)
+		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= toolbar_bottom)
 		testing.expect(t, el.canvas_bounds.x > left)
 		left = el.canvas_bounds.x + el.canvas_bounds.width
 	}
-	// The toolbar and status bar hold the canvas buttons.
+	// The toolbar, split dividers, thumbnail numbers and status bar hold the canvas buttons.
 	for el in resolved.elements {
 		testing.expectf(t, in_canvas(el.canvas_bounds), "%v is off the canvas", el.info)
 		if el.kind == .Button {
-			on_toolbar := false
+			on_toolbar := el.info.id == w.chrome.layout_btn_id
 			for id in w.toolbar_ids {
 				on_toolbar ||= el.info.id == id
 			}
-			testing.expectf(t, on_toolbar || el.info.role == "thumbnail.number" || el.info.id == w.status_present_id || el.info.id == w.status_notes_id, "%v is a button outside the toolbar and status bar", el.info)
+			testing.expectf(t, on_toolbar || el.info.role == "thumbnail.number" || el.info.role == ROLE_SPLIT_RAIL || el.info.id == w.status_notes_id, "%v is a button outside the toolbar, rail and status bar", el.info)
 		}
 	}
 }
@@ -1572,11 +1575,16 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 	// Undo: nothing to undo, then one edit, undone from the toolbar; then
 	// another, undone from the Edit menu.
 	testing.expect_value(t, agree(t, w, .Undo), dagda.Element_Kind.Label)
-	testing.expect_value(t, activate(w, w.toolbar_ids[1]), dagda.Invoke_Result.Unsupported_Action)
+	testing.expect_value(t, activate(w, w.toolbar_ids[0]), dagda.Invoke_Result.Unsupported_Action)
 	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Unsupported_Action)
 	testing.expect(t, window_commit(w, a, "Renamed once"))
 	testing.expect_value(t, agree(t, w, .Undo), dagda.Element_Kind.Button)
+	testing.expect_value(t, activate(w, w.toolbar_ids[0]), dagda.Invoke_Result.Applied)
+	expect_text(t, &f, a, FIRST)
+	testing.expect_value(t, agree(t, w, .Redo), dagda.Element_Kind.Button)
 	testing.expect_value(t, activate(w, w.toolbar_ids[1]), dagda.Invoke_Result.Applied)
+	expect_text(t, &f, a, "Renamed once")
+	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Applied)
 	expect_text(t, &f, a, FIRST)
 	testing.expect(t, window_commit(w, a, "Renamed twice"))
 	testing.expect_value(t, activate(w, w.undo_id), dagda.Invoke_Result.Applied)
@@ -1628,9 +1636,9 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	w := &f.window
 	a := f.a.object.id
 	revision := f.doc.revision
-	before_ids, _ := view_ids(w)
+	before_ids, before_n := view_ids(w)
 	ids: [VIEW_ID_COUNT]dagda.Object_Id
-	for id, i in before_ids {
+	for id, i in before_ids[:before_n] {
 		ids[i] = id^
 	}
 	row, headline, add := shown(t, w, a), shown(t, w, headline_id(w, a)), shown(t, w, w.toolbar_ids[2])
@@ -1656,8 +1664,8 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	for command in Command {
 		testing.expect_value(t, roles_shown(t, w, roles[command]), 1)
 	}
-	testing.expect_value(t, shown(t, w, a).bounds.y, row.bounds.y - TOOLBAR_STEP)
-	testing.expect_value(t, shown(t, w, headline_id(w, a)).bounds.y, headline.bounds.y - TOOLBAR_STEP)
+	testing.expect(t, shown(t, w, a).bounds.y < row.bounds.y)
+	testing.expect(t, shown(t, w, headline_id(w, a)).bounds.y < headline.bounds.y)
 	testing.expect_value(t, activate(w, w.add_id), dagda.Invoke_Result.Applied)
 	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 

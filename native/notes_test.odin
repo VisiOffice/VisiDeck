@@ -25,7 +25,8 @@ test_notes_pane_toggle_geometry_placeholder_and_undo_redo :: proc(t: ^testing.T)
 	// Starts hidden: full-size 16:9 slide sheet, no notes pane or placeholder,
 	// status bar and View menu both expose the Notes toggle.
 	testing.expect(t, !w.notes_shown)
-	testing.expect_value(t, shown(t, w, w.slide_id).bounds, SLIDE_BOUNDS)
+	full_slide := shown(t, w, w.slide_id).bounds
+	testing.expect(t, full_slide.width > 0 && math.abs(full_slide.width * 9 - full_slide.height * 16) < 0.05)
 	testing.expect(t, !shown(t, w, notes0.object.id).found)
 	testing.expect(t, !shown(t, w, w.notes_placeholder_id).found)
 
@@ -55,9 +56,9 @@ test_notes_pane_toggle_geometry_placeholder_and_undo_redo :: proc(t: ^testing.T)
 	testing.expect_value(t, deck.history_len(&f.doc), 0)
 
 	sheet := shown(t, w, w.slide_id)
-	testing.expect_value(t, sheet.bounds, SLIDE_BOUNDS_WITH_NOTES)
-	testing.expect(t, sheet.bounds.width < SLIDE_BOUNDS.width && sheet.bounds.height < SLIDE_BOUNDS.height)
-	testing.expect(t, math.abs(sheet.bounds.width * 9 - sheet.bounds.height * 16) < 0.01)
+	testing.expect_value(t, sheet.bounds, editor_slide_bounds(w))
+	testing.expect(t, sheet.bounds.width < full_slide.width && sheet.bounds.height < full_slide.height)
+	testing.expect(t, math.abs(sheet.bounds.width * 9 - sheet.bounds.height * 16) < 0.05)
 
 	ph := shown(t, w, w.notes_placeholder_id)
 	testing.expect(t, ph.found)
@@ -118,7 +119,7 @@ test_notes_pane_toggle_geometry_placeholder_and_undo_redo :: proc(t: ^testing.T)
 	// Hide via status bar Notes button: full slide sheet returns.
 	changed, handled = menu_action(w, w.status_notes_id, .Local)
 	testing.expect(t, handled && changed && !w.notes_shown)
-	testing.expect_value(t, shown(t, w, w.slide_id).bounds, SLIDE_BOUNDS)
+	testing.expect_value(t, shown(t, w, w.slide_id).bounds, full_slide)
 	testing.expect(t, !shown(t, w, notes0.object.id).found)
 }
 

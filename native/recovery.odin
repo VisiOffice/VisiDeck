@@ -445,13 +445,20 @@ recovery_offer :: proc(w: ^Window) {
 }
 
 recovery_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	vp := w.viewport
+	if vp.width <= 0 || vp.height <= 0 { vp = DEFAULT_WINDOW_SIZE }
+	px := max(f32(24), (vp.width - 640) * 0.5)
+	pw := min(f32(640), vp.width - 48)
+	py := max(MENU_BAR_HEIGHT + 48, vp.height * 0.4)
+	bh := max(w.chrome.button_h, f32(34))
+	bw := f32(140)
 	question := w.recovery.corrupt ? "The recovery copy is corrupt and cannot be restored." : "Restore unsaved changes from the recovery copy?"
-	file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), "recovery.prompt", .Label, question, PROMPT_LABEL_BOUNDS)
+	file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), "recovery.prompt", .Label, question, {px, py, pw, 28})
 	if !w.recovery.corrupt {
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), "recovery.restore", .Button, "Restore", PROMPT_SAVE_BOUNDS)
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), "recovery.later", .Button, "Decide Later", PROMPT_CANCEL_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), "recovery.restore", .Button, "Restore", {px, py + 40, bw, bh})
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), "recovery.later", .Button, "Decide Later", {px + 2 * (bw + 8), py + 40, bw, bh})
 	}
-	file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), "recovery.discard", .Button, "Discard", PROMPT_DISCARD_BOUNDS)
+	file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), "recovery.discard", .Button, "Discard", {px + bw + 8, py + 40, bw, bh})
 	return n
 }
 

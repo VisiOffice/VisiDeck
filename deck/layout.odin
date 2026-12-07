@@ -31,7 +31,7 @@ layout_placement :: proc(layout: Slide_Layout) -> Placement {
 		return {layout, DEFAULT_TITLE_RECT, DEFAULT_BODY_RECT}
 	case .Title_Slide:
 		return {layout, {1_524_000, 2_000_250, 9_144_000, 1_371_600},
-		                {2_286_000, 3_600_450, 7_620_000, 914_400}}
+		                {1_524_000, 3_600_450, 9_144_000, 914_400}}
 	case .Section_Header:
 		return {layout, {727_881, 4_572_000, 10_736_239, 1_143_000},
 		                {727_881, 5_829_300, 10_736_239, 685_800}}

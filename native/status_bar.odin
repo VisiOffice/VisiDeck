@@ -1,16 +1,12 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 ROLE_POSITION :: "status.position"
-ROLE_STATUS_PRESENT :: "status.present"
-STATUS_BOUNDS :: dagda.Rect{x = 16, y = 568, width = 160, height = 36}
-SAVE_STATUS_BOUNDS :: dagda.Rect{x = 200, y = 568, width = 640, height = 36}
-STATUS_NOTES_BOUNDS :: dagda.Rect{x = 960, y = 570, width = 92, height = 32}
-STATUS_PRESENT_BOUNDS :: dagda.Rect{x = 1060, y = 570, width = 104, height = 32}
 
 // Show the most recent operation while its message applies. A failed
 // operation keeps its reason even if the author continues editing.
@@ -34,36 +30,138 @@ save_status :: proc(w: ^Window) -> string {
 	return ""
 }
 
-status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, count: int) -> int {
-	out[0] = {
-		info = {id = w.status_id, role = ROLE_POSITION}, kind = .Label,
-		text = fmt.bprintf(w.position_buf[:], "Slide %d of %d", position, count), bounds = STATUS_BOUNDS,
+// Measure how tall the status bar needs to be for the current viewport width
+// and text scale. Always one 28px row at normal sizes; wraps to 2 rows only at
+// extreme narrow width + large text scale so nothing ever clips.
+status_bar_height :: proc(w: ^Window, position, count: int) -> f32 {
+	c := &w.chrome
+	pos_text := fmt.bprintf(w.position_buf[:], "Slide %d of %d", position, count)
+	status_text := save_status(w)
+	pos_w := math.ceil(chrome_measure_text(w, pos_text, c.small_px)) + 34
+	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, c.small_px)) + 34 : 0
+	notes_w := math.ceil(chrome_measure_text(w, command_label(w, .Toggle_Notes), c.small_px)) + 20
+	needed := 24 + pos_w + 8 + msg_w + (msg_w > 0 ? 8 : 0) + notes_w
+	if needed > w.viewport.width && w.viewport.width > 0 {
+		c.status_rows = 2
+		return c.status_row_h * 2
 	}
-	out[1] = {
-		info = {id = w.save_status_id, role = ROLE_SAVE_STATUS}, kind = .Label,
-		text = save_status(w), bounds = SAVE_STATUS_BOUNDS,
+	c.status_rows = 1
+	return c.status_row_h
+}
+
+status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, count: int) -> (n: int) {
+	c := &w.chrome
+	t := c.tokens
+	bar := c.status_rect
+	if bar.width <= 0 || bar.height <= 0 {
+		return 0
 	}
-	w.notes_toggle[0] = {id = w.status_notes_id, state = w.notes_shown ? dagda.Toggle_State.On : dagda.Toggle_State.Off}
-	out[2] = {
-		info = {id = w.status_notes_id, role = ROLE_STATUS_NOTES},
-		kind = command_available(w, .Toggle_Notes) ? .Button : .Label,
-		text = command_label(w, .Toggle_Notes), bounds = STATUS_NOTES_BOUNDS,
-	}
-	out[3] = {
-		info = {id = w.status_present_id, role = ROLE_STATUS_PRESENT},
-		kind = command_available(w, .Present) ? .Button : .Label,
-		text = command_label(w, .Present), bounds = STATUS_PRESENT_BOUNDS,
-	}
-	when TEST_ADD_SLIDE {
-		out[4] = {
-			info = {id = w.debug_status_id, role = "deck.status"}, kind = .Label,
-			text = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.history_len(w.doc)),
-			bounds = {x = -1024, y = STATUS_BOUNDS.y, width = 256, height = 32},
+
+	// Status bar surface + 1px top divider.
+	chrome_add_graphic(w, {id = c.status_bg_id, fill = t.surface})
+	out[n] = {info = {id = c.status_bg_id}, kind = .Rectangle, bounds = bar}
+	n += 1
+	chrome_add_graphic(w, {id = c.status_border_id, fill = t.border})
+	out[n] = {info = {id = c.status_border_id}, kind = .Rectangle, bounds = {bar.x, bar.y, bar.width, 1}}
+	n += 1
+
+	pos_text := fmt.bprintf(w.position_buf[:], "Slide %d of %d", position, count)
+	status_text := save_status(w)
+	notes_label := command_label(w, .Toggle_Notes)
+	px := c.small_px
+	row_h := c.status_row_h
+	btn_h := max(f32(22), min(row_h - 4, math.ceil(px) + 10))
+	pad_x := f32(12)
+
+	pos_w := math.ceil(chrome_measure_text(w, pos_text, px)) + 34
+	notes_w := math.ceil(chrome_measure_text(w, notes_label, px)) + 20
+	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, px)) + 34 : f32(48)
+
+	pos_rect, msg_rect, notes_rect: dagda.Rect
+	if c.status_rows == 1 {
+		// Use Dagda's layout_row for the single-row status bar.
+		row_els: [4]dagda.Canvas_Element
+		row_canvas := dagda.Canvas{size = {bar.width, bar.height}, elements = row_els[:]}
+		avail_msg := max(f32(24), bar.width - 2 * pad_x - pos_w - 8 - notes_w - 16)
+		actual_msg_w := min(msg_w, avail_msg)
+		children := [4]dagda.Layout_Node{
+			dagda.layout_element(0, width = dagda.layout_fixed(pos_w), height = dagda.layout_fixed(row_h - 2)),
+			dagda.layout_element(1, width = dagda.layout_fixed(actual_msg_w), height = dagda.layout_fixed(row_h - 2)),
+			dagda.layout_element(2, grow = 1, height = dagda.layout_fixed(1)),
+			dagda.layout_element(3, width = dagda.layout_fixed(notes_w), height = dagda.layout_fixed(btn_h)),
 		}
-		return 5
+		row := dagda.layout_row(
+			children[:],
+			width = dagda.layout_fixed(bar.width),
+			height = dagda.layout_fixed(bar.height),
+			gap = 4,
+			padding = {top = 1, right = pad_x, bottom = 0, left = 0},
+			align = .Center,
+		)
+		_ = dagda.layout_compute(&row_canvas, row, allocator = context.temp_allocator)
+		offset :: proc(r: dagda.Rect, bx, by: f32) -> dagda.Rect { return {r.x + bx, r.y + by, r.width, r.height} }
+		pos_rect = offset(row_els[0].bounds, bar.x, bar.y)
+		msg_rect = offset(row_els[1].bounds, bar.x, bar.y)
+		notes_rect = offset(row_els[3].bounds, bar.x, bar.y)
 	} else {
-		return 4
+		// Narrow/large-scale 2-row fallback: position + message on row 1, Notes on row 2.
+		pos_rect = {bar.x + pad_x, bar.y + 1, min(pos_w, max(16, bar.width - 2 * pad_x)), row_h - 2}
+		msg_x := pos_rect.x + pos_rect.width + 12
+		msg_rect = {msg_x, bar.y + 1, max(0, bar.x + bar.width - pad_x - msg_x), row_h - 2}
+		notes_rect = {bar.x + max(pad_x, bar.width - pad_x - notes_w), bar.y + row_h + (row_h - btn_h) * 0.5, min(notes_w, bar.width - 2 * pad_x), btn_h}
 	}
+
+	// Plain text, no boxes.
+	plain_style := dagda.Label_Style{
+		box       = .None,
+		color     = t.text_muted,
+		font_size = px,
+		align     = .Left,
+		valign    = .Middle,
+	}
+	out[n] = {
+		info   = {id = w.status_id, role = ROLE_POSITION},
+		kind   = .Label,
+		text   = pos_text,
+		bounds = pos_rect,
+	}
+	chrome_add_label_style(w, w.status_id, plain_style)
+	n += 1
+
+	out[n] = {
+		info   = {id = w.save_status_id, role = ROLE_SAVE_STATUS},
+		kind   = .Label,
+		text   = status_text,
+		bounds = msg_rect,
+	}
+	chrome_add_label_style(w, w.save_status_id, plain_style)
+	n += 1
+
+	w.notes_toggle[0] = {id = w.status_notes_id, state = w.notes_shown ? dagda.Toggle_State.On : dagda.Toggle_State.Off}
+	notes_avail := command_available(w, .Toggle_Notes)
+	out[n] = {
+		info   = {id = w.status_notes_id, role = ROLE_STATUS_NOTES},
+		kind   = notes_avail ? .Button : .Label,
+		text   = notes_label,
+		bounds = notes_rect,
+	}
+	if notes_avail {
+		chrome_add_button_style(w, w.status_notes_id, chrome_ghost_button_style(w, w.notes_shown, px))
+	} else {
+		chrome_add_label_style(w, w.status_notes_id, chrome_disabled_label_style(w, px))
+	}
+	n += 1
+
+	when TEST_ADD_SLIDE {
+		out[n] = {
+			info   = {id = w.debug_status_id, role = "deck.status"},
+			kind   = .Label,
+			text   = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.history_len(w.doc)),
+			bounds = {x = -1024, y = bar.y, width = 256, height = 32},
+		}
+		n += 1
+	}
+	return n
 }
 
 status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
@@ -72,10 +170,18 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 		return false
 	}
 	if hit.has_target {
-		for id in w.appearance.ids[:7] { if hit.target_id==id { return true } }
-		for id in w.toolbar_ids[4:] { if hit.target_id == id { return true } }
-		return hit.target_id == w.status_id || hit.target_id == w.save_status_id
+		for id in w.appearance.ids[:7] { if hit.target_id == id { return true } }
+		for id in w.toolbar_ids[TOOLBAR_PRESENT:] { if hit.target_id == id { return true } }
+		if hit.target_id == w.chrome.toolbar_bg_id || hit.target_id == w.chrome.toolbar_border_id {
+			return true
+		}
+		for id in w.chrome.toolbar_div_ids {
+			if hit.target_id == id { return true }
+		}
+		return hit.target_id == w.status_id || hit.target_id == w.save_status_id ||
+		       hit.target_id == w.chrome.status_bg_id || hit.target_id == w.chrome.status_border_id
 	}
-	return hit.point.x >= 0 && hit.point.x < WINDOW_SIZE.width &&
-	       hit.point.y >= STATUS_BOUNDS.y && hit.point.y < WINDOW_SIZE.height
+	bar := w.chrome.status_rect
+	return hit.point.x >= bar.x && hit.point.x < bar.x + bar.width &&
+	       hit.point.y >= bar.y && hit.point.y < bar.y + bar.height
 }

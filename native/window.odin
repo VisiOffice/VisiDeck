@@ -22,12 +22,8 @@ PERSON :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Human}
 // share that author's undo history.
 AGENT :: deck.Actor{author = DESKTOP_AUTHOR, origin = .Agent}
 
-WINDOW_SIZE :: dagda.Size{width = 1180, height = 612}
-
-// Thumbnail geometry is in canvas units with the toolbar visible.
-// content_lift moves both the panel and the editor sheet up when it hides.
+// Thumbnail pagination: one page of slides at a time.
 OUTLINE_PAGE_SIZE :: 12
-OUTLINE_TOP :: f32(80)
 
 ADD_SLIDE_LABEL :: "Add Slide"
 DUPLICATE_LABEL :: "Duplicate"
@@ -186,8 +182,6 @@ MOVE_DOWN_LABEL :: "Move Down"
 DECK_FULL_LABEL :: "Deck is full"
 // The title a slide added from the window starts with.
 NEW_SLIDE_TITLE :: "Untitled slide"
-// The slide is a 16:9 sheet beside the outline.
-SLIDE_BOUNDS :: dagda.Rect{x = 360, y = 80, width = 804, height = 452.25}
 
 // An outline row is the document's title: it carries the deck's own
 // title ID and role, and it is the only element an agent can edit. The
@@ -224,11 +218,10 @@ ROLE_EXPORT_PPTX :: "deck.export_pptx"
 ROLE_SAVE_STATUS :: "deck.save_status"
 ROLE_MOVE_DOWN :: "deck.move_down"
 
-// Room for one page of thumbnails and its buttons, the mark beside the
-// selected one, the status bar, the acceptance readout, the slide sheet,
-// headline, body, notes pane and placeholder; then the toolbar. The menus
-// are not canvas elements: the host draws them.
-ELEMENT_COUNT :: 6 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+// Room for chrome surfaces/dividers, dashed placeholder frames, one page of
+// thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
+// and status bar. The menus are not canvas elements: the host draws them.
+ELEMENT_COUNT :: 64 + 2 * MAX_PLACEHOLDER_DASHES + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -241,6 +234,8 @@ Field :: struct {
 WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
+	viewport:   dagda.Size,
+	chrome:     Chrome_State,
 	format: Format_View,
 	appearance: Appearance_View,
 	shapes: Shape_View,
@@ -267,7 +262,6 @@ Window :: struct {
 	slide_id:   dagda.Object_Id,
 	status_id:  dagda.Object_Id,
 	status_notes_id: dagda.Object_Id,
-	status_present_id: dagda.Object_Id,
 	notes_placeholder_id: dagda.Object_Id,
 	debug_status_id: dagda.Object_Id,
 	// The menu bar's items: Add Slide, Move Up and Move Down, Save and
@@ -295,7 +289,7 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)]dagda.Tooltip,
+	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+1]dagda.Tooltip,
 	notes_toggle: [8]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
@@ -382,7 +376,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 9 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
+VIEW_ID_COUNT :: CHROME_ID_COUNT + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -436,8 +430,6 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	}
 	ids[n] = &w.status_notes_id
 	n += 1
-	ids[n] = &w.status_present_id
-	n += 1
 	ids[n] = &w.notes_placeholder_id
 	n += 1
 	when TEST_ADD_SLIDE {
@@ -457,6 +449,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &color.id
 		n += 1
 	}
+	n += chrome_view_ids(w, ids[n:])
 	return
 }
 
@@ -537,6 +530,7 @@ sync_view_ids :: proc(w: ^Window) {
 	}
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	thumbnail_namespace(w, used)
+	chrome_assign_dash_base(w, used)
 }
 
 // window_sync brings the window's fields into line with the deck as it
@@ -596,6 +590,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w^ = {}
 	w.doc = doc
 	w.elements = storage.elements[:]
+	w.file.combined = storage.combined[:]
 	w.menus.rows = storage.objects.rows[:]
 	w.menus.objects = &storage.objects
 	w.span_storage = &storage.box_spans
@@ -610,6 +605,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 		return false
 	}
 	w.selected = order[0]
+	chrome_init(w, storage)
 	menus_init(w)
 	window_sync(w)
 	return true
@@ -920,6 +916,23 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return false
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if id == w.chrome.layout_btn_id {
+			if !command_available(w, .Add_Slide) { return false }
+			w.chrome.layout_menu_open = !w.chrome.layout_menu_open
+			return true
+		}
+		for opt_id, i in w.chrome.layout_option_ids {
+			if id == opt_id {
+				w.chrome.layout_menu_open = false
+				if !command_available(w, .Add_Slide) { return false }
+				presets := LAYOUT_PRESETS
+				origin := sdlhost.current_action_origin()
+				added, err := deck.add_slide(w.doc, NEW_SLIDE_TITLE, action_actor(origin), presets[i])
+				if err != .None { return false }
+				if origin == .Local { w.selected = added.slide }
+				return true
+			}
+		}
 		if w.sorter.active && id == w.sorter.open { return sorter_toggle(w) }
 		if s, field := deck.field_by_id(w.doc, id ~ w.thumbs.mask); field != nil && field == &s.notes {
 			w.selected, w.thumbs.navigating = s.id, true
@@ -943,12 +956,6 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	}
 	changed, _ := menu_action(w, id, sdlhost.current_action_origin())
 	return changed
-}
-
-// content_lift is how far up everything under the toolbar is drawn:
-// nothing while the toolbar shows, its height when it is hidden.
-content_lift :: proc(w: ^Window) -> f32 {
-	return w.toolbar_hidden ? TOOLBAR_STEP : 0
 }
 
 // field_snapshot maps the body, notes, outline row, or headline to the deck
@@ -978,10 +985,31 @@ outline_page :: proc(w: ^Window) -> (selected, first, end: int) {
 
 page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_Element) -> int {
 	if count <= OUTLINE_PAGE_SIZE { return 0 }
-	out[0] = {info={id=w.page_up_id, role="outline.page_up"}, kind=start > 0 ? .Button : .Label,
-	          text="Page Up", bounds={16, 524, 160, 32}}
-	out[1] = {info={id=w.page_down_id, role="outline.page_down"}, kind=end < count ? .Button : .Label,
-	          text="Page Down", bounds={184, 524, 160, 32}}
+	area: dagda.Rect
+	if w.sorter.active {
+		area = {12, w.chrome.status_rect.y - w.chrome.button_h - 8, 220, w.chrome.button_h}
+	} else {
+		rail := w.chrome.rail_rect
+		area = {rail.x + RAIL_PAD, rail.y + rail.height - w.chrome.button_h - 8, max(80, rail.width - 2 * RAIL_PAD), w.chrome.button_h}
+	}
+	gap := f32(8)
+	btn_w := max(32, (area.width - gap) * 0.5)
+	up_avail := start > 0
+	down_avail := end < count
+	out[0] = {info = {id = w.page_up_id, role = "outline.page_up"}, kind = up_avail ? .Button : .Label,
+	          text = "Page Up", bounds = {area.x, area.y, btn_w, area.height}}
+	out[1] = {info = {id = w.page_down_id, role = "outline.page_down"}, kind = down_avail ? .Button : .Label,
+	          text = "Page Down", bounds = {area.x + btn_w + gap, area.y, btn_w, area.height}}
+	if up_avail {
+		chrome_add_button_style(w, w.page_up_id, chrome_ghost_button_style(w, false, w.chrome.small_px))
+	} else {
+		chrome_add_label_style(w, w.page_up_id, chrome_disabled_label_style(w, w.chrome.small_px))
+	}
+	if down_avail {
+		chrome_add_button_style(w, w.page_down_id, chrome_ghost_button_style(w, false, w.chrome.small_px))
+	} else {
+		chrome_add_label_style(w, w.page_down_id, chrome_disabled_label_style(w, w.chrome.small_px))
+	}
 	return 2
 }
 
@@ -991,6 +1019,11 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 // one.
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
+	if vp, ok := sdlhost.current_viewport(); ok && vp.width > 0 && vp.height > 0 {
+		w.viewport = vp
+	} else if w.viewport.width <= 0 || w.viewport.height <= 0 {
+		w.viewport = DEFAULT_WINDOW_SIZE
+	}
 	for &entry in w.format.styled { entry = {} }
 	for &entry in w.format.families { entry = {} }
 	w.shapes.picture_views.frame += 1
@@ -1004,7 +1037,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	w.thumbs.graphics_used = 0
 	w.shapes.zones = {}
-	for &style in w.label_styles[THUMB_STYLES_START:] { style = {} }
+	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
+	chrome_frame_reset(w)
 	window_sync(w)
 	if w.presenting {
 		w.box.selected, w.box.drag = 0, {}
@@ -1021,65 +1055,76 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		w.present_focus_id = 0
 	}
-	n := 0
 	order, count := deck.slide_order(w.doc)
 	index, start, end := outline_page(w)
+	bar_h := toolbar_required_height(w)
+	st_h := status_bar_height(w, index + 1, count)
+	chrome_compute_layout(w, bar_h, st_h)
+
+	n := 0
+	n += chrome_backdrop_elements(w, w.elements[n:])
+
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
 	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
-	s := deck.slide_by_id(w.doc,w.selected)
-	set_styled(w,0,headline,s.title.format,editor_slide_bounds(w).width/960)
-	set_styled(w,1,s.body.info.id,s.body.format,editor_slide_bounds(w).width/960)
-	set_styled(w,2,s.notes.info.id,s.notes.format,editor_slide_bounds(w).width/960)
-	box_sync(w, title, body, headline)
-	for slide, slot in order[start:end] {
-		n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start+slot, slot, thumbnail_bounds(slot,count), w.elements[n:])
-	}
-	n += page_elements(w, start, end, count, w.elements[n:])
+	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
+	slide_text_px := max(f32(12), 24.0 * slide_bounds.width / 824.89)
+	set_styled(w, 0, headline, s.title.format, slide_bounds.width / 960, slide_text_px, len(s.title.text))
+	set_styled(w, 1, s.body.info.id, s.body.format, slide_bounds.width / 960, slide_text_px, len(s.body.text))
+	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
+	box_sync(w, title, body, headline)
+	if w.chrome.rail_shown {
+		page_count := end - start
+		for slide, slot in order[start:end] {
+			n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start + slot, slot, thumbnail_bounds(w, slot, page_count, count), w.elements[n:])
+		}
+		n += page_elements(w, start, end, count, w.elements[n:])
+	}
+	n += chrome_slide_border_element(w, slide_bounds, w.elements[n:])
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
-	w.placeholders = {0 = {id = headline, text = "Click to add title"}, 1 = {id = body.object.id, text = "Click to add text"}}
+	p_bg := deck.palette(w.doc.theme).background
+	ph_col := (int(p_bg.r) + int(p_bg.g) + int(p_bg.b) < 380) ? sdl.Color{136, 146, 164, 255} : sdl.Color{148, 156, 170, 255}
+	w.placeholders = {0 = {id = headline, text = "Click to add title", color = ph_col}, 1 = {id = body.object.id, text = "Click to add text", color = ph_col}}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
-		style := canvas_character(bits,slide_bounds.width/960,&w.doc.fonts)
+		style := canvas_character(bits, slide_bounds.width / 960, &w.doc.fonts)
 		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = family }
 		// Preedit inherits surrounding runs. An explicit off must override that inheritance.
 		style.bold = bits.bits & deck.BOLD != 0
 		style.italic = bits.bits & deck.ITALIC != 0
 		style.underline = bits.bits & deck.UNDERLINE != 0
-		w.format.typing_entry[0] = {id=w.format.selection.id,style=style}
+		w.format.typing_entry[0] = {id = w.format.selection.id, style = style}
 	}
+	title_bounds := box_bounds(w, title)
+	body_bounds := box_bounds(w, body)
 	first_layer := n
 	if err == .None && headline != 0 {
 		w.elements[n] = {
 			info   = {id = headline, role = ROLE_HEADLINE},
 			kind   = .Label,
 			text   = title.text,
-			bounds = box_bounds(w, title),
+			bounds = title_bounds,
 		}
+		chrome_add_a11y(w, {id = headline, role = .Text_Field, name = "Slide title"})
 		n += 1
 	}
-	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = box_bounds(w, body)}
+	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = body_bounds}
+	chrome_add_a11y(w, {id = body.object.id, role = .Text_Field, name = "Slide body"})
 	n += 1
 	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
-	n = first_layer+finish_layers(w, s, slide_bounds, w.elements[first_layer:], n-first_layer, headline, body.object.id, .Editor)
+	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
+	n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	n += notes_pane_elements(w, w.elements[n:])
 	if w.box.selected != 0 {
 		field, _ := box_snapshot(w, w.box.selected)
 		n += box_decorations(w, box_bounds(w, field), w.elements[n:])
 	}
-	// Everything so far is under the toolbar and moves up when it is
-	// hidden.
-	lift := content_lift(w)
-	for &el in w.elements[:n] {
-		el.bounds.y -= lift
-	}
-	if w.appearance.panel==nil { n += toolbar_elements(w,w.elements[n:]) }
-	n += appearance_elements(w,w.elements[n:])
+	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
-	return {size = WINDOW_SIZE, elements = w.elements[:n]}
+	return {size = w.viewport, elements = w.elements[:n]}
 }
 
 // window_commit takes the host's proposed replacement for a field and
@@ -1148,6 +1193,15 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	if w.chrome.layout_menu_open && ev.phase == .Press {
+		inside := ev.has_target && (ev.target_id == w.chrome.layout_btn_id || ev.target_id == w.chrome.layout_popover_id)
+		for opt_id in w.chrome.layout_option_ids { inside ||= ev.has_target && ev.target_id == opt_id }
+		if !inside {
+			w.chrome.layout_menu_open = false
+			return true
+		}
+	}
+	if !w.presenting && w.file.prompt == .None && chrome_split_pointer(w, ev) { return true }
 	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
 	if w.placement.active && !w.presenting && w.file.prompt == .None { return place_pointer(w, ev) }
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
@@ -1217,12 +1271,13 @@ window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Rev
 window_app :: proc(w: ^Window) -> sdlhost.App {
 	return {
 		title                 = "VisiDeck",
-		width                 = i32(WINDOW_SIZE.width),
-		height                = i32(WINDOW_SIZE.height),
+		width                 = i32(DEFAULT_WINDOW_SIZE.width),
+		height                = i32(DEFAULT_WINDOW_SIZE.height),
 		user_data             = w,
 		canvas                = window_canvas,
 		handle                = window_action,
 		on_pointer            = window_pointer,
+		on_appearance         = window_appearance_changed,
 		on_file_drop          = window_file_drop,
 		on_paste              = window_paste,
 		on_key                = box_key,
@@ -1238,7 +1293,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
 		on_fullscreen         = present_fullscreen,
-		on_hover              = present_hover,
+		on_hover              = window_hover,
 		pointer_shape         = box_pointer_shape,
 		edge_zones            = w.shapes.zones[:],
 		graphics              = w.shapes.graphics[:],
@@ -1250,6 +1305,10 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		toggle_buttons        = w.notes_toggle[:],
 		on_text_selection     = editor_text_selection,
 		label_styles          = w.label_styles[:],
+		palette               = &w.chrome.palette,
+		button_styles         = w.chrome.button_styles,
+		focus_scopes          = w.chrome.scopes[:],
+		accessibility_nodes   = w.chrome.a11y_nodes,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],
 			handler = window_agent_edit,

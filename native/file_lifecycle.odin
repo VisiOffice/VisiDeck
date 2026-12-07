@@ -83,7 +83,7 @@ File_State :: struct {
 	// a close guard). In a live window file_release_close also calls
 	// sdlhost.request_close; tests read this flag without a host.
 	close_released: bool,
-	combined:     [ELEMENT_COUNT + 32]dagda.Canvas_Element,
+	combined:     []dagda.Canvas_Element,
 }
 
 file_id :: proc(w: ^Window, slot: int) -> dagda.Object_Id {
@@ -378,12 +378,6 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 	return true
 }
 
-PROMPT_LABEL_BOUNDS :: dagda.Rect{x = 360, y = 448, width = 804, height = 28}
-PROMPT_SAVE_BOUNDS :: dagda.Rect{x = 360, y = 484, width = 140, height = 36}
-PROMPT_DISCARD_BOUNDS :: dagda.Rect{x = 508, y = 484, width = 140, height = 36}
-PROMPT_CANCEL_BOUNDS :: dagda.Rect{x = 656, y = 484, width = 140, height = 36}
-FILE_MESSAGE_BOUNDS :: dagda.Rect{x = 360, y = 528, width = 804, height = 28}
-
 file_prompt_add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, kind: dagda.Element_Kind, text: string, bounds: dagda.Rect) {
 	if n^ < len(out) {
 		out[n^] = {info = {id = id, role = role}, kind = kind, text = text, bounds = bounds}
@@ -392,6 +386,17 @@ file_prompt_add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_I
 }
 
 file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	stage := w.chrome.stage_rect
+	if stage.width <= 0 || stage.height <= 0 {
+		stage = {226, 72, 954, 512}
+	}
+	pad := f32(24)
+	px := stage.x + pad
+	pw := max(f32(240), stage.width - 2 * pad)
+	bh := max(w.chrome.button_h, f32(32))
+	msg_y := stage.y + stage.height - 28
+	btn_y := msg_y - bh - 8
+	lbl_y := btn_y - 32
 	switch w.file.prompt {
 	case .Recovery:
 		n = recovery_elements(w, out)
@@ -402,15 +407,23 @@ file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 		} else if w.file.pending == .Open {
 			question = "Save changes before opening another deck?"
 		}
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, PROMPT_LABEL_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, {px, lbl_y, pw, 28})
 		kind: dagda.Element_Kind = w.choosing == .None ? .Button : .Label
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, PROMPT_SAVE_BOUNDS)
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", PROMPT_DISCARD_BOUNDS)
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", PROMPT_CANCEL_BOUNDS)
+		bw := f32(120)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, {px, btn_y, bw, bh})
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", {px + bw + 8, btn_y, bw, bh})
+		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", {px + 2 * (bw + 8), btn_y, bw, bh})
 	case .None:
 	}
 	if file_message(w) != "" {
-		file_prompt_add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), FILE_MESSAGE_BOUNDS)
+		file_prompt_add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), {px, msg_y, pw, 24})
+		chrome_add_label_style(w, file_id(w, FILE_ID_MESSAGE), {
+			box       = .None,
+			color     = w.chrome.tokens.text_muted,
+			font_size = w.chrome.small_px,
+			align     = .Left,
+			valign    = .Middle,
+		})
 	}
 	return n
 }

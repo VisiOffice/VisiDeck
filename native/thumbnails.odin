@@ -1,36 +1,40 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
-THUMB_ROWS :: 6
-THUMB_COLUMN_WIDTH :: 172
 THUMB_STYLES_START :: 3 // Present labels and the speaker-notes hint precede the previews.
-THUMB_PARTS :: 5 // number, sheet, two text labels and the hit surface
+THUMB_PARTS :: 6 // outer card border, number, sheet, two text labels and the hit surface
 THUMB_GRAPHICS :: OUTLINE_PAGE_SIZE * (deck.MAX_SLIDE_SHAPES + 1)
 THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
+CHROME_GRAPHICS_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
+CHROME_LABELS_START :: LAYER_STYLES
 
 // The host borrows stable slices. One allocation covers the largest visible
 // page; neither changing page nor dragging resizes these buffers.
 Canvas_Storage :: struct {
-	objects: Object_Menus,
+	objects:       Object_Menus,
 	picture_views: Picture_Views,
-	box_spans: [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
-	labels: [LAYER_STYLES]dagda.Label_Style_Entry,
-	styled: [LAYER_STYLES]dagda.Styled_Text_Entry,
-	families: [LAYER_STYLES]sdlhost.Text_Family_Entry,
-	elements: [ELEMENT_COUNT]dagda.Canvas_Element,
-	graphics: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Graphic,
-	images: [THUMB_GRAPHIC_START+THUMB_GRAPHICS]sdlhost.Image_Source,
+	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
+	labels:        [LAYER_STYLES + CHROME_LABELS_CAP]dagda.Label_Style_Entry,
+	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
+	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
+	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
+	families:      [LAYER_STYLES]sdlhost.Text_Family_Entry,
+	elements:      [ELEMENT_COUNT]dagda.Canvas_Element,
+	combined:      [ELEMENT_COUNT + 32]dagda.Canvas_Element,
+	graphics:      [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
+	images:        [THUMB_GRAPHIC_START + THUMB_GRAPHICS]sdlhost.Image_Source,
 }
 
 Thumbnails :: struct {
-	mask: dagda.Object_Id,
-	numbers: [OUTLINE_PAGE_SIZE][4]u8,
+	mask:          dagda.Object_Id,
+	numbers:       [OUTLINE_PAGE_SIZE][4]u8,
 	graphics_used: int,
-	navigating: bool,
+	navigating:    bool,
 }
 
 // XOR preserves object identity through reordering, restacking and pagination.
@@ -54,59 +58,120 @@ thumbnail_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
 	w.thumbs.mask = mask
 }
 
-thumbnail_bounds :: proc(slot, count: int) -> dagda.Rect {
-	rows := min(THUMB_ROWS, count)
-	height := min(f32(128), (432 - f32(rows-1)*6) / f32(rows))
-	width := height * 16/9
-	col := slot / THUMB_ROWS
-	return {50 + f32(col)*THUMB_COLUMN_WIDTH, OUTLINE_TOP + f32(slot%THUMB_ROWS)*(height+6), width, height}
+thumbnail_number_width :: proc(w: ^Window) -> f32 {
+	return max(f32(20), math.ceil(chrome_measure_text(w, "99", w.chrome.small_px)) + 8)
+}
+
+thumbnail_bounds :: proc(w: ^Window, slot, page_count, total_count: int) -> dagda.Rect {
+	rail := w.chrome.rail_rect
+	pad := RAIL_PAD
+	num_w := thumbnail_number_width(w)
+	page_h := total_count > OUTLINE_PAGE_SIZE ? (w.chrome.button_h + 12) : 0
+	avail_h := max(f32(36), rail.height - 2 * pad - page_h)
+	full_w := max(f32(48), rail.width - 2 * pad - num_w - 8)
+	full_h := full_w * 9.0 / 16.0
+	gap := THUMB_GAP
+	card_w, card_h := full_w, full_h
+	n := max(1, page_count)
+	if f32(n) * card_h + f32(n - 1) * gap > avail_h {
+		gap = n > 8 ? 6 : 8
+		max_h := max(f32(20), (avail_h - f32(n - 1) * gap) / f32(n))
+		card_w = min(full_w, max_h * 16.0 / 9.0)
+		card_h = card_w * 9.0 / 16.0
+	}
+	x := rail.x + pad + num_w + 8
+	y := rail.y + pad + f32(slot) * (card_h + gap)
+	return {x, y, card_w, card_h}
 }
 
 thumbnail_clip :: proc(rect, sheet: dagda.Rect) -> dagda.Rect {
 	x, y := max(rect.x, sheet.x), max(rect.y, sheet.y)
-	return {x, y, max(0, min(rect.x+rect.width, sheet.x+sheet.width)-x),
-		max(0, min(rect.y+rect.height, sheet.y+sheet.height)-y)}
+	return {x, y, max(0, min(rect.x + rect.width, sheet.x + sheet.width) - x),
+		max(0, min(rect.y + rect.height, sheet.y + sheet.height) - y)}
 }
 
 thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: dagda.Rect, out: []dagda.Canvas_Element) -> (n: int) {
 	mask := w.thumbs.mask
 	colors := deck.palette(w.doc.theme)
-	number := fmt.bprintf(w.thumbs.numbers[slot][:], "%d", index+1)
-	out[n] = {info = {id = s.notes.info.id ~ mask, role = "thumbnail.number"}, kind = .Button, text = number,
-		bounds = {sheet.x-48, sheet.y, 46, 28}}
+	t := w.chrome.tokens
+	selected := w.selected == s.id
+	hovered := !selected && w.chrome.hovered_thumb == s.id
+
+	// Outer card outline: 2px accent when selected, subtle outline on hover,
+	// and a crisp 1px border on idle cards so white slides read in Light mode.
+	frame_id := w.chrome.thumb_frame_ids[slot]
+	if selected {
+		chrome_add_graphic(w, {id = frame_id, fill = dagda.Color{}, stroke = t.accent, stroke_width = 2, corner_radius = 4})
+		out[n] = {info = {id = frame_id}, kind = .Rectangle, bounds = {sheet.x - 2, sheet.y - 2, sheet.width + 4, sheet.height + 4}}
+	} else if hovered {
+		chrome_add_graphic(w, {id = frame_id, fill = dagda.Color{}, stroke = t.border_strong, stroke_width = 1.5, corner_radius = 3})
+		out[n] = {info = {id = frame_id}, kind = .Rectangle, bounds = {sheet.x - 1.5, sheet.y - 1.5, sheet.width + 3, sheet.height + 3}}
+	} else {
+		chrome_add_graphic(w, {id = frame_id, fill = dagda.Color{}, stroke = t.border, stroke_width = 1, corner_radius = 2})
+		out[n] = {info = {id = frame_id}, kind = .Rectangle, bounds = {sheet.x - 1, sheet.y - 1, sheet.width + 2, sheet.height + 2}}
+	}
 	n += 1
+
+	// Slide number to the left of the card in small muted text, never a filled blue tab.
+	number := fmt.bprintf(w.thumbs.numbers[slot][:], "%d", index + 1)
+	num_w := thumbnail_number_width(w)
+	num_h := max(f32(20), math.ceil(w.chrome.small_px) + 6)
+	num_id := s.notes.info.id ~ mask
+	num_x := max(f32(4), sheet.x - num_w - 8)
+	out[n] = {
+		info   = {id = num_id, role = "thumbnail.number"},
+		kind   = .Button,
+		text   = number,
+		bounds = {num_x, sheet.y, num_w, num_h},
+	}
+	chrome_add_button_style(w, num_id, {
+		fill          = dagda.Color{},
+		hover         = t.hover,
+		pressed       = t.control_pressed,
+		border        = dagda.Color{},
+		text          = selected ? t.accent : t.text_muted,
+		corner_radius = 4,
+		font_size     = w.chrome.small_px,
+		align         = .Right,
+		inset         = 4,
+	})
+	n += 1
+
 	bg := dagda.Object_Id(s.id) ~ mask
 	out[n] = {info = {id = bg, role = "thumbnail.background"}, kind = .Rectangle, bounds = sheet}
-	w.shapes.graphics[THUMB_GRAPHIC_START+w.thumbs.graphics_used] = {id=bg, fill=colors.background}
+	w.shapes.graphics[THUMB_GRAPHIC_START + w.thumbs.graphics_used] = {id = bg, fill = colors.background}
 	w.thumbs.graphics_used += 1
 	n += 1
 
+	layers_start := n
 	for field, i in ([2]^deck.Field{&s.title, &s.body}) {
 		id := field.info.id ~ mask
-		set_styled(w,3+2*slot+i,id,field.format,sheet.width/960)
+		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960)
 		rect := field.rect
 		if field.info.id == w.box.drag.target.id { rect = w.box.drag.preview }
 		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)
 		role := i == 0 ? "thumbnail.title" : "thumbnail.body"
-		out[n] = {info = {id=id, role=role}, kind=.Label, text=string(field.text), bounds=bounds}
-		w.label_styles[THUMB_STYLES_START+2*slot+i] = {
+		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(field.text), bounds = bounds}
+		w.label_styles[THUMB_STYLES_START + 2 * slot + i] = {
 			id = id,
 			style = {
-				box = .None, align = .Left, valign = i == 0 ? .Middle : .Top,
-				color = i == 0 ? colors.title : colors.body,
+				box       = .None,
+				align     = .Left,
+				valign    = i == 0 ? .Middle : .Top,
+				color     = i == 0 ? colors.title : colors.body,
 				font_size = max(5, sheet.width * (i == 0 ? 0.051 : 0.035)),
 			},
 		}
 		n += 1
 	}
-	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail=true)
-	n = 2+finish_layers(w, s, sheet, out[2:], n-2, s.title.info.id~mask, s.body.info.id~mask, .Thumbnail)
+	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail = true)
+	n = layers_start + finish_layers(w, s, sheet, out[layers_start:], n - layers_start, s.title.info.id ~ mask, s.body.info.id ~ mask, .Thumbnail)
 	// One transparent hit surface keeps right-click, driver edits and selection
 	// attached to the document title, wherever the pointer lands in the picture.
-	out[n] = {info=s.title.info, kind=.Rectangle, text=string(s.title.text), bounds=sheet}
+	out[n] = {info = s.title.info, kind = .Rectangle, text = string(s.title.text), bounds = sheet}
 	n += 1
-	if w.selected == s.id {
-		out[n] = {info={id=w.mark_id, role=ROLE_SELECTED}, kind=.Frame, bounds=sheet}
+	if selected {
+		out[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Frame, bounds = sheet}
 		n += 1
 	}
 	return
@@ -119,12 +184,12 @@ thumbnail_key :: proc(w: ^Window, key: sdlhost.Key) -> bool {
 	case .Left, .Up: index -= 1
 	case .Right, .Down: index += 1
 	case .Home: index = 0
-	case .End: index = count-1
+	case .End: index = count - 1
 	case .PageUp: index -= OUTLINE_PAGE_SIZE
 	case .PageDown: index += OUTLINE_PAGE_SIZE
 	case .Escape, .Space, .Delete, .Enter: return false
 	}
 	order, _ := deck.slide_order(w.doc)
-	w.selected = order[clamp(index, 0, count-1)]
+	w.selected = order[clamp(index, 0, count - 1)]
 	return true
 }

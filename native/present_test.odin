@@ -23,7 +23,7 @@ Presented :: struct {
 
 presented :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (p: Presented) {
 	canvas := window_canvas(w)
-	viewport := w.presenting ? PRESENT_CANVAS_SIZE : WINDOW_SIZE
+	viewport := w.presenting ? PRESENT_CANVAS_SIZE : DEFAULT_WINDOW_SIZE
 	if w.presenting {
 		testing.expect_value(t, canvas.size, PRESENT_CANVAS_SIZE, loc = loc)
 	}
@@ -34,7 +34,7 @@ presented :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (p: Pre
 	control_count := 0
 	for el in canvas.elements {
 		switch el.info.role {
-		case deck.ROLE_TITLE, ROLE_HEADLINE, ROLE_POSITION, ROLE_SAVE_STATUS, ROLE_STATUS_PRESENT, ROLE_STATUS_NOTES, deck.ROLE_NOTES, ROLE_NOTES_PLACEHOLDER:
+		case deck.ROLE_TITLE, ROLE_HEADLINE, ROLE_POSITION, ROLE_SAVE_STATUS, ROLE_STATUS_NOTES, deck.ROLE_NOTES, ROLE_NOTES_PLACEHOLDER:
 			p.editor = true
 		case ROLE_PRESENT_SLIDE:
 			testing.expect_value(t, el.bounds, PRESENT_SHEET, loc = loc)
@@ -79,7 +79,7 @@ presented :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> (p: Pre
 		} else {
 			testing.expectf(
 				t,
-				el.bounds.y >= MENU_BAR_HEIGHT && el.bounds.y + el.bounds.height <= WINDOW_SIZE.height,
+				el.bounds.y >= MENU_BAR_HEIGHT && el.bounds.y + el.bounds.height <= DEFAULT_WINDOW_SIZE.height,
 				"%v is outside the content area",
 				el.info,
 				loc = loc,

@@ -743,7 +743,7 @@ upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id,
 // fresh_ids. On an error (Deck_Full at MAX_SLIDES or for a deck that is
 // not open, Invalid_Text, Alloc_Failed) nothing has changed and no
 // event is emitted.
-add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Snapshot, err: Error) {
+add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout = .Title_and_Content) -> (added: Title_Snapshot, err: Error) {
 	// A zeroed deck has no allocator and room for nothing.
 	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
 		return {}, .Deck_Full
@@ -753,11 +753,12 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor) -> (added: Title_Sna
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
+	place := layout_placement(layout)
 	slide := free_slide_slot(deck)
 	slide^ = {
-		id = Slide_Id(slide_id), layer_revision = deck.revision,
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text, rect = DEFAULT_TITLE_RECT},
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = DEFAULT_BODY_RECT},
+		id = Slide_Id(slide_id), layer_revision = deck.revision, layout = layout,
+		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text, rect = place.title},
+		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = place.body},
 		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision},
 	}
 	deck.order[deck.count] = slide.id

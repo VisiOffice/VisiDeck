@@ -21,7 +21,6 @@ place_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		if !p.down { return false }
 		p.active, p.down = false, false
 		sheet := editor_slide_bounds(w)
-		sheet.y -= content_lift(w)
 		x0 := clamp(p.press.x-sheet.x, 0, sheet.width-1)
 		y0 := clamp(p.press.y-sheet.y, 0, sheet.height-1)
 		x1 := clamp(ev.point.x-sheet.x, 0, sheet.width)
@@ -133,6 +132,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = 3, handle_size = BOX_HANDLE_SIZE}
 			w.field_colors[3+j] = {id = id, text = sdl.Color{colors.body.r, colors.body.g, colors.body.b, 255}, background = sdl.Color{}}
+			chrome_add_a11y(w, {id = id, role = .Text_Field, name = "Text box"})
 		}
 		j += 1
 	}

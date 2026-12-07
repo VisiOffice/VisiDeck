@@ -20,6 +20,7 @@
 // reaches window_action as an ordinary Activate.
 package main
 
+import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -111,8 +112,8 @@ COMMAND_MENU :: [Command]Menu {
 	.About = .Help,
 }
 
-// The toolbar's commands, left to right.
-TOOLBAR_COMMANDS :: [?]Command{.Save, .Undo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
+// The toolbar's commands, left to right (Save stays in File menu and Ctrl+S).
+TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -155,7 +156,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.save", "toolbar.undo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.undo", "toolbar.redo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -173,32 +174,8 @@ HIDE_TOOLBAR_LABEL :: "Hide Toolbar"
 SHOW_TOOLBAR_LABEL :: "Show Toolbar"
 
 // The host draws its menu bar across the top of the window, this tall.
-// The toolbar is under it.
+// The toolbar sits directly beneath it in the window's column layout.
 MENU_BAR_HEIGHT :: sdlhost.MENU_BAR_HEIGHT
-TOOLBAR_Y :: f32(36)
-TOOLBAR_HEIGHT :: f32(32)
-// How far everything under the toolbar moves up when it is hidden.
-TOOLBAR_STEP :: f32(36)
-TOOLBAR_BOUNDS :: [len(TOOLBAR_COMMANDS)]dagda.Rect {
-	{12, TOOLBAR_Y, 68, TOOLBAR_HEIGHT},
-	{84, TOOLBAR_Y, 64, TOOLBAR_HEIGHT},
-	{152, TOOLBAR_Y, 108, TOOLBAR_HEIGHT},
-	{264, TOOLBAR_Y, 86, TOOLBAR_HEIGHT},
-	{354, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
-	{390, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
-	{426, TOOLBAR_Y, 32, TOOLBAR_HEIGHT},
-	{462, TOOLBAR_Y, 38, TOOLBAR_HEIGHT},
-	{504, TOOLBAR_Y, 58, TOOLBAR_HEIGHT},
-	{566, TOOLBAR_Y, 45, TOOLBAR_HEIGHT},
-	{615, TOOLBAR_Y, 65, TOOLBAR_HEIGHT},
-	{684, TOOLBAR_Y, 44, TOOLBAR_HEIGHT},
-	{732, TOOLBAR_Y, 44, TOOLBAR_HEIGHT},
-	{354, TOOLBAR_Y, 126, TOOLBAR_HEIGHT},
-	{484, TOOLBAR_Y, 120, TOOLBAR_HEIGHT},
-	{608, TOOLBAR_Y, 132, TOOLBAR_HEIGHT},
-	{744, TOOLBAR_Y, 143, TOOLBAR_HEIGHT},
-	{891, TOOLBAR_Y, 96, TOOLBAR_HEIGHT},
-}
 
 // The commands on an outline row's context menu, in its order. They act
 // on that row's slide, which need not be the selected one.
@@ -616,9 +593,6 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if id == w.status_notes_id {
 		return command_run(w, .Toggle_Notes, origin), true
 	}
-	if id == w.status_present_id {
-		return command_run(w, .Present, origin), true
-	}
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
@@ -717,56 +691,445 @@ menus_sync :: proc(w: ^Window) {
 	file_sync(w)
 }
 
-// toolbar_elements writes the toolbar's buttons into out and returns how
-// many: none while it is hidden.
-toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
-	if w.toolbar_hidden || w.presenting {
-		return 0
+Toolbar_Item :: struct {
+	id:              dagda.Object_Id,
+	role:            string,
+	text:            string,
+	group:           int, // 0=history, 1=slide, 2=context, 3=present
+	available:       bool,
+	primary:         bool,
+	toggle_active:   bool,
+	host_dropdown:   bool, // Dagda Dropdown or Color_Picker (paints at 18px + chevron)
+	square:          bool,
+	width:           f32,
+	height:          f32,
+}
+
+toolbar_cmd_index :: proc(cmd: Command) -> int {
+	cmds := TOOLBAR_COMMANDS
+	for c, i in cmds {
+		if c == cmd { return i }
 	}
-	field, _, _ := appearance_selection(w)
-	_, shape, _ := deck.find_shape(w.doc, w.box.selected)
-	bounds := TOOLBAR_BOUNDS
+	return -1
+}
+
+toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out: ^[24]Toolbar_Item) -> (n: int) {
+	c := &w.chrome
 	roles := TOOLBAR_ROLES
-	for command, i in TOOLBAR_COMMANDS {
-		if command >= .Bold && command <= .Decrease_Indent && field == nil { continue }
-		if command >= .Front && command <= .Fill_Slide {
-			if shape == nil || (command == .Fill_Slide && shape.kind != .Picture) { continue }
+	px := c.control_px
+	bh := c.button_h
+	pad_x := compact ? f32(7) : f32(10)
+
+	measure_item :: proc(w: ^Window, item: ^Toolbar_Item, px, bh, pad_x: f32) {
+		if item.host_dropdown {
+			tw := math.ceil(chrome_measure_text(w, item.text, 18))
+			item.width = max(f32(52), tw + 10 + 24 + 4)
+			item.height = max(bh, 28)
+		} else if item.square {
+			tw := math.ceil(chrome_measure_text(w, item.text, px))
+			item.width = max(bh, tw + 12)
+			item.height = bh
+		} else {
+			tw := math.ceil(chrome_measure_text(w, item.text, px))
+			item.width = max(bh, tw + 2 * pad_x)
+			item.height = bh
 		}
-		text := command_label(w, command)
-		w.tooltips[i] = {id = w.toolbar_ids[i], text = text, command = command_id(w, command)^}
-		available := command_available(w, command)
-		if command >= .Bold && command <= .Underline {
-			slot := int(command)-int(Command.Bold)
-			labels := [3]string{"B","I","U"}
-			text = labels[slot]
-			w.notes_toggle[1+slot] = {id=w.toolbar_ids[i],state=format_button_state(w,1<<uint(slot))}
-		}
-		if command >= .Align_Left && command <= .Align_Right {
-			slot := int(command) - int(Command.Align_Left)
-			labels := [3]string{"Left", "Center", "Right"}
-			text = labels[slot]
-			w.notes_toggle[4+slot] = {id=w.toolbar_ids[i], state=alignment_state(w, command)}
-		}
-		if command == .Bullets {
-			state := dagda.Toggle_State.Off
-			if field, lo, hi := list_selection(w); field != nil {
-				state, _ = list_state(string(field.text), lo, hi)
-			}
-			w.notes_toggle[7] = {id=w.toolbar_ids[i], state=state}
-		}
-		if command == .Increase_Indent { text = "→" }
-		if command == .Decrease_Indent { text = "←" }
-		// The toolbar says why there is no adding, as the control did.
-		if command == .Add_Slide && !available {
+	}
+
+	add_cmd :: proc(w: ^Window, out: ^[24]Toolbar_Item, n: ^int, cmd: Command, group: int, label: string, px, bh, pad_x: f32, primary := false, square := false, toggle_slot := -1, toggle_state := dagda.Toggle_State.Off) {
+		idx := toolbar_cmd_index(cmd)
+		if idx < 0 || n^ >= len(out) { return }
+		roles := TOOLBAR_ROLES
+		id := w.toolbar_ids[idx]
+		tip := command_label(w, cmd)
+		w.tooltips[idx] = {id = id, text = tip, command = command_id(w, cmd)^}
+		avail := command_available(w, cmd)
+		text := label
+		if cmd == .Add_Slide && !avail {
 			text = DECK_FULL_LABEL
 		}
-		out[n] = {
-			info   = {id = w.toolbar_ids[i], role = roles[i]},
-			kind   = available ? .Button : .Label,
-			text   = text,
-			bounds = bounds[i],
+		if toggle_slot >= 0 {
+			w.notes_toggle[toggle_slot] = {id = id, state = toggle_state}
 		}
+		item := Toolbar_Item{
+			id            = id,
+			role          = roles[idx],
+			text          = text,
+			group         = group,
+			available     = avail,
+			primary       = primary,
+			toggle_active = toggle_slot >= 0 && toggle_state != .Off,
+			square        = square,
+		}
+		measure_item(w, &item, px, bh, pad_x)
+		out[n^] = item
+		n^ += 1
+	}
+
+	// Group 0: Undo, Redo.
+	add_cmd(w, out, &n, .Undo, 0, "Undo", px, bh, pad_x)
+	add_cmd(w, out, &n, .Redo, 0, "Redo", px, bh, pad_x)
+
+	// Group 1: Add Slide + layout dropdown.
+	add_cmd(w, out, &n, .Add_Slide, 1, ADD_SLIDE_LABEL, px, bh, pad_x)
+	if !omit_layout && !w.sorter.active {
+		w.tooltips[len(TOOLBAR_COMMANDS) + len(Appearance)] = {
+			id      = w.chrome.layout_btn_id,
+			text    = "Add Slide with Layout",
+			command = w.slide_layout.open_id,
+		}
+		item := Toolbar_Item{
+			id            = w.chrome.layout_btn_id,
+			role          = ROLE_TOOLBAR_LAYOUT,
+			text          = "Layout",
+			group         = 1,
+			available     = command_available(w, .Add_Slide),
+			toggle_active = w.chrome.layout_menu_open,
+		}
+		measure_item(w, &item, px, bh, pad_x)
+		item.width += 14 // space for the crisp vector dropdown chevron
+		out[n] = item
 		n += 1
 	}
-	return
+
+	// Group 2: Contextual controls for the current selection.
+	if !w.sorter.active && w.file.prompt == .None {
+		field, _, _ := appearance_selection(w)
+		_, shape, _ := deck.find_shape(w.doc, w.box.selected)
+		if field != nil {
+			for k in ([2]Appearance{.Family, .Size}) {
+				if !appearance_available(w, k) { continue }
+				id, role, label, avail := appearance_prepare_control(w, k, compact)
+				item := Toolbar_Item{id = id, role = role, text = label, group = 2, available = avail, host_dropdown = true}
+				measure_item(w, &item, px, bh, pad_x)
+				out[n] = item
+				n += 1
+			}
+			add_cmd(w, out, &n, .Bold, 2, "B", px, bh, pad_x, square = true, toggle_slot = 1, toggle_state = format_button_state(w, 1 << 0))
+			add_cmd(w, out, &n, .Italic, 2, "I", px, bh, pad_x, square = true, toggle_slot = 2, toggle_state = format_button_state(w, 1 << 1))
+			add_cmd(w, out, &n, .Underline, 2, "U", px, bh, pad_x, square = true, toggle_slot = 3, toggle_state = format_button_state(w, 1 << 2))
+			if appearance_available(w, .Text) {
+				id, role, label, avail := appearance_prepare_control(w, .Text, compact)
+				item := Toolbar_Item{id = id, role = role, text = label, group = 2, available = avail, host_dropdown = true}
+				measure_item(w, &item, px, bh, pad_x)
+				out[n] = item
+				n += 1
+			}
+			add_cmd(w, out, &n, .Align_Left, 2, compact ? "L" : "Left", px, bh, pad_x, square = compact, toggle_slot = 4, toggle_state = alignment_state(w, .Align_Left))
+			add_cmd(w, out, &n, .Align_Center, 2, compact ? "C" : "Center", px, bh, pad_x, square = compact, toggle_slot = 5, toggle_state = alignment_state(w, .Align_Center))
+			add_cmd(w, out, &n, .Align_Right, 2, compact ? "R" : "Right", px, bh, pad_x, square = compact, toggle_slot = 6, toggle_state = alignment_state(w, .Align_Right))
+			bstate := dagda.Toggle_State.Off
+			if lf, lo, hi := list_selection(w); lf != nil {
+				bstate, _ = list_state(string(lf.text), lo, hi)
+			}
+			add_cmd(w, out, &n, .Bullets, 2, compact ? "•" : "Bullets", px, bh, pad_x, square = compact, toggle_slot = 7, toggle_state = bstate)
+			add_cmd(w, out, &n, .Increase_Indent, 2, "→", px, bh, pad_x, square = true)
+			add_cmd(w, out, &n, .Decrease_Indent, 2, "←", px, bh, pad_x, square = true)
+		} else if shape != nil {
+			for k in ([2]Appearance{.Fill, .Outline}) {
+				if !appearance_available(w, k) { continue }
+				id, role, label, avail := appearance_prepare_control(w, k, compact)
+				item := Toolbar_Item{id = id, role = role, text = label, group = 2, available = avail, host_dropdown = true}
+				measure_item(w, &item, px, bh, pad_x)
+				out[n] = item
+				n += 1
+			}
+			add_cmd(w, out, &n, .Front, 2, "Front", px, bh, pad_x)
+			add_cmd(w, out, &n, .Back, 2, "Back", px, bh, pad_x)
+			add_cmd(w, out, &n, .Forward, 2, "Forward", px, bh, pad_x)
+			add_cmd(w, out, &n, .Backward, 2, "Backward", px, bh, pad_x)
+			if shape.kind == .Picture {
+				add_cmd(w, out, &n, .Fill_Slide, 2, "Fill Slide", px, bh, pad_x)
+			}
+		}
+	}
+
+	// Group 3: Present (right-aligned, primary filled accent button).
+	add_cmd(w, out, &n, .Present, 3, PRESENT_LABEL, px, bh, pad_x, primary = true)
+	return n
+}
+
+toolbar_single_row_width :: proc(items: []Toolbar_Item, gap: f32, div_w: f32) -> f32 {
+	if len(items) == 0 { return 0 }
+	total := f32(24) // 12px left + 12px right padding
+	for it, i in items {
+		if i > 0 {
+			if it.group != items[i - 1].group {
+				total += (it.group == 3) ? max(f32(8), gap * 2) : div_w
+			} else {
+				total += gap
+			}
+		}
+		total += it.width
+	}
+	return total
+}
+
+toolbar_row_count :: proc(items: []Toolbar_Item, avail_w, gap, div_w: f32) -> int {
+	if len(items) == 0 { return 0 }
+	rows := 1
+	x := f32(12)
+	right := max(f32(64), avail_w - 12)
+	for it, i in items {
+		step: f32
+		if i > 0 && x > 12 {
+			step = (it.group != items[i - 1].group && it.group != 3) ? div_w : gap
+		}
+		if x > 12 && x + step + it.width > right {
+			rows += 1
+			x = 12 + it.width
+		} else {
+			x += step + it.width
+		}
+	}
+	return rows
+}
+
+// Compute the toolbar's required height before window region layout runs.
+toolbar_required_height :: proc(w: ^Window) -> f32 {
+	if w.presenting { return 0 }
+	if w.appearance.panel != nil {
+		w.chrome.toolbar_rows = 1
+		return w.chrome.toolbar_row_h
+	}
+	if w.toolbar_hidden {
+		w.chrome.toolbar_rows = 0
+		return 0
+	}
+	// Reset appearance dropdown/picker tables once before measuring.
+	w.appearance.dropdowns, w.appearance.pickers = {}, {}
+	items: [24]Toolbar_Item
+	n := toolbar_collect_items(w, false, false, &items)
+	vp_w := w.viewport.width
+	if toolbar_single_row_width(items[:n], 4, 17) <= vp_w {
+		w.chrome.toolbar_rows = 1
+		return w.chrome.toolbar_row_h
+	}
+	if vp_w >= 680 && w.chrome.text_scale <= 1.25 {
+		w.appearance.dropdowns, w.appearance.pickers = {}, {}
+		n = toolbar_collect_items(w, true, false, &items)
+		if toolbar_single_row_width(items[:n], 2, 11) <= vp_w {
+			w.chrome.toolbar_rows = 1
+			return w.chrome.toolbar_row_h
+		}
+		w.appearance.dropdowns, w.appearance.pickers = {}, {}
+		n = toolbar_collect_items(w, true, true, &items)
+		if toolbar_single_row_width(items[:n], 2, 11) <= vp_w {
+			w.chrome.toolbar_rows = 1
+			return w.chrome.toolbar_row_h
+		}
+	}
+	rows := toolbar_row_count(items[:n], vp_w, 4, 13)
+	w.chrome.toolbar_rows = rows
+	return f32(rows) * w.chrome.toolbar_row_h
+}
+
+// toolbar_elements writes the toolbar background, dividers, grouped buttons,
+// contextual appearance controls and focus scopes into out.
+toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	w.appearance.dropdowns, w.appearance.pickers = {}, {}
+	if w.presenting {
+		return 0
+	}
+	if w.appearance.panel != nil {
+		return appearance_panel_elements(w, out)
+	}
+	if w.toolbar_hidden {
+		return 0
+	}
+	bar := w.chrome.toolbar_rect
+	if bar.width <= 0 || bar.height <= 0 {
+		return 0
+	}
+	t := w.chrome.tokens
+
+	// Toolbar surface + 1px bottom border.
+	chrome_add_graphic(w, {id = w.chrome.toolbar_bg_id, fill = t.surface})
+	out[n] = {info = {id = w.chrome.toolbar_bg_id}, kind = .Rectangle, bounds = bar}
+	n += 1
+	chrome_add_graphic(w, {id = w.chrome.toolbar_border_id, fill = t.border})
+	out[n] = {info = {id = w.chrome.toolbar_border_id}, kind = .Rectangle, bounds = {bar.x, bar.y + bar.height - 1, bar.width, 1}}
+	n += 1
+
+	items: [24]Toolbar_Item
+	gap := f32(4)
+	div_w := f32(17)
+	count := toolbar_collect_items(w, false, false, &items)
+	single_row := toolbar_single_row_width(items[:count], gap, div_w) <= bar.width
+	if !single_row && bar.width >= 680 && w.chrome.text_scale <= 1.25 {
+		w.appearance.dropdowns, w.appearance.pickers = {}, {}
+		count = toolbar_collect_items(w, true, false, &items)
+		gap, div_w = 2, 11
+		single_row = toolbar_single_row_width(items[:count], gap, div_w) <= bar.width
+		if !single_row {
+			w.appearance.dropdowns, w.appearance.pickers = {}, {}
+			count = toolbar_collect_items(w, true, true, &items)
+			single_row = toolbar_single_row_width(items[:count], gap, div_w) <= bar.width
+		}
+	}
+
+	row_h := w.chrome.toolbar_row_h
+	div_used := 0
+	scope_counts: [4]int
+
+	emit_item :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, it: Toolbar_Item, x, row_y, row_h: f32, scope_counts: ^[4]int) {
+		y := row_y + (row_h - it.height) * 0.5
+		is_layout := it.id == w.chrome.layout_btn_id
+		if is_layout {
+			w.chrome.layout_btn_rect = {x, y, it.width, it.height}
+			// Draw a crisp vector chevron behind the transparent ghost button so it
+			// never depends on a font glyph and never intercepts clicks.
+			chev_x := x + it.width - 15
+			chev_y := y + it.height * 0.5 - 2
+			col := it.available ? w.chrome.tokens.text_muted : w.chrome.tokens.border_strong
+			c0 := w.chrome.layout_chevron_ids[0]
+			c1 := w.chrome.layout_chevron_ids[1]
+			chrome_add_graphic(w, {id = c0, stroke = col, stroke_width = 1.5, start = {0, 0}, end = {1, 1}})
+			out[n^] = {info = {id = c0}, kind = .Line, bounds = {chev_x, chev_y, 4, 4}}
+			n^ += 1
+			chrome_add_graphic(w, {id = c1, stroke = col, stroke_width = 1.5, start = {0, 1}, end = {1, 0}})
+			out[n^] = {info = {id = c1}, kind = .Line, bounds = {chev_x + 4, chev_y, 4, 4}}
+			n^ += 1
+		}
+		out[n^] = {
+			info   = {id = it.id, role = it.role},
+			kind   = it.available ? .Button : .Label,
+			text   = it.text,
+			bounds = {x, y, it.width, it.height},
+		}
+		if it.available {
+			if !it.host_dropdown {
+				if it.primary {
+					chrome_add_button_style(w, it.id, chrome_primary_button_style(w))
+				} else {
+					st := chrome_ghost_button_style(w, it.toggle_active)
+					if is_layout {
+						st.align = .Left
+						st.inset = 10
+					}
+					chrome_add_button_style(w, it.id, st)
+				}
+			}
+			g := clamp(it.group, 0, 3)
+			if scope_counts[g] < len(w.chrome.scope_members[g]) {
+				w.chrome.scope_members[g][scope_counts[g]] = it.id
+				scope_counts[g] += 1
+			}
+		} else {
+			chrome_add_label_style(w, it.id, chrome_disabled_label_style(w))
+		}
+		n^ += 1
+	}
+
+	if single_row {
+		x := bar.x + 12
+		for it, i in items[:count] {
+			if it.group == 3 {
+				px_x := max(x + gap, bar.x + bar.width - 12 - it.width)
+				emit_item(w, out, &n, it, px_x, bar.y, row_h, &scope_counts)
+				continue
+			}
+			if i > 0 {
+				if it.group != items[i - 1].group {
+					if div_used < len(w.chrome.toolbar_div_ids) {
+						div_x := x + math.floor(div_w * 0.5)
+						div_h := max(f32(16), w.chrome.button_h - 8)
+						div_id := w.chrome.toolbar_div_ids[div_used]
+						div_used += 1
+						chrome_add_graphic(w, {id = div_id, fill = t.border})
+						out[n] = {info = {id = div_id}, kind = .Rectangle, bounds = {div_x, bar.y + (row_h - div_h) * 0.5, 1, div_h}}
+						n += 1
+					}
+					x += div_w
+				} else {
+					x += gap
+				}
+			}
+			emit_item(w, out, &n, it, x, bar.y, row_h, &scope_counts)
+			x += it.width
+		}
+	} else {
+		// Multi-row wrap for ultra-narrow widths or extreme text scale (e.g. dagda verify 360px / 4x).
+		x := bar.x + 12
+		row := 0
+		right := max(bar.x + 64, bar.x + bar.width - 12)
+		for it, i in items[:count] {
+			step: f32
+			if i > 0 && x > bar.x + 12 {
+				step = (it.group != items[i - 1].group && it.group != 3) ? 13 : 4
+			}
+			if x > bar.x + 12 && x + step + it.width > right {
+				row += 1
+				x = bar.x + 12
+				step = 0
+			}
+			if step == 13 && div_used < len(w.chrome.toolbar_div_ids) {
+				div_x := x + 6
+				div_h := max(f32(16), w.chrome.button_h - 8)
+				div_id := w.chrome.toolbar_div_ids[div_used]
+				div_used += 1
+				chrome_add_graphic(w, {id = div_id, fill = t.border})
+				out[n] = {info = {id = div_id}, kind = .Rectangle, bounds = {div_x, bar.y + f32(row) * row_h + (row_h - div_h) * 0.5, 1, div_h}}
+				n += 1
+			}
+			x += step
+			emit_item(w, out, &n, it, x, bar.y + f32(row) * row_h, row_h, &scope_counts)
+			x += it.width
+		}
+	}
+
+	// Register one .Toolbar focus scope per non-empty group so Tab steps
+	// through toolbar groups in order and Left/Right arrows move within each.
+	scope_roles := [4]string{"toolbar.group.history", "toolbar.group.slide", "toolbar.group.context", "toolbar.group.present"}
+	for g in 0 ..< 4 {
+		if scope_counts[g] > 0 {
+			w.chrome.scopes[g] = {
+				id      = w.chrome.scope_ids[g],
+				role    = scope_roles[g],
+				kind    = .Toolbar,
+				axis    = .Horizontal,
+				members = w.chrome.scope_members[g][:scope_counts[g]],
+			}
+		} else {
+			w.chrome.scopes[g] = {}
+		}
+	}
+	if w.chrome.layout_menu_open && command_available(w, .Add_Slide) && !w.sorter.active && w.chrome.layout_btn_rect.width > 0 {
+		n += toolbar_layout_popover_elements(w, out[n:])
+	}
+	return n
+}
+
+toolbar_layout_popover_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	c := &w.chrome
+	t := c.tokens
+	labels := [4]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
+	px := c.control_px
+	item_h := c.button_h
+	pad := f32(4)
+	pop_w := f32(160)
+	for lbl in labels {
+		pop_w = max(pop_w, math.ceil(chrome_measure_text(w, lbl, px)) + 28)
+	}
+	pop_h := 2 * pad + 4 * item_h
+	pop_x := clamp(c.layout_btn_rect.x, 4, max(4, w.viewport.width - pop_w - 4))
+	pop_y := c.layout_btn_rect.y + c.layout_btn_rect.height + 4
+	chrome_add_graphic(w, {id = c.layout_popover_id, fill = t.surface_raised, stroke = t.border, stroke_width = 1, corner_radius = 6})
+	out[n] = {info = {id = c.layout_popover_id}, kind = .Rectangle, bounds = {pop_x, pop_y, pop_w, pop_h}}
+	n += 1
+	for lbl, i in labels {
+		id := c.layout_option_ids[i]
+		out[n] = {
+			info   = {id = id, role = ROLE_TOOLBAR_LAYOUT_OPTION},
+			kind   = .Button,
+			text   = lbl,
+			bounds = {pop_x + pad, pop_y + pad + f32(i) * item_h, pop_w - 2 * pad, item_h},
+		}
+		st := chrome_ghost_button_style(w)
+		st.align = .Left
+		st.inset = 10
+		chrome_add_button_style(w, id, st)
+		n += 1
+	}
+	return n
 }

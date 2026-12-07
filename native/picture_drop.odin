@@ -166,14 +166,14 @@ drop_thumbnail_slide :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (deck.S
 			return s.id, true
 		}
 	}
-	lift := content_lift(w)
+	page_count := end - first
 	for id, slot in order[first:end] {
 		r: dagda.Rect
 		if w.sorter.active {
 			r = sorter_tile(w, slot)
 		} else {
-			r = thumbnail_bounds(slot, count)
-			r.y -= lift
+			if !w.chrome.rail_shown { break }
+			r = thumbnail_bounds(w, slot, page_count, count)
 		}
 		hit := dagda.Rect{x = r.x - 48, y = r.y, width = r.width + 48, height = r.height}
 		if dagda.contains(hit, ev.point) {
@@ -203,7 +203,6 @@ picture_drop_target :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (slide: 
 		return target, true, 0, 0, true
 	}
 	sheet := editor_slide_bounds(w)
-	sheet.y -= content_lift(w)
 	if dagda.contains(sheet, ev.point) && w.selected != 0 {
 		ex := i32(f64(ev.point.x - sheet.x) * f64(deck.SLIDE_WIDTH_EMU) / f64(sheet.width))
 		ey := i32(f64(ev.point.y - sheet.y) * f64(deck.SLIDE_HEIGHT_EMU) / f64(sheet.height))

@@ -1,5 +1,6 @@
 package main
 
+import "core:math"
 import "core:testing"
 import deck "../deck"
 
@@ -64,7 +65,8 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 	_ = window_canvas(w)
 	headline := headline_id(w, f.a.object.id)
 	sheet := editor_slide_bounds(w)
-	testing.expect_value(t, sheet, SLIDE_BOUNDS_WITH_NOTES)
+	testing.expect(t, sheet.width > 0 && sheet.height > 0)
+	testing.expect(t, sheet.y + sheet.height <= w.chrome.notes_rect.y)
 
 	// The drawn headline is the stored rect projected onto the small sheet.
 	testing.expect_value(t, box_bounds(w, f.a), deck.slide_bounds(f.a.rect, sheet))
@@ -73,8 +75,8 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 	testing.expect(t, box_pointer(w, {phase = .Move, point = {74, 37}}))
 	_ = box_pointer(w, {phase = .Release, point = {74, 37}})
 	saved, _ := deck.snapshot(w.doc, f.a.object.id)
-	want_dx := i32(74 * deck.SLIDE_WIDTH_EMU / i64(sheet.width))
-	want_dy := i32(37 * deck.SLIDE_HEIGHT_EMU / i64(sheet.height))
+	want_dx := i32(math.round(74.0 * f64(deck.SLIDE_WIDTH_EMU) / f64(sheet.width)))
+	want_dy := i32(math.round(37.0 * f64(deck.SLIDE_HEIGHT_EMU) / f64(sheet.height)))
 	testing.expect_value(t, saved.rect.x - f.a.rect.x, want_dx)
 	testing.expect_value(t, saved.rect.y - f.a.rect.y, want_dy)
 	testing.expect_value(t, saved.rect.width, f.a.rect.width)
@@ -105,7 +107,7 @@ clipped_picture_views_share_original_bytes_and_expire_after_use :: proc(t: ^test
 		pic := deck.Picture{hash=deck.picture_hash(bytes), bytes=bytes}
 		full := deck.Box_Rect{-1524000, 0, 15240000, deck.SLIDE_HEIGHT_EMU}
 		cache.frame += 1
-		bounds := deck.slide_bounds(deck.SLIDE_RECT, SLIDE_BOUNDS_WITH_NOTES)
+		bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 592, 333})
 		source := picture_view(&cache, &pic, full, deck.SLIDE_RECT, bounds)
 		if !testing.expect_value(t, len(source.bytes), 4*source.width*source.height) || len(source.bytes) == 0 { return }
 		rgb := source.bytes[4*((source.height/2)*source.width+source.width/2):]

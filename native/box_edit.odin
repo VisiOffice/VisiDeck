@@ -9,8 +9,8 @@ BOX_HANDLES :: [?]sdlhost.Edge_Region{.NW, .N, .NE, .E, .SE, .S, .SW, .W}
 Box_Edges :: bit_set[sdlhost.Edge_Region]
 BOX_DECORATIONS :: 1 + len(BOX_HANDLES)
 BOX_HANDLE_SIZE :: 6
-// Three handles fit along the shortest edge (18 logical editor pixels).
-BOX_MIN_EMU :: (3 * BOX_HANDLE_SIZE * deck.SLIDE_WIDTH_EMU + i64(SLIDE_BOUNDS_WITH_NOTES.width) - 1) / i64(SLIDE_BOUNDS_WITH_NOTES.width)
+// Three handles fit along the shortest edge (about 18 logical editor pixels).
+BOX_MIN_EMU :: (3 * BOX_HANDLE_SIZE * deck.SLIDE_WIDTH_EMU + 592 - 1) / 592
 BOX_NUDGE_EMU :: 9_525 // one 96-dpi pixel
 
 Box_Drag :: struct {
@@ -116,6 +116,22 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 	if w.presenting {
 		return present_pointer_shape(data, ev)
 	}
+	if ev.has_target {
+		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
+		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
+		if view_id, is_mask := chrome_placeholder_for_mask(w, ev.target_id); is_mask {
+			if field, ok := box_snapshot(w, view_id); ok {
+				switch chrome_edge_region_for_point(box_bounds(w, field), ev.point) {
+				case .Border: return .Move
+				case .N, .S: return .Resize_NS
+				case .E, .W: return .Resize_EW
+				case .NW, .SE: return .Resize_NW_SE
+				case .NE, .SW: return .Resize_NE_SW
+				case .Interior: return .Text
+				}
+			}
+		}
+	}
 	switch ev.region {
 	case .Interior:
 		if _, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil { return .Move }
@@ -133,16 +149,25 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	b := &w.box
 	switch ev.phase {
 	case .Press:
+		target_id := ev.target_id
 		edge := ev.region
-		if _, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil && edge == .Interior { edge = .Border }
+		if view_id, is_mask := chrome_placeholder_for_mask(w, target_id); is_mask {
+			target_id = view_id
+			if field, ok := box_snapshot(w, view_id); ok {
+				edge = chrome_edge_region_for_point(box_bounds(w, field), ev.point)
+			} else {
+				edge = .Border
+			}
+		}
+		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
 		if edge == .Interior {
-			clear_selection := b.selected != 0 && (ev.target_id == w.slide_id || is_title(w, ev.target_id))
+			clear_selection := b.selected != 0 && (target_id == w.slide_id || is_title(w, target_id))
 			if clear_selection {
 				b.selected = 0
 			}
 			return clear_selection
 		}
-		field, ok := box_snapshot(w, ev.target_id)
+		field, ok := box_snapshot(w, target_id)
 		if !ok || field.slide != w.selected {
 			return false
 		}
@@ -202,11 +227,13 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
-	if w.appearance.panel!=nil && key==.Escape { w.appearance.panel=nil; return true }
+	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
+	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
 	if help_key(w, key, mods) {
 		return true
 	}
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
+	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
 	if w.box.selected == 0 || w.box.drag.target.id != 0 || w.file.prompt != .None ||

@@ -322,7 +322,7 @@ default_v9 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8
 		src = end
 		rects := [8]u32{727881, 909851, 10736239, 1213134, 727881, 2365612, 10736239, 3882030}
 		if index == 0 && first_is_title {
-			rects = {1524000,2000250,9144000,1371600,2286000,3600450,7620000,914400}
+			rects = {1524000, 2000250, 9144000, 1371600, 1524000, 3600450, 9144000, 914400}
 		}
 		for value in rects {
 			dst = deck.put_u32(out, dst, value)

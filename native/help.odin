@@ -346,47 +346,50 @@ help_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -> bool {
 	return false
 }
 
-HELP_PANEL_BOUNDS :: dagda.Rect{x = 220, y = 52, width = 740, height = 496}
-HELP_TITLE_BOUNDS :: dagda.Rect{x = 244, y = 68, width = 692, height = 30}
-HELP_BODY_BOUNDS :: dagda.Rect{x = 244, y = 104, width = 692, height = 384}
-HELP_ABOUT_BODY_BOUNDS :: dagda.Rect{x = 244, y = 120, width = 692, height = 84}
-HELP_BUILD_ID_BOUNDS :: dagda.Rect{x = 244, y = 216, width = 692, height = 44}
-HELP_COPY_BOUNDS :: dagda.Rect{x = 244, y = 276, width = 180, height = 34}
-HELP_CLOSE_BOUNDS :: dagda.Rect{x = 836, y = 500, width = 100, height = 34}
-
 help_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	if w.help.dialog == .None || w.presenting {
 		return 0
 	}
-	out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BG), role = ROLE_HELP_DIALOG_BG}, kind = .Frame, bounds = HELP_PANEL_BOUNDS}
+	vp := w.viewport
+	if vp.width <= 0 || vp.height <= 0 { vp = DEFAULT_WINDOW_SIZE }
+	pw := min(f32(740), max(f32(280), vp.width - 48))
+	ph := min(f32(496), max(f32(260), vp.height - MENU_BAR_HEIGHT - 48))
+	px := (vp.width - pw) * 0.5
+	py := MENU_BAR_HEIGHT + (vp.height - MENU_BAR_HEIGHT - ph) * 0.5
+	panel := dagda.Rect{px, py, pw, ph}
+	pad := f32(24)
+	cw := pw - 2 * pad
+	title_r := dagda.Rect{px + pad, py + 16, cw, 30}
+	close_r := dagda.Rect{px + pw - pad - 100, py + ph - 48, 100, 34}
+	out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BG), role = ROLE_HELP_DIALOG_BG}, kind = .Frame, bounds = panel}
 	n += 1
 	switch w.help.dialog {
 	case .None:
 		return 0
 	case .Shortcuts:
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "Keyboard Shortcuts", bounds = HELP_TITLE_BOUNDS}
+		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "Keyboard Shortcuts", bounds = title_r}
 		n += 1
 		body := help_format_shortcuts(w, w.help.shortcuts_buf[:])
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BODY), role = ROLE_HELP_DIALOG_BODY}, kind = .Label, text = body, bounds = HELP_BODY_BOUNDS}
+		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BODY), role = ROLE_HELP_DIALOG_BODY}, kind = .Label, text = body, bounds = {px + pad, py + 52, cw, max(64, close_r.y - (py + 60))}}
 		n += 1
 	case .About:
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "About VisiDeck", bounds = HELP_TITLE_BOUNDS}
+		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "About VisiDeck", bounds = title_r}
 		n += 1
 		out[n] = {
 			info   = {id = help_id(w, HELP_ID_DIALOG_BODY), role = ROLE_HELP_DIALOG_BODY},
 			kind   = .Label,
 			text   = "Native slide editor and presentation viewer built on Dagda.\nCopy the build ID below when reporting a problem.",
-			bounds = HELP_ABOUT_BODY_BOUNDS,
+			bounds = {px + pad, py + 68, cw, 84},
 		}
 		n += 1
 		id_text := help_build_id(w.help.build_id_buf[:])
-		out[n] = {info = {id = help_id(w, HELP_ID_BUILD_ID), role = ROLE_HELP_BUILD_ID}, kind = .Label, text = id_text, bounds = HELP_BUILD_ID_BOUNDS}
+		out[n] = {info = {id = help_id(w, HELP_ID_BUILD_ID), role = ROLE_HELP_BUILD_ID}, kind = .Label, text = id_text, bounds = {px + pad, py + 164, cw, 44}}
 		n += 1
 		copy_label := w.help.copied ? "Copied Build ID" : "Copy Build ID"
-		out[n] = {info = {id = help_id(w, HELP_ID_COPY), role = ROLE_HELP_COPY}, kind = .Button, text = copy_label, bounds = HELP_COPY_BOUNDS}
+		out[n] = {info = {id = help_id(w, HELP_ID_COPY), role = ROLE_HELP_COPY}, kind = .Button, text = copy_label, bounds = {px + pad, py + 224, 180, 34}}
 		n += 1
 	}
-	out[n] = {info = {id = help_id(w, HELP_ID_CLOSE), role = ROLE_HELP_CLOSE}, kind = .Button, text = "Close", bounds = HELP_CLOSE_BOUNDS}
+	out[n] = {info = {id = help_id(w, HELP_ID_CLOSE), role = ROLE_HELP_CLOSE}, kind = .Button, text = "Close", bounds = close_r}
 	n += 1
 	return n
 }
