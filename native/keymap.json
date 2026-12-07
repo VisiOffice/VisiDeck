@@ -20,6 +20,7 @@
   {"keys": "primary-x", "action": "edit.cut"},
   {"keys": "primary-c", "action": "edit.copy"},
   {"keys": "primary-v", "action": "edit.paste"},
+  {"keys": "primary-shift-v", "action": "edit.paste_plain"},
   {"keys": "left", "action": "navigate.left"},
   {"keys": "shift-left", "action": "object.nudge_left_far"},
   {"keys": "right", "action": "navigate.right"},

@@ -272,6 +272,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		}
 		if app.text_edit.enabled {
 			append_line(&b, "Cmd+X / Cmd+C / Cmd+V", "Cut / Copy / Paste")
+			append_line(&b, "Cmd+Shift+V", command_label(w, .Paste_Plain))
 		}
 	} else when ODIN_OS == .Windows {
 		if app.on_redo != nil {
@@ -279,6 +280,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		}
 		if app.text_edit.enabled {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
+			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
 	} else {
 		if app.on_redo != nil {
@@ -286,6 +288,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		}
 		if app.text_edit.enabled {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
+			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
 		}
 	}
 

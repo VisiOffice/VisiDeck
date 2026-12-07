@@ -240,7 +240,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
-    **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste")},
+    **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
     "shape.delete": "Edit", "object.duplicate": "Edit",
@@ -2426,7 +2426,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "shape.delete", "object.duplicate"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -6587,6 +6587,176 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
     print("[dialogs] four modal panels, scrims, token colours, hit tests, Tab traps and restored caret at 1180/1920 in light/dark")
 
 
+def check_plain_text_paste(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def menu(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def toggle(name: str) -> str:
+        return agent.one("toolbar." + name)["toggle"]
+
+    try:
+        # Unfocused: Edit > Paste as Plain Text is disabled, and even with a
+        # PNG on the clipboard Ctrl+Shift+V does nothing and inserts no picture.
+        assert agent.one("edit.paste_plain")["kind"] == "label"
+        png_path = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+        w.control(f"clipboard-file image/png {png_path}")
+        # Trigger a frame rebuild so menus_sync observes the new clipboard contents.
+        rows = agent.elements(TITLE_ROLE)
+        w.click(*middle(rows[1]))
+        w.click(*middle(rows[0]))
+        w.settle()
+        assert agent.one("edit.paste")["kind"] == "button"
+        assert agent.one("edit.paste_plain")["kind"] == "label"
+        rev_unfocused, depth_unfocused = agent.status()
+        w.key("ctrl+shift+v")
+        w.settle()
+        assert agent.status() == (rev_unfocused, depth_unfocused)
+        assert not agent.any("shape.picture")
+
+        # 1. Title: compare Ctrl+Shift+V vs Edit > Paste as Plain Text, and
+        #    Ctrl+V vs Edit > Paste, on the exact same selection.
+        w.control("clipboard  Plain")
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(*middle(headline))
+        w.key("ctrl+a")
+        w.text("Bold")
+        w.key("ctrl+a")
+        w.key("ctrl+b")
+        w.key("ctrl+i")
+        w.key("ctrl+u")
+        w.settle()
+        assert toggle("bold") == "on" and toggle("italic") == "on" and toggle("underline") == "on"
+        assert agent.one("edit.paste_plain")["kind"] == "button"
+
+        # Keyboard Ctrl+Shift+V vs Menu Edit > Paste as Plain Text on identical selection.
+        results_plain = []
+        for via_menu in (False, True):
+            w.key("end")
+            w.settle()
+            rev, depth = agent.status()
+            if via_menu:
+                menu("edit.paste_plain")
+            else:
+                w.key("ctrl+shift+v")
+                w.settle()
+            assert agent.status() == (rev + 1, depth + 1), f"one undo step expected (via_menu={via_menu})"
+            text_after = agent.one(HEADLINE_ROLE)["text"]
+            w.key("shift+left", 6)
+            w.settle()
+            pasted_styles = (toggle("bold"), toggle("italic"), toggle("underline"))
+            w.key("ctrl+a")
+            w.settle()
+            whole_bold = toggle("bold")
+            results_plain.append((text_after, pasted_styles, whole_bold))
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == "Bold"
+            assert agent.status()[1] == depth
+        assert results_plain[0] == results_plain[1] == ("Bold Plain", ("off", "off", "off"), "mixed"), results_plain
+
+        # Keyboard Ctrl+V vs Menu Edit > Paste on identical selection (inherits destination formatting).
+        results_ordinary = []
+        for via_menu in (False, True):
+            w.key("end")
+            w.settle()
+            rev, depth = agent.status()
+            if via_menu:
+                menu("edit.paste")
+            else:
+                w.key("ctrl+v")
+                w.settle()
+            assert agent.status() == (rev + 1, depth + 1)
+            text_after = agent.one(HEADLINE_ROLE)["text"]
+            w.key("shift+left", 6)
+            w.settle()
+            pasted_styles = (toggle("bold"), toggle("italic"), toggle("underline"))
+            results_ordinary.append((text_after, pasted_styles))
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == "Bold"
+            assert agent.status()[1] == depth
+        assert results_ordinary[0] == results_ordinary[1] == ("Bold Plain", ("on", "on", "on")), results_ordinary
+
+        # 2. Multiline body: Paste as Plain Text keeps line breaks and strips bold in 1 undo step.
+        body = agent.one(BODY_ROLE)
+        w.click(*middle(body))
+        w.key("ctrl+a")
+        w.text("Top")
+        w.key("ctrl+a")
+        w.key("ctrl+b")
+        w.key("end")
+        w.control(r"clipboard \nLine1\nLine2")
+        rev, depth = agent.status()
+        w.key("ctrl+shift+v")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Top\nLine1\nLine2"
+        assert agent.status() == (rev + 1, depth + 1)
+        w.key("shift+left", 5)
+        w.settle()
+        assert toggle("bold") == "off"
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Top"
+
+        # 3. Independent text box: Paste as Plain Text strips bold in 1 undo step.
+        menu("insert.text_box")
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(slide["x"] + slide["width"] * 0.25, slide["y"] + slide["height"] * 0.65)
+        w.settle()
+        tbox = agent.one("slide.text_box")
+        w.click(*middle(tbox))
+        w.text("Box")
+        w.key("ctrl+a")
+        w.key("ctrl+b")
+        w.key("end")
+        w.control("clipboard  note")
+        rev, depth = agent.status()
+        menu("edit.paste_plain")
+        assert agent.one("slide.text_box")["text"] == "Box note"
+        assert agent.status() == (rev + 1, depth + 1)
+        w.key("shift+left", 5)
+        w.settle()
+        assert toggle("bold") == "off"
+
+        # 4. Speaker notes: Paste as Plain Text strips bold in 1 undo step.
+        menu(TOGGLE_NOTES_ROLE)
+        notes = agent.one(NOTES_ROLE)
+        w.click(*middle(notes))
+        w.text("Cue")
+        w.key("ctrl+a")
+        w.key("ctrl+b")
+        w.key("end")
+        w.control("clipboard  plain")
+        rev, depth = agent.status()
+        w.key("ctrl+shift+v")
+        w.settle()
+        assert agent.one(NOTES_ROLE)["text"] == "Cue plain"
+        assert agent.status() == (rev + 1, depth + 1)
+        w.key("shift+left", 6)
+        w.settle()
+        assert toggle("bold") == "off"
+
+        # 5. Help > Keyboard Shortcuts lists Paste as Plain Text and Ctrl+Shift+V.
+        menu("help.keyboard_shortcuts")
+        shortcuts_text = "\n".join(el["text"] for el in agent.elements("help.dialog_body"))
+        assert "Paste as Plain Text" in shortcuts_text and "Ctrl+Shift+V" in shortcuts_text, shortcuts_text
+        w.key("escape")
+        w.settle()
+
+        # 6. Action metadata exposes edit.paste_plain bound to Ctrl+Shift+V.
+        code, reply = agent.call("raw", '{"op":"actions"}')
+        assert code == 0 and reply["ok"] is True, reply
+        paste_plain_actions = [a for a in reply["actions"] if a["name"] == "edit.paste_plain"]
+        assert len(paste_plain_actions) == 1, paste_plain_actions
+        assert paste_plain_actions[0]["keys"], paste_plain_actions[0]
+    finally:
+        w.close()
+    print("[paste] Paste as Plain Text (Ctrl+Shift+V and Edit menu parity across title/body/text box/notes, 1 undo step, unfocused safety, Help shortcuts) passed")
+
+
 def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     """Placeholder frames (#239/#240), host chrome theming (#238), and disabled
     toolbar buttons (#243): verify no hover frame and equal painted thickness on
@@ -7073,6 +7243,7 @@ def main() -> int:
         check_help_menu(binary, normal, client, sock, capture_dir, tmp)
         check_modal_dialogs(binary, client, sock, capture_dir, tmp)
         check_window_design(binary, client, sock, capture_dir)
+        check_plain_text_paste(binary, client, sock, capture_dir, tmp)
         check_placeholder_frames(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0

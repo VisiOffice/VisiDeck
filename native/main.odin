@@ -107,7 +107,11 @@ run :: proc() -> int {
 	storage, storage_err := new(Canvas_Storage)
 	if storage_err != nil { return 1 }
 	defer free(storage)
-	defer { for spans in storage.box_spans { delete(spans) } }
+	defer {
+		for spans in storage.box_spans { delete(spans) }
+		delete(storage.paste_runs)
+		strings.builder_destroy(&storage.paste_buf)
+	}
 	defer release_picture_views(&storage.picture_views)
 	storage.picture_views.async = !sdlhost.run_is_headless(opts) && opts.script_path == ""
 	if !window_init(&window, &doc, storage) {

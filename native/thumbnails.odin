@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -19,6 +20,8 @@ Canvas_Storage :: struct {
 	objects:       Object_Menus,
 	picture_views: Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
+	paste_runs:    [dynamic]deck.Run,
+	paste_buf:     strings.Builder,
 	labels:        [LAYER_STYLES + CHROME_LABELS_CAP]dagda.Label_Style_Entry,
 	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,

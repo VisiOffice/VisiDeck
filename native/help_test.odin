@@ -70,6 +70,7 @@ test_help_keyboard_shortcuts_generated_from_live_bindings :: proc(t: ^testing.T)
 	testing.expect(t, strings.contains(generated, "Save As"))
 	testing.expect(t, strings.contains(generated, "Bold"))
 	testing.expect(t, strings.contains(generated, "Undo"))
+	testing.expect(t, strings.contains(generated, "Paste as Plain Text"))
 	// Generated from BOX_KEY_BINDINGS, PRESENT_KEY_BINDINGS, SORTER_KEY_BINDINGS
 	testing.expect(t, strings.contains(generated, "Nudge selected box left"))
 	testing.expect(t, strings.contains(generated, "Next slide"))

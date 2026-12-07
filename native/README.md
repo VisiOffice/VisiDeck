@@ -167,6 +167,7 @@ anything to undo.
 | Edit | Undo | `deck.undo` | the history has an entry |
 | Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text |
 | Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or a slide can accept a clipboard picture |
+| Edit | Paste as Plain Text | `edit.paste_plain` | a text field is focused, not composing, and the clipboard holds text |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
@@ -358,6 +359,43 @@ start of a body line. Each pair of leading spaces adds one level. Long
 items wrap under their text. VisiDeck measures the glyphs using the Dagda
 font and keeps the displayed line breaks separate from the stored body.
 Saving and reopening preserves the original markers, spaces and line breaks.
+
+### Clipboard and paste
+
+Dagda v0.10.0's text editor reads and writes plain UTF-8 text on the clipboard
+(`SDL_GetClipboardText` / `SDL_SetClipboardText`, or an in-memory clipboard
+under `--control-stdin`), and exposes read-only binary MIME reads on desktop
+through `sdlhost.has_clipboard_data` / `sdlhost.clipboard_data`
+(`SDL_HasClipboardData` / `SDL_GetClipboardData`). Because Dagda does not
+expose a desktop MIME write API or a copy hook for `Ctrl+C`, copying or cutting
+text inside VisiDeck places plain UTF-8 text on the clipboard without carrying
+styled runs.
+
+- **Ordinary Paste (`Ctrl+V` or Edit > Paste).**
+  - When an external application places `text/html` alongside `text/plain` on
+    the desktop clipboard, VisiDeck parses the HTML fragment and **keeps** bold,
+    italic, underline, line breaks (collapsed to spaces in a single-line title),
+    and unordered list items (`- ` in multiline fields), converts tabs to two
+    spaces, and **drops** font families, font sizes, text and background
+    colours, paragraph alignment, hyperlinks, images, CSS stylesheets, scripts,
+    and table or layout markup. The text and kept styles commit in one undo
+    step.
+  - When only `text/plain` is on the clipboard (including text copied inside
+    VisiDeck or from a plain-text editor), VisiDeck keeps line breaks
+    (normalizing CR/CRLF to LF in multiline fields) and applies the destination
+    caret/selection's formatting or active typing style in one undo step.
+  - With no text field focused, Paste centres a clipboard PNG or JPEG picture
+    on the selected slide in one undo step.
+- **Paste as Plain Text (`Ctrl+Shift+V` or Edit > Paste as Plain Text).**
+  - Inserts the clipboard's plain UTF-8 text into the focused text field
+    (title, body, independent text box, or speaker notes) with no character
+    formatting—ignoring both external `text/html` styles and any destination or
+    pending typing style at the caret or selection—in one undo step.
+  - Disabled in the Edit menu and does nothing when no text field is focused
+    (never inserts a clipboard picture).
+- Keyboard shortcuts (`Ctrl+V`, `Ctrl+Shift+V`) and the corresponding Edit menu
+  commands share the same paste path and produce the same result on the same
+  selection.
 
 ## Build and test
 

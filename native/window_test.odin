@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; free(s)}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; delete(s.paste_runs); strings.builder_destroy(&s.paste_buf); free(s)}, storage)
 	return storage
 }
 
@@ -1488,7 +1488,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 9)
-	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
+	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
 	titles := [9]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

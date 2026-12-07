@@ -39,7 +39,7 @@ Command :: enum {
 	Export_PDF,
 	Export_PPTX,
 	Undo,
-	Redo, Cut, Copy, Paste,
+	Redo, Cut, Copy, Paste, Paste_Plain,
 	Shape_Delete, Duplicate_Box,
 	Toggle_Toolbar,
 	Toggle_Notes,
@@ -97,7 +97,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Export_PDF     = .File,
 	.Export_PPTX    = .File,
 	.Undo           = .Edit,
-	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit,
+	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit, .Paste_Plain=.Edit,
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
 	.Toggle_Notes   = .View,
@@ -127,7 +127,7 @@ COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
-	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
+	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain",
 	.Slide_Sorter = "view.slide_sorter",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
@@ -212,7 +212,7 @@ FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
 // The host borrows these arrays for the run. Only visible rows have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
-	clipboard_ids: [3]dagda.Object_Id,
+	clipboard_ids: [4]dagda.Object_Id,
 	checks: [len(deck.Theme)+1+len(LAYOUT_PRESETS)]dagda.Menu_Check,
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
@@ -226,7 +226,7 @@ Menus :: struct {
 command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return &w.appearance.menu_ids[appearance_kind(command)]
-	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
+	case .Cut, .Copy, .Paste, .Paste_Plain: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
@@ -293,13 +293,14 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		_, indented := list_state(string(field.text), lo, hi)
 		return command != .Decrease_Indent || indented
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
-	case .Cut, .Copy, .Paste:
+	case .Cut, .Copy, .Paste, .Paste_Plain:
 		state := sdlhost.current_text_command_state()
 		if !state.has_field {
+			if command == .Paste_Plain { return false }
 			if command == .Paste { return sdl.HasClipboardData(OBJECT_MIME) || clipboard_picture_type(w) != "" }
 			if w.box.selected != 0 { return command == .Copy || len(selected_objects(w)) > 1 || layer_command_available(w, w.box.selected, .Shape_Delete) }
 		}
-		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
+		return state.has_field && !state.composing && (command == .Paste || command == .Paste_Plain ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
@@ -376,6 +377,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Cut: return "Cut"
 	case .Copy: return "Copy"
 	case .Paste: return "Paste"
+	case .Paste_Plain: return "Paste as Plain Text"
 	case .Smaller_Text: return "Smaller Text"
 	case .Larger_Text: return "Larger Text"
 	case .Align_Left_Edge: return "Align Left"
@@ -482,6 +484,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		if sdlhost.current_text_command_state().has_field { return sdlhost.invoke_text_command(.Paste) }
 		if origin == .Local && sdl.HasClipboardData(OBJECT_MIME) { return paste_selection(w) }
 		return paste_clipboard_picture(w, action_actor(origin))
+	case .Paste_Plain:
+		return paste_plain_text(w)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:

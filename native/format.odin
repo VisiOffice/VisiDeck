@@ -1,5 +1,6 @@
 package main
 
+import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -12,6 +13,9 @@ Format_View :: struct {
 	pending: deck.Text_Splice,
 	pending_id: dagda.Object_Id,
 	pending_family: Maybe(string),
+	pending_runs: ^[dynamic]deck.Run,
+	paste_buf: ^strings.Builder,
+	paste_plain: bool,
 	styled: []dagda.Styled_Text_Entry,
 	families: []sdlhost.Text_Family_Entry,
 }
@@ -113,8 +117,9 @@ format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool 
 format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdlhost.Text_Edit_Decision {
 	w := (^Window)(data)
 	w.format.pending_id = p.field_id
-	w.format.pending = {p.range_start, p.range_end, w.format.typing}
+	w.format.pending = {start = p.range_start, end = p.range_end, style = w.format.typing}
 	w.format.pending_family = w.appearance.pending_family
+	if w.format.pending_runs != nil { clear(w.format.pending_runs) }
 	if p.source == .Spelling {
 		w.format.pending_family = nil
 		// A correction inherits the corrected word, even if a different
@@ -123,6 +128,8 @@ format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdl
 			_, f := deck.field_by_id(w.doc, snap.object.id)
 			w.format.pending.style = deck.character_at(f.format, p.range_start)
 		}
+	} else if p.source == .Paste {
+		return paste_before_commit(w, p)
 	}
 	return body_before_commit(data, p)
 }
