@@ -411,3 +411,22 @@ test_positional_document_argument :: proc(t: ^testing.T) {
 	defer delete(host4)
 	testing.expect(t, !ok4, "a positional document and --open together are refused")
 }
+
+@(test)
+test_host_option_operands_and_document :: proc(t: ^testing.T) {
+	doc, _, _, host, ok := parse_visideck_args({"--final-frame", "report dir", "--reduced-motion", "slide deck", "--virtual-time", "350"})
+	defer delete(host)
+	options, valid := sdlhost.parse_cli_args(host[:])
+	testing.expect(t, ok && valid && options.reduced_motion)
+	testing.expect_value(t, doc, "slide deck")
+	testing.expect_value(t, options.final_frame_dir, "report dir")
+	testing.expect_value(t, options.virtual_time_ms, 350)
+
+	empty, _, _, script, accepted := parse_visideck_args({"--script", "actions", "--trace", "log", "--final-frame", "out"})
+	defer delete(script)
+	run, parsed := sdlhost.parse_cli_args(script[:])
+	testing.expect(t, accepted && parsed)
+	testing.expect_value(t, empty, "")
+	testing.expect_value(t, run.script_path, "actions")
+	testing.expect_value(t, run.trace_path, "log")
+}

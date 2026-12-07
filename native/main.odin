@@ -13,9 +13,9 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-url-log <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-url-log <file>] [Dagda host options]"
 } else {
-	USAGE :: "usage: visideck [<document>] [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [Dagda host options]"
 }
 
 // parse_visideck_args takes VisiDeck's own arguments out of args:
@@ -42,24 +42,22 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 				value = &test_url_log_file
 			}
 		}
-		if value == nil && (args[i] == "--size" || args[i] == "--socket") && i + 1 < len(args) {
-			// The host's value-taking flags: their values are not
-			// positional documents.
-			append(&host_args, args[i])
-			append(&host_args, args[i + 1])
-			i += 1
-			continue
-		}
-		if value == nil && len(args[i]) > 0 && args[i][0] != '-' {
-			// A positional document: visideck <file>.
-			if document != "" {
-				return document, add_file, save_as_file, host_args, false
-			}
-			document = args[i]
-			continue
-		}
 		if value == nil {
-			append(&host_args, args[i])
+			if strings.has_prefix(args[i], "-") {
+				append(&host_args, args[i])
+				// Dagda owns its option grammar. A switch parses alone. A
+				// value-taking option and its operand must travel together.
+				_, standalone := sdlhost.parse_cli_args(args[i:i+1])
+				if !standalone && i+1 < len(args) {
+					i += 1
+					append(&host_args, args[i])
+				}
+			} else {
+				if document != "" || args[i] == "" {
+					return document, add_file, save_as_file, host_args, false
+				}
+				document = args[i]
+			}
 			continue
 		}
 		if i + 1 >= len(args) || value^ != "" {
