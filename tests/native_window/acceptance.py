@@ -241,6 +241,8 @@ COMMAND_MENUS = {
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
     "shape.delete": "Edit", "object.duplicate": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
+    **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
+                                                    "align_bottom", "distribute_horizontal", "distribute_vertical")},
     "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
@@ -5136,6 +5138,133 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
     print("[shapes] inserted all four kinds, dragged with notes showing, edited by driver, restacked, deleted, undid, and reopened embedded PNG/JPEG pictures")
 
 
+def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def frames():
+        return len(agent.any("box.frame"))
+
+    def boxes():
+        return [agent.one(role)["canvas_bounds"] for role in (HEADLINE_ROLE, BODY_ROLE, "shape.rectangle")]
+
+    def check_step(operation, verify):
+        revision, depth = agent.status()
+        operation()
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "one group history entry")
+        verify()
+        w.key("ctrl+z")
+        await_state(lambda: agent.status() == (revision + 2, depth), "undo entire group")
+
+    try:
+        body_id = agent.one(BODY_ROLE)["id"]
+        assert agent.rename("commit", body_id, agent.revision(body_id), "Group body")[0] == 0
+        click_command(w, agent, agent.one("insert.rectangle"))
+        sheet = agent.one("canvas.slide")["bounds"]
+        upper = sheet["x"] + 4, sheet["y"] + 4
+        lower = sheet["x"] + sheet["width"] - 4, sheet["y"] + sheet["height"] - 4
+        w.click(*upper)
+        w.key("ctrl+a")
+        await_state(lambda: frames() == 3, "Ctrl+A selected all three objects")
+        assert len(agent.elements("box.handle")) == 24
+        w.key("escape")
+        await_state(lambda: frames() == 0, "Escape cleared all frames")
+        title = agent.one(HEADLINE_ROLE)["bounds"]
+        body = agent.one(BODY_ROLE)["bounds"]
+        # This marquee intersects the body without containing it.
+        partial_y = body["y"] + body["height"] / 2
+        w.batch(f"down {upper[0]} {upper[1]}", f"move {lower[0]} {partial_y}", f"up {lower[0]} {partial_y}")
+        await_state(lambda: 0 < frames() < 3, "partial containment excluded the body")
+        selected_bounds = [el["canvas_bounds"] for el in agent.elements("box.frame")]
+        assert agent.one(BODY_ROLE)["canvas_bounds"] not in selected_bounds
+        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in selected_bounds
+        w.control(f"down {upper[0]} {upper[1]}")
+        w.control(f"move {lower[0]} {lower[1]}")
+        await_state(lambda: agent.any("selection.marquee"), "visible marquee")
+        w.control(f"up {lower[0]} {lower[1]}")
+        await_state(lambda: frames() == 3, "marquee enclosed all three objects")
+        before = boxes()
+
+        def moved(dx, dy):
+            for old, new in zip(before, boxes()):
+                assert abs(new["x"] - old["x"] - dx) < 0.08 and abs(new["y"] - old["y"] - dy) < 0.08, (old, new)
+
+        step = sheet["width"] * 9525 / 12192000
+        for key, dx, dy in [("right", step, 0), ("shift+down", 0, 10 * step)]:
+            check_step(lambda: w.key(key), lambda: moved(dx, dy))
+            assert boxes() == before
+
+        def drag():
+            b = agent.one(BODY_ROLE)["bounds"]
+            x, y = b["x"] + 1, b["y"] + b["height"] / 3
+            w.control(f"down {x} {y}")
+            w.control(f"move {x+12} {y+8}")
+            w.control(f"up {x+12} {y+8}")
+
+        check_step(drag, lambda: moved(12, 8))
+        assert boxes() == before
+
+        def aligned():
+            left = min(b["x"] for b in before)
+            assert all(abs(b["x"]-left) < 0.03 for b in boxes())
+
+        check_step(lambda: click_command(w, agent, agent.one("arrange.align_left_edge")), aligned)
+        assert boxes() == before
+        def distributed():
+            ordered = sorted(boxes(), key=lambda b: b["y"])
+            gaps = [b["y"] - a["y"] - a["height"] for a, b in zip(ordered, ordered[1:])]
+            assert abs(gaps[0] - gaps[1]) < 0.03, gaps
+
+        check_step(lambda: click_command(w, agent, agent.one("arrange.distribute_vertical")), distributed)
+        assert boxes() == before
+
+        def choose(control, role, name):
+            w.click(*middle(agent.one(control)))
+            option = await_state(lambda: next((el for el in agent.any(role)
+                                              if el["text"] == name and on_screen(el)), None), name)
+            w.click(*middle(option))
+
+        title_id = 2
+        for operation in (
+            lambda: w.click(*middle(agent.one("toolbar.bold"))),
+            lambda: w.click(*middle(agent.one("toolbar.italic"))),
+            lambda: choose("toolbar.point_size", "appearance.option", "14"),
+            lambda: choose("toolbar.text_color", "appearance.swatch", "White"),
+        ):
+            revisions = [agent.revision(i) for i in (title_id, body_id)]
+            def both_changed():
+                assert all(agent.revision(i) > rev for i, rev in zip((title_id, body_id), revisions))
+            check_step(operation, both_changed)
+        # The advertised edit targets only its explicit object, even in a local group.
+        title_rev = agent.revision(title_id)
+        assert agent.rename("commit", body_id, agent.revision(body_id), "Only the body")[0] == 0
+        assert agent.revision(title_id) == title_rev and frames() == 3
+        text = agent.one(HEADLINE_ROLE)["text"]
+
+        def removed():
+            assert not agent.any("shape.rectangle")
+            assert agent.one(HEADLINE_ROLE)["text"] == ""
+
+        check_step(lambda: w.key("delete"), removed)
+        assert boxes() == before and agent.one(HEADLINE_ROLE)["text"] == text
+        w.click(*upper)
+        w.key("ctrl+a")
+        await_state(lambda: frames() == 3, "reselect group")
+        w.key("ctrl+c")
+        def pasted():
+            assert len(agent.elements("shape.rectangle")) == 2
+            assert len(agent.elements("slide.text_box")) == 2
+        check_step(lambda: w.key("ctrl+v"), pasted)
+        assert boxes() == before
+        w.click(*upper)
+        w.key("ctrl+a")
+        check_step(lambda: w.key("ctrl+x"), removed)
+        assert boxes() == before
+    finally:
+        w.close()
+    print("[multi-select] marquee, frames, group edits, clipboard, targeted agent edits and undo passed")
+
+
 def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "drag.vdeck"
     write_document(doc, [(1, 2, "Layout")])
@@ -6865,6 +6994,7 @@ def main() -> int:
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
+        check_multi_selection(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)

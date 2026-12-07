@@ -47,7 +47,8 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	i := deck.layer_index(s, id)
 	if i<0 { return false }
 	#partial switch c {
-	case .Center_On_Slide, .Middle_On_Slide: return true
+	case .Distribute_Horizontal, .Distribute_Vertical: return w.box.multi.count >= 3
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide: return true
 	case .Fill_Slide:
 		_, sh, _ := deck.find_shape(w.doc, id)
 		return sh != nil && sh.kind == .Picture
@@ -65,21 +66,9 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 	target := dagda.Action_Target{id = id, base_revision = revision}
 	i := deck.layer_index(s, id)
 	#partial switch c {
-	case .Center_On_Slide, .Middle_On_Slide:
-		rect: deck.Box_Rect
-		if _, shape, _ := deck.find_shape(w.doc, id); shape != nil {
-			rect = shape.rect
-		} else {
-			_, field := deck.field_by_id(w.doc, id)
-			if field == nil { return false }
-			rect = field.rect
-		}
-		if c == .Center_On_Slide {
-			rect.x = (deck.SLIDE_WIDTH_EMU - rect.width) / 2
-		} else {
-			rect.y = (deck.SLIDE_HEIGHT_EMU - rect.height) / 2
-		}
-		return deck.set_box_rect(w.doc, target, rect, actor).changed
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide, .Distribute_Horizontal, .Distribute_Vertical:
+		if actor == PERSON && w.box.multi.count > 1 { return arrange_selection(w, selected_objects(w), c, actor) }
+		return arrange_selection(w, []dagda.Object_Id{id}, c, actor)
 	case .Fill_Slide:
 		result := deck.fill_slide(w.doc, target, actor)
 		if result.err == .Invalid_Position {
@@ -115,7 +104,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		f := &box.field
 		id := f.info.id~mask
 		rect := f.rect
-		if view != .Present && w.box.drag.target.id == f.info.id { rect = w.box.drag.preview }
+		if view != .Present { rect = preview_rect(w, f.info.id, rect) }
 		bounds := deck.slide_bounds(rect, sheet)
 		role := deck.ROLE_TEXT_BOX
 		if view == .Thumbnail { bounds = thumbnail_clip(bounds, sheet); role = "thumbnail.text_box" }

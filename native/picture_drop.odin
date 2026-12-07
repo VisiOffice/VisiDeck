@@ -5,6 +5,7 @@ import "core:os"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
+import sdl "vendor:sdl3"
 
 PICTURE_DROP_STAGGER_EMU :: i32(152_400)
 
@@ -136,7 +137,9 @@ paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor) -> bool {
 }
 
 window_paste :: proc(data: rawptr) -> bool {
-	return paste_clipboard_picture((^Window)(data), PERSON)
+	w := (^Window)(data)
+	if sdl.HasClipboardData(OBJECT_MIME) { return paste_selection(w) }
+	return paste_clipboard_picture(w, PERSON)
 }
 
 // picture_paste_bytes inserts a PNG/JPEG image payload centred on the active

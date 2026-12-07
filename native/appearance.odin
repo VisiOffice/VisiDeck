@@ -39,6 +39,9 @@ appearance_kind :: proc(command: Command) -> Appearance {
 }
 
 appearance_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
+	if w.box.multi.count > 1 && w.box.selected != 0 && sdlhost.current_action_origin() != .Driver {
+		for id in selected_objects(w) { if _, field := deck.field_by_id(w.doc, id); field != nil { return field, 0, len(field.text) } }
+	}
 	f, lo, hi = format_selection(w)
 	if w.box.selected != 0 && (f == nil || f.info.id != w.box.selected) {
 		_, f = deck.field_by_id(w.doc, w.box.selected)
@@ -62,6 +65,19 @@ appearance_available :: proc(w: ^Window, k: Appearance) -> bool {
 appearance_value :: proc(w: ^Window, k: Appearance) -> (value: deck.Character, mixed: bool) {
 	f, lo, hi := appearance_selection(w)
 	if f == nil { return }
+	if w.box.multi.count > 1 && (k == .Text || k == .Size || k == .Family) {
+		seen := false
+		for id in selected_objects(w) {
+			_, field := deck.field_by_id(w.doc, id)
+			if field == nil { continue }
+			for at := 0; at < len(field.text); {
+				c, next := deck.character_segment(field.format, at, len(field.text))
+				if seen && (k == .Size && c.size != value.size || k == .Text && c.ink != value.ink || k == .Family && c.family != value.family) { return value, true }
+				value, seen, at = c, true, next
+			}
+		}
+		return
+	}
 	if lo == hi { return w.format.typing.? or_else deck.character_at(f.format, max(0, lo - 1)), false }
 	value = deck.character_at(f.format, lo)
 	for at := lo; at < hi; {
@@ -239,11 +255,20 @@ appearance_dropdown :: proc(data: rawptr, choice: sdlhost.Dropdown_Choice) -> sd
 			target := dagda.Action_Target{f.info.id, f.revision}
 			c := caret_character(w, f, lo)
 			if k == .Family {
-				if lo == hi { a.pending_family = name; w.format.typing = c }
+				if actor == PERSON && w.box.multi.count > 1 {
+					prior := w.doc.fonts
+					family, ok := deck.intern_font(&w.doc.fonts, name)
+					if !ok { return .Refused }
+					result := deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Family, value = {family = family}}, actor)
+					if !result.changed { w.doc.fonts = prior }
+					if result.err != .None { return .Refused }
+				} else if lo == hi { a.pending_family = name; w.format.typing = c }
 				else if deck.edit_family(w.doc, target, lo, hi, name, actor).err != .None { return .Refused }
 			} else {
 				size, _ := deck.parse_points(name)
-				if lo == hi { c.size = size; w.format.typing = c }
+				if actor == PERSON && w.box.multi.count > 1 {
+					if deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Size, value = {size = size}}, actor).err != .None { return .Refused }
+				} else if lo == hi { c.size = size; w.format.typing = c }
 				else if deck.edit_format(w.doc, target, {start = lo, end = hi, property = .Size, value = {size = size}}, actor).err != .None { return .Refused }
 			}
 			return .Accepted
@@ -281,7 +306,9 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 			f, lo, hi := appearance_selection(w)
 			if f == nil { return .Refused }
 			ink := deck.ink_value(color)
-			if lo == hi { c := caret_character(w, f, lo); c.ink = ink; w.format.typing = c }
+			if actor == PERSON && w.box.multi.count > 1 {
+				if deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Ink, value = {ink = ink}}, actor).err != .None { return .Refused }
+			} else if lo == hi { c := caret_character(w, f, lo); c.ink = ink; w.format.typing = c }
 			else if deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Ink, value = {ink = ink}}, actor).err != .None { return .Refused }
 		} else {
 			_, sh, pos := deck.find_shape(w.doc, w.box.selected)
@@ -315,6 +342,7 @@ step_font_size :: proc(w: ^Window, grow: bool, actor: deck.Actor) -> bool {
 		size = box != nil ? int(box.default_points)*100 : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
 	}
 	c.size = u16(clamp(size+step*100, 100, 40000))
+	if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Size, value = c}, actor).changed }
 	if lo == hi {
 		w.format.typing = c
 		return true

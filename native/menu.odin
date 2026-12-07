@@ -20,6 +20,8 @@
 // reaches window_action as an ordinary Activate.
 package main
 
+import sdl "vendor:sdl3"
+
 import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
@@ -52,7 +54,7 @@ Command :: enum {
 	Rectangle, Ellipse, Line, Picture, Text_Box,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
-	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide,
+	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
@@ -80,6 +82,7 @@ MENU_TITLES :: [Menu]string {
 // commands of a menu are next to each other in Command, in the order the
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
+	.Align_Left_Edge = .Arrange, .Align_Right_Edge = .Arrange, .Align_Top = .Arrange, .Align_Bottom = .Arrange, .Distribute_Horizontal = .Arrange, .Distribute_Vertical = .Arrange,
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Slide_Sorter = .View,
@@ -121,6 +124,7 @@ TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Add_Slide, .Present, .Bold, .Itali
 // is in every frame a driver sees exactly once, whatever the toolbar
 // shows.
 COMMAND_ROLES :: [Command]string {
+	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste",
@@ -225,7 +229,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Cut, .Copy, .Paste: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
-	case .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
@@ -291,7 +295,10 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
 	case .Cut, .Copy, .Paste:
 		state := sdlhost.current_text_command_state()
-		if command == .Paste && !state.has_field { return clipboard_picture_type(w) != "" }
+		if !state.has_field {
+			if command == .Paste { return sdl.HasClipboardData(OBJECT_MIME) || clipboard_picture_type(w) != "" }
+			if w.box.selected != 0 { return command == .Copy || len(selected_objects(w)) > 1 || layer_command_available(w, w.box.selected, .Shape_Delete) }
+		}
 		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Smaller_Text, .Larger_Text:
@@ -302,7 +309,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
 		return s != nil && w.file.prompt == .None && w.choosing == .None && deck.layer_count(s) < deck.MAX_LAYERS && !w.sorter.active && (command != .Picture || w.choose != nil)
-	case .Center_On_Slide, .Middle_On_Slide, .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back, .Fill_Slide:
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back, .Fill_Slide:
+		if command == .Shape_Delete && w.box.multi.count > 1 { return true }
 		return layer_command_available(w, active_box(w), command)
 	case .Layout: return !w.sorter.active && w.file.prompt == .None && w.choosing == .None
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
@@ -370,8 +378,14 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Paste: return "Paste"
 	case .Smaller_Text: return "Smaller Text"
 	case .Larger_Text: return "Larger Text"
-	case .Center_On_Slide: return "Center on Slide"
-	case .Middle_On_Slide: return "Middle on Slide"
+	case .Align_Left_Edge: return "Align Left"
+	case .Align_Right_Edge: return "Align Right"
+	case .Align_Top: return "Align Top"
+	case .Align_Bottom: return "Align Bottom"
+	case .Distribute_Horizontal: return "Distribute Horizontally"
+	case .Distribute_Vertical: return "Distribute Vertically"
+	case .Center_On_Slide: return w.box.multi.count > 1 ? "Align Center" : "Center on Slide"
+	case .Middle_On_Slide: return w.box.multi.count > 1 ? "Align Middle" : "Middle on Slide"
 	case .Bold: return "Bold"
 	case .Italic: return "Italic"
 	case .Underline: return "Underline"
@@ -455,14 +469,22 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: w.appearance.panel=appearance_kind(command); return true
 	case .Bullets, .Increase_Indent, .Decrease_Indent:
 		return list_command(w, command, action_actor(origin))
-	case .Cut: return sdlhost.invoke_text_command(.Cut)
-	case .Copy: return sdlhost.invoke_text_command(.Copy)
+	case .Cut:
+		if origin == .Local && !sdlhost.current_text_command_state().has_field && w.box.selected != 0 {
+			if !copy_selection(w) { return false }
+			return shape_command(w, .Shape_Delete, PERSON)
+		}
+		return sdlhost.invoke_text_command(.Cut)
+	case .Copy:
+		if origin == .Local && !sdlhost.current_text_command_state().has_field && w.box.selected != 0 { return copy_selection(w) }
+		return sdlhost.invoke_text_command(.Copy)
 	case .Paste:
 		if sdlhost.current_text_command_state().has_field { return sdlhost.invoke_text_command(.Paste) }
+		if origin == .Local && sdl.HasClipboardData(OBJECT_MIME) { return paste_selection(w) }
 		return paste_clipboard_picture(w, action_actor(origin))
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
-	case .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed

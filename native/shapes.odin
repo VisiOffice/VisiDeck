@@ -28,7 +28,7 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 	if err != .None {
 		return false
 	}
-	if slide == w.selected {
+	if slide == w.selected && (actor == PERSON || w.box.multi.count <= 1) {
 		w.thumbs.navigating = false
 		select_frame(w, id)
 	}
@@ -49,6 +49,11 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 		return window_choose_file(w, .Picture)
 	}
 	if command == .Text_Box { w.placement.active = true; w.placement.down = false; return true }
+	if command == .Shape_Delete && actor == PERSON && len(selected_objects(w)) > 1 {
+		changed := deck.group_delete(w.doc, w.selected, selected_objects(w), actor).changed
+		if changed { select_frame(w, 0) }
+		return changed
+	}
 	id := active_box(w)
 	if command == .Smaller_Text || command == .Larger_Text {
 		return step_font_size(w, command == .Larger_Text, actor)
@@ -66,8 +71,8 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 	scale := sheet.width / deck.SLIDE_WIDTH_EMU
 	for sh, i in s.shapes {
 		rect := sh.rect
-		if (editor || thumbnail) && sh.id == w.box.drag.target.id {
-			rect = w.box.drag.preview
+		if editor || thumbnail {
+			rect = preview_rect(w, sh.id, rect)
 		}
 		id, role := sh.id, roles[sh.kind]
 		bounds := deck.slide_bounds(rect, sheet)

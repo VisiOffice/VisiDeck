@@ -54,6 +54,17 @@ format_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
 }
 
 format_button_state :: proc(w: ^Window, bit: u8) -> dagda.Toggle_State {
+	if w.box.multi.count > 1 {
+		state: Maybe(dagda.Toggle_State)
+		for id in selected_objects(w) {
+			_, field := deck.field_by_id(w.doc, id)
+			if field == nil || len(field.text) == 0 { continue }
+			v := deck.range_state(field.format, 0, len(field.text), bit)
+			if known, ok := state.?; ok && known != v { return .Mixed }
+			state = v
+		}
+		return state.? or_else .Off
+	}
 	f, lo, hi := appearance_selection(w)
 	if f == nil { return .Off }
 	if bits, ok := w.format.typing.?; ok && lo == hi { return bits.bits & bit != 0 ? .On : .Off }
@@ -86,6 +97,7 @@ format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool 
 	if command <= .Underline {
 		op.bit = 1 << uint(int(command) - int(Command.Bold))
 		op.enabled = format_button_state(w, op.bit) != .On
+		if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), op, actor).changed }
 		if lo == hi {
 			bits := w.format.typing.? or_else deck.character_at(f.format, max(0, lo - 1))
 			bits.bits ~= op.bit

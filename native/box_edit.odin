@@ -24,12 +24,15 @@ Box_Edit :: struct {
 	selected: dagda.Object_Id, // document field, including for the canvas headline
 	drag: Box_Drag,
 	ending_edit: dagda.Object_Id,
+	multi: Object_Selection,
+	extra_ids: [(deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1]dagda.Object_Id,
 
 	decorations: [BOX_DECORATIONS+1]sdlhost.Decoration_Color,
 }
 
 // The host reconciles its text session against the editable targets on rebuild.
 select_frame :: proc(w: ^Window, id: dagda.Object_Id, leave_text := false) {
+	w.box.multi.count, w.box.multi.moving = 0, false
 	w.box.selected = id
 	selection := w.format.selection
 	if selection.active {
@@ -93,35 +96,56 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 	b := &w.box
 	w.shapes.zones[0] = {id=headline, band=3, handle_size=BOX_HANDLE_SIZE}
 	w.shapes.zones[1] = {id=body.object.id, band=3, handle_size=BOX_HANDLE_SIZE}
-	field, ok := box_snapshot(w, b.selected)
-	if !ok || field.slide != w.selected {
-		b.selected = 0
+	ids := selected_objects(w)
+	n := 0
+	for id in ids {
+		field, ok := box_snapshot(w, id)
+		if ok && field.slide == w.selected {
+			b.multi.ids[n] = id
+			n += 1
+		}
 	}
-	if b.drag.target.id != 0 {
+	if n != len(ids) { b.drag = {}; b.multi.moving = false }
+	b.multi.count = n
+	b.selected = n > 0 ? b.multi.ids[0] : 0
+	if b.multi.moving {
+		for target in b.multi.targets[: b.multi.count] {
+			field, ok := box_snapshot(w, target.id)
+			if !ok || target.base_revision != field.revision {
+				b.multi.moving = false
+				b.drag = {}
+				break
+			}
+		}
+	} else if b.drag.target.id != 0 {
+		field, _ := box_snapshot(w, b.selected)
 		if b.selected != b.drag.target.id || field.revision != b.drag.target.base_revision {
 			b.drag = {}
+			b.multi.moving = false
 		}
 	}
 }
 
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
-	r := w.box.drag.target.id == field.object.id ? w.box.drag.preview : field.rect
+	r := preview_rect(w, field.object.id, field.rect)
 	if _, sh, _ := deck.find_shape(w.doc, field.object.id); sh != nil && sh.kind == .Picture {
 		r = deck.visible_picture_rect(r)
 	}
 	return deck.slide_bounds(r, editor_slide_bounds(w))
 }
 
-box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element) -> int {
-	colors := &w.box.decorations
+box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, index := 0) -> int {
+	ids: [BOX_DECORATIONS]dagda.Object_Id
+	if index == 0 { for color, i in w.box.decorations[: BOX_DECORATIONS] { ids[i] = color.id } }
+	else { copy(ids[:], w.box.extra_ids[(index - 1) * BOX_DECORATIONS: index * BOX_DECORATIONS]) }
 	chrome_add_graphic(w, {
-		id           = colors[0].id,
+		id = ids[0],
 		stroke       = w.chrome.tokens.accent,
 		stroke_width = 2,
 	})
-	out[0] = {info = {id = colors[0].id, role = "box.frame"}, kind = .Frame, bounds = r}
+	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = r}
 	for edge, i in BOX_HANDLES {
-		out[i+1] = {info = {id = colors[i+1].id, role = "box.handle"}, kind = .Handle,
+		out[i + 1] = {info = {id = ids[i + 1], role = "box.handle"}, kind = .Handle,
 		            bounds = sdlhost.edge_handle_bounds(r, BOX_HANDLE_SIZE, edge)}
 	}
 	return BOX_DECORATIONS
@@ -133,6 +157,9 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		return present_pointer_shape(data, ev)
 	}
 	if ev.has_target {
+		if w.box.multi.count > 1 && ev.region != .Interior {
+			if f, ok := box_snapshot(w, ev.target_id); ok && object_selected(w, f.object.id) { return .Move }
+		}
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
 		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
 	}
@@ -151,8 +178,23 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 
 box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	b := &w.box
+	m := &b.multi
+	if m.marquee {
+		m.end = ev.point
+		switch ev.phase {
+		case .Release: m.marquee = false; select_objects(w, marquee_bounds(m))
+		case .Cancel: m.marquee = false
+		case .Move, .Press:
+		}
+		return true
+	}
 	switch ev.phase {
 	case .Press:
+		if ev.target_id == w.slide_id {
+			select_frame(w, 0, true)
+			m.marquee, m.start, m.end = true, ev.point, ev.point
+			return true
+		}
 		target_id := ev.target_id
 		edge := ev.region
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
@@ -167,6 +209,15 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		if !ok || field.slide != w.selected {
 			return false
 		}
+		if m.count > 1 {
+			for id in selected_objects(w) {
+				if field.object.id == id {
+					group_begin_move(w)
+					b.drag = {target = deck.target_of(field), edge = .Border, press = ev.point, original = field.rect, preview = field.rect}
+					return true
+				}
+			}
+		}
 		select_frame(w, field.object.id)
 		b.drag = {target = deck.target_of(field), edge = edge, press = ev.point,
 		          original = field.rect, preview = field.rect}
@@ -174,6 +225,11 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	case .Move, .Release:
 		if b.drag.target.id == 0 {
 			return false
+		}
+		if m.moving {
+			group_pointer_move(w, ev.point)
+			if ev.phase == .Release { group_finish_move(w); b.drag = {} }
+			return true
 		}
 		d := &b.drag
 		sheet := editor_slide_bounds(w)
@@ -195,6 +251,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			return false
 		}
 		b.drag = {}
+		m.moving = false
 		return true
 	}
 	return false
@@ -211,8 +268,9 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	w.thumbs.navigating = false
 	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)
-	if ok && field.object.id != w.box.selected {
-		w.box.selected, w.box.drag = 0, {}
+	if ok && (field.object.id != w.box.selected || w.box.multi.count > 1) {
+		w.box.selected, w.box.multi.count, w.box.multi.moving = 0, 0, false
+		w.box.drag = {}
 		return true
 	}
 	return moved
@@ -241,6 +299,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
+	if key == .Escape && w.box.selected != 0 && origin == .Local { select_frame(w, 0); return true }
 	if w.box.selected == 0 || w.box.drag.target.id != 0 || w.file.prompt != .None ||
 	   (mods != {} && mods != {.Shift}) {
 		return false
@@ -270,6 +329,11 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	field, ok := box_snapshot(w, w.box.selected)
 	if !ok || field.slide != w.selected {
 		return false
+	}
+	if origin == .Local && len(selected_objects(w)) > 1 {
+		group_begin_move(w)
+		group_delta(w, dx, dy)
+		return group_finish_move(w)
 	}
 	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy), action_actor(origin)).changed
 }

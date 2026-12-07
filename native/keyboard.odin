@@ -32,9 +32,9 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Next_Object="object.next", .Previous_Object="object.previous", .Next_Placeholder="slide.next_placeholder", .Black="present.black", .White="present.white", .Digit="present.digit", .Jump="present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Next_Object="Next object", .Previous_Object="Previous object", .Next_Placeholder="Next placeholder", .Black="Black screen", .White="White screen", .Digit="Enter slide number", .Jump="Go to numbered slide"}
+Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Select_All, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Select_All = "object.select_all", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Select_All = "Select all objects", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
 
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
@@ -153,6 +153,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	for op in Extra_Action {
 		if inv.name != EXTRA_NAMES[op] { continue }
 		switch op {
+		case .Select_All:
+			if inv.origin != .Local || w.format.selection.active { return false }
+			select_objects(w, nil)
+			return true
 		case .Next_Object, .Previous_Object, .Next_Placeholder:
 			return cycle_object(w, op == .Previous_Object ? -1 : 1, op == .Next_Placeholder)
 		case .Black, .White:

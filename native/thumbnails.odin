@@ -148,7 +148,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 		id := field.info.id ~ mask
 		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960)
 		rect := field.rect
-		if field.info.id == w.box.drag.target.id { rect = w.box.drag.preview }
+		rect = preview_rect(w, field.info.id, rect)
 		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)
 		role := i == 0 ? "thumbnail.title" : "thumbnail.body"
 		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(field.text), bounds = bounds}

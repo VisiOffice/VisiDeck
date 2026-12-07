@@ -30,7 +30,7 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: 64
+CHROME_GRAPHICS_CAP :: 64 + deck.MAX_LAYERS
 CHROME_LABELS_CAP :: 64
 CHROME_BUTTONS_CAP :: 64
 CHROME_A11Y_CAP :: 32
@@ -563,7 +563,7 @@ chrome_placeholder_overlays :: proc(
 		if !info.visible || info.view_id == 0 {
 			continue
 		}
-		if w.box.selected == info.doc_id {
+		if object_selected(w, info.doc_id) {
 			continue
 		}
 		if w.format.selection.active && w.format.selection.id == info.view_id {
