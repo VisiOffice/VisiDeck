@@ -228,14 +228,19 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 
 navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool, origin: sdlhost.Action_Origin) -> bool {
 	w := (^Window)(data)
+	if dialog_open(w) {
+		if key != .Escape || mods != {} || w.choosing != .None { return false }
+		switch w.file.prompt {
+		case .Guard:    return file_guard_choice(w, .Cancel)
+		case .Recovery: return recovery_action(w, file_id(w, FILE_ID_PROMPT_CANCEL))
+		case .None:     return help_key(w, key, mods)
+		}
+	}
 	if w.presenting {
 		return present_key(data, key, mods, repeat)
 	}
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
-	if help_key(w, key, mods) {
-		return true
-	}
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }

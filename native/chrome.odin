@@ -115,7 +115,8 @@ Chrome_State :: struct {
 	// Toolbar focus scopes: History, Slide, Context, Present.
 	scope_ids:     [4]dagda.Object_Id,
 	scope_members: [4][20]dagda.Object_Id,
-	scopes:        [4]dagda.Focus_Scope,
+	dialog_members: [8]dagda.Object_Id,
+	scopes:        [5]dagda.Focus_Scope, // four toolbar groups and the active modal
 
 	// Borrowed per-frame tables for sdlhost.App.
 	button_styles:      []dagda.Button_Style_Entry,

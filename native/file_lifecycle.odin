@@ -27,7 +27,10 @@ FILE_ID_PROMPT_CANCEL :: 5
 FILE_ID_RECENT_0 :: 6
 FILE_ID_MESSAGE :: FILE_ID_RECENT_0 + RECENT_MAX
 FILE_ID_PROMPT_LABEL :: FILE_ID_MESSAGE + 1
-FILE_VIEW_ID_COUNT :: FILE_ID_PROMPT_LABEL + 1
+FILE_ID_BACKDROP :: FILE_ID_PROMPT_LABEL + 1
+FILE_ID_GUARD_PANEL :: FILE_ID_BACKDROP + 1
+FILE_ID_RECOVERY_PANEL :: FILE_ID_GUARD_PANEL + 1
+FILE_VIEW_ID_COUNT :: FILE_ID_RECOVERY_PANEL + 1
 RECENT_MAX :: 8
 FILE_SHORTCUT_SLOTS :: 7
 
@@ -83,6 +86,7 @@ File_State :: struct {
 	// a close guard). In a live window file_release_close also calls
 	// sdlhost.request_close; tests read this flag without a host.
 	close_released: bool,
+	menus_hidden: bool,
 	combined:     []dagda.Canvas_Element,
 }
 
@@ -149,6 +153,7 @@ file_add_recent :: proc(w: ^Window, path: string) {
 // the change was in, exactly as window_field_undo ignores its field.
 window_redo :: proc(user_data: rawptr) -> bool {
 	w := (^Window)(user_data)
+	if dialog_open(w) { return false }
 	return redo_for_author(w, PERSON)
 }
 
@@ -377,53 +382,62 @@ file_guard_choice :: proc(w: ^Window, choice: Guard_Choice) -> bool {
 	return true
 }
 
-file_prompt_add :: proc(out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role: string, kind: dagda.Element_Kind, text: string, bounds: dagda.Rect) {
-	if n^ < len(out) {
-		out[n^] = {info = {id = id, role = role}, kind = kind, text = text, bounds = bounds}
-		n^ += 1
-	}
-}
-
 file_prompt_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
-	stage := w.chrome.stage_rect
-	if stage.width <= 0 || stage.height <= 0 {
-		stage = {226, 72, 954, 512}
-	}
-	pad := f32(24)
-	px := stage.x + pad
-	pw := max(f32(240), stage.width - 2 * pad)
-	bh := max(w.chrome.button_h, f32(32))
-	msg_y := stage.y + stage.height - 28
-	btn_y := msg_y - bh - 8
-	lbl_y := btn_y - 32
-	switch w.file.prompt {
-	case .Recovery:
-		n = recovery_elements(w, out)
-	case .Guard:
-		question := "Save changes before closing?"
-		if w.file.pending == .New {
-			question = "Save changes before starting a new deck?"
-		} else if w.file.pending == .Open {
-			question = "Save changes before opening another deck?"
+	message := file_message(w)
+	if w.file.prompt == .None {
+		if message != "" {
+			stage := w.chrome.stage_rect
+			id := file_id(w, FILE_ID_MESSAGE)
+			dialog_element(out, &n, id, ROLE_FILE_MESSAGE, .Label, message, {stage.x+24, stage.y+stage.height-28, stage.width-48, 24})
+			dialog_label(w, out[n-1], w.chrome.small_px, true)
 		}
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_LABEL), ROLE_FILE_PROMPT, .Label, question, {px, lbl_y, pw, 28})
+		return n
+	}
+
+	recovery := w.file.prompt == .Recovery
+	panel_id := file_id(w, recovery ? FILE_ID_RECOVERY_PANEL : FILE_ID_GUARD_PANEL)
+	panel := dialog_bounds(w, 600, 184)
+	dialog_surface(w, out, {id=panel_id, role=recovery ? "recovery.panel" : "file.guard_panel"}, panel)
+	n = 2
+	x, y := panel.x+20, panel.y+20
+	width := panel.width-40
+	question := "Save changes before closing?"
+	if recovery {
+		question = w.recovery.corrupt ? "The recovery copy is corrupt and cannot be restored." : "Restore unsaved changes from the recovery copy?"
+	} else if w.file.pending == .New {
+		question = "Save changes before starting a new deck?"
+	} else if w.file.pending == .Open {
+		question = "Save changes before opening another deck?"
+	}
+	label := file_id(w, FILE_ID_PROMPT_LABEL)
+	dialog_element(out, &n, label, recovery ? "recovery.prompt" : ROLE_FILE_PROMPT, .Label, question, {x, y, width, 40})
+	dialog_label(w, out[n-1], w.chrome.control_px*1.3)
+	if message != "" {
+		id := file_id(w, FILE_ID_MESSAGE)
+		dialog_element(out, &n, id, ROLE_FILE_MESSAGE, .Label, message, {x, y+44, width, 32})
+		dialog_label(w, out[n-1], w.chrome.small_px, true)
+	}
+	roles := [3]string{ROLE_FILE_PROMPT_SAVE, ROLE_FILE_PROMPT_DISCARD, ROLE_FILE_PROMPT_CANCEL}
+	labels := [3]string{SAVE_LABEL, "Discard", "Cancel"}
+	if recovery {
+		roles = {"recovery.restore", "recovery.discard", "recovery.later"}
+		labels = {"Restore", "Discard", "Decide Later"}
+	}
+	bw := min(f32(120), (width-16)/3)
+	bh := max(f32(34), w.chrome.button_h)
+	single := recovery && w.recovery.corrupt
+	cursor := x+width - (single ? bw : 3*bw+16)
+	for i in 0..<3 {
+		if single && i != 1 { continue }
+		id := file_id(w, FILE_ID_PROMPT_SAVE+i)
 		kind: dagda.Element_Kind = w.choosing == .None ? .Button : .Label
-		bw := f32(120)
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_SAVE), ROLE_FILE_PROMPT_SAVE, kind, SAVE_LABEL, {px, btn_y, bw, bh})
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_DISCARD), ROLE_FILE_PROMPT_DISCARD, kind, "Discard", {px + bw + 8, btn_y, bw, bh})
-		file_prompt_add(out, &n, file_id(w, FILE_ID_PROMPT_CANCEL), ROLE_FILE_PROMPT_CANCEL, kind, "Cancel", {px + 2 * (bw + 8), btn_y, bw, bh})
-	case .None:
+		dialog_element(out, &n, id, roles[i], kind, labels[i], {cursor, panel.y+panel.height-20-bh, bw, bh})
+		cursor += bw+8
+		if kind == .Button { dialog_button(w, out[n-1], i == 0) }
+		else { chrome_add_label_style(w, id, chrome_disabled_label_style(w)) }
 	}
-	if file_message(w) != "" {
-		file_prompt_add(out, &n, file_id(w, FILE_ID_MESSAGE), ROLE_FILE_MESSAGE, .Label, file_message(w), {px, msg_y, pw, 24})
-		chrome_add_label_style(w, file_id(w, FILE_ID_MESSAGE), {
-			box       = .None,
-			color     = w.chrome.tokens.text_muted,
-			font_size = w.chrome.small_px,
-			align     = .Left,
-			valign    = .Middle,
-		})
-	}
+	initial := recovery && w.recovery.corrupt ? FILE_ID_PROMPT_DISCARD : FILE_ID_PROMPT_SAVE
+	dialog_scope(w, out[:n], file_id(w, initial))
 	return n
 }
 
@@ -465,15 +479,11 @@ file_attach_state: File_Attach
 file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	base := file_attach_state.canvas(user_data)
 	w := file_attach_state.window
-	if w.file.prompt == .None && file_message(w) == "" && w.help.dialog == .None {
-		return base
-	}
-	n := 0
-	if w.file.prompt != .Recovery {
-		n = copy(w.file.combined[:], base.elements)
-	}
+	w.file.menus_hidden = w.presenting || dialog_open(w)
+	if !dialog_open(w) && file_message(w) == "" { return base }
+	n := copy(w.file.combined, base.elements)
 	n += file_prompt_elements(w, w.file.combined[n:])
-	n += help_elements(w, w.file.combined[n:])
+	if w.file.prompt == .None { n += help_elements(w, w.file.combined[n:]) }
 	return {size = base.size, elements = w.file.combined[:n]}
 }
 
@@ -507,6 +517,7 @@ file_attach :: proc(app: ^sdlhost.App, window: rawptr) {
 	file_attach_state.canvas = app.canvas
 	file_attach_state.handle = app.handle
 	file_attach_state.ready = app.on_ready
+	app.menus_hidden = &file_attach_state.window.file.menus_hidden
 	app.canvas = file_canvas
 	app.handle = file_handle
 	app.on_ready = file_ready

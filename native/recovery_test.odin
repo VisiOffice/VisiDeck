@@ -152,10 +152,10 @@ test_recovery_ownership_age_and_corruption :: proc(t: ^testing.T) {
 	testing.expect_value(t, save_atomic_bytes(copy_path, junk, true, SAVE_TEMP_PERMISSIONS), Save_Error.None)
 	recovery_offer(w)
 	testing.expect(t, w.file.prompt == .Recovery && r.corrupt)
-	elements: [4]dagda.Canvas_Element
-	testing.expect_value(t, file_prompt_elements(w, elements[:]), 2)
-	testing.expect(t, strings.contains(elements[0].text, "corrupt"))
-	testing.expect_value(t, elements[1].info.role, "recovery.discard")
+	elements: [8]dagda.Canvas_Element
+	testing.expect_value(t, file_prompt_elements(w, elements[:]), 4)
+	testing.expect(t, strings.contains(elements[2].text, "corrupt"))
+	testing.expect_value(t, elements[3].info.role, "recovery.discard")
 	testing.expect(t, !recovery_action(w, file_id(w, FILE_ID_PROMPT_SAVE)))
 	testing.expect(t, !recovery_action(w, file_id(w, FILE_ID_PROMPT_CANCEL)))
 	testing.expect(t, !window_is_dirty(w))

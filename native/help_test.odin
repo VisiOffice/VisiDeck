@@ -103,8 +103,8 @@ test_help_about_dialog_and_copy_build_id :: proc(t: ^testing.T) {
 
 	els: [8]dagda.Canvas_Element
 	n := help_elements(&f.window, els[:])
-	testing.expect_value(t, n, 6)
-	build_id_el := els[3]
+	testing.expect_value(t, n, 7)
+	build_id_el := els[4]
 	testing.expect_value(t, build_id_el.info.role, ROLE_HELP_BUILD_ID)
 	testing.expect(t, strings.contains(build_id_el.text, VISIDECK_VERSION))
 	testing.expect(t, strings.contains(build_id_el.text, VISIDECK_COMMIT))

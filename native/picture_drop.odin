@@ -113,7 +113,7 @@ insert_picture_file :: proc(
 
 // Dagda routes the Paste shortcut here when a text editor did not consume it.
 clipboard_picture_type :: proc(w: ^Window) -> string {
-	if w.presenting || w.file.prompt != .None || w.choosing != .None || w.selected == 0 ||
+	if w.presenting || dialog_open(w) || w.choosing != .None || w.selected == 0 ||
 	   sdlhost.current_text_command_state().has_field {
 		return ""
 	}
@@ -142,7 +142,7 @@ window_paste :: proc(data: rawptr) -> bool {
 // picture_paste_bytes inserts a PNG/JPEG image payload centred on the active
 // slide (normal view or slide sorter) in one undo step.
 picture_paste_bytes :: proc(w: ^Window, bytes: []u8, actor := PERSON) -> bool {
-	if w.presenting || w.file.prompt != .None || w.choosing != .None || w.selected == 0 {
+	if w.presenting || dialog_open(w) || w.choosing != .None || w.selected == 0 {
 		return false
 	}
 	_, reported := insert_picture_bytes(w, w.selected, bytes, true, 0, 0, actor)
@@ -187,7 +187,7 @@ drop_thumbnail_slide :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (deck.S
 // placement (drop point on the editor slide sheet, or centred on a thumbnail
 // or in the Slide Sorter).
 picture_drop_target :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (slide: deck.Slide_Id, centered: bool, drop_x, drop_y: i32, ok: bool) {
-	if !ev.in_canvas || w.presenting || w.file.prompt != .None || w.choosing != .None {
+	if !ev.in_canvas || w.presenting || dialog_open(w) || w.choosing != .None {
 		return 0, false, 0, 0, false
 	}
 	if w.sorter.active {

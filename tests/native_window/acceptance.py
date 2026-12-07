@@ -350,6 +350,9 @@ def click_command(window: "Window", agent: "Agent", el: dict) -> None:
     window.settle()
     if role == "slide.layout":
         return
+    if not agent.any(role):
+        assert agent.any("dialog.backdrop"), f"{role} disappeared without opening a modal"
+        return
     if on_screen(agent.one(role)):
         assert item["kind"] == "label", "the menu stayed open after a command"
         window.click(*middle(title))
@@ -6285,6 +6288,115 @@ def check_window_design(binary: Path, client: Path, sock: Path, capture: Path) -
     print("[window design] 1x chrome, >=24px margins across 1180/1920/2560, resizable rail & notes splits, shared left edges, and toolbar focus scopes passed")
 
 
+def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    agent = Agent(client, sock)
+    dialog_captures = capture / "dialogs"
+    dialog_captures.mkdir(exist_ok=True)
+
+    def raw(op, **fields):
+        code, reply = agent.call("raw", json.dumps(dict(op=op, **fields)))
+        assert code == 0 and reply["ok"], reply
+        return reply
+
+    def pixel(image, x, y):
+        return next(image.pixels(dict(x=x, y=y, width=1, height=1)))[2]
+
+    for width, height in ((1180, 612), (1920, 1080)):
+        for scheme in ("light", "dark"):
+            state = tmp / f"dialog-state-{width}-{scheme}"
+            recovery = state / "visideck/recovery/untitled-2147483647-dialog.vdeck"
+            recovery.parent.mkdir(parents=True)
+            shutil.copyfile(SIX_SLIDES, recovery)
+            Path(f"{recovery}.json").write_text(json.dumps(dict(original_path="", pid=2147483647, timestamp=time.time_ns())))
+            w = Window(binary, sock, dialog_captures, state_home=state)
+            try:
+                w.control(f"resize {width}x{height}")
+                w.control(f"appearance scheme={scheme}")
+                w.settle()
+                light = scheme == "light"
+                panel_rgb = (255, 255, 255) if light else (38, 43, 53)
+                primary = (37, 99, 235) if light else (47, 107, 224)
+                neutral = (255, 255, 255) if light else (42, 48, 59)
+
+                def check(name, panel_role, buttons, primary_role):
+                    elements = agent.elements()
+                    backdrop = agent.one("dialog.backdrop")
+                    panel = agent.one(panel_role)
+                    assert backdrop["bounds"] == dict(x=0, y=0, width=width, height=height)
+                    roles = {panel_role, *buttons, "dialog.backdrop", "help.dialog_title", "help.dialog_body",
+                             "help.about_build_id", "help.shortcut_navigation", "help.shortcut_scroll",
+                             "file.prompt", "file.message", "recovery.prompt"}
+                    ids = {e["id"] for e in elements if e["role"] in roles}
+                    # Hit the centre of every underlying element, including buttons,
+                    # text fields and shapes, and probe the four window corners.
+                    points = {(0, 0), (width-1, 0), (0, height-1), (width-1, height-1)}
+                    for el in elements:
+                        if on_screen(el) and el["bounds"]["width"] > 0 and el["bounds"]["height"] > 0:
+                            x, y = middle(el)
+                            if 0 <= x < width and 0 <= y < height:
+                                points.add((int(x), int(y)))
+                    for x, y in points:
+                        hit = raw("hit-test", x=x, y=y)["id"]
+                        assert hit in ids, (name, x, y, hit)
+                    modal = raw("focus")["modal"]
+                    assert modal == panel["id"], modal
+                    # A click on the covered thumbnail leaves the modal active.
+                    w.click(20, 100)
+                    w.settle()
+                    for direction in ("tab", "shift+tab"):
+                        visited = set()
+                        for _ in range(len(buttons)+1):
+                            w.key(direction)
+                            w.settle()
+                            path = raw("focus")["path"]
+                            assert path[-1]["id"] == panel["id"], path
+                            visited.add(path[0]["role"])
+                        assert visited == set(buttons), (direction, visited)
+                    image = w.screenshot(f"{name}-{width}-{scheme}")
+                    for el in elements:
+                        if el["id"] not in ids or not on_screen(el) or el["kind"] != "label":
+                            continue
+                        b = el["bounds"]
+                        # The host insets glyphs. The whole left strip is bare panel.
+                        strip = dict(x=int(b["x"])+3, y=int(b["y"])+3, width=3, height=int(b["height"])-6)
+                        assert all(rgb == panel_rgb for _, _, rgb in image.pixels(strip)), (name, el["role"])
+                    for role in buttons:
+                        b = agent.one(role)["bounds"]
+                        fill = primary if role == primary_role else neutral
+                        assert pixel(image, int(b["x"])+8, int(b["y"]+b["height"]/2)) == fill, role
+                    return image
+
+                rec = check("recovery", "recovery.panel", ("recovery.restore", "recovery.discard", "recovery.later"), "recovery.restore")
+                w.click(*middle(agent.one("recovery.later")))
+                w.settle()
+                # Compare a bare patch of the rail with the same patch under
+                # the scrim. The SDL renderers can differ by one in alpha math.
+                editor = w.screenshot(f"editor-{width}-{scheme}")
+                old = pixel(editor, 4, 100)
+                scrim, alpha = ((15, 23, 42), 110) if light else ((0, 0, 0), 140)
+                dimmed = tuple(round((a*(255-alpha)+b*alpha)/255) for a, b in zip(old, scrim))
+                assert all(abs(a-b) <= 2 for a, b in zip(pixel(rec, 4, 100), dimmed))
+                w.click(*middle(agent.one(BODY_ROLE)))
+                w.text("abcd")
+                w.key("left", 2)
+                for name, cmd, panel, buttons, primary_role, close_role in (
+                    ("about", "help.about", "help.dialog_bg", ("help.copy_build_id", "help.close"), "help.close", "help.close"),
+                    ("shortcuts", "help.keyboard_shortcuts", "help.dialog_bg", ("help.close",), "help.close", "help.close"),
+                    ("unsaved", "file.new", "file.guard_panel", ("file.prompt_save", "file.prompt_discard", "file.prompt_cancel"), "file.prompt_save", "file.prompt_cancel"),
+                ):
+                    click_command(w, agent, agent.one(cmd))
+                    image = check(name, panel, buttons, primary_role)
+                    assert pixel(image, 4, 100) == pixel(rec, 4, 100)
+                    w.click(*middle(agent.one(close_role)))
+                    w.settle()
+                    assert raw("focus")["path"][0]["role"] == BODY_ROLE, name
+                w.text("X")
+                assert agent.one(BODY_ROLE)["text"] == "abXcd"
+            finally:
+                w.close()
+    print("[dialogs] four modal panels, scrims, token colours, hit tests, Tab traps and restored caret at 1180/1920 in light/dark")
+
+
 def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     url_log = tmp / "help-urls.log"
     # Production binary must reject --test-url-log.
@@ -6310,7 +6422,7 @@ def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, captur
         # 2. Keyboard Shortcuts opens generated list and closes on Escape.
         command("help.keyboard_shortcuts")
         assert agent.one("help.dialog_title")["text"] == "Keyboard Shortcuts"
-        body = agent.one("help.dialog_body")["text"]
+        body = agent.one("help.dialog_body")["text"] + agent.one("help.shortcut_navigation")["text"]
         assert "Ctrl+S — Save" in body and "Ctrl+Shift+S — Save As" in body, body
         assert "Nudge selected box left" in body and "Next slide" in body and "Return to editor" in body, body
         w.key("escape")
@@ -6556,6 +6668,7 @@ def main() -> int:
         check_word_editing(binary, client, sock, capture_dir)
         check_picture_drop(binary, normal, client, sock, capture_dir, tmp)
         check_help_menu(binary, normal, client, sock, capture_dir, tmp)
+        check_modal_dialogs(binary, client, sock, capture_dir, tmp)
         check_window_design(binary, client, sock, capture_dir)
         print("All window acceptance checks passed.")
         return 0

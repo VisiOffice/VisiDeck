@@ -1042,6 +1042,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.shapes.zones = {}
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
+	w.help.scroll = {}
 	window_sync(w)
 	if w.presenting {
 		w.box.selected, w.box.drag = 0, {}
@@ -1169,7 +1170,7 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 // nothing: presenting never changes the deck.
 window_undo :: proc(user_data: rawptr) -> bool {
 	w := (^Window)(user_data)
-	if w.presenting {
+	if w.presenting || dialog_open(w) {
 		return false
 	}
 	return undo_for_author(w, PERSON)
@@ -1196,6 +1197,7 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	if dialog_open(w) { return false }
 	if w.chrome.layout_menu_open && ev.phase == .Press {
 		inside := ev.has_target && (ev.target_id == w.chrome.layout_btn_id || ev.target_id == w.chrome.layout_popover_id)
 		for opt_id in w.chrome.layout_option_ids { inside ||= ev.has_target && ev.target_id == opt_id }
@@ -1319,6 +1321,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		palette               = &w.chrome.palette,
 		button_styles         = w.chrome.button_styles,
 		focus_scopes          = w.chrome.scopes[:],
+		scroll_containers     = w.help.scroll[:],
 		accessibility_nodes   = w.chrome.a11y_nodes,
 		edits                 = driver.Edit_Source {
 			edits = w.advertised[:],

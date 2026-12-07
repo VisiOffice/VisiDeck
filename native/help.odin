@@ -40,11 +40,16 @@ HELP_ID_DIALOG_BODY :: 6
 HELP_ID_BUILD_ID :: 7
 HELP_ID_COPY :: 8
 HELP_ID_CLOSE :: 9
-HELP_VIEW_ID_COUNT :: 10
+HELP_ID_SHORTCUTS_PANEL :: 10
+HELP_ID_SHORTCUTS_RIGHT :: 11
+HELP_ID_SHORTCUTS_SCROLL :: 12
+HELP_VIEW_ID_COUNT :: 13
 
 Help_State :: struct {
 	view_ids:      [HELP_VIEW_ID_COUNT]dagda.Object_Id,
 	dialog:        Help_Dialog,
+	scroll:        [1]dagda.Scroll_Container,
+	scroll_labels: [2]dagda.Object_Id,
 	copied:        bool,
 	open_url:      proc(url: string) -> bool,
 	copy_text:     proc(text: string) -> bool,
@@ -351,46 +356,56 @@ help_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	if w.help.dialog == .None || w.presenting {
 		return 0
 	}
-	vp := w.viewport
-	if vp.width <= 0 || vp.height <= 0 { vp = DEFAULT_WINDOW_SIZE }
-	pw := min(f32(740), max(f32(280), vp.width - 48))
-	ph := min(f32(496), max(f32(260), vp.height - MENU_BAR_HEIGHT - 48))
-	px := (vp.width - pw) * 0.5
-	py := MENU_BAR_HEIGHT + (vp.height - MENU_BAR_HEIGHT - ph) * 0.5
-	panel := dagda.Rect{px, py, pw, ph}
-	pad := f32(24)
-	cw := pw - 2 * pad
-	title_r := dagda.Rect{px + pad, py + 16, cw, 30}
-	close_r := dagda.Rect{px + pw - pad - 100, py + ph - 48, 100, 34}
-	out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BG), role = ROLE_HELP_DIALOG_BG}, kind = .Frame, bounds = panel}
-	n += 1
-	switch w.help.dialog {
-	case .None:
-		return 0
-	case .Shortcuts:
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "Keyboard Shortcuts", bounds = title_r}
-		n += 1
-		body := help_format_shortcuts(w, w.help.shortcuts_buf[:])
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_BODY), role = ROLE_HELP_DIALOG_BODY}, kind = .Label, text = body, bounds = {px + pad, py + 52, cw, max(64, close_r.y - (py + 60))}}
-		n += 1
-	case .About:
-		out[n] = {info = {id = help_id(w, HELP_ID_DIALOG_TITLE), role = ROLE_HELP_DIALOG_TITLE}, kind = .Label, text = "About VisiDeck", bounds = title_r}
-		n += 1
-		out[n] = {
-			info   = {id = help_id(w, HELP_ID_DIALOG_BODY), role = ROLE_HELP_DIALOG_BODY},
-			kind   = .Label,
-			text   = "Native slide editor and presentation viewer built on Dagda.\nCopy the build ID below when reporting a problem.",
-			bounds = {px + pad, py + 68, cw, 84},
+	shortcuts := w.help.dialog == .Shortcuts
+	panel_id := help_id(w, shortcuts ? HELP_ID_SHORTCUTS_PANEL : HELP_ID_DIALOG_BG)
+	panel := dialog_bounds(w, shortcuts ? 840 : 640, shortcuts ? 520 : 238)
+	dialog_surface(w, out, {id=panel_id, role=ROLE_HELP_DIALOG_BG}, panel)
+	n = 2
+	pad := f32(20)
+	x, y := panel.x + pad, panel.y + pad
+	cw := panel.width - 2*pad
+	title := help_id(w, HELP_ID_DIALOG_TITLE)
+	body := help_id(w, HELP_ID_DIALOG_BODY)
+	close := help_id(w, HELP_ID_CLOSE)
+	bh := max(f32(34), w.chrome.button_h)
+	footer := panel.y + panel.height - pad - bh
+	dialog_element(out, &n, title, ROLE_HELP_DIALOG_TITLE, .Label, shortcuts ? "Keyboard Shortcuts" : "About VisiDeck", {x, y, cw, 32})
+	dialog_label(w, out[n-1], w.chrome.control_px * 1.5)
+	if shortcuts {
+		text := help_format_shortcuts(w, w.help.shortcuts_buf[:])
+		split := strings.index(text, "\nPresent:") + 1
+		texts := [2]string{text[:split], text[split:]}
+		roles := [2]string{ROLE_HELP_DIALOG_BODY, "help.shortcut_navigation"}
+		w.help.scroll_labels = {body, help_id(w, HELP_ID_SHORTCUTS_RIGHT)}
+		viewport := dagda.Rect{x, y+36, cw, footer-y-44}
+		stacked := cw < 560
+		col := stacked ? cw : cw/2
+		total_height: f32
+		for part, i in texts {
+			px := dialog_font_size(w, part, col, w.chrome.control_px)
+			h := (1+f32(strings.count(part, "\n"))) * (1.35*px+1) + 24
+			r := dagda.Rect{stacked ? 0 : col*f32(i), stacked ? total_height : 0, col, h}
+			total_height = stacked ? total_height+h : max(total_height, h)
+			dialog_element(out, &n, w.help.scroll_labels[i], roles[i], .Label, part, r)
+			dialog_label(w, out[n-1], px, false, .Top)
 		}
-		n += 1
-		id_text := help_build_id(w.help.build_id_buf[:])
-		out[n] = {info = {id = help_id(w, HELP_ID_BUILD_ID), role = ROLE_HELP_BUILD_ID}, kind = .Label, text = id_text, bounds = {px + pad, py + 164, cw, 44}}
-		n += 1
-		copy_label := w.help.copied ? "Copied Build ID" : "Copy Build ID"
-		out[n] = {info = {id = help_id(w, HELP_ID_COPY), role = ROLE_HELP_COPY}, kind = .Button, text = copy_label, bounds = {px + pad, py + 224, 180, 34}}
-		n += 1
+		w.help.scroll[0] = {id=help_id(w, HELP_ID_SHORTCUTS_SCROLL), role="help.shortcut_scroll",
+			viewport=viewport, content_size={cw, total_height}, child_ids=w.help.scroll_labels[:]}
+	} else {
+		dialog_element(out, &n, body, ROLE_HELP_DIALOG_BODY, .Label,
+			"Native slide editor and presentation viewer built on Dagda.\nCopy the build ID below when reporting a problem.", {x, y+36, cw, 58})
+		dialog_label(w, out[n-1], w.chrome.control_px)
+		id := help_id(w, HELP_ID_BUILD_ID)
+		text := help_build_id(w.help.build_id_buf[:])
+		dialog_element(out, &n, id, ROLE_HELP_BUILD_ID, .Label, text, {x, y+100, cw, 36})
+		dialog_label(w, out[n-1], w.chrome.control_px, true)
+		copy_id := help_id(w, HELP_ID_COPY)
+		dialog_element(out, &n, copy_id, ROLE_HELP_COPY, .Button, w.help.copied ? "Copied Build ID" : "Copy Build ID", {x, footer, min(f32(148), cw*0.48), bh})
+		dialog_button(w, out[n-1], false)
 	}
-	out[n] = {info = {id = help_id(w, HELP_ID_CLOSE), role = ROLE_HELP_CLOSE}, kind = .Button, text = "Close", bounds = close_r}
-	n += 1
+	bw := min(f32(100), cw*0.45)
+	dialog_element(out, &n, close, ROLE_HELP_CLOSE, .Button, "Close", {x+cw-bw, footer, bw, bh})
+	dialog_button(w, out[n-1], true)
+	dialog_scope(w, out[:n], close)
 	return n
 }
