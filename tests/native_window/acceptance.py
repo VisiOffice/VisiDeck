@@ -11,6 +11,7 @@ separate dagda-client process sees over the window's socket.
 SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -5006,6 +5007,30 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
     print("[layers] captioned photo retains editable text, stacking order and IDs across undo, redo and reopen; thumbnail and Present paint the caption over the photo")
 
 
+def check_damaged_picture(binary: Path, good_doc: Path, tmp: Path) -> None:
+    # Both the SHA-256 references and the outer CRC agree with the damaged PNG.
+    # Only a decoder detects the bad image. Exercise the real render and save paths.
+    png = (Path(__file__).resolve().parents[1] / "fixtures/shape-tile.png").read_bytes()
+    damaged = png.replace(b"IHDR", b"XHDR", 1)
+    body = good_doc.read_bytes()[:-4]
+    assert png in body
+    body = body.replace(png, damaged).replace(hashlib.sha256(png).digest(), hashlib.sha256(damaged).digest())
+    original = body + struct.pack("<I", zlib.crc32(body))
+    path = tmp / "damaged-picture.vdeck"
+    path.write_bytes(original)
+    message = "A picture in this deck is damaged. Remove it or reopen a good copy."
+    script = tmp / "damaged-picture.json"
+    script.write_text(json.dumps({"steps": [
+        {"expect": {"role": "shape.picture", "kind": "rectangle"}},
+        {"expect": {"role": "file.message", "text": message}},
+        {"key": "primary+s"},
+        {"expect": {"role": SAVE_STATUS_ROLE, "text": message}},
+    ]}))
+    subprocess.run([binary, path, "--script", script], check=True, timeout=20,
+                   env={**os.environ, "XDG_STATE_HOME": str(tmp / "damaged-picture-state")})
+    assert path.read_bytes() == original
+
+
 def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "shapes.vdeck"
     write_document(doc, [(1, 2, "Shapes")])
@@ -5135,6 +5160,7 @@ def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         assert w.quit() == 0
     finally:
         w.close()
+    check_damaged_picture(binary, doc, tmp)
     print("[shapes] inserted all four kinds, dragged with notes showing, edited by driver, restacked, deleted, undid, and reopened embedded PNG/JPEG pictures")
 
 

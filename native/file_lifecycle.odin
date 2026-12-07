@@ -266,7 +266,7 @@ load_document_bytes :: proc(doc: ^deck.Deck, path: string, bytes: []u8) -> deck.
 		if exporter.import_pptx(doc, bytes) { return .None }
 		return .Corrupt
 	}
-	return deck.load(doc, bytes)
+	return deck.load(doc, bytes, picture_check=.On_Use)
 }
 
 // file_do_open_path opens the document at path over the live deck
@@ -505,6 +505,9 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 
 file_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
 	file_attach_state.window.file.handle = handle
+	views := file_attach_state.window.shapes.picture_views
+	views.handle = handle
+	if views.async && len(file_attach_state.window.doc.pictures) > 0 { sdlhost.request_rebuild(handle) }
 	recovery_start(file_attach_state.window, handle)
 	if file_attach_state.ready != nil {
 		file_attach_state.ready(user_data, handle)

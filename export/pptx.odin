@@ -784,6 +784,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 				if pic == nil || len(pic.bytes) == 0 {
 					continue
 				}
+				if !deck.verify_picture(pic) { return nil, .Invalid_Picture }
 				is_png := pic.bytes[0] == 0x89
 				ext := is_png ? "png" : "jpg"
 				if is_png {

@@ -2,7 +2,11 @@
 
 The side panel previews the deck beside the selected slide. Each numbered
 thumbnail shows the theme, text boxes, shapes and embedded pictures. A blue
-frame marks the selection.
+frame marks the selection. The current slide’s pictures appear on its first
+frame. Other visible slides show a solid placeholder while their previews are
+being built. The editor keeps the visible previews at thumbnail size.
+If a picture is damaged, the editor reports it and preserves existing files
+when Save, Export or a recovery write encounters it.
 
 - Click a thumbnail to select its slide. Up/Down and Left/Right step through the
   deck, Home and End select its endpoints, and Page Up and Page Down skip

@@ -53,6 +53,7 @@ save_document :: proc(doc: ^deck.Deck, path: string) -> Save_Error {
 	}
 
 	data, encode_err := deck.save(doc)
+	if encode_err == .Corrupt { return .Invalid_Picture }
 	if encode_err != .None {
 		return .Encode_Failed
 	}

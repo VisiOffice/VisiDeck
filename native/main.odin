@@ -109,6 +109,7 @@ run :: proc() -> int {
 	defer free(storage)
 	defer { for spans in storage.box_spans { delete(spans) } }
 	defer release_picture_views(&storage.picture_views)
+	storage.picture_views.async = !sdlhost.run_is_headless(opts) && opts.script_path == ""
 	if !window_init(&window, &doc, storage) {
 		fmt.eprintln("could not describe the deck to the window")
 		return 1

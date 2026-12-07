@@ -2,6 +2,7 @@ package main
 
 import "core:math"
 import "core:testing"
+import "core:thread"
 import deck "../deck"
 
 @(test)
@@ -122,4 +123,43 @@ clipped_picture_views_share_original_bytes_and_expire_after_use :: proc(t: ^test
 	prune_picture_views(&cache)
 	testing.expect_value(t, len(cache.views), 0)
 	testing.expect_value(t, len(cache.decoded), 0)
+}
+
+@(test)
+closing_with_a_thumbnail_in_flight_releases_its_owned_input :: proc(t: ^testing.T) {
+	cache := Picture_Views{async=true, handle={id=max(u64)}}
+	original := #load("../tests/fixtures/shape-tile.png", []u8)
+	input := make([]u8, len(original))
+	copy(input, original)
+	pic := deck.Picture{hash=deck.picture_hash(input), bytes=input, validation=.Pending}
+	source := thumbnail_view(&cache, &pic, deck.SLIDE_RECT, deck.SLIDE_RECT, {0, 0, 16, 9})
+	testing.expect_value(t, len(source.bytes), 0)
+	testing.expect(t, cache.worker != nil && raw_data(cache.job.bytes) != raw_data(input))
+	delete(input)
+	release_picture_views(&cache)
+	testing.expect(t, cache.worker == nil && cache.job.bytes == nil && len(cache.views) == 0)
+}
+
+@(test)
+thumbnail_worker_publishes_only_the_requested_pixels :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	_, err := deck.insert_shape(&f.doc, f.window.selected, default_shape(.Picture), PERSON, #load("../tests/fixtures/shape-tile.png", []u8))
+	if !testing.expect_value(t, err, deck.Error.None) { return }
+	cache := f.window.shapes.picture_views
+	cache.async = true
+	cache.handle.id = max(u64)
+	pic := &f.doc.pictures[0]
+	pic.validation = .Pending
+	bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 16, 9})
+	thumbnail_view(cache, pic, deck.SLIDE_RECT, deck.SLIDE_RECT, bounds)
+	if !testing.expect(t, cache.worker != nil) { return }
+	thread.join(cache.worker)
+	begin_picture_frame(&f.window)
+	source := thumbnail_view(cache, pic, deck.SLIDE_RECT, deck.SLIDE_RECT, bounds)
+	testing.expect_value(t, pic.validation, deck.Picture_Validation.Verified)
+	if !testing.expect_value(t, len(source.bytes), 4*16*9) { return }
+	testing.expect_value(t, source.bytes[0], u8(226))
+	testing.expect(t, cache.worker == nil && len(cache.decoded) == 0)
 }

@@ -98,7 +98,20 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			visible := deck.visible_picture_rect(rect)
 			bounds = deck.slide_bounds(visible, sheet)
 			out[i].bounds = bounds
-			source := picture_view(w.shapes.picture_views, pic, rect, visible, bounds)
+			source: sdlhost.Image_Source
+			was_pending := pic.validation == .Pending
+			if pic.validation != .Invalid {
+				if thumbnail && (slide != w.selected || w.sorter.active) {
+					source = thumbnail_view(w.shapes.picture_views, pic, rect, visible, bounds)
+				} else {
+					source = picture_view(w.shapes.picture_views, pic, rect, visible, bounds)
+				}
+			}
+			if was_pending && pic.validation == .Invalid { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
+			if len(source.bytes) == 0 {
+				out[i].kind = .Rectangle
+				g.fill = deck.palette(w.doc.theme).outline
+			}
 			w.shapes.images[at] = source
 			g.image_id = source.id
 		}

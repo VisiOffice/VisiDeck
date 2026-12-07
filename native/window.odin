@@ -49,12 +49,15 @@ EDITING_COLORS :: sdlhost.Editing_Colors{
 	focus_border       = sdl.Color{108, 178, 255, 255},
 }
 
+CORRUPT_PICTURE_MESSAGE :: "A picture in this deck is damaged. Remove it or reopen a good copy."
+
 // Save_Error is why a save did not happen. After any of them the
 // document on disk is what it was and the deck is untouched.
 Save_Error :: enum {
 	None,
 	// The deck could not be encoded.
 	Encode_Failed,
+	Invalid_Picture,
 	// The temporary file beside the document could not be created.
 	Create_Failed,
 	// The temporary file could not be written in full or flushed.
@@ -89,6 +92,7 @@ Export_Error :: enum {
 	Empty_Deck,
 	No_Font,
 	Invalid_Font,
+	Invalid_Picture,
 	Font_Subset_Failed,
 	Alloc_Failed,
 	Write_Failed,
@@ -114,6 +118,8 @@ export_error_from_pdf :: proc(err: exporter.Error) -> Export_Error {
 	switch err {
 	case .None:
 		return .None
+	case .Invalid_Picture:
+		return .Invalid_Picture
 	case .Empty_Deck:
 		return .Empty_Deck
 	case .No_Font:
@@ -134,6 +140,8 @@ export_error_message :: proc(kind: Export_Kind, err: Export_Error) -> string {
 	switch err {
 	case .None:
 		return kind == .PPTX ? EXPORTED_PPTX_MESSAGE : EXPORTED_PDF_MESSAGE
+	case .Invalid_Picture:
+		return CORRUPT_PICTURE_MESSAGE
 	case .Empty_Deck:
 		return "Not exported: the deck has no slides."
 	case .No_Font, .Invalid_Font, .Font_Subset_Failed:
@@ -160,6 +168,8 @@ save_error_message :: proc(err: Save_Error) -> string {
 	switch err {
 	case .None:
 		return SAVED_MESSAGE
+	case .Invalid_Picture:
+		return CORRUPT_PICTURE_MESSAGE
 	case .Encode_Failed:
 		return "Not saved: the deck could not be encoded."
 	case .Create_Failed:
@@ -1032,7 +1042,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	for &entry in w.format.styled { entry = {} }
 	for &entry in w.format.families { entry = {} }
-	w.shapes.picture_views.frame += 1
+	begin_picture_frame(w)
 	defer prune_picture_views(w.shapes.picture_views)
 	w.box_styles_used = 0
 	w.format.typing_entry = {}

@@ -50,6 +50,7 @@ Error :: enum {
 	Empty_Deck,
 	No_Font,
 	Invalid_Font,
+	Invalid_Picture,
 	Font_Subset_Failed,
 	Alloc_Failed,
 	Write_Failed,
@@ -1322,7 +1323,9 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		for sh in slide.shapes {
 			if sh.kind == .Picture {
 				if _, seen := find_pdf_image(pdf_images[:], sh.image); !seen {
-					if xobj_id, ok := emit_pdf_image_xobject(&pdf, deck.picture_by_hash(d, sh.image), allocator); ok {
+					pic := deck.picture_by_hash(d, sh.image)
+					if pic != nil && !deck.verify_picture(pic) { return nil, .Invalid_Picture }
+					if xobj_id, ok := emit_pdf_image_xobject(&pdf, pic, allocator); ok {
 						name := fmt.aprintf("/Im%d", len(pdf_images) + 1, allocator = allocator)
 						append(&pdf_images, PDF_Image{hash = sh.image, pdf_name = name, xobj_id = xobj_id})
 					}
