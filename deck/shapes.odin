@@ -2,6 +2,7 @@ package deck
 
 import "core:crypto/sha2"
 import "core:image"
+import "core:mem"
 import _ "core:image/png"
 import _ "core:image/jpeg"
 import "dagda:dagda"
@@ -13,7 +14,14 @@ Shape_Kind :: enum u8 {Rectangle, Ellipse, Line, Picture}
 SHAPE_ROLES :: [Shape_Kind]string{.Rectangle = "shape.rectangle", .Ellipse = "shape.ellipse", .Line = "shape.line", .Picture = "shape.picture"}
 Image_Hash :: [32]u8
 Picture_Validation :: enum { Verified, Pending, Invalid }
+// Encoded picture bytes are immutable. Only the deck's owning thread takes
+// and releases references, including a writer's reference after joining it.
+Picture_Owners :: struct {
+	count: int,
+	allocator: mem.Allocator,
+}
 Picture :: struct {
+	owners: ^Picture_Owners,
 	validation: Picture_Validation,
 	hash: Image_Hash,
 	bytes: []u8,
@@ -52,6 +60,27 @@ picture_hash :: proc(bytes: []u8) -> (sum: Image_Hash) {
 picture_format_ok :: proc(bytes: []u8) -> bool {
 	kind := image.which_bytes(bytes)
 	return kind == .PNG || kind == .JPEG
+}
+
+retain_picture :: proc(pic: ^Picture, allocator: mem.Allocator) -> (Picture, Codec_Error) {
+	if pic.owners == nil {
+		pic.owners = new(Picture_Owners, allocator) or_else nil
+		if pic.owners == nil { return {}, .Alloc_Failed }
+		pic.owners^ = {count=1, allocator=allocator}
+	}
+	pic.owners.count += 1
+	return pic^, .None
+}
+
+release_picture :: proc(pic: Picture, allocator: mem.Allocator) {
+	if owners := pic.owners; owners != nil {
+		owners.count -= 1
+		if owners.count != 0 { return }
+		delete(pic.bytes, owners.allocator)
+		free(owners, owners.allocator)
+	} else {
+		delete(pic.bytes, allocator)
+	}
 }
 
 verify_picture :: proc(pic: ^Picture) -> bool {

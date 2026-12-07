@@ -400,7 +400,7 @@ clear_history :: proc(deck: ^Deck) {
 }
 
 destroy :: proc(deck: ^Deck) {
-	for asset in deck.pictures { delete(asset.bytes, deck.allocator) }
+	for asset in deck.pictures { release_picture(asset, deck.allocator) }
 	delete(deck.pictures)
 	delete(deck.shape_ids)
 	delete(deck.retired_ids)

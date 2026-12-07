@@ -220,8 +220,7 @@ deferred_picture_decode_guards_saves_and_keeps_load_atomic :: proc(t: ^testing.T
 	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Pending)
 
 	stage, stage_err := deck.stage_save(&f.d)
-	defer delete(stage.data)
-	defer delete(stage.pending)
+	defer deck.release_staged_save(&stage)
 	if !testing.expect_value(t, stage_err, deck.Codec_Error.None) { return }
 	testing.expect_value(t, deck.finish_staged_save(&stage), deck.Codec_Error.Corrupt)
 	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Pending)
@@ -230,4 +229,27 @@ deferred_picture_decode_guards_saves_and_keeps_load_atomic :: proc(t: ^testing.T
 	testing.expect_value(t, encode_err, deck.Codec_Error.Corrupt)
 	testing.expect_value(t, dst[0], u8(42))
 	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Invalid)
+}
+
+@(test)
+staged_save_keeps_image_bytes_alive_after_document_replacement :: proc(t: ^testing.T) {
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"old slide", "next slide"}), deck.Error.None) { return }
+	defer deck.destroy(&d)
+	empty, err := deck.save(&d)
+	defer delete(empty)
+	if !testing.expect_value(t, err, deck.Codec_Error.None) { return }
+	png := #load("../fixtures/shape-tile.png", []u8)
+	_, ins := deck.insert_shape(&d, d.order[0], {kind=.Picture, rect={0,0,900,450}}, PERSON, png)
+	if !testing.expect_value(t, ins, deck.Error.None) { return }
+	expected, enc := deck.save(&d)
+	defer delete(expected)
+	if !testing.expect_value(t, enc, deck.Codec_Error.None) { return }
+	stage, captured := deck.stage_save(&d)
+	if !testing.expect_value(t, captured, deck.Codec_Error.None) { return }
+	defer deck.release_staged_save(&stage)
+	testing.expect_value(t, deck.load(&d, empty), deck.Codec_Error.None)
+	testing.expect_value(t, len(d.pictures), 0)
+	testing.expect_value(t, deck.finish_staged_save(&stage), deck.Codec_Error.None)
+	testing.expect_value(t, string(stage.data), string(expected))
 }

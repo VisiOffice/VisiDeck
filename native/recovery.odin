@@ -26,7 +26,7 @@ Recovery_Metadata :: struct {
 	timestamp:     i64, // Unix nanoseconds
 }
 
-// The writer owns a snapshot, never a reference into the live deck. Only
+// The writer owns its slide records and retains immutable image bytes. Only
 // cancellation, completion and the final renames need its mutex.
 Recovery_Write :: struct {
 	dir, original, path: string,
@@ -281,8 +281,7 @@ recovery_write_worker :: proc(job: ^Recovery_Write) {
 // Called on the window thread after joining.
 recovery_release_write :: proc(r: ^Recovery) {
 	thread.destroy(r.writer)
-	delete(r.write.snapshot.pending)
-	delete(r.write.snapshot.data)
+	deck.release_staged_save(&r.write.snapshot)
 	delete(r.write.original)
 	delete(r.write.path)
 	r.writer, r.write = nil, {}
@@ -311,11 +310,19 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 		thread.join(r.writer)
 		corrupt := false
 		if !cancelled {
-			for checked in r.write.snapshot.pending {
-				if live := deck.picture_by_hash(w.doc, checked.hash); live != nil && live.validation == .Pending {
-					live.validation = checked.validation
+			results: map[deck.Image_Hash]deck.Picture_Validation
+			defer delete(results)
+			for entry in r.write.snapshot.pictures {
+				if !entry.was_pending || entry.picture.validation == .Pending { continue }
+				results[entry.picture.hash] = entry.picture.validation
+				if entry.picture.validation == .Invalid { corrupt = true }
+			}
+			if len(results) > 0 {
+				for &live in w.doc.pictures {
+					if result, found := results[live.hash]; found && live.validation == .Pending {
+						live.validation = result
+					}
 				}
-				if checked.validation == .Invalid { corrupt = true }
 			}
 		}
 		recovery_release_write(r)
@@ -351,8 +358,7 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 	if r.writer == nil {
 		delete(job.original)
 		delete(job.path)
-		delete(snapshot.pending)
-		delete(snapshot.data)
+		deck.release_staged_save(&snapshot)
 		r.write = {}
 		recovery_write_failed(w)
 		return

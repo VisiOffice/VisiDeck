@@ -6,7 +6,9 @@ frame marks the selection. The current slide’s pictures appear on its first
 frame. Other visible slides show a solid placeholder while their previews are
 being built. The editor keeps the visible previews at thumbnail size.
 If a picture is damaged, the editor reports it and preserves existing files
-when Save, Export or a recovery write encounters it.
+when Save, Export or a recovery write encounters it. Autosave captures slide
+edits on the window thread. Its writer retains the immutable picture bytes
+until it has checked and written its recovery copy.
 
 - Click a thumbnail to select its slide. Up/Down and Left/Right step through the
   deck, Home and End select its endpoints, and Page Up and Page Down skip

@@ -93,7 +93,7 @@ collect_pictures :: proc(d: ^Deck) {
 	}
 	for i := len(d.pictures)-1; i >= 0; i -= 1 {
 		if !used[d.pictures[i].hash] {
-			delete(d.pictures[i].bytes, d.allocator)
+			release_picture(d.pictures[i], d.allocator)
 			ordered_remove(&d.pictures, i)
 		}
 	}

@@ -230,47 +230,66 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 // Capture an owned snapshot while the deck is stable. The caller may finish
 // its checksum on another thread and must delete the buffer after use.
 save_snapshot :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: Codec_Error) {
-	return capture_save(deck, allocator, nil)
-}
-
-// A recovery writer owns the encoded buffer. Pending pictures borrow only
-// this buffer. Complete their checks before publishing any bytes.
-Staged_Save :: struct {
-	data: []u8,
-	pending: [dynamic]Picture,
-}
-
-stage_save :: proc(d: ^Deck, allocator := context.allocator) -> (s: Staged_Save, err: Codec_Error) {
-	s.pending.allocator = allocator
-	s.data, err = capture_save(d, allocator, &s.pending)
-	if err != .None { delete(s.pending); return {}, err }
-	return
-}
-
-@(private = "file")
-capture_save :: proc(d: ^Deck, allocator: mem.Allocator, pending: ^[dynamic]Picture) -> (data: []u8, err: Codec_Error) {
-	used := live_picture_hashes(d) or_return
+	used := live_picture_hashes(deck) or_return
 	defer delete(used)
-	size := saved_size_with_pictures(d, used, defer_validation=pending != nil) or_return
-	if pending != nil {
-		count := 0
-		for pic in d.pictures {
-			if pic.validation == .Pending && used[pic.hash] { count += 1 }
-		}
-		if reserve(pending, count) != nil { return nil, .Alloc_Failed }
-	}
+	size := saved_size_with_pictures(deck, used) or_return
 	data = non_zero_make([]u8, size, allocator) or_else nil
 	if data == nil { return nil, .Alloc_Failed }
-	write_document_payload(d, data, used, pending)
+	write_document_payload(deck, data, used)
 	return data, .None
 }
 
+Staged_Picture :: struct {
+	picture: Picture,
+	destination: []u8,
+	was_pending: bool,
+}
+
+// Capture mutable slide records on the owning thread. The writer can then
+// fill the reserved asset slots from their immutable bytes and seal the CRC.
+// The deck allocator must stay alive until release_staged_save.
+Staged_Save :: struct {
+	data: []u8,
+	pictures: [dynamic]Staged_Picture,
+	allocator: mem.Allocator,
+}
+
+stage_save :: proc(d: ^Deck, allocator := context.allocator) -> (s: Staged_Save, err: Codec_Error) {
+	used := live_picture_hashes(d) or_return
+	defer delete(used)
+	size := saved_size_with_pictures(d, used, defer_validation=true) or_return
+	s.allocator, s.pictures.allocator = allocator, allocator
+	if reserve(&s.pictures, len(used)) != nil { return {}, .Alloc_Failed }
+	for &pic in d.pictures {
+		if !used[pic.hash] { continue }
+		held, hold_err := retain_picture(&pic, d.allocator)
+		if hold_err != .None {
+			release_staged_save(&s)
+			return {}, hold_err
+		}
+		append(&s.pictures, Staged_Picture{picture=held, was_pending=held.validation == .Pending})
+	}
+	s.data = non_zero_make([]u8, size, allocator) or_else nil
+	if s.data == nil { release_staged_save(&s); return {}, .Alloc_Failed }
+	write_document_payload(d, s.data, used, s.pictures[:])
+	return s, .None
+}
+
 finish_staged_save :: proc(s: ^Staged_Save) -> Codec_Error {
-	for &pic in s.pending {
-		if !verify_picture(&pic) { return .Corrupt }
+	for &entry in s.pictures {
+		if !verify_picture(&entry.picture) { return .Corrupt }
+		copy(entry.destination, entry.picture.bytes)
 	}
 	finish_save_snapshot(s.data)
 	return .None
+}
+
+// Call on the owning thread once the writer has finished, also on failure.
+release_staged_save :: proc(s: ^Staged_Save) {
+	for entry in s.pictures { release_picture(entry.picture, entry.picture.owners.allocator) }
+	delete(s.pictures)
+	delete(s.data, s.allocator)
+	s^ = {}
 }
 
 finish_save_snapshot :: proc(data: []u8) {
@@ -279,7 +298,7 @@ finish_save_snapshot :: proc(data: []u8) {
 }
 
 @(private = "file")
-write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool, pending: ^[dynamic]Picture = nil) {
+write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool, staged: []Staged_Picture = nil) {
 	at := copy(dst, FORMAT_MAGIC)
 	at = put_u32(dst, at, FORMAT_VERSION)
 	at = put_u32(dst, at, u32(deck.count))
@@ -308,14 +327,20 @@ write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool
 		if has_format { for f in ([3]^Field{&slide.title,&slide.body,&slide.notes}) { at=write_format(dst,at,f.format) } }
 		if len(slide.layers)>0 { at = write_layers(dst, at, slide) }
 	}
+	index := 0
 	for &pic in deck.pictures {
 		if used[pic.hash] {
 			at += copy(dst[at:], pic.hash[:])
 			at = put_u32(dst, at, u32(len(pic.bytes)))
-			if pending != nil && pic.validation == .Pending {
-				append(pending, Picture{hash=pic.hash, bytes=dst[at:][:len(pic.bytes)], validation=.Pending})
+			destination := dst[at:][:len(pic.bytes)]
+			if staged != nil {
+				assert(staged[index].picture.hash == pic.hash)
+				staged[index].destination = destination
+				index += 1
+			} else {
+				copy(destination, pic.bytes)
 			}
-			at += copy(dst[at:], pic.bytes)
+			at += len(destination)
 		}
 	}
 	at = write_fonts(dst,at,&deck.fonts)
@@ -713,7 +738,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 		for &s in extras[:count] { free_text_boxes(&s, alloc) }
 		delete(shape_ids)
 		for list in lists { delete(list) }
-		for pic in pics { delete(pic.bytes, alloc) }
+		for pic in pics { release_picture(pic, alloc) }
 		delete(pics)
 		for text in texts { delete(text, alloc) }
 		for f in formats { free_format(f) }
@@ -721,7 +746,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 	}
 	// Nothing below can fail.
 	if is_open {
-		for &pic in deck.pictures { delete(pic.bytes, alloc) }
+		for pic in deck.pictures { release_picture(pic, alloc) }
 		delete(deck.pictures)
 		delete(deck.shape_ids)
 		delete(deck.retired_ids)
