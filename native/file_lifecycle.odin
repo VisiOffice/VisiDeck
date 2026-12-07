@@ -241,6 +241,7 @@ file_do_new :: proc(w: ^Window) {
 	recovery_watch(w)
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	w.appearance.pending_family,w.appearance.panel=nil,nil
+	w.keyboard.canvas_active = false
 	w.count = 0
 	order, _ := deck.slide_order(w.doc)
 	w.selected = order[0]
@@ -291,6 +292,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.box.selected, w.box.drag = 0, {}
+	w.keyboard.canvas_active = false
 	imported := is_pptx(path)
 	window_adopt_path(w, path)
 	file_add_recent(w, w.path)

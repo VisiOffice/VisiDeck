@@ -42,6 +42,8 @@ Keyboard :: struct {
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
 	contexts: [3+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	canvas_active: bool,
+	tab_claimed: bool,
 }
 
 user_keymap_file :: proc() -> string {
@@ -65,9 +67,32 @@ action_name :: proc(cmd: Command) -> string {
 	return roles[cmd]
 }
 
+canvas_tab_active :: proc(w: ^Window) -> bool {
+	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
+		return false
+	}
+	if w.format.selection.active || w.thumbs.navigating {
+		return false
+	}
+	if _, focused := sdlhost.current_focus_path(); focused {
+		return false
+	}
+	return w.box.selected != 0 || w.keyboard.canvas_active
+}
+
+window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool {
+	w := (^Window)(data)
+	if change.entered {
+		w.keyboard.canvas_active = false
+	}
+	return canvas_tab_active(w) != w.keyboard.tab_claimed
+}
+
 keyboard_sync :: proc(w: ^Window) {
 	k := &w.keyboard
 	editor := !w.presenting && w.file.prompt == .None && w.help.dialog == .None && w.choosing == .None
+	tab_active := canvas_tab_active(w)
+	k.tab_claimed = tab_active
 	for cmd in Command {
 		i := int(cmd)
 		name := action_name(cmd)
@@ -80,6 +105,11 @@ keyboard_sync :: proc(w: ^Window) {
 		idx += 1
 	}
 	for op in Extra_Action {
+		if (op == .Next_Object || op == .Previous_Object) && !tab_active {
+			k.actions[idx] = {}
+			idx += 1
+			continue
+		}
 		active := op < .Black ? editor && !w.sorter.active : w.presenting
 		k.actions[idx] = {EXTRA_NAMES[op], EXTRA_LABELS[op], !active}
 		idx += 1
@@ -110,19 +140,18 @@ keyboard_sync :: proc(w: ^Window) {
 	}
 }
 
-// Cycle the visible object stack in drawing order. Placeholder navigation
-// uses title/body order independent of their z-order.
-cycle_object :: proc(w: ^Window, step: int, placeholders: bool) -> bool {
+// Cycle the visible object stack in layer order.
+cycle_object :: proc(w: ^Window, step: int) -> bool {
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil { return false }
 	id := active_box(w)
 	if f, _, _ := format_selection(w); f != nil && w.box.selected == 0 { id = f.info.id }
-	count := placeholders ? 2 : deck.layer_count(s)
-	i := placeholders ? (id == s.title.info.id ? 0 : id == s.body.info.id ? 1 : -1) : deck.layer_index(s, id)
+	count := deck.layer_count(s)
+	i := deck.layer_index(s, id)
 	if i < 0 && step < 0 { i = 0 }
 	for _ in 0..<count {
 		i = (i+step+count)%count
-		next := placeholders ? (i == 0 ? s.title.info.id : s.body.info.id) : deck.layer_id(s,i)
+		next := deck.layer_id(s,i)
 		if deck.layer_visible(s,next) {
 			select_frame(w, next)
 			w.thumbs.navigating = false
@@ -130,6 +159,56 @@ cycle_object :: proc(w: ^Window, step: int, placeholders: bool) -> bool {
 		}
 	}
 	return false
+}
+
+// Move editing focus to the next visible text field on the selected slide:
+// title, body, then any live independent text boxes, wrapping back to the first.
+next_text_field :: proc(w: ^Window) -> bool {
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil { return false }
+	Target :: struct { doc_id, focus_id: dagda.Object_Id }
+	targets: [2 + deck.MAX_SLIDE_SHAPES]Target
+	count := 0
+	if deck.layer_visible(s, s.title.info.id) {
+		if h := headline_id(w, s.title.info.id); h != 0 {
+			targets[count] = {s.title.info.id, h}
+			count += 1
+		}
+	}
+	if deck.layer_visible(s, s.body.info.id) {
+		targets[count] = {s.body.info.id, s.body.info.id}
+		count += 1
+	}
+	for &b in s.boxes {
+		if b.live && deck.layer_visible(s, b.field.info.id) && count < len(targets) {
+			targets[count] = {b.field.info.id, b.field.info.id}
+			count += 1
+		}
+	}
+	if count == 0 { return false }
+	current: dagda.Object_Id
+	if w.format.selection.active {
+		if snap, ok := field_snapshot(w, w.format.selection.id); ok && snap.slide == s.id {
+			current = snap.object.id
+		}
+	} else {
+		current = w.box.selected
+	}
+	idx := -1
+	for t, i in targets[:count] {
+		if t.doc_id == current {
+			idx = i
+			break
+		}
+	}
+	next := targets[(idx + 1) % count]
+	w.box.multi.count, w.box.multi.moving = 0, false
+	w.box.selected = next.doc_id
+	w.box.ending_edit = 0
+	w.thumbs.navigating = false
+	w.keyboard.canvas_active = false
+	_ = sdlhost.request_text_focus(next.focus_id)
+	return true
 }
 
 keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
@@ -157,8 +236,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			if inv.origin != .Local || w.format.selection.active { return false }
 			select_objects(w, nil)
 			return true
-		case .Next_Object, .Previous_Object, .Next_Placeholder:
-			return cycle_object(w, op == .Previous_Object ? -1 : 1, op == .Next_Placeholder)
+		case .Next_Object, .Previous_Object:
+			return cycle_object(w, op == .Previous_Object ? -1 : 1)
+		case .Next_Placeholder:
+			return next_text_field(w)
 		case .Black, .White:
 			if inv.repeat { return false }
 			blank := op == .Black ? Blank_Screen.Black : Blank_Screen.White

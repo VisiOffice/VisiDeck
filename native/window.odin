@@ -953,6 +953,7 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		if w.sorter.active && id == w.sorter.open { return sorter_toggle(w) }
 		if s, field := deck.field_by_id(w.doc, id ~ w.thumbs.mask); field != nil && field == &s.notes {
 			w.selected, w.thumbs.navigating = s.id, true
+			w.keyboard.canvas_active = false
 			return true
 		}
 	}
@@ -1229,7 +1230,10 @@ window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
 	if w.placement.active && !w.presenting && w.file.prompt == .None { return place_pointer(w, ev) }
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
-	if ev.phase == .Press { w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id) }
+	if ev.phase == .Press {
+		w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id)
+		if w.thumbs.navigating { w.keyboard.canvas_active = false }
+	}
 	if ev.phase != .Press || !w.thumbs.navigating {
 		return box_changed
 	}
@@ -1303,6 +1307,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		canvas                = window_canvas,
 		handle                = window_action,
 		on_pointer            = window_pointer,
+		on_focus_change       = window_focus_change,
 		on_appearance         = window_appearance_changed,
 		on_file_drop          = window_file_drop,
 		on_paste              = window_paste,

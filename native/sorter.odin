@@ -26,6 +26,7 @@ sorter_toggle :: proc(w: ^Window) -> bool {
 	w.sorter.drag = {}
 	w.box.selected, w.box.drag = 0, {}
 	w.thumbs.navigating = false
+	w.keyboard.canvas_active = false
 	w.format.selection, w.format.typing = {}, nil
 	return true
 }

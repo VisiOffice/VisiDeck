@@ -34,6 +34,9 @@ Box_Edit :: struct {
 select_frame :: proc(w: ^Window, id: dagda.Object_Id, leave_text := false) {
 	w.box.multi.count, w.box.multi.moving = 0, false
 	w.box.selected = id
+	if id != 0 {
+		w.keyboard.canvas_active = true
+	}
 	selection := w.format.selection
 	if selection.active {
 		field, ok := field_snapshot(w, selection.id)
@@ -193,6 +196,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	case .Press:
 		if ev.target_id == w.slide_id {
 			select_frame(w, 0, true)
+			w.keyboard.canvas_active = true
 			m.marquee, m.start, m.end = true, ev.point, ev.point
 			return true
 		}
@@ -200,6 +204,9 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		edge := ev.region
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
 		if edge == .Interior {
+			if is_title(w, target_id) {
+				w.keyboard.canvas_active = false
+			}
 			clear_selection := b.selected != 0 && (target_id == w.slide_id || is_title(w, target_id))
 			if clear_selection {
 				b.selected = 0
@@ -267,6 +274,7 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	if moved { w.format.typing=nil; w.appearance.pending_family=nil }
 	if !selection.active { w.box.ending_edit = 0; return moved }
 	w.thumbs.navigating = false
+	w.keyboard.canvas_active = false
 	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)
 	if ok && (field.object.id != w.box.selected || w.box.multi.count > 1) {
@@ -300,7 +308,11 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
-	if key == .Escape && w.box.selected != 0 && origin == .Local { select_frame(w, 0); return true }
+	if key == .Escape && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
+		select_frame(w, 0)
+		w.keyboard.canvas_active = false
+		return true
+	}
 	if w.box.selected == 0 || w.box.drag.target.id != 0 || w.file.prompt != .None ||
 	   (mods != {} && mods != {.Shift}) {
 		return false
