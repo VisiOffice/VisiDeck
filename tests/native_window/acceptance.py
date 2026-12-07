@@ -56,7 +56,7 @@ CONTEXT_OUTLINE = (164, 136, 255)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, drop_file: Path | None = None, url_log_file: Path | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -65,8 +65,6 @@ class Window:
             opened += ["--test-add-slide", str(add_file)]
         if save_as_file:
             opened += ["--test-save-as", str(save_as_file)]
-        if drop_file:
-            opened += ["--test-drop", str(drop_file)]
         if url_log_file:
             opened += ["--test-url-log", str(url_log_file)]
         self.add_file = add_file
@@ -5725,11 +5723,63 @@ def check_notes_pane(binary: Path, normal: Path, client: Path, sock: Path, captu
     print("[notes pane] toggle (status bar + View > Notes), 16:9 shrink, placeholder, typing/undo/redo, Present hide, PPTX export, save/reopen, and crash recovery passed")
 
 
+def check_word_editing(binary: Path, client: Path, sock: Path, capture: Path) -> None:
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def exercise(role, prefix):
+        w.click(*middle(agent.one(role)))
+        w.key("ctrl+a")
+        words = "one café three"
+        w.control("clipboard " + (prefix + words).replace("\n", r"\n"))
+        w.key("ctrl+v")
+
+        def expect(text):
+            actual = agent.one(role)["text"]
+            assert actual == prefix + text, (role, actual, prefix + text)
+
+        expect(words)
+        w.key("home")
+        w.text("[")
+        w.key("end")
+        w.text("]")
+        expect("[one café three]")
+        w.key("ctrl+z", 2)
+        expect(words)
+        w.key("ctrl+end")
+        before = agent.status()
+        w.key("ctrl+left")
+        w.key("ctrl+backspace")
+        expect("one three")
+        assert agent.status() == (before[0] + 1, before[1] + 1)
+        w.key("home")
+        w.key("ctrl+right")
+        w.key("ctrl+delete")
+        expect("one")
+        assert agent.status() == (before[0] + 2, before[1] + 2)
+        w.key("ctrl+z")
+        expect("one three")
+        w.key("ctrl+z")
+        expect(words)
+
+    try:
+        exercise(HEADLINE_ROLE, "")
+        exercise(BODY_ROLE, "First line\n")
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        exercise(NOTES_ROLE, "First line\n")
+        click_command(w, agent, agent.one("insert.text_box"))
+        x, y = middle(agent.one(SLIDE_ROLE))
+        w.click(x, y)
+        exercise("slide.text_box", "First line\n")
+    finally:
+        w.close()
+    print("[word editing] word movement, deletion and line Home/End passed in all four fields")
+
+
 def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     fixtures = Path(__file__).resolve().parents[1] / "fixtures"
     png_path = fixtures / "shape-tile.png"
     jpg_path = fixtures / "shape-tile.jpg"
-    drop_file = tmp / "drop-trigger"
     save_as_file = tmp / "drop-save-as"
     saved_vdeck = tmp / "dropped-pictures.vdeck"
     bad_file = tmp / "unsupported.txt"
@@ -5738,21 +5788,8 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
     with big_file.open("wb") as fh:
         fh.truncate(25_000_001)
 
-    # Confirm the production binary rejects --test-drop.
-    bad_cli = subprocess.run([str(normal), "--test-drop", str(drop_file)], capture_output=True, text=True)
-    assert bad_cli.returncode == 2, bad_cli
-
     agent = Agent(client, sock)
-    w = Window(binary, sock, capture, save_as_file=save_as_file, drop_file=drop_file)
-
-    def trigger(cmd: str) -> None:
-        pending = drop_file.with_suffix(".writing")
-        pending.write_text(cmd, encoding="utf-8")
-        pending.rename(drop_file)
-        deadline = time.monotonic() + 5.0
-        while drop_file.exists():
-            assert time.monotonic() < deadline, f"drop trigger not consumed: {cmd}"
-            time.sleep(0.01)
+    w = Window(binary, sock, capture, save_as_file=save_as_file)
 
     def wait_until(probe, what: str, timeout: float = 5.0):
         deadline = time.monotonic() + timeout
@@ -5783,7 +5820,7 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         # 1. Drop PNG near top-left of slide 0 -> inserted at drop point, clamped inside slide.
         drop_x = sheet["x"] + 24.0
         drop_y = sheet["y"] + 20.0
-        trigger(f"drop {drop_x:.2f} {drop_y:.2f} {png_path}")
+        w.control(f"drop {drop_x:.2f} {drop_y:.2f} {png_path}")
         pics0 = wait_until(lambda: pictures_count(1), "1 picture on slide 0")
         b0 = pics0[0]["bounds"]
         assert abs(b0["x"] - sheet["x"]) < 2.0 and abs(b0["y"] - sheet["y"]) < 2.0, (b0, sheet)
@@ -5796,7 +5833,7 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         assert len(rows) == 2
         tx, ty = middle(rows[1])
         rev_before_thumb = agent.status()[0]
-        trigger(f"drop {tx:.2f} {ty:.2f} {jpg_path}")
+        w.control(f"drop {tx:.2f} {ty:.2f} {jpg_path}")
         wait_until(lambda: agent.status()[0] == rev_before_thumb + 1, "thumbnail drop revision")
         w.click(*middle(rows[1]))
         pics1 = wait_until(lambda: pictures_count(1), "1 picture on slide 1")
@@ -5809,29 +5846,52 @@ def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, cap
         w.settle()
         command("view.slide_sorter")
         rev_before_sorter = agent.status()[0]
-        trigger(f"drop 10.00 500.00 {png_path}")
+        w.control(f"drop 10.00 500.00 {png_path}")
         wait_until(lambda: agent.status()[0] == rev_before_sorter + 1, "sorter drop revision")
         command("view.slide_sorter")
         wait_until(lambda: pictures_count(2), "2 pictures on slide 0 after sorter drop")
 
         # 4. Paste the SAME PNG centred -> 3 pictures on slide 0, Undo/Redo in one step each.
-        trigger(f"paste {png_path}")
+        before_paste = agent.status()
+        w.control(f"clipboard-file image/png {png_path}")
+        w.key("ctrl+v")
         pics_after_paste = wait_until(lambda: pictures_count(3), "3 pictures on slide 0 after paste")
+        assert agent.status() == (before_paste[0] + 1, before_paste[1] + 1)
         bp = pics_after_paste[2]["bounds"]
+        assert abs((bp["y"] + bp["height"] / 2) - (sheet["y"] + sheet["height"] / 2)) < 2.0
         assert abs((bp["x"] + bp["width"] / 2) - (sheet["x"] + sheet["width"] / 2)) < 2.0, (bp, sheet)
         w.key("ctrl+z")
         wait_until(lambda: pictures_count(2), "2 pictures after undo")
         w.key("ctrl+shift+z")
         wait_until(lambda: pictures_count(3), "3 pictures after redo")
 
+        # The menu and shortcut share placement and history. An active text field
+        # keeps image-only paste out of the deck.
+        w.control(f"clipboard-file image/jpeg {jpg_path}")
+        command("edit.paste")
+        pasted = wait_until(lambda: pictures_count(4), "JPEG from Edit > Paste")[-1]
+        assert pasted["bounds"] == b1  # same JPEG as the centered thumbnail drop
+        w.key("ctrl+z")
+        wait_until(lambda: pictures_count(3), "one undo removed the pasted JPEG")
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.click(*middle(agent.one(NOTES_ROLE)))
+        before_text = agent.one(NOTES_ROLE)["text"]
+        untouched = agent.status()
+        w.key("ctrl+v")
+        w.settle()
+        assert agent.status() == untouched and agent.one(NOTES_ROLE)["text"] == before_text
+        assert len(agent.elements("shape.picture")) == 3
+
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+
         # 5. Refuse unsupported file and oversized file with clear messages and no deck change.
         before = agent.status()
         cx, cy = middle(agent.one(SLIDE_ROLE))
-        trigger(f"drop {cx:.2f} {cy:.2f} {bad_file}")
+        w.control(f"drop {cx:.2f} {cy:.2f} {bad_file}")
         wait_until(lambda: role_text("file.message", "Choose a PNG or JPEG picture."), "unsupported picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
 
-        trigger(f"drop {cx:.2f} {cy:.2f} {big_file}")
+        w.control(f"drop {cx:.2f} {cy:.2f} {big_file}")
         wait_until(lambda: role_text(SAVE_STATUS_ROLE, "Picture exceeds the 25 MB limit."), "oversized picture message")
         assert agent.status() == before and len(agent.elements("shape.picture")) == 3
 
@@ -6126,6 +6186,7 @@ def main() -> int:
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)
         check_notes_pane(binary, normal, client, sock, capture_dir, tmp)
+        check_word_editing(binary, client, sock, capture_dir)
         check_picture_drop(binary, normal, client, sock, capture_dir, tmp)
         check_help_menu(binary, normal, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")

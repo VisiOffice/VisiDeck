@@ -81,6 +81,9 @@ Use **Insert** to add a rectangle, ellipse, line, or PNG or JPEG picture. Drag a
 shape to move it or drag a handle to resize it. **Edit > Bring Forward** and
 **Send Backward** move it one place in the drawing order. **Edit > Delete**
 removes the selected shape. Each operation can be undone with **Ctrl+Z**.
+Drop a PNG or JPEG on the slide to place it there, or on a thumbnail to center
+it on that slide. With no text field focused, Ctrl+V or **Edit > Paste** centers
+a clipboard picture on the selected slide. Each insertion takes one undo step.
 Pictures are embedded, so the deck travels with its images.
 
 **Never lose work.** About two seconds after your last edit, VisiDeck writes a

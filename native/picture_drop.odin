@@ -1,6 +1,4 @@
-// Picture insertion from OS file drops (Dagda App.on_file_drop) and image
-// payloads (shared by Insert > Picture…, file drops, and future clipboard
-// image paste once dagda-framework/dagda#214 adds host image clipboard access).
+// Insert PNG and JPEG pictures from files and the clipboard.
 package main
 
 import "core:os"
@@ -111,6 +109,34 @@ insert_picture_file :: proc(
 		return false, true
 	}
 	return insert_picture_bytes(w, slide, bytes, centered, drop_x, drop_y, actor)
+}
+
+// Dagda routes the Paste shortcut here when a text editor did not consume it.
+clipboard_picture_type :: proc(w: ^Window) -> string {
+	if w.presenting || w.file.prompt != .None || w.choosing != .None || w.selected == 0 ||
+	   sdlhost.current_text_command_state().has_field {
+		return ""
+	}
+	for mime in ([2]string{sdlhost.MIME_IMAGE_PNG, sdlhost.MIME_IMAGE_JPEG}) {
+		if sdlhost.has_clipboard_data(mime) { return mime }
+	}
+	return ""
+}
+
+paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	mime := clipboard_picture_type(w)
+	if mime == "" { return false }
+	bytes, ok := sdlhost.clipboard_data(mime)
+	if !ok {
+		file_set_message(w, "Could not read the clipboard picture.")
+		return true
+	}
+	defer delete(bytes)
+	return picture_paste_bytes(w, bytes, actor)
+}
+
+window_paste :: proc(data: rawptr) -> bool {
+	return paste_clipboard_picture((^Window)(data), PERSON)
 }
 
 // picture_paste_bytes inserts a PNG/JPEG image payload centred on the active

@@ -13,7 +13,7 @@ import deck "../deck"
 TEST_ADD_SLIDE :: #config(VISIDECK_TEST_ADD_SLIDE, false)
 
 when TEST_ADD_SLIDE {
-	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-drop <file>] [--test-url-log <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
+	USAGE :: "usage: visideck [<document>] [--open <document>] [--test-add-slide <file>] [--test-save-as <file>] [--test-url-log <file>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 } else {
 	USAGE :: "usage: visideck [<document>] [--open <document>] [--size WxH] [--socket <socket-path>] [--control-stdin]"
 }
@@ -24,7 +24,6 @@ when TEST_ADD_SLIDE {
 parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file: string, host_args: [dynamic]string, ok: bool) {
 	host_args = make([dynamic]string, 0, len(args))
 	when TEST_ADD_SLIDE {
-		test_drop_file = ""
 		test_url_log_file = ""
 	}
 	for i := 0; i < len(args); i += 1 {
@@ -38,9 +37,6 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 			}
 			if args[i] == SAVE_AS_FLAG {
 				value = &save_as_file
-			}
-			if args[i] == DROP_FLAG {
-				value = &test_drop_file
 			}
 			if args[i] == URL_LOG_FLAG {
 				value = &test_url_log_file
@@ -153,8 +149,8 @@ run :: proc() -> int {
 	defer save_as_detach()
 	file_attach(&app, rawptr(&window))
 	when TEST_ADD_SLIDE {
-		if add_file != "" || test_drop_file != "" {
-			return run_with_add_trigger(app, opts, &window, add_file, test_drop_file)
+		if add_file != "" {
+			return run_with_add_trigger(app, opts, &window, add_file)
 		}
 	}
 	return sdlhost.run(app, opts)

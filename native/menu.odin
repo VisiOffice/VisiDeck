@@ -314,6 +314,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
 	case .Cut, .Copy, .Paste:
 		state := sdlhost.current_text_command_state()
+		if command == .Paste && !state.has_field { return clipboard_picture_type(w) != "" }
 		return state.has_field && !state.composing && (command == .Paste ? state.has_clipboard : state.has_selection)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Smaller_Text, .Larger_Text:
@@ -481,7 +482,9 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return list_command(w, command, action_actor(origin))
 	case .Cut: return sdlhost.invoke_text_command(.Cut)
 	case .Copy: return sdlhost.invoke_text_command(.Copy)
-	case .Paste: return sdlhost.invoke_text_command(.Paste)
+	case .Paste:
+		if sdlhost.current_text_command_state().has_field { return sdlhost.invoke_text_command(.Paste) }
+		return paste_clipboard_picture(w, action_actor(origin))
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
