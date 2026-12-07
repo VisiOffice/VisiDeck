@@ -33,6 +33,8 @@ DOCUMENT_EXTENSION :: ".vdeck"
 LEGACY_DOCUMENT_EXTENSION :: ".visideck"
 
 PICTURE_FILTERS := [1]sdl.DialogFileFilter{{name="PNG or JPEG picture", pattern="png;jpg;jpeg"}}
+PNG_SAVE_FILTERS := [1]sdl.DialogFileFilter{{name = "PNG picture", pattern = "png"}}
+JPEG_SAVE_FILTERS := [1]sdl.DialogFileFilter{{name = "JPEG picture", pattern = "jpg;jpeg"}}
 DOCUMENT_FILTERS := [1]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}}
 OPEN_FILTERS := [2]sdl.DialogFileFilter{{name = "VisiDeck document", pattern = "vdeck;visideck"}, {name = "PowerPoint text import", pattern = "pptx"}}
 PDF_EXPORT_FILTERS := [1]sdl.DialogFileFilter{{name = "PDF document", pattern = "pdf"}}
@@ -91,10 +93,29 @@ chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
 		if current != "" {
 			return strings.concatenate({stem, ".pptx"}, context.temp_allocator)
 		}
-	case .Picture: return ""
+	case .Picture, .Change_Picture, .Save_Picture: return ""
 	case .Open, .None:
 	}
 	return current
+}
+
+save_picture_suggestion :: proc(current, ext: string) -> string {
+	if ext == "" { return "" }
+	if i := strings.last_index_byte(current, '/'); i >= 0 {
+		return strings.concatenate({current[:i+1], "Picture", ext}, context.temp_allocator)
+	}
+	return strings.concatenate({"Picture", ext}, context.temp_allocator)
+}
+
+save_picture_destination :: proc(path, ext: string) -> string {
+	if path == "" || ext == "" || strings.has_suffix(path, "/") || os.is_dir(path) {
+		return path
+	}
+	cur_ext := os.ext(path)
+	if strings.equal_fold(cur_ext, ext) || (ext == ".jpg" && strings.equal_fold(cur_ext, ".jpeg")) {
+		return path
+	}
+	return strings.concatenate({path, ext}, context.temp_allocator)
 }
 
 // Apply the default extension only to an actual Save As filename. A directory
@@ -114,8 +135,15 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	}
 	parent := sdl.GetKeyboardFocus()
 	switch w.choosing {
-	case .Picture:
+	case .Picture, .Change_Picture:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(PICTURE_FILTERS[:]), len(PICTURE_FILTERS), nil, false)
+	case .Save_Picture:
+		ext := shape_picture_extension(w, w.shapes.picture_target)
+		filters := ext == ".jpg" ? JPEG_SAVE_FILTERS[:] : PNG_SAVE_FILTERS[:]
+		if suggested := save_picture_suggestion(current, ext); suggested != "" {
+			start = strings.clone_to_cstring(suggested, context.temp_allocator)
+		}
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(filters), i32(len(filters)), start)
 	case .Open:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(OPEN_FILTERS[:]), len(OPEN_FILTERS), start, false)
 	case .Save, .Guard_Save:
@@ -169,6 +197,14 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 		w.choosing = .None
 		if failed { file_set_message(w, "Could not show the picture chooser.") }
 		else if chosen { shape_picture_chosen(w, path) }
+	case .Change_Picture:
+		w.choosing = .None
+		if failed { file_set_message(w, "Could not show the picture chooser.") }
+		else if chosen { shape_change_picture_chosen(w, path) }
+	case .Save_Picture:
+		w.choosing = .None
+		if failed { file_set_message(w, "Could not show the file chooser.") }
+		else if chosen { shape_save_picture_chosen(w, path) }
 	case .Open:
 		w.choosing = .None
 		if failed {

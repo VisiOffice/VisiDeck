@@ -11,6 +11,7 @@ Shape_View :: struct {
 	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
 	picture_slide: deck.Slide_Id,
+	picture_target: dagda.Object_Id,
 	picture_too_large: bool,
 	picture_error_revision: dagda.Revision,
 	picture_actor: deck.Actor,
@@ -37,6 +38,22 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 
 shape_picture_chosen :: proc(w: ^Window, path: string) {
 	_, _ = insert_picture_file(w, w.shapes.picture_slide, path, true, 0, 0, w.shapes.picture_actor)
+}
+
+shape_picture_extension :: proc(w: ^Window, target_id: dagda.Object_Id) -> string {
+	_, sh, _ := deck.find_shape(w.doc, target_id)
+	if sh == nil || sh.kind != .Picture { return "" }
+	pic := deck.picture_by_hash(w.doc, sh.image)
+	if pic == nil || len(pic.bytes) == 0 { return "" }
+	return deck.picture_extension(pic.bytes)
+}
+
+shape_change_picture_chosen :: proc(w: ^Window, path: string) {
+	_, _ = replace_picture_file(w, w.shapes.picture_target, path, w.shapes.picture_actor)
+}
+
+shape_save_picture_chosen :: proc(w: ^Window, path: string) {
+	_ = save_picture_file(w, w.shapes.picture_target, path)
 }
 
 shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {

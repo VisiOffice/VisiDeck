@@ -73,6 +73,36 @@ insert_picture_bytes :: proc(
 	return true, true
 }
 
+read_picture_file :: proc(w: ^Window, path: string) -> (bytes: []u8, ok: bool) {
+	f, err := os.open(path)
+	if err != nil {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return nil, false
+	}
+	defer os.close(f)
+	size, size_err := os.file_size(f)
+	if size_err != nil || size < 0 {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return nil, false
+	}
+	if size > deck.MAX_PICTURE_BYTES {
+		w.shapes.picture_too_large = true
+		w.shapes.picture_error_revision = w.doc.revision
+		file_set_message(w, "")
+		return nil, false
+	}
+	data := make([]u8, int(size))
+	if n, read_err := os.read_at(f, data, 0); n != len(data) || read_err != nil {
+		delete(data)
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not read the picture.")
+		return nil, false
+	}
+	return data, true
+}
+
 // insert_picture_file reads a file from disk, refusing unreadable, oversized
 // (> MAX_PICTURE_BYTES) or non-PNG/JPEG files without changing the deck.
 insert_picture_file :: proc(
@@ -83,33 +113,113 @@ insert_picture_file :: proc(
 	drop_x, drop_y: i32,
 	actor := PERSON,
 ) -> (changed: bool, reported: bool) {
-	f, err := os.open(path)
-	if err != nil {
-		w.shapes.picture_too_large = false
-		file_set_message(w, "Could not read the picture.")
+	bytes, ok := read_picture_file(w, path)
+	if !ok {
 		return false, true
 	}
-	defer os.close(f)
-	size, size_err := os.file_size(f)
-	if size_err != nil || size < 0 {
-		w.shapes.picture_too_large = false
-		file_set_message(w, "Could not read the picture.")
-		return false, true
-	}
-	if size > deck.MAX_PICTURE_BYTES {
+	defer delete(bytes)
+	return insert_picture_bytes(w, slide, bytes, centered, drop_x, drop_y, actor)
+}
+
+// replace_picture_bytes validates and replaces an existing picture in place
+// as one undo step, keeping its frame (aspect-fitted) and layer order.
+replace_picture_bytes :: proc(
+	w: ^Window,
+	target_id: dagda.Object_Id,
+	bytes: []u8,
+	actor := PERSON,
+) -> (changed: bool, reported: bool) {
+	if len(bytes) > deck.MAX_PICTURE_BYTES {
 		w.shapes.picture_too_large = true
 		w.shapes.picture_error_revision = w.doc.revision
 		file_set_message(w, "")
 		return false, true
 	}
-	bytes := make([]u8, int(size))
-	defer delete(bytes)
-	if n, read_err := os.read_at(f, bytes, 0); n != len(bytes) || read_err != nil {
+	if !deck.picture_format_ok(bytes) {
 		w.shapes.picture_too_large = false
-		file_set_message(w, "Could not read the picture.")
+		file_set_message(w, "Choose a PNG or JPEG picture.")
 		return false, true
 	}
-	return insert_picture_bytes(w, slide, bytes, centered, drop_x, drop_y, actor)
+	s, sh, _ := deck.find_shape(w.doc, target_id)
+	if s == nil || sh == nil || sh.kind != .Picture {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not replace the picture.")
+		return false, true
+	}
+	res := deck.replace_picture(w.doc, {id = target_id, base_revision = sh.revision}, bytes, actor)
+	if res.err == .Picture_Too_Large {
+		w.shapes.picture_too_large = true
+		w.shapes.picture_error_revision = w.doc.revision
+		file_set_message(w, "")
+		return false, true
+	}
+	if res.err == .Invalid_Position {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Choose a PNG or JPEG picture.")
+		return false, true
+	}
+	if res.err != .None {
+		w.shapes.picture_too_large = false
+		file_set_message(w, "Could not replace the picture.")
+		return false, true
+	}
+	w.shapes.picture_too_large = false
+	file_set_message(w, "")
+	if s.id == w.selected && (actor == PERSON || w.box.multi.count <= 1) {
+		w.thumbs.navigating = false
+		select_frame(w, target_id)
+	}
+	return res.changed, true
+}
+
+// replace_picture_file reads a replacement PNG/JPEG from disk and updates the
+// target picture in place in one undo step.
+replace_picture_file :: proc(
+	w: ^Window,
+	target_id: dagda.Object_Id,
+	path: string,
+	actor := PERSON,
+) -> (changed: bool, reported: bool) {
+	bytes, ok := read_picture_file(w, path)
+	if !ok {
+		return false, true
+	}
+	defer delete(bytes)
+	return replace_picture_bytes(w, target_id, bytes, actor)
+}
+
+// save_picture_file writes the picture's stored bytes verbatim to path
+// (adding the matching extension when needed) without re-encoding or editing
+// the deck.
+save_picture_file :: proc(w: ^Window, target_id: dagda.Object_Id, path: string) -> Save_Error {
+	_, sh, _ := deck.find_shape(w.doc, target_id)
+	if sh == nil || sh.kind != .Picture {
+		file_set_message(w, "Could not save the picture.")
+		return .Write_Failed
+	}
+	pic := deck.picture_by_hash(w.doc, sh.image)
+	if pic == nil || len(pic.bytes) == 0 {
+		file_set_message(w, "Could not save the picture.")
+		return .Write_Failed
+	}
+	ext := deck.picture_extension(pic.bytes)
+	if ext == "" {
+		file_set_message(w, "Could not save the picture.")
+		return .Invalid_Picture
+	}
+	dest := save_picture_destination(path, ext)
+	exists, perm, inspect_err := save_inspect(dest)
+	if inspect_err != .None {
+		file_set_message(w, save_error_message(inspect_err))
+		return inspect_err
+	}
+	err := save_atomic_bytes(dest, pic.bytes, exists, perm)
+	if err != .None {
+		file_set_message(w, save_error_message(err))
+		return err
+	}
+	file_set_message(w, "")
+	return .None
 }
 
 // Dagda routes the Paste shortcut here when a text editor did not consume it.

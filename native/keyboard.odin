@@ -33,9 +33,9 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Select_All, Go_To_Slide, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Go_To_Slide, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Change_Picture = "picture.change", .Save_As_Picture = "picture.save_as", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Change_Picture = "Change Picture…", .Save_As_Picture = "Save as Picture…", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
 
 MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS)
 KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
@@ -167,6 +167,10 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor
 		} else if op == .Edit_Text {
 			active = editor && !w.sorter.active && object_can_edit_text(w, active_box(w))
+		} else if op == .Change_Picture {
+			active = editor && !w.sorter.active && object_can_change_picture(w, active_box(w))
+		} else if op == .Save_As_Picture {
+			active = editor && !w.sorter.active && object_can_save_picture(w, active_box(w))
 		} else if op < .Black {
 			active = editor && !w.sorter.active
 		} else {
@@ -312,6 +316,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return next_text_field(w)
 		case .Edit_Text:
 			return edit_text_object(w, active_box(w))
+		case .Change_Picture:
+			return change_picture_object(w, active_box(w), action_actor(inv.origin))
+		case .Save_As_Picture:
+			return save_picture_object(w, active_box(w))
 		case .Go_To_Slide:
 			n, ok := strconv.parse_int(inv.arg)
 			if !ok || n < 1 || n > w.doc.count { return false }
@@ -548,6 +556,8 @@ palette_sync_info :: proc(w: ^Window) {
 			cat = "Slide"
 		} else if op == .Edit_Text {
 			reason = "Select a text box or placeholder first"
+		} else if op == .Change_Picture || op == .Save_As_Picture {
+			reason = "Select a picture first"
 		} else if op >= .Black {
 			cat = "Present"
 			reason = "Available in Present mode"

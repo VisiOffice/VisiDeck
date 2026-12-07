@@ -507,8 +507,14 @@ as Format > Shape Fill and Shape Outline), and Delete. Commands that do not
 apply to the object (such as Cut, Delete, Fill and Outline on placeholders, or
 Paste when the object clipboard is empty) stay visible in disabled form.
 Rectangles, ellipses and lines share the same menu without Edit Text (with
-Fill and Outline enabled as applicable), while pictures keep their existing
-five-item menu.
+Fill and Outline enabled as applicable). Right-clicking a picture opens its
+context menu: Cut, Copy, Paste, **Change Picture…**, **Save as Picture…**,
+**Bring to Front ▸**, **Send to Back ▸**, **Align ▸**, **Fill Slide**, and
+Delete. Change Picture replaces the image in the same frame (fitting the new
+image's proportions and resetting any off-slide crop) in one undo step, and
+Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
+file extension. Both commands are also available from the command palette
+(`picture.change`, `picture.save_as`).
 
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose

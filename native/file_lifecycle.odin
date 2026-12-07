@@ -57,6 +57,8 @@ File_Pending :: enum {
 Chooser_Mode :: enum {
 	None,
 	Picture,
+	Change_Picture,
+	Save_Picture,
 	Open,
 	Save,
 	Guard_Save,

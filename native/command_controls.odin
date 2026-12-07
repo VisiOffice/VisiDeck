@@ -13,7 +13,7 @@ Aux :: enum {
 	Guard_Save, Guard_Discard, Guard_Cancel, Restore, Discard, Later, Help_Close, Help_Copy,
 	Close_Appearance, New_Layout, Add_Layout,
 	Row_Duplicate, Row_Up, Row_Down, Row_Delete,
-	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Delete,
+	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Change_Picture, Object_Save_As_Picture, Object_Delete,
 	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill,
 }
 AUX_NAMES := [Aux]string{
@@ -25,7 +25,7 @@ AUX_NAMES := [Aux]string{
 	.New_Layout="slide.new_layout_menu", .Add_Layout="slide.add_layout",
 	.Row_Duplicate="outline.duplicate_slide", .Row_Up="outline.move_up", .Row_Down="outline.move_down", .Row_Delete="outline.delete_slide",
 	.Object_Cut="object.cut", .Object_Copy="object.copy", .Object_Paste="object.paste",
-	.Object_Edit_Text="object.context_edit_text", .Object_Delete="object.delete",
+	.Object_Edit_Text="object.context_edit_text", .Object_Change_Picture="object.change_picture", .Object_Save_As_Picture="object.save_as_picture", .Object_Delete="object.delete",
 	.Object_Front="object.bring_to_front", .Object_Back="object.send_to_back", .Object_Forward="object.bring_forward",
 	.Object_Backward="object.send_backward", .Object_Center="object.center_on_slide", .Object_Middle="object.middle_on_slide",
 	.Object_Fill="object.fill_slide",
@@ -39,7 +39,7 @@ AUX_LABELS := [Aux]string{
 	.New_Layout="Choose layout for new slide", .Add_Layout="Add slide with layout",
 	.Row_Duplicate="Duplicate slide", .Row_Up="Move slide up", .Row_Down="Move slide down", .Row_Delete="Delete slide",
 	.Object_Cut="Cut object", .Object_Copy="Copy object", .Object_Paste="Paste object",
-	.Object_Edit_Text="Edit object text", .Object_Delete="Delete object",
+	.Object_Edit_Text="Edit object text", .Object_Change_Picture="Change picture", .Object_Save_As_Picture="Save as picture", .Object_Delete="Delete object",
 	.Object_Front="Bring to front", .Object_Back="Send to back", .Object_Forward="Bring forward",
 	.Object_Backward="Send backward", .Object_Center="Center on slide", .Object_Middle="Middle on slide",
 	.Object_Fill="Fill slide",
@@ -117,6 +117,8 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	sel_headline := sel != nil ? headline_id(w, sel.title.info.id) : 0
 	has_text_field := sdlhost.current_text_command_state().has_field
 	edit_text_global := !w.sorter.active && object_can_edit_text(w, active_box(w))
+	change_pic_global := !w.sorter.active && object_can_change_picture(w, active_box(w))
+	save_pic_global := !w.sorter.active && object_can_save_picture(w, active_box(w))
 	bind_object :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, global_action: string, global_enabled: bool, aux_op: Aux, arg: string) {
 		if item.info.id == 0 { return }
 		if !item.enabled || global_enabled {
@@ -134,19 +136,16 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		obj_slot += 1
 		for item, i in slot.top[:slot.top_count] {
 			#partial switch slot.top_ops[i] {
-			case .Cut:       bind_object(k, item, action_name(.Cut), command_available(w, .Cut), .Object_Cut, arg)
-			case .Copy:      bind_object(k, item, action_name(.Copy), command_available(w, .Copy), .Object_Copy, arg)
-			case .Paste:     bind_object(k, item, action_name(.Paste), command_available(w, .Paste) && !has_text_field, .Object_Paste, arg)
-			case .Edit_Text: bind_object(k, item, EXTRA_NAMES[.Edit_Text], edit_text_global, .Object_Edit_Text, arg)
-			case .Delete:    bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
-			case .Front:     bind_object(k, item, action_name(.Front), command_available(w, .Front), .Object_Front, arg)
-			case .Back:      bind_object(k, item, action_name(.Back), command_available(w, .Back), .Object_Back, arg)
-			case .Forward:   bind_object(k, item, action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
-			case .Backward:  bind_object(k, item, action_name(.Backward), command_available(w, .Backward), .Object_Backward, arg)
-			case .Fill_Slide:bind_object(k, item, action_name(.Fill_Slide), command_available(w, .Fill_Slide), .Object_Fill, arg)
+			case .Cut:             bind_object(k, item, action_name(.Cut), command_available(w, .Cut), .Object_Cut, arg)
+			case .Copy:            bind_object(k, item, action_name(.Copy), command_available(w, .Copy), .Object_Copy, arg)
+			case .Paste:           bind_object(k, item, action_name(.Paste), command_available(w, .Paste) && !has_text_field, .Object_Paste, arg)
+			case .Edit_Text:       bind_object(k, item, EXTRA_NAMES[.Edit_Text], edit_text_global, .Object_Edit_Text, arg)
+			case .Change_Picture:  bind_object(k, item, EXTRA_NAMES[.Change_Picture], change_pic_global, .Object_Change_Picture, arg)
+			case .Save_As_Picture: bind_object(k, item, EXTRA_NAMES[.Save_As_Picture], save_pic_global, .Object_Save_As_Picture, arg)
+			case .Fill_Slide:      bind_object(k, item, action_name(.Fill_Slide), command_available(w, .Fill_Slide), .Object_Fill, arg)
+			case .Delete:          bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
 			}
 		}
-		if slot.kind == .Picture { continue }
 		bind_object(k, slot.front_sub[0], action_name(.Front), command_available(w, .Front), .Object_Front, arg)
 		bind_object(k, slot.front_sub[1], action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
 		bind_object(k, slot.back_sub[0], action_name(.Back), command_available(w, .Back), .Object_Back, arg)
