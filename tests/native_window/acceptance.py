@@ -7468,6 +7468,292 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
     print("[object menu] text box, placeholder, and shape context menu (submenus, Edit Text, Copy/Paste, Delete, shortcuts, undo) passed")
 
 
+def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Issue #44: picture right-click menu with Change Picture, Save as Picture, submenus, Fill Slide, Copy/Paste, and Delete."""
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    png_path = fixtures / "shape-tile.png"
+    jpg_path = fixtures / "shape-tile.jpg"
+    png_bytes = png_path.read_bytes()
+    jpg_bytes = jpg_path.read_bytes()
+
+    doc = tmp / "picture-menu.vdeck"
+    write_document(doc, [(1, 2, "")])
+    choice = tmp / "picture-menu-choice"
+    choice.write_text(str(png_path))
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def actions_map() -> dict[str, dict]:
+        return {a["name"]: a for a in raw("actions")["actions"]}
+
+    def visible_menu_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    def set_rect(obj_id: int, x: int, y: int, width: int, height: int) -> None:
+        code, edits = agent.call("edits", str(obj_id))
+        assert code == 0, edits
+        code, res = agent.call("commit", str(obj_id), "set_rect", str(edits["revision"]),
+                               "rect", str(x), str(y), str(width), str(height))
+        assert code == 0, res
+        w.settle()
+
+    try:
+        command("slide.layout")
+        command("layout.blank")
+        command("insert.rectangle")
+        rect = agent.one("shape.rectangle")
+        rect_id = rect["id"]
+        command("insert.picture")
+        pic = agent.one("shape.picture")
+        pic_id = pic["id"]
+
+        # Place rect top-left and picture lower-right (not centered) so they don't overlap.
+        # Picture was inserted second so it is at the top layer.
+        set_rect(rect_id, 400_000, 400_000, 1_500_000, 1_000_000)
+        set_rect(pic_id, 2_200_000, 1_600_000, 4_000_000, 2_000_000)
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        pic = agent.one("shape.picture")
+        rect = agent.one("shape.rectangle")
+
+        # Select rect so the picture is NOT selected (picture is at top layer).
+        w.click(*middle(rect))
+        w.settle()
+        assert agent.one("box.frame")["canvas_bounds"] == rect["canvas_bounds"]
+        acts = actions_map()
+        assert not acts["picture.change"]["enabled"]
+        assert not acts["picture.save_as"]["enabled"]
+
+        # 1. Right-click picture while rect is selected: verify exact 10 items, disabled states, submenus.
+        w.right_click(*middle(pic))
+        w.settle()
+        items = visible_menu_items()
+        assert [e["role"] for e in items] == [
+            "object.cut", "object.copy", "object.paste",
+            "object.change_picture", "object.save_as_picture",
+            "object.bring_to_front_menu", "object.send_to_back_menu",
+            "object.align_menu", "object.fill_slide", "object.delete",
+        ], [e["role"] for e in items]
+        by_role = {e["role"]: e for e in items}
+        assert by_role["object.cut"]["kind"] == "button"
+        assert by_role["object.copy"]["kind"] == "button"
+        assert by_role["object.paste"]["kind"] == "label"  # empty object clipboard
+        assert by_role["object.change_picture"]["kind"] == "button"
+        assert by_role["object.save_as_picture"]["kind"] == "button"
+        assert by_role["object.bring_to_front_menu"]["kind"] == "label" and by_role["object.bring_to_front_menu"].get("submenu")
+        assert by_role["object.send_to_back_menu"]["kind"] == "button" and by_role["object.send_to_back_menu"].get("submenu")
+        assert by_role["object.align_menu"]["kind"] == "button" and by_role["object.align_menu"].get("submenu")
+        assert by_role["object.fill_slide"]["kind"] == "button"
+        assert by_role["object.delete"]["kind"] == "button"
+        w.key("escape")
+        w.settle()
+
+        # Select picture: shortcuts shown on context menu items and command palette actions enabled.
+        w.click(*middle(pic))
+        w.settle()
+        acts = actions_map()
+        assert acts["picture.change"]["enabled"]
+        assert acts["picture.save_as"]["enabled"]
+        w.right_click(*middle(pic))
+        w.settle()
+        by_role = {e["role"]: e for e in visible_menu_items()}
+        for act_name, role, expected_key in (
+            ("edit.cut", "object.cut", "Ctrl+X"),
+            ("edit.copy", "object.copy", "Ctrl+C"),
+            ("edit.paste", "object.paste", "Ctrl+V"),
+            ("selection.delete", "object.delete", "Delete"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+        w.key("escape")
+        w.settle()
+
+        # 2. Submenu command (Align -> Center on Slide) while rect is selected: selects picture and runs in 1 undo step.
+        w.click(*middle(rect))
+        w.settle()
+        pic_before = agent.one("shape.picture")
+        status_before = agent.status()
+        w.right_click(*middle(pic_before))
+        w.settle()
+        align_row = next(e for e in visible_menu_items() if e["role"] == "object.align_menu")
+        w.click(*middle(align_row))
+        w.settle()
+        center_item = next(e for e in visible_menu_items() if e["role"] == "object.center_on_slide")
+        w.click(*middle(center_item))
+        w.settle()
+        pic_centered = agent.one("shape.picture")
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        assert agent.one("box.frame")["canvas_bounds"] == pic_centered["canvas_bounds"]
+        assert abs((pic_centered["bounds"]["x"] + pic_centered["bounds"]["width"] / 2) - (slide["x"] + slide["width"] / 2)) < 2
+        w.key("ctrl+z")
+        w.settle()
+        assert abs(agent.one("shape.picture")["bounds"]["x"] - pic_before["bounds"]["x"]) < 1
+
+        # Send to Back submenu command via right-click while rect is selected -> moves picture to bottom (Send to Back disabled).
+        w.click(*middle(rect))
+        w.settle()
+        w.right_click(*middle(pic_before))
+        w.settle()
+        back_row = next(e for e in visible_menu_items() if e["role"] == "object.send_to_back_menu")
+        w.click(*middle(back_row))
+        w.settle()
+        back_item = next(e for e in visible_menu_items() if e["role"] == "object.send_to_back")
+        w.click(*middle(back_item))
+        w.settle()
+        order = [e["id"] for e in agent.elements() if e["role"] in ("shape.picture", "shape.rectangle")]
+        assert order == [pic_id, rect_id], order
+        w.right_click(*middle(pic_before))
+        w.settle()
+        by_role = {e["role"]: e for e in visible_menu_items()}
+        assert by_role["object.bring_to_front_menu"]["kind"] == "button"
+        assert by_role["object.send_to_back_menu"]["kind"] == "label"
+        w.key("escape")
+        w.settle()
+        w.key("ctrl+z")
+        w.settle()
+        order = [e["id"] for e in agent.elements() if e["role"] in ("shape.picture", "shape.rectangle")]
+        assert order == [rect_id, pic_id], order
+
+        # 3. Save as Picture… (PNG) while rect is selected writes exact PNG bytes with .png extension and no deck edit.
+        w.click(*middle(rect))
+        w.settle()
+        out_png_stem = tmp / "saved-picture-png"
+        out_png = tmp / "saved-picture-png.png"
+        choice.write_text(str(out_png_stem))
+        status_before = agent.status()
+        w.right_click(*middle(pic_before))
+        w.settle()
+        save_row = next(e for e in visible_menu_items() if e["role"] == "object.save_as_picture")
+        w.click(*middle(save_row))
+        await_state(lambda: out_png.exists() and out_png.stat().st_size == len(png_bytes), "saved PNG bytes")
+        assert out_png.read_bytes() == png_bytes
+        assert agent.status() == status_before
+
+        # 4. Change Picture… rejects non-PNG/JPEG with message and leaves deck unchanged.
+        bad_file = tmp / "not-a-picture.txt"
+        bad_file.write_text("definitely not an image")
+        choice.write_text(str(bad_file))
+        w.right_click(*middle(pic_before))
+        w.settle()
+        change_row = next(e for e in visible_menu_items() if e["role"] == "object.change_picture")
+        w.click(*middle(change_row))
+        await_state(lambda: any("PNG or JPEG" in (e.get("text") or "") for e in agent.elements()), "invalid picture message")
+        assert agent.status() == status_before
+
+        # 5. Change Picture… with JPEG replaces image in place (same ID, fitted in frame, 1 undo step).
+        w.click(*middle(rect))
+        w.settle()
+        choice.write_text(str(jpg_path))
+        w.right_click(*middle(pic_before))
+        w.settle()
+        change_row = next(e for e in visible_menu_items() if e["role"] == "object.change_picture")
+        w.click(*middle(change_row))
+        await_state(lambda: agent.status() == (status_before[0] + 1, status_before[1] + 1), "change picture committed")
+        pic_changed = agent.one("shape.picture")
+        assert pic_changed["id"] == pic_id
+        # Fitted inside the original frame.
+        pb, cb = pic_before["bounds"], pic_changed["bounds"]
+        assert cb["x"] >= pb["x"] - 1 and cb["y"] >= pb["y"] - 1
+        assert cb["x"] + cb["width"] <= pb["x"] + pb["width"] + 1
+        assert cb["y"] + cb["height"] <= pb["y"] + pb["height"] + 1
+
+        # Save as Picture… now writes exact JPEG bytes with .jpg extension.
+        out_jpg_stem = tmp / "saved-picture-jpg"
+        out_jpg = tmp / "saved-picture-jpg.jpg"
+        choice.write_text(str(out_jpg_stem))
+        w.right_click(*middle(pic_changed))
+        w.settle()
+        save_row = next(e for e in visible_menu_items() if e["role"] == "object.save_as_picture")
+        w.click(*middle(save_row))
+        await_state(lambda: out_jpg.exists() and out_jpg.stat().st_size == len(jpg_bytes), "saved JPEG bytes")
+        assert out_jpg.read_bytes() == jpg_bytes
+
+        # Saving the deck drops the replaced PNG's bytes when nothing else uses them.
+        w.key("ctrl+s")
+        w.settle()
+        saved_doc = doc.read_bytes()
+        assert jpg_bytes in saved_doc and png_bytes not in saved_doc
+
+        # Ctrl+Z undoes Change Picture in one step, restoring the PNG frame and bytes.
+        w.key("ctrl+z")
+        w.settle()
+        pic_restored = agent.one("shape.picture")
+        assert abs(pic_restored["bounds"]["width"] - pb["width"]) < 1
+        assert abs(pic_restored["bounds"]["height"] - pb["height"]) < 1
+        out_png2 = tmp / "saved-after-undo.png"
+        choice.write_text(str(out_png2))
+        w.right_click(*middle(pic_restored))
+        w.settle()
+        w.click(*middle(next(e for e in visible_menu_items() if e["role"] == "object.save_as_picture")))
+        await_state(lambda: out_png2.exists() and out_png2.stat().st_size == len(png_bytes), "restored PNG bytes")
+        assert out_png2.read_bytes() == png_bytes
+
+        # 6. Fill Slide via picture context menu, undone in 1 step.
+        status_before = agent.status()
+        w.right_click(*middle(pic_restored))
+        w.settle()
+        w.click(*middle(next(e for e in visible_menu_items() if e["role"] == "object.fill_slide")))
+        w.settle()
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        filled = agent.one("shape.picture")["bounds"]
+        assert abs(filled["width"] - slide["width"]) < 2 and abs(filled["height"] - slide["height"]) < 2
+        w.key("ctrl+z")
+        w.settle()
+        assert abs(agent.one("shape.picture")["bounds"]["width"] - pb["width"]) < 1
+
+        # 7. Copy -> Paste -> Delete via picture context menu, each 1 undo step.
+        pic_now = agent.one("shape.picture")
+        w.right_click(*middle(pic_now))
+        w.settle()
+        w.click(*middle(next(e for e in visible_menu_items() if e["role"] == "object.copy")))
+        w.settle()
+        w.right_click(*middle(pic_now))
+        w.settle()
+        paste_row = next(e for e in visible_menu_items() if e["role"] == "object.paste")
+        assert paste_row["kind"] == "button"
+        status_before = agent.status()
+        w.click(*middle(paste_row))
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 2
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 1
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 2
+
+        # Delete the pasted picture via right-click while rect is selected.
+        pasted = agent.elements("shape.picture")[-1]
+        w.click(*middle(rect))
+        w.settle()
+        status_before = agent.status()
+        w.right_click(*middle(pasted))
+        w.settle()
+        w.click(*middle(next(e for e in visible_menu_items() if e["role"] == "object.delete")))
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 1
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 2
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[picture menu] picture context menu (submenus, Change Picture, Save as Picture, Fill Slide, Copy/Paste, Delete, shortcuts, undo) passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -7690,6 +7976,7 @@ def main() -> int:
         check_placeholder_frames(binary, client, sock, capture_dir, tmp)
         check_dagda_v011_keyboard(binary, client, sock, capture_dir, tmp)
         check_text_box_context_menu(binary, client, sock, capture_dir, tmp)
+        check_picture_context_menu(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
