@@ -1326,6 +1326,8 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 			rows    = palette_slide_rows,
 			info    = w.palette != nil ? w.palette.info[:] : nil,
 		},
+		key_tips              = w.palette != nil ? w.palette.key_tips[:] : nil,
+		menu_access_keys      = w.palette != nil ? w.palette.access_keys[:] : nil,
 		spell_check           = {targets=w.editable[:], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
 		on_undo               = window_undo,
 		on_redo               = window_redo,

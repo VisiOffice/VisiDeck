@@ -37,12 +37,53 @@ Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Select_Al
 EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
 EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
 
+MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS)
+KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
+
+MENU_ACCESS_KEYS :: [Menu]rune{
+	.File    = 'f',
+	.Edit    = 'e',
+	.View    = 'v',
+	.Slide   = 's',
+	.Insert  = 'i',
+	.Design  = 'd',
+	.Format  = 'o',
+	.Arrange = 'a',
+	.Help    = 'h',
+}
+
+LAYOUT_ACCESS_KEYS :: [len(LAYOUT_PRESETS)]rune{'t', 'c', 's', 'b'}
+
+// Toolbar KeyTips stay disjoint from top-level menu mnemonics (F,E,V,S,I,D,O,A,H).
+TOOLBAR_KEY_TIPS :: [len(TOOLBAR_COMMANDS)]string{
+	"Z",  // Undo
+	"Y",  // Redo
+	"N",  // Add Slide
+	"P",  // Present
+	"TB", // Bold
+	"TI", // Italic
+	"TU", // Underline
+	"TL", // Align Left
+	"TC", // Align Center
+	"TR", // Align Right
+	"TM", // Bullets
+	"TN", // Increase Indent
+	"TD", // Decrease Indent
+	"GF", // Bring to Front
+	"GB", // Send to Back
+	"GW", // Bring Forward
+	"GD", // Send Backward
+	"GS", // Fill Slide
+}
+
 Palette_Storage :: struct {
-	modes:      [2]sdlhost.Palette_Mode,
-	info:       [len(Command) + len(NAVIGATION) + len(Extra_Action) + len(LAYOUT_PRESETS)]sdlhost.Palette_Action_Info,
-	rows:       [deck.MAX_SLIDES]sdlhost.Palette_Row,
-	row_labels: [deck.MAX_SLIDES][96]u8,
-	row_args:   [deck.MAX_SLIDES][8]u8,
+	modes:       [2]sdlhost.Palette_Mode,
+	info:        [len(Command) + len(NAVIGATION) + len(Extra_Action) + len(LAYOUT_PRESETS)]sdlhost.Palette_Action_Info,
+	rows:        [deck.MAX_SLIDES]sdlhost.Palette_Row,
+	row_labels:  [deck.MAX_SLIDES][96]u8,
+	row_args:    [deck.MAX_SLIDES][8]u8,
+	access_keys: [MENU_ACCESS_KEY_COUNT]sdlhost.Menu_Access_Key,
+	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
 Keyboard :: struct {
@@ -145,6 +186,7 @@ keyboard_sync :: proc(w: ^Window) {
 	}
 	aux_sync(w,n,editor)
 	palette_sync_info(w)
+	mnemonics_sync(w)
 	for id, i in w.editable { k.contexts[i] = {id, "text"} }
 	_, start, end := outline_page(w)
 	for i in 0..<OUTLINE_PAGE_SIZE {
@@ -304,6 +346,120 @@ palette_init :: proc(w: ^Window) {
 		{prefix = ":", label = "Go to slide: type a slide number or title", action = "slide.go"},
 		{prefix = ">", label = "Commands", commands = true},
 	}
+}
+
+command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
+	switch cmd {
+	// File
+	case .New:                   return 'n'
+	case .Open:                  return 'o'
+	case .Save:                  return 's'
+	case .Save_As:               return 'a'
+	case .Export_PDF:            return 'p'
+	case .Export_PPTX:           return 'w'
+	// Edit
+	case .Undo:                  return 'u'
+	case .Redo:                  return 'r'
+	case .Cut:                   return 't'
+	case .Copy:                  return 'c'
+	case .Paste:                 return 'p'
+	case .Paste_Plain:           return 'l'
+	case .Shape_Delete:          return 'd'
+	case .Duplicate_Box:         return 'b'
+	// View
+	case .Toggle_Toolbar:        return 't'
+	case .Toggle_Notes:          return 'n'
+	case .Present:               return 'p'
+	case .Present_First:         return 'f'
+	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
+	// Slide
+	case .Add_Slide:             return 'a'
+	case .Duplicate:             return 'p'
+	case .Move_Up:               return 'u'
+	case .Move_Down:             return 'w'
+	case .Delete:                return 'd'
+	case .Layout:                return 'l'
+	case .Reset:                 return 'r'
+	// Insert
+	case .Rectangle:             return 'r'
+	case .Ellipse:               return 'e'
+	case .Line:                  return 'l'
+	case .Picture:               return 'p'
+	case .Text_Box:              return 't'
+	// Design
+	case .Office_Light:          return 'l'
+	case .Office_Dark:           return 'd'
+	case .Slate:                 return 's'
+	case .Ocean:                 return 'o'
+	case .Sand:                  return 'a'
+	case .Default_Font:          return 'f'
+	// Format
+	case .Bold:                  return 'b'
+	case .Italic:                return 'i'
+	case .Underline:             return 'u'
+	case .Align_Left:            return 'l'
+	case .Align_Center:          return 'c'
+	case .Align_Right:           return 'r'
+	case .Bullets:               return 't'
+	case .Increase_Indent:       return 'n'
+	case .Decrease_Indent:       return 'd'
+	case .Smaller_Text:          return 's'
+	case .Larger_Text:           return 'g'
+	case .Font_Family:           return 'f'
+	case .Point_Size:            return 'p'
+	case .Text_Color:            return 'e'
+	case .Shape_Fill:            return 'h'
+	case .Shape_Outline:         return 'o'
+	// Arrange
+	case .Front:                 return 'f'
+	case .Back:                  return 'k'
+	case .Forward:               return 'w'
+	case .Backward:              return 'd'
+	case .Fill_Slide:            return 's'
+	case .Center_On_Slide:       return 'c'
+	case .Middle_On_Slide:       return 'm'
+	case .Align_Left_Edge:       return 'l'
+	case .Align_Right_Edge:      return 'r'
+	case .Align_Top:             return 't'
+	case .Align_Bottom:          return 'b'
+	case .Distribute_Horizontal: return 'h'
+	case .Distribute_Vertical:   return 'v'
+	// Help
+	case .Getting_Started:       return 'g'
+	case .Keyboard_Shortcuts:    return 'k'
+	case .Report_Problem:        return 'r'
+	case .About:                 return 'a'
+	}
+	return 0
+}
+
+mnemonics_sync :: proc(w: ^Window) {
+	if w.palette == nil { return }
+	ak := &w.palette.access_keys
+	n := 0
+	menu_keys := MENU_ACCESS_KEYS
+	for menu in Menu {
+		ak[n] = {target = .Menu, menu_index = int(menu), key = menu_keys[menu]}
+		n += 1
+	}
+	for cmd in Command {
+		ak[n] = {target = .Item, item_id = command_id(w, cmd)^, key = command_access_key(w, cmd)}
+		n += 1
+	}
+	layout_keys := LAYOUT_ACCESS_KEYS
+	for item, i in w.slide_layout.items {
+		ak[n] = {target = .Item, item_id = item.info.id, key = layout_keys[i]}
+		n += 1
+	}
+
+	kt := &w.palette.key_tips
+	tips := TOOLBAR_KEY_TIPS
+	cmds := TOOLBAR_COMMANDS
+	for cmd, i in cmds {
+		kt[i] = {id = w.toolbar_ids[i], keys = tips[i], action = action_name(cmd)}
+	}
+	kt[len(TOOLBAR_COMMANDS)] = {id = w.chrome.layout_btn_id, keys = "L", action = AUX_NAMES[.New_Layout]}
+	kt[len(TOOLBAR_COMMANDS) + 1] = {id = w.status_notes_id, keys = "M", action = action_name(.Toggle_Notes)}
 }
 
 command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
