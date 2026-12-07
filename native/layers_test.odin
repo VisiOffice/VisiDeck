@@ -659,3 +659,60 @@ test_picture_context_menu_change_save_clipboard_submenus_and_undo :: proc(t: ^te
 	testing.expect(t, undo_for_author(w, PERSON))
 	testing.expect(t, deck.layer_index(s, pic_id) >= 0)
 }
+
+// Dagda scans every App.submenus entry per menu row, so submenu blocks are
+// packed and capped; objects past the cap get top-level arrange items that
+// still run against the right-clicked object.
+@(test)
+test_object_context_menu_flat_past_submenu_cap :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.test_object_clipboard = []u8{}
+	defer cleanup_test_object_clipboard(w)
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	ids: [OBJECT_SUBMENU_OBJECTS + 2]dagda.Object_Id
+	for &id in ids {
+		err: deck.Error
+		id, err = deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+		testing.expect_value(t, err, deck.Error.None)
+	}
+	window_canvas(w)
+	testing.expect_value(t, len(w.menus.objects.submenus), 1 + OBJECT_SUBMENU_OBJECTS*OBJECT_SUBMENU_COUNT)
+
+	submenu_rows, flat_rows := 0, 0
+	for id in ids {
+		m, ok := find_object_menu(w, id)
+		testing.expect(t, ok)
+		parent, has_parent := find_menu_item(m.items, "object.bring_to_front_menu")
+		if has_parent {
+			_, bound := find_submenu_items(w, parent.info.id)
+			testing.expect(t, bound)
+			submenu_rows += 1
+		} else {
+			_, has_forward := find_menu_item(m.items, "object.bring_forward")
+			testing.expect(t, has_forward)
+			flat_rows += 1
+		}
+	}
+	// Title and body take two of the packed blocks before the rectangles.
+	testing.expect(t, flat_rows > 0)
+	testing.expect_value(t, submenu_rows + flat_rows, len(ids))
+
+	// A flat row's Send to Back runs against its own object.
+	target: dagda.Object_Id
+	for id in ids {
+		m, _ := find_object_menu(w, id)
+		if _, flat := find_menu_item(m.items, "object.bring_forward"); flat { target = id; break }
+	}
+	m, _ := find_object_menu(w, target)
+	back, has_back := find_menu_item(m.items, "object.send_to_back")
+	testing.expect(t, has_back)
+	changed, handled := menu_context_action(w, back.info.id, .Local)
+	testing.expect(t, handled)
+	testing.expect(t, changed)
+	s = deck.slide_by_id(&f.doc, w.selected)
+	testing.expect_value(t, deck.layer_index(s, target), 0)
+}

@@ -144,8 +144,15 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 			case .Save_As_Picture: bind_object(k, item, EXTRA_NAMES[.Save_As_Picture], save_pic_global, .Object_Save_As_Picture, arg)
 			case .Fill_Slide:      bind_object(k, item, action_name(.Fill_Slide), command_available(w, .Fill_Slide), .Object_Fill, arg)
 			case .Delete:          bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
+			case .Front:           bind_object(k, item, action_name(.Front), command_available(w, .Front), .Object_Front, arg)
+			case .Forward:         bind_object(k, item, action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
+			case .Back:            bind_object(k, item, action_name(.Back), command_available(w, .Back), .Object_Back, arg)
+			case .Backward:        bind_object(k, item, action_name(.Backward), command_available(w, .Backward), .Object_Backward, arg)
+			case .Center_On_Slide: bind_object(k, item, action_name(.Center_On_Slide), command_available(w, .Center_On_Slide), .Object_Center, arg)
+			case .Middle_On_Slide: bind_object(k, item, action_name(.Middle_On_Slide), command_available(w, .Middle_On_Slide), .Object_Middle, arg)
 			}
 		}
+		if slot.flat { continue }
 		bind_object(k, slot.front_sub[0], action_name(.Front), command_available(w, .Front), .Object_Front, arg)
 		bind_object(k, slot.front_sub[1], action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
 		bind_object(k, slot.back_sub[0], action_name(.Back), command_available(w, .Back), .Object_Back, arg)
