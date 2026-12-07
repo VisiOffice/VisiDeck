@@ -4518,6 +4518,126 @@ def await_state(predicate, description, timeout=6):
         time.sleep(0.015)
 
 
+def check_key_dispatch(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    from unittest.mock import patch
+
+    config = tmp / "keyboard-config"
+    keymap = config / "visideck" / "keymap.json"
+    keymap.parent.mkdir(parents=True)
+    with patch.dict(os.environ, XDG_CONFIG_HOME=str(config), DAGDA_SPELL_PROVIDER="bundled"):
+        w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply["ok"], reply
+        return reply
+
+    def action(name):
+        return next(a for a in raw("actions")["actions"] if a["name"] == name)
+
+    def press(key):
+        w.key(key)
+        w.settle()
+
+    def position(n, total):
+        await_state(lambda: agent.one("status.position")["text"] == f"Slide {n} of {total}", "slide position")
+
+    try:
+        position(1, 2)
+        assert action("deck.add_slide")["keys"] == "Ctrl+M"
+        press("ctrl+m")
+        position(3, 3)
+        press("ctrl+d")
+        position(4, 4)
+        for _ in range(8):
+            press("ctrl+m")
+        position(12, 12)
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        press("ctrl+a")
+        w.text("Last slide")
+        press("f5")
+        await_state(lambda: agent.one("present.title")["text"] == "Quarterly results", "F5 from start")
+        for key, color in (("b", (0, 0, 0)), ("w", (255, 255, 255))):
+            press(key)
+            blank = agent.one("present.blank")["bounds"]
+            frame = w.screenshot("present-blank-" + key)
+            x, y = middle({"bounds": blank})
+            pixels = list(frame.pixels(dict(x=int(x), y=int(y), width=1, height=1)))
+            assert pixels[0][2] == color, pixels
+        press("w")
+        assert agent.any("present.title")
+        press("1")
+        press("2")
+        press("enter")
+        assert agent.one("present.title")["text"] == "Last slide"
+        press("escape")
+        position(12, 12)
+        press("shift+f5")
+        assert agent.one("present.title")["text"] == "Last slide"
+        press("escape")
+
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.text("Recieve")
+        press("ctrl+a")
+        for key, role in (("ctrl+e", "center"), ("ctrl+r", "right"), ("ctrl+l", "left")):
+            press(key)
+            assert agent.one("toolbar.align_" + role)["toggle"] == "on"
+        press("ctrl+shift+period")
+        assert agent.one("toolbar.point_size")["text"] == "24"
+        press("ctrl+shift+comma")
+        assert agent.one("toolbar.point_size")["text"] == "22"
+        press("home")
+        press("shift+f10")
+        row = next(el for el in agent.elements("spelling.suggestion") if el["text"] == "Receive")
+        w.click(*middle(row))
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Receive", "spelling correction")
+        press("ctrl+z")
+        assert agent.one(BODY_ROLE)["text"] == "Recieve"
+        assert "spelling" in agent.one(HEADLINE_ROLE)
+        click_command(w, agent, agent.one(STATUS_NOTES_ROLE))
+        assert "spelling" in agent.one(NOTES_ROLE)
+
+        click_command(w, agent, agent.one("insert.rectangle"))
+        shape = lambda: agent.one("shape.rectangle")["canvas_bounds"]
+        w.click(*middle(agent.one("shape.rectangle")))
+        x0 = shape()["x"]
+        depth = agent.status()[1]
+        press("right")
+        step = shape()["x"] - x0
+        assert step > 0 and agent.status()[1] == depth + 1
+        press("shift+right")
+        assert abs(shape()["x"] - x0 - 11*step) < 0.02 and agent.status()[1] == depth + 2
+        press("ctrl+z")
+        assert abs(shape()["x"] - x0 - step) < 0.02
+
+        # #251: Dagda reserves Tab for focus traversal. Exercise the same
+        # object actions with a live user binding, including backwards.
+        keymap.write_text(json.dumps({"bindings": [
+            {"keys": "primary-m", "action": None},
+            {"keys": "alt-m", "action": "deck.add_slide"},
+            {"keys": "alt-j", "action": "object.next"},
+            {"keys": "alt-k", "action": "object.previous"},
+        ]}))
+        await_state(lambda: action("deck.add_slide")["keys"] == "Alt+M", "user keymap reload")
+        assert agent.one("toolbar.add_slide")["tooltip"]["shortcut"] == "Alt+M"
+        assert all(c["shown"] == "Alt+M" for c in action("deck.add_slide")["controls"])
+        original = agent.one("box.frame")["canvas_bounds"]
+        press("alt+j")
+        assert agent.one("box.frame")["canvas_bounds"] != original
+        press("alt+k")
+        assert agent.one("box.frame")["canvas_bounds"] == original
+        press("ctrl+m")
+        position(12, 12)
+        press("alt+m")
+        position(13, 13)
+        raw("perform", action="deck.duplicate_slide")
+        position(13, 14)  # driver edits preserve the person's selection
+    finally:
+        w.close()
+    print("[key dispatch] editor, Present, spelling, named actions and live keymap passed")
+
+
 def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     # The two coloured ranges contain identical glyphs. Their painted widths
     # distinguish proportional and monospaced faces even in a thumbnail.
@@ -6407,6 +6527,7 @@ def main() -> int:
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
+        check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
