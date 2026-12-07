@@ -359,6 +359,7 @@ Window :: struct {
 	elements:   []dagda.Canvas_Element,
 	position_buf: [32]u8,
 	debug_status_buf: [64]u8,
+	test_object_clipboard: Maybe([]u8),
 }
 
 // Match the previous frame by title ID so a reorder keeps the headline
@@ -536,12 +537,7 @@ sync_view_ids :: proc(w: ^Window) {
 	for id in view[:n] {
 		assign(id, &next, &used)
 	}
-	for &items in w.menus.objects.items {
-		for &item in items { keep(&item.info.id, &used) }
-	}
-	for &items in w.menus.objects.items {
-		for &item in items { assign(&item.info.id, &next, &used) }
-	}
+	object_menus_sync_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	thumbnail_namespace(w, used)
 }
@@ -609,6 +605,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.file.combined = storage.combined[:]
 	w.menus.rows = storage.objects.rows[:]
 	w.menus.objects = &storage.objects
+	w.keyboard.controls = storage.controls[:]
 	w.palette = &storage.palette
 	palette_init(w)
 	w.span_storage = &storage.box_spans
@@ -1335,7 +1332,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		menu_checks           = w.menus.checks[:],
 		dropdowns=w.appearance.dropdowns[:], on_dropdown=appearance_dropdown,
 		color_pickers=w.appearance.pickers[:], on_color=appearance_color,
-		submenus              = w.slide_layout.submenus[:],
+		submenus              = w.menus.objects.submenus[:],
 		text_placeholders     = w.placeholders[:],
 		typing_styles         = w.format.typing_entry[:],
 		menu_shortcuts        = w.shortcuts[:],

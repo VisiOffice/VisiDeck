@@ -12,6 +12,7 @@
   {"keys": "tab", "action": "object.next"},
   {"keys": "shift-tab", "action": "object.previous"},
   {"keys": "primary-enter", "action": "slide.next_placeholder"},
+  {"keys": "f2", "action": "object.edit_text"},
   {"keys": "b", "action": "present.black"},
   {"keys": "w", "action": "present.white"},
   {"keys": "enter", "action": "present.jump"},

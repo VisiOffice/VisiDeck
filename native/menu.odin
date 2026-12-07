@@ -297,7 +297,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		state := sdlhost.current_text_command_state()
 		if !state.has_field {
 			if command == .Paste_Plain { return false }
-			if command == .Paste { return sdl.HasClipboardData(OBJECT_MIME) || clipboard_picture_type(w) != "" }
+			if command == .Paste { return object_clipboard_has_data(w) || clipboard_picture_type(w) != "" }
 			if w.box.selected != 0 { return command == .Copy || len(selected_objects(w)) > 1 || layer_command_available(w, w.box.selected, .Shape_Delete) }
 		}
 		return state.has_field && !state.composing && (command == .Paste || command == .Paste_Plain ? state.has_clipboard : state.has_selection)
@@ -482,7 +482,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return sdlhost.invoke_text_command(.Copy)
 	case .Paste:
 		if sdlhost.current_text_command_state().has_field { return sdlhost.invoke_text_command(.Paste) }
-		if origin == .Local && sdl.HasClipboardData(OBJECT_MIME) { return paste_selection(w) }
+		if origin == .Local && object_clipboard_has_data(w) { return paste_selection(w) }
 		return paste_clipboard_picture(w, action_actor(origin))
 	case .Paste_Plain:
 		return paste_plain_text(w)
@@ -601,17 +601,12 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 	if id == 0 {
 		return false, false
 	}
-	for row, slot in w.menus.rows {
+	if obj_changed, obj_handled := object_menu_action(w, id, origin); obj_handled {
+		return obj_changed, true
+	}
+	for row, slot in w.menus.rows[:2*OUTLINE_PAGE_SIZE] {
 		for item, i in row.items {
 			if item.info.id == id {
-				if slot >= 2*OUTLINE_PAGE_SIZE {
-					s := deck.slide_by_id(w.doc, w.selected)
-					target := row.target_id
-					if target == headline_id(w, s.title.info.id) { target = s.title.info.id }
-					select_frame(w, target)
-					commands := ARRANGE_COMMANDS
-					return run_layer_command(w, target, commands[i], action_actor(origin)), true
-				}
 				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
 				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
 			}

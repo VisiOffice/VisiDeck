@@ -22,9 +22,19 @@ object_clipboard_cleanup :: proc "c" (userdata: rawptr) {
 	free(p, p.allocator)
 }
 
-copy_selection :: proc(w: ^Window) -> bool {
-	data, err := deck.copy_objects(w.doc, w.selected, selected_objects(w))
+object_clipboard_has_data :: proc(w: ^Window) -> bool {
+	if buf, ok := w.test_object_clipboard.?; ok { return len(buf) > 0 }
+	return sdl.HasClipboardData(OBJECT_MIME)
+}
+
+copy_object_ids :: proc(w: ^Window, ids: []dagda.Object_Id) -> bool {
+	data, err := deck.copy_objects(w.doc, w.selected, ids)
 	if err != .None { return false }
+	if prev, ok := w.test_object_clipboard.?; ok {
+		delete(prev)
+		w.test_object_clipboard = data
+		return true
+	}
 	p := new(Clipboard_Objects)
 	p^ = {data, context.allocator}
 	types := [1]cstring{OBJECT_MIME}
@@ -35,13 +45,25 @@ copy_selection :: proc(w: ^Window) -> bool {
 	return true
 }
 
-paste_selection :: proc(w: ^Window) -> bool {
-	size: uint
-	data := sdl.GetClipboardData(OBJECT_MIME, &size)
-	if data == nil { return false }
-	defer sdl.free(data)
+copy_selection :: proc(w: ^Window) -> bool {
+	return copy_object_ids(w, selected_objects(w))
+}
+
+paste_selection :: proc(w: ^Window, actor := PERSON) -> bool {
+	payload: []u8
+	sdl_data: rawptr
+	if buf, ok := w.test_object_clipboard.?; ok {
+		if len(buf) == 0 { return false }
+		payload = buf
+	} else {
+		size: uint
+		sdl_data = sdl.GetClipboardData(OBJECT_MIME, &size)
+		if sdl_data == nil { return false }
+		payload = mem.ptr_to_bytes((^u8)(sdl_data), int(size))
+	}
+	defer if sdl_data != nil { sdl.free(sdl_data) }
 	ids: [deck.MAX_LAYERS]dagda.Object_Id
-	n, err := deck.paste_objects(w.doc, w.selected, mem.ptr_to_bytes((^u8)(data), int(size)), PERSON, ids[:])
+	n, err := deck.paste_objects(w.doc, w.selected, payload, actor, ids[:])
 	if err != .None { return false }
 	select_frame(w, ids[0], true)
 	w.box.multi.count = n

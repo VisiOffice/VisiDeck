@@ -18,6 +18,7 @@ CHROME_LABELS_START :: LAYER_STYLES
 // page; neither changing page nor dragging resizes these buffers.
 Canvas_Storage :: struct {
 	objects:       Object_Menus,
+	controls:      [KEYBOARD_CONTROLS_CAP]sdlhost.Action_Control,
 	palette:       Palette_Storage,
 	picture_views: Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,

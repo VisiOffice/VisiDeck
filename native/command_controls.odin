@@ -13,7 +13,8 @@ Aux :: enum {
 	Guard_Save, Guard_Discard, Guard_Cancel, Restore, Discard, Later, Help_Close, Help_Copy,
 	Close_Appearance, New_Layout, Add_Layout,
 	Row_Duplicate, Row_Up, Row_Down, Row_Delete,
-	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Fill,
+	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Delete,
+	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill,
 }
 AUX_NAMES := [Aux]string{
 	.Previous_Page="outline.page_up", .Next_Page="outline.page_down", .Open_Tile="sorter.open", .Select_Slide="outline.select",
@@ -23,8 +24,11 @@ AUX_NAMES := [Aux]string{
 	.Help_Close=ROLE_HELP_CLOSE, .Help_Copy=ROLE_HELP_COPY, .Close_Appearance="appearance.close",
 	.New_Layout="slide.new_layout_menu", .Add_Layout="slide.add_layout",
 	.Row_Duplicate="outline.duplicate_slide", .Row_Up="outline.move_up", .Row_Down="outline.move_down", .Row_Delete="outline.delete_slide",
+	.Object_Cut="object.cut", .Object_Copy="object.copy", .Object_Paste="object.paste",
+	.Object_Edit_Text="object.context_edit_text", .Object_Delete="object.delete",
 	.Object_Front="object.bring_to_front", .Object_Back="object.send_to_back", .Object_Forward="object.bring_forward",
-	.Object_Backward="object.send_backward", .Object_Fill="object.fill_slide",
+	.Object_Backward="object.send_backward", .Object_Center="object.center_on_slide", .Object_Middle="object.middle_on_slide",
+	.Object_Fill="object.fill_slide",
 }
 AUX_LABELS := [Aux]string{
 	.Previous_Page="Previous page", .Next_Page="Next page", .Open_Tile="Open slide", .Select_Slide="Select slide",
@@ -34,11 +38,14 @@ AUX_LABELS := [Aux]string{
 	.Help_Close="Close", .Help_Copy="Copy build ID", .Close_Appearance="Close formatting options",
 	.New_Layout="Choose layout for new slide", .Add_Layout="Add slide with layout",
 	.Row_Duplicate="Duplicate slide", .Row_Up="Move slide up", .Row_Down="Move slide down", .Row_Delete="Delete slide",
+	.Object_Cut="Cut object", .Object_Copy="Copy object", .Object_Paste="Paste object",
+	.Object_Edit_Text="Edit object text", .Object_Delete="Delete object",
 	.Object_Front="Bring to front", .Object_Back="Send to back", .Object_Forward="Bring forward",
-	.Object_Backward="Send backward", .Object_Fill="Fill slide",
+	.Object_Backward="Send backward", .Object_Center="Center on slide", .Object_Middle="Middle on slide",
+	.Object_Fill="Fill slide",
 }
 
-AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+deck.MAX_LAYERS*len(ARRANGE_COMMANDS)
+AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
 
 aux_bind :: proc(k: ^Keyboard, op: Aux, id: dagda.Object_Id, enabled: bool, arg := "") {
 	if id == 0 { return }
@@ -108,20 +115,44 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	}
 	sel := deck.slide_by_id(w.doc, w.selected)
 	sel_headline := sel != nil ? headline_id(w, sel.title.info.id) : 0
-	active := active_box(w)
-	arrange := ARRANGE_COMMANDS
-	for row, j in w.menus.rows[2*OUTLINE_PAGE_SIZE:] {
-		if len(row.items) == 0 { continue }
-		target_doc := (sel != nil && row.target_id == sel_headline) ? sel.title.info.id : row.target_id
-		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+j][:], "%d", row.target_id)
-		for item, i in row.items {
-			if target_doc != 0 && target_doc == active {
-				k.controls[k.used] = {id = item.info.id, action = action_name(arrange[i])}
-				k.used += 1
-			} else {
-				aux_bind(k, Aux(int(Aux.Object_Front)+i), item.info.id, item.enabled, arg)
+	has_text_field := sdlhost.current_text_command_state().has_field
+	edit_text_global := !w.sorter.active && object_can_edit_text(w, active_box(w))
+	bind_object :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, global_action: string, global_enabled: bool, aux_op: Aux, arg: string) {
+		if item.info.id == 0 { return }
+		if !item.enabled || global_enabled {
+			k.controls[k.used] = {id = item.info.id, action = global_action}
+			k.used += 1
+		} else {
+			aux_bind(k, aux_op, item.info.id, true, arg)
+		}
+	}
+	obj_slot := 0
+	for &slot in w.menus.objects.slots {
+		if slot.owner_id == 0 || slot.top_count == 0 { continue }
+		target_id := (sel != nil && slot.owner_id == sel.title.info.id) ? sel_headline : slot.owner_id
+		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+obj_slot][:], "%d", target_id)
+		obj_slot += 1
+		for item, i in slot.top[:slot.top_count] {
+			#partial switch slot.top_ops[i] {
+			case .Cut:       bind_object(k, item, action_name(.Cut), command_available(w, .Cut), .Object_Cut, arg)
+			case .Copy:      bind_object(k, item, action_name(.Copy), command_available(w, .Copy), .Object_Copy, arg)
+			case .Paste:     bind_object(k, item, action_name(.Paste), command_available(w, .Paste) && !has_text_field, .Object_Paste, arg)
+			case .Edit_Text: bind_object(k, item, EXTRA_NAMES[.Edit_Text], edit_text_global, .Object_Edit_Text, arg)
+			case .Delete:    bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
+			case .Front:     bind_object(k, item, action_name(.Front), command_available(w, .Front), .Object_Front, arg)
+			case .Back:      bind_object(k, item, action_name(.Back), command_available(w, .Back), .Object_Back, arg)
+			case .Forward:   bind_object(k, item, action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
+			case .Backward:  bind_object(k, item, action_name(.Backward), command_available(w, .Backward), .Object_Backward, arg)
+			case .Fill_Slide:bind_object(k, item, action_name(.Fill_Slide), command_available(w, .Fill_Slide), .Object_Fill, arg)
 			}
 		}
+		if slot.kind == .Picture { continue }
+		bind_object(k, slot.front_sub[0], action_name(.Front), command_available(w, .Front), .Object_Front, arg)
+		bind_object(k, slot.front_sub[1], action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
+		bind_object(k, slot.back_sub[0], action_name(.Back), command_available(w, .Back), .Object_Back, arg)
+		bind_object(k, slot.back_sub[1], action_name(.Backward), command_available(w, .Backward), .Object_Backward, arg)
+		bind_object(k, slot.align_sub[0], action_name(.Center_On_Slide), command_available(w, .Center_On_Slide), .Object_Center, arg)
+		bind_object(k, slot.align_sub[1], action_name(.Middle_On_Slide), command_available(w, .Middle_On_Slide), .Object_Middle, arg)
 	}
 }
 

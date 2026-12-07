@@ -33,9 +33,9 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Select_All, Go_To_Slide, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Select_All, Go_To_Slide, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
 
 MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS)
 KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
@@ -86,9 +86,11 @@ Palette_Storage :: struct {
 	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
+KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+1+AUX_CONTROLS
+
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
-	controls: [len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+1+AUX_CONTROLS]sdlhost.Action_Control,
+	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
 	contexts: [3+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
@@ -163,6 +165,8 @@ keyboard_sync :: proc(w: ^Window) {
 		active: bool
 		if op == .Go_To_Slide {
 			active = editor
+		} else if op == .Edit_Text {
+			active = editor && !w.sorter.active && object_can_edit_text(w, active_box(w))
 		} else if op < .Black {
 			active = editor && !w.sorter.active
 		} else {
@@ -306,6 +310,8 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return cycle_object(w, op == .Previous_Object ? -1 : 1)
 		case .Next_Placeholder:
 			return next_text_field(w)
+		case .Edit_Text:
+			return edit_text_object(w, active_box(w))
 		case .Go_To_Slide:
 			n, ok := strconv.parse_int(inv.arg)
 			if !ok || n < 1 || n > w.doc.count { return false }
@@ -540,6 +546,8 @@ palette_sync_info :: proc(w: ^Window) {
 		reason := ""
 		if op == .Next_Placeholder || op == .Go_To_Slide {
 			cat = "Slide"
+		} else if op == .Edit_Text {
+			reason = "Select a text box or placeholder first"
 		} else if op >= .Black {
 			cat = "Present"
 			reason = "Available in Present mode"

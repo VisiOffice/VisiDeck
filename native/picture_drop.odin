@@ -138,7 +138,7 @@ paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor) -> bool {
 
 window_paste :: proc(data: rawptr) -> bool {
 	w := (^Window)(data)
-	if sdl.HasClipboardData(OBJECT_MIME) { return paste_selection(w) }
+	if object_clipboard_has_data(w) { return paste_selection(w) }
 	return paste_clipboard_picture(w, PERSON)
 }
 

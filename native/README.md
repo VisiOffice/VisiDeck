@@ -494,8 +494,21 @@ slide (title, body, then any independent text boxes) via
 `sdlhost.request_text_focus`, placing the caret at the end of its text.
 
 Menu-bar rows, toolbar tooltips, and right-click context menus whose items map
-to a named action (such as Duplicate Slide on an outline row) show the active
-binding and follow live user keymap edits.
+to a named action (such as Duplicate Slide on an outline row, or Cut, Copy,
+Paste, Edit Text and Delete on a slide object) show the active binding and
+follow live user keymap edits.
+
+Right-clicking a text box, title or body border (or pressing Shift+F10 while
+focused on a non-misspelled word) opens its object context menu: Cut, Copy,
+Paste, Edit Text (**F2**), **Bring to Front ▸** (Bring to Front, Bring
+Forward), **Send to Back ▸** (Send to Back, Send Backward), **Align ▸** (Center
+on Slide, Middle on Slide), **Fill ▸** and **Outline ▸** (same palette choices
+as Format > Shape Fill and Shape Outline), and Delete. Commands that do not
+apply to the object (such as Cut, Delete, Fill and Outline on placeholders, or
+Paste when the object clipboard is empty) stay visible in disabled form.
+Rectangles, ellipses and lines share the same menu without Edit Text (with
+Fill and Outline enabled as applicable), while pictures keep their existing
+five-item menu.
 
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose

@@ -51,15 +51,42 @@ appearance_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
 	return
 }
 
-appearance_available :: proc(w: ^Window, k: Appearance) -> bool {
+appearance_available_for :: proc(w: ^Window, id: dagda.Object_Id, k: Appearance) -> bool {
 	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
 	if k == .Default { return true }
 	if k == .Fill || k == .Outline {
-		_, sh, _ := deck.find_shape(w.doc, w.box.selected)
+		_, sh, _ := deck.find_shape(w.doc, id)
 		return sh != nil && sh.kind != .Picture && (k == .Outline || sh.kind != .Line)
 	}
 	f, _, _ := appearance_selection(w)
 	return f != nil
+}
+
+appearance_available :: proc(w: ^Window, k: Appearance) -> bool {
+	return appearance_available_for(w, w.box.selected, k)
+}
+
+appearance_swatch_palette :: proc(theme: deck.Theme, k: Appearance) -> (colors: [9]dagda.Color, names: [9]string, count: int) {
+	p := deck.palette(theme)
+	colors = {p.title, p.body, p.accent, p.outline, p.line, p.background, {0, 0, 0, 255}, {255, 255, 255, 255}, {}}
+	names = {"Theme title", "Theme body", "Accent", "Accent outline", "Line", "Background", "Black", "White", k == .Fill ? "No Fill" : "No Outline"}
+	count = k == .Text ? 8 : 9
+	return
+}
+
+appearance_apply_shape_color :: proc(w: ^Window, id: dagda.Object_Id, k: Appearance, color: dagda.Color, actor: deck.Actor) -> (changed: bool, ok: bool) {
+	if !appearance_available_for(w, id, k) { return false, false }
+	_, sh, pos := deck.find_shape(w.doc, id)
+	if sh == nil { return false, false }
+	next := sh^
+	if k == .Fill {
+		next.fill = color
+	} else {
+		next.outline = color
+		if color.a != 0 && next.outline_width == 0 { next.outline_width = default_shape(sh.kind, w.doc.theme).outline_width }
+	}
+	res := deck.modify_shape(w.doc, {sh.id, sh.revision}, next, pos, actor)
+	return res.changed, res.err == .None
 }
 
 appearance_value :: proc(w: ^Window, k: Appearance) -> (value: deck.Character, mixed: bool) {
@@ -169,9 +196,7 @@ appearance_prepare_control :: proc(w: ^Window, k: Appearance, compact := false) 
 		if value != "Default" { label = value }
 	case .Text, .Fill, .Outline:
 		slot := int(k) - int(Appearance.Text)
-		colors := [9]dagda.Color{p.title, p.body, p.accent, p.outline, p.line, p.background, {0, 0, 0, 255}, {255, 255, 255, 255}, {}}
-		names := [9]string{"Theme title", "Theme body", "Accent", "Accent outline", "Line", "Background", "Black", "White", k == .Fill ? "No Fill" : "No Outline"}
-		count := k == .Text ? 8 : 9
+		colors, names, count := appearance_swatch_palette(w.doc.theme, k)
 		for color, i in colors[:count] {
 			a.swatches[slot][i] = {info = {id = a.ids[7 + 3 * OPTION_CAP + slot * 9 + i], role = "appearance.swatch"}, name = names[i], color = color}
 		}
@@ -311,16 +336,7 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 			} else if lo == hi { c := caret_character(w, f, lo); c.ink = ink; w.format.typing = c }
 			else if deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Ink, value = {ink = ink}}, actor).err != .None { return .Refused }
 		} else {
-			_, sh, pos := deck.find_shape(w.doc, w.box.selected)
-			if sh == nil { return .Refused }
-			next := sh^
-			if i == 1 {
-				next.fill = color
-			} else {
-				next.outline = color
-				if color.a != 0 && next.outline_width == 0 { next.outline_width = default_shape(sh.kind, w.doc.theme).outline_width }
-			}
-			if deck.modify_shape(w.doc, {sh.id, sh.revision}, next, pos, actor).err != .None { return .Refused }
+			if _, ok := appearance_apply_shape_color(w, w.box.selected, i == 1 ? .Fill : .Outline, color, actor); !ok { return .Refused }
 		}
 		return .Accepted
 	}

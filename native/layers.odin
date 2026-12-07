@@ -142,29 +142,359 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 }
 
 ARRANGE_COMMANDS :: [?]Command{.Front, .Back, .Forward, .Backward, .Fill_Slide}
+
+OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
+OBJECT_COLOR_CHOICES :: 9
+OBJECT_TOP_CAP :: 10
+OBJECT_CONTROLS_MAX :: 11
+
+Object_Menu_Kind :: enum {
+	Text,    // title, body, independent text box
+	Shape,   // rectangle, ellipse, line
+	Picture, // picture (keeps existing menu until #44)
+}
+
+Object_Menu_Action :: enum {
+	None,
+	Cut,
+	Copy,
+	Paste,
+	Edit_Text,
+	Front_Menu,
+	Front,
+	Forward,
+	Back_Menu,
+	Back,
+	Backward,
+	Align_Menu,
+	Center_On_Slide,
+	Middle_On_Slide,
+	Fill_Menu,
+	Fill_Choice,
+	Outline_Menu,
+	Outline_Choice,
+	Delete,
+	Fill_Slide,
+}
+
+Object_Menu_Slot :: struct {
+	owner_id:    dagda.Object_Id,
+	kind:        Object_Menu_Kind,
+	top_count:   int,
+	top:         [OBJECT_TOP_CAP]sdlhost.Menu_Item,
+	top_ops:     [OBJECT_TOP_CAP]Object_Menu_Action,
+	front_sub:   [2]sdlhost.Menu_Item,
+	back_sub:    [2]sdlhost.Menu_Item,
+	align_sub:   [2]sdlhost.Menu_Item,
+	fill_sub:    [OBJECT_COLOR_CHOICES]sdlhost.Menu_Item,
+	outline_sub: [OBJECT_COLOR_CHOICES]sdlhost.Menu_Item,
+}
+
 Object_Menus :: struct {
-	rows: [2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS]sdlhost.Context_Menu,
-	items: [deck.MAX_LAYERS][len(ARRANGE_COMMANDS)]sdlhost.Menu_Item,
+	rows:     [2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS]sdlhost.Context_Menu,
+	// Slot 0 holds Slide > Layout; slots 1.. hold per-object submenus.
+	submenus: [1+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
+	slots:    [deck.MAX_LAYERS]Object_Menu_Slot,
+}
+
+object_menu_kind :: proc(w: ^Window, id: dagda.Object_Id) -> Object_Menu_Kind {
+	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil {
+		return sh.kind == .Picture ? .Picture : .Shape
+	}
+	return .Text
+}
+
+object_text_focus_id :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id) -> dagda.Object_Id {
+	if s == nil || id == 0 || !deck.layer_visible(s, id) { return 0 }
+	if id == s.title.info.id { return headline_id(w, id) }
+	if id == s.body.info.id { return id }
+	if b := deck.text_box(s, id); b != nil && b.live { return id }
+	return 0
+}
+
+object_can_edit_text :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	return object_text_focus_id(w, s, id) != 0
+}
+
+edit_text_object :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	focus_id := object_text_focus_id(w, s, id)
+	if focus_id == 0 { return false }
+	w.box.multi.count, w.box.multi.moving = 0, false
+	w.box.selected = id
+	w.box.ending_edit = 0
+	w.thumbs.navigating = false
+	w.keyboard.canvas_active = false
+	_ = sdlhost.request_text_focus(focus_id)
+	return true
+}
+
+object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_Action) -> bool {
+	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || deck.layer_index(s, id) < 0 { return false }
+	switch op {
+	case .None:            return false
+	case .Cut, .Delete:    return layer_command_available(w, id, .Shape_Delete)
+	case .Copy:            return true
+	case .Paste:           return object_clipboard_has_data(w) && deck.layer_count(s) < deck.MAX_LAYERS
+	case .Edit_Text:       return object_can_edit_text(w, id)
+	case .Front_Menu, .Front:     return layer_command_available(w, id, .Front)
+	case .Forward:                return layer_command_available(w, id, .Forward)
+	case .Back_Menu, .Back:       return layer_command_available(w, id, .Back)
+	case .Backward:               return layer_command_available(w, id, .Backward)
+	case .Align_Menu, .Center_On_Slide: return layer_command_available(w, id, .Center_On_Slide)
+	case .Middle_On_Slide:              return layer_command_available(w, id, .Middle_On_Slide)
+	case .Fill_Menu, .Fill_Choice:       return appearance_available_for(w, id, .Fill)
+	case .Outline_Menu, .Outline_Choice: return appearance_available_for(w, id, .Outline)
+	case .Fill_Slide:                    return layer_command_available(w, id, .Fill_Slide)
+	}
+	return false
+}
+
+object_menu_set_item :: proc(item: ^sdlhost.Menu_Item, role, text: string, enabled: bool) {
+	item.info.role = role
+	item.text = text
+	item.enabled = enabled
 }
 
 object_menu_sync :: proc(w: ^Window) {
-	if w.sorter.active || w.presenting { return }
+	objs := w.menus.objects
+	objs.submenus[0] = w.slide_layout.submenus[0]
+	for &sub in objs.submenus[1:] { sub = {} }
+	if w.sorter.active || w.presenting {
+		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
+		return
+	}
 	s := deck.slide_by_id(w.doc, w.selected)
-	if s == nil { return }
-	for slot in 0..<deck.layer_count(s) {
-		id := deck.layer_id(s, slot)
-		if !deck.layer_visible(s, id) { continue }
-		items := &w.menus.objects.items[slot]
-		for c, i in ARRANGE_COMMANDS {
-			roles := [?]string{"object.bring_to_front","object.send_to_back","object.bring_forward","object.send_backward","object.fill_slide"}
-			items[i].info.role = roles[i]
-			items[i].text = command_label(w, c)
-			items[i].enabled = layer_command_available(w, id, c)
+	if s == nil {
+		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
+		return
+	}
+	// Release slots whose owner is no longer a visible layer on this slide,
+	// keeping every surviving object in its existing slot so item IDs stay stable.
+	for &slot in objs.slots {
+		if slot.owner_id != 0 && (deck.layer_index(s, slot.owner_id) < 0 || !deck.layer_visible(s, slot.owner_id)) {
+			slot.owner_id = 0
+			slot.top_count = 0
 		}
-		_, shape, _ := deck.find_shape(w.doc, id)
-		n := len(items)
-		if shape == nil || shape.kind != .Picture { n -= 1 }
+	}
+	_, fill_names, _ := appearance_swatch_palette(w.doc.theme, .Fill)
+	_, outline_names, _ := appearance_swatch_palette(w.doc.theme, .Outline)
+	row_idx := 0
+	for layer in 0..<deck.layer_count(s) {
+		id := deck.layer_id(s, layer)
+		if !deck.layer_visible(s, id) { continue }
+		si := -1
+		for &slot, i in objs.slots {
+			if slot.owner_id == id { si = i; break }
+		}
+		if si < 0 {
+			for &slot, i in objs.slots {
+				if slot.owner_id == 0 { si = i; slot.owner_id = id; break }
+			}
+		}
+		if si < 0 { continue }
+		slot := &objs.slots[si]
+		kind := object_menu_kind(w, id)
+		slot.kind = kind
+		for &op in slot.top_ops { op = .None }
+
+		if kind == .Picture {
+			roles := [?]string{"object.bring_to_front", "object.send_to_back", "object.bring_forward", "object.send_backward", "object.fill_slide"}
+			ops := [?]Object_Menu_Action{.Front, .Back, .Forward, .Backward, .Fill_Slide}
+			for c, i in ARRANGE_COMMANDS {
+				object_menu_set_item(&slot.top[i], roles[i], command_label(w, c), layer_command_available(w, id, c))
+				slot.top_ops[i] = ops[i]
+			}
+			slot.top_count = len(ARRANGE_COMMANDS)
+		} else {
+			n := 0
+			add_top :: proc(slot: ^Object_Menu_Slot, n: ^int, op: Object_Menu_Action, role, text: string, enabled: bool) -> dagda.Object_Id {
+				object_menu_set_item(&slot.top[n^], role, text, enabled)
+				slot.top_ops[n^] = op
+				id := slot.top[n^].info.id
+				n^ += 1
+				return id
+			}
+			add_top(slot, &n, .Cut, "object.cut", "Cut", object_menu_available(w, id, .Cut))
+			add_top(slot, &n, .Copy, "object.copy", "Copy", object_menu_available(w, id, .Copy))
+			add_top(slot, &n, .Paste, "object.paste", "Paste", object_menu_available(w, id, .Paste))
+			if kind == .Text {
+				add_top(slot, &n, .Edit_Text, "object.edit_text", "Edit Text", object_menu_available(w, id, .Edit_Text))
+			}
+			front_id := add_top(slot, &n, .Front_Menu, "object.bring_to_front_menu", "Bring to Front", object_menu_available(w, id, .Front_Menu))
+			back_id := add_top(slot, &n, .Back_Menu, "object.send_to_back_menu", "Send to Back", object_menu_available(w, id, .Back_Menu))
+			align_id := add_top(slot, &n, .Align_Menu, "object.align_menu", "Align", object_menu_available(w, id, .Align_Menu))
+			fill_id := add_top(slot, &n, .Fill_Menu, "object.fill_menu", "Fill", object_menu_available(w, id, .Fill_Menu))
+			outline_id := add_top(slot, &n, .Outline_Menu, "object.outline_menu", "Outline", object_menu_available(w, id, .Outline_Menu))
+			add_top(slot, &n, .Delete, "object.delete", "Delete", object_menu_available(w, id, .Delete))
+			slot.top_count = n
+
+			object_menu_set_item(&slot.front_sub[0], "object.bring_to_front", "Bring to Front", object_menu_available(w, id, .Front))
+			object_menu_set_item(&slot.front_sub[1], "object.bring_forward", "Bring Forward", object_menu_available(w, id, .Forward))
+			object_menu_set_item(&slot.back_sub[0], "object.send_to_back", "Send to Back", object_menu_available(w, id, .Back))
+			object_menu_set_item(&slot.back_sub[1], "object.send_backward", "Send Backward", object_menu_available(w, id, .Backward))
+			object_menu_set_item(&slot.align_sub[0], "object.center_on_slide", "Center on Slide", object_menu_available(w, id, .Center_On_Slide))
+			object_menu_set_item(&slot.align_sub[1], "object.middle_on_slide", "Middle on Slide", object_menu_available(w, id, .Middle_On_Slide))
+
+			fill_ok := object_menu_available(w, id, .Fill_Choice)
+			for i in 0..<OBJECT_COLOR_CHOICES {
+				object_menu_set_item(&slot.fill_sub[i], "object.fill", fill_names[i], fill_ok)
+			}
+			outline_ok := object_menu_available(w, id, .Outline_Choice)
+			for i in 0..<OBJECT_COLOR_CHOICES {
+				object_menu_set_item(&slot.outline_sub[i], "object.outline", outline_names[i], outline_ok)
+			}
+
+			base := 1 + si * OBJECT_SUBMENU_COUNT
+			objs.submenus[base + 0] = {item_id = front_id, items = slot.front_sub[:]}
+			objs.submenus[base + 1] = {item_id = back_id, items = slot.back_sub[:]}
+			objs.submenus[base + 2] = {item_id = align_id, items = slot.align_sub[:]}
+			objs.submenus[base + 3] = {item_id = fill_id, items = slot.fill_sub[:]}
+			objs.submenus[base + 4] = {item_id = outline_id, items = slot.outline_sub[:]}
+		}
+
 		target := id == s.title.info.id ? headline_id(w, id) : id
-		w.menus.rows[2*OUTLINE_PAGE_SIZE+slot] = {target_id = target, items = items[:n]}
+		w.menus.rows[2*OUTLINE_PAGE_SIZE+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
+		row_idx += 1
+	}
+}
+
+object_menu_run :: proc(w: ^Window, target: dagda.Object_Id, op: Object_Menu_Action, swatch_idx: int, origin: sdlhost.Action_Origin) -> bool {
+	if !object_menu_available(w, target, op) { return false }
+	actor := action_actor(origin)
+	sel_changed := w.box.selected != target || w.box.multi.count > 1
+	switch op {
+	case .None, .Front_Menu, .Back_Menu, .Align_Menu, .Fill_Menu, .Outline_Menu:
+		return false
+	case .Cut:
+		select_frame(w, target, true)
+		if !copy_object_ids(w, []dagda.Object_Id{target}) { return false }
+		changed := run_layer_command(w, target, .Shape_Delete, actor)
+		if changed { select_frame(w, 0, true) }
+		return changed
+	case .Copy:
+		select_frame(w, target, true)
+		return copy_object_ids(w, []dagda.Object_Id{target})
+	case .Paste:
+		select_frame(w, target, true)
+		return paste_selection(w, actor)
+	case .Edit_Text:
+		return edit_text_object(w, target)
+	case .Front:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Front, actor) || sel_changed
+	case .Forward:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Forward, actor) || sel_changed
+	case .Back:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Back, actor) || sel_changed
+	case .Backward:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Backward, actor) || sel_changed
+	case .Center_On_Slide:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Center_On_Slide, actor) || sel_changed
+	case .Middle_On_Slide:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Middle_On_Slide, actor) || sel_changed
+	case .Fill_Slide:
+		select_frame(w, target)
+		return run_layer_command(w, target, .Fill_Slide, actor) || sel_changed
+	case .Fill_Choice:
+		if swatch_idx < 0 || swatch_idx >= OBJECT_COLOR_CHOICES { return false }
+		select_frame(w, target)
+		colors, _, _ := appearance_swatch_palette(w.doc.theme, .Fill)
+		changed, _ := appearance_apply_shape_color(w, target, .Fill, colors[swatch_idx], actor)
+		return changed || sel_changed
+	case .Outline_Choice:
+		if swatch_idx < 0 || swatch_idx >= OBJECT_COLOR_CHOICES { return false }
+		select_frame(w, target)
+		colors, _, _ := appearance_swatch_palette(w.doc.theme, .Outline)
+		changed, _ := appearance_apply_shape_color(w, target, .Outline, colors[swatch_idx], actor)
+		return changed || sel_changed
+	case .Delete:
+		select_frame(w, target, true)
+		changed := run_layer_command(w, target, .Shape_Delete, actor)
+		if changed { select_frame(w, 0, true) }
+		return changed
+	}
+	return false
+}
+
+object_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if id == 0 || w.menus.objects == nil { return false, false }
+	for &slot in w.menus.objects.slots {
+		if slot.owner_id == 0 { continue }
+		for item, i in slot.top[:slot.top_count] {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, slot.top_ops[i], -1, origin), true
+			}
+		}
+		if slot.kind == .Picture { continue }
+		for item, i in slot.front_sub {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, i == 0 ? .Front : .Forward, -1, origin), true
+			}
+		}
+		for item, i in slot.back_sub {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, i == 0 ? .Back : .Backward, -1, origin), true
+			}
+		}
+		for item, i in slot.align_sub {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, i == 0 ? .Center_On_Slide : .Middle_On_Slide, -1, origin), true
+			}
+		}
+		for item, i in slot.fill_sub {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, .Fill_Choice, i, origin), true
+			}
+		}
+		for item, i in slot.outline_sub {
+			if item.info.id == id {
+				return object_menu_run(w, slot.owner_id, .Outline_Choice, i, origin), true
+			}
+		}
+	}
+	return false, false
+}
+
+object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
+	keep :: proc(id: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
+		if used^[id^] {
+			id^ = 0
+		} else if id^ != 0 {
+			used^[id^] = true
+		}
+	}
+	assign :: proc(id, next: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
+		if id^ != 0 { return }
+		for used^[next^] { next^ += 1 }
+		id^ = next^
+		used^[id^] = true
+		next^ += 1
+	}
+	for &slot in w.menus.objects.slots {
+		for &item in slot.top { keep(&item.info.id, used) }
+		for &item in slot.front_sub { keep(&item.info.id, used) }
+		for &item in slot.back_sub { keep(&item.info.id, used) }
+		for &item in slot.align_sub { keep(&item.info.id, used) }
+		for &item in slot.fill_sub { keep(&item.info.id, used) }
+		for &item in slot.outline_sub { keep(&item.info.id, used) }
+	}
+	for &slot in w.menus.objects.slots {
+		for &item in slot.top { assign(&item.info.id, next, used) }
+		for &item in slot.front_sub { assign(&item.info.id, next, used) }
+		for &item in slot.back_sub { assign(&item.info.id, next, used) }
+		for &item in slot.align_sub { assign(&item.info.id, next, used) }
+		for &item in slot.fill_sub { assign(&item.info.id, next, used) }
+		for &item in slot.outline_sub { assign(&item.info.id, next, used) }
 	}
 }
