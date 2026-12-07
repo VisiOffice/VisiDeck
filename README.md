@@ -181,6 +181,12 @@ damaged document, a zero or repeated ID, invalid UTF-8, another slide count or
 an unknown format version returns a `Codec_Error` and leaves the open deck
 exactly as it was.
 
+The native editor opens with `picture_check=.On_Use`. It verifies the document
+structure, CRC-32 and asset SHA-256 digests before replacing the deck. It
+defers image decompression until display or save. A picture with matching
+checksums but damaged image data is reported when decoded. Save, recovery
+writes and export check every referenced picture before replacing a file.
+
 `edit_bridge/` advertises `replace_text` for titles, bodies and speaker notes.
 Title and body IDs also advertise `set_rect`. Pass a Dagda `rect` argument
 with whole EMU coordinates and positive width and height. At least part of

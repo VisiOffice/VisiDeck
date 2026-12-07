@@ -188,3 +188,46 @@ picture_fill_is_one_geometry_edit_in_v8 :: proc(t: ^testing.T) {
 	_, fits := deck.cover_rect(int(max(i32)), 1)
 	testing.expect(t, !fits)
 }
+
+@(test)
+deferred_picture_decode_guards_saves_and_keeps_load_atomic :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	png := #load("../fixtures/shape-tile.png", []u8)
+	_, err := deck.insert_shape(&f.d, f.slides[0], {kind=.Picture, rect={0, 0, 900, 450}}, PERSON, png)
+	if !testing.expect_value(t, err, deck.Error.None) { return }
+	data, save_err := deck.save(&f.d)
+	defer delete(data)
+	if !testing.expect_value(t, save_err, deck.Codec_Error.None) { return }
+
+	// The document still hashes correctly, but the image no longer decodes.
+	payload := data[len(data)-5-len(png):][:len(png)]
+	payload[12] = 'X' // replace IHDR
+	scenario.reseal(data)
+	rev := f.d.revision
+	testing.expect_value(t, deck.load(&f.d, data, picture_check=.On_Use), deck.Codec_Error.Corrupt)
+	testing.expect_value(t, f.d.revision, rev)
+	old_hash := deck.picture_hash(png)
+	new_hash := deck.picture_hash(payload)
+	for i := 0; i+32 <= len(data); i += 1 {
+		if string(data[i:][:32]) == string(old_hash[:]) { copy(data[i:], new_hash[:]) }
+	}
+	scenario.reseal(data)
+	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.Corrupt)
+	testing.expect_value(t, f.d.revision, rev)
+	if !testing.expect_value(t, deck.load(&f.d, data, picture_check=.On_Use), deck.Codec_Error.None) { return }
+	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Pending)
+
+	stage, stage_err := deck.stage_save(&f.d)
+	defer delete(stage.data)
+	defer delete(stage.pending)
+	if !testing.expect_value(t, stage_err, deck.Codec_Error.None) { return }
+	testing.expect_value(t, deck.finish_staged_save(&stage), deck.Codec_Error.Corrupt)
+	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Pending)
+	dst := [1]u8{42}
+	_, encode_err := deck.save_into(&f.d, dst[:])
+	testing.expect_value(t, encode_err, deck.Codec_Error.Corrupt)
+	testing.expect_value(t, dst[0], u8(42))
+	testing.expect_value(t, f.d.pictures[0].validation, deck.Picture_Validation.Invalid)
+}

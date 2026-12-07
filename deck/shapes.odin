@@ -12,7 +12,9 @@ MAX_SLIDE_SHAPES :: 200 // per slide; the editor displays one slide at a time
 Shape_Kind :: enum u8 {Rectangle, Ellipse, Line, Picture}
 SHAPE_ROLES :: [Shape_Kind]string{.Rectangle = "shape.rectangle", .Ellipse = "shape.ellipse", .Line = "shape.line", .Picture = "shape.picture"}
 Image_Hash :: [32]u8
+Picture_Validation :: enum { Verified, Pending, Invalid }
 Picture :: struct {
+	validation: Picture_Validation,
 	hash: Image_Hash,
 	bytes: []u8,
 }
@@ -50,6 +52,14 @@ picture_hash :: proc(bytes: []u8) -> (sum: Image_Hash) {
 picture_format_ok :: proc(bytes: []u8) -> bool {
 	kind := image.which_bytes(bytes)
 	return kind == .PNG || kind == .JPEG
+}
+
+verify_picture :: proc(pic: ^Picture) -> bool {
+	if pic.validation == .Pending {
+		_, _, ok := picture_dimensions(pic.bytes)
+		pic.validation = ok ? .Verified : .Invalid
+	}
+	return pic.validation == .Verified
 }
 
 picture_dimensions :: proc(bytes: []u8) -> (width, height: int, ok: bool) {
@@ -175,7 +185,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 		image_bytes = data
 	}
 	if !prepare_layers(s, d.allocator, 1) { delete(image_bytes, d.allocator); return 0, .Alloc_Failed }
-	if add_asset { append(&d.pictures, Picture{next.image, image_bytes}) }
+	if add_asset { append(&d.pictures, Picture{hash=next.image, bytes=image_bytes}) }
 	next.id = fresh_shape_id(d)
 	d.shape_ids[u64(next.id)] = true
 	d.shape_cursor = u64(next.id) + 1

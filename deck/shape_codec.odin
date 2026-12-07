@@ -101,7 +101,7 @@ collect_pictures :: proc(d: ^Deck) {
 
 // The asset table extends from the last slide record to the checksum. Each
 // record is a SHA-256 digest, a u32 length, and the original encoded bytes.
-validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8) -> Codec_Error {
+validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8, picture_check: Picture_Check) -> Codec_Error {
 	count := 0
 	for slide in slides {
 		count += len(slide.shapes)/SHAPE_RECORD_SIZE
@@ -165,8 +165,9 @@ validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8) -
 		if !missing[h] {
 			return .Corrupt
 		}
-		if _, _, ok := picture_dimensions(bytes); !ok {
-			return .Corrupt
+		if !picture_format_ok(bytes) { return .Corrupt }
+		if picture_check == .On_Load {
+			if _, _, ok := picture_dimensions(bytes); !ok { return .Corrupt }
 		}
 		delete_key(&missing, h)
 		data = data[36+int(size):]
@@ -176,7 +177,7 @@ validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8) -
 
 // Stage owned arrays before replacing a live deck, including on allocation failure.
 load_shapes :: proc(saved: []Saved_Slide, allocator: mem.Allocator, revision: dagda.Revision,
-                    lists: ^[MAX_SLIDES][dynamic]Shape, assets: ^[dynamic]Picture, ids: ^map[u64]bool) -> Codec_Error {
+                    picture_check: Picture_Check, lists: ^[MAX_SLIDES][dynamic]Shape, assets: ^[dynamic]Picture, ids: ^map[u64]bool) -> Codec_Error {
 	count := 0
 	for slide in saved {
 		count += len(slide.shapes)/SHAPE_RECORD_SIZE
@@ -213,6 +214,7 @@ load_shapes :: proc(saved: []Saved_Slide, allocator: mem.Allocator, revision: da
 		}
 		copy(bytes, data[36:][:n])
 		picture.bytes = bytes
+		if picture_check == .On_Use { picture.validation = .Pending }
 		if _, e := append(assets, picture); e != nil {
 			delete(bytes, allocator)
 			return .Alloc_Failed

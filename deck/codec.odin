@@ -184,7 +184,7 @@ saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
 	return saved_size_with_pictures(deck, used)
 }
 
-saved_size_with_pictures :: proc(deck: ^Deck, used: map[Image_Hash]bool) -> (size: int, err: Codec_Error) {
+saved_size_with_pictures :: proc(deck: ^Deck, used: map[Image_Hash]bool, defer_validation := false) -> (size: int, err: Codec_Error) {
 	lengths, bodies, notes: [MAX_SLIDES]int
 	for id, i in deck.order[:deck.count] {
 		slide := slide_by_id(deck, id)
@@ -202,6 +202,7 @@ saved_size_with_pictures :: proc(deck: ^Deck, used: map[Image_Hash]bool) -> (siz
 	}
 	for &pic in deck.pictures {
 		if used[pic.hash] {
+			if pic.validation == .Invalid || (!defer_validation && !verify_picture(&pic)) { return 0, .Corrupt }
 			if u64(len(pic.bytes)) > u64(max(u32)) { return 0, .Document_Too_Large }
 			total += 36 + u64(len(pic.bytes))
 		}
@@ -229,14 +230,47 @@ save_into :: proc(deck: ^Deck, dst: []u8) -> (written: int, err: Codec_Error) {
 // Capture an owned snapshot while the deck is stable. The caller may finish
 // its checksum on another thread and must delete the buffer after use.
 save_snapshot :: proc(deck: ^Deck, allocator := context.allocator) -> (data: []u8, err: Codec_Error) {
-	used := live_picture_hashes(deck) or_return
+	return capture_save(deck, allocator, nil)
+}
+
+// A recovery writer owns the encoded buffer. Pending pictures borrow only
+// this buffer. Complete their checks before publishing any bytes.
+Staged_Save :: struct {
+	data: []u8,
+	pending: [dynamic]Picture,
+}
+
+stage_save :: proc(d: ^Deck, allocator := context.allocator) -> (s: Staged_Save, err: Codec_Error) {
+	s.pending.allocator = allocator
+	s.data, err = capture_save(d, allocator, &s.pending)
+	if err != .None { delete(s.pending); return {}, err }
+	return
+}
+
+@(private = "file")
+capture_save :: proc(d: ^Deck, allocator: mem.Allocator, pending: ^[dynamic]Picture) -> (data: []u8, err: Codec_Error) {
+	used := live_picture_hashes(d) or_return
 	defer delete(used)
-	size := saved_size_with_pictures(deck, used) or_return
-	alloc_err: mem.Allocator_Error
-	data, alloc_err = non_zero_make([]u8, size, allocator)
-	if alloc_err != nil { return nil, .Alloc_Failed }
-	write_document_payload(deck, data, used)
+	size := saved_size_with_pictures(d, used, defer_validation=pending != nil) or_return
+	if pending != nil {
+		count := 0
+		for pic in d.pictures {
+			if pic.validation == .Pending && used[pic.hash] { count += 1 }
+		}
+		if reserve(pending, count) != nil { return nil, .Alloc_Failed }
+	}
+	data = non_zero_make([]u8, size, allocator) or_else nil
+	if data == nil { return nil, .Alloc_Failed }
+	write_document_payload(d, data, used, pending)
 	return data, .None
+}
+
+finish_staged_save :: proc(s: ^Staged_Save) -> Codec_Error {
+	for &pic in s.pending {
+		if !verify_picture(&pic) { return .Corrupt }
+	}
+	finish_save_snapshot(s.data)
+	return .None
 }
 
 finish_save_snapshot :: proc(data: []u8) {
@@ -245,7 +279,7 @@ finish_save_snapshot :: proc(data: []u8) {
 }
 
 @(private = "file")
-write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool) {
+write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool, pending: ^[dynamic]Picture = nil) {
 	at := copy(dst, FORMAT_MAGIC)
 	at = put_u32(dst, at, FORMAT_VERSION)
 	at = put_u32(dst, at, u32(deck.count))
@@ -278,6 +312,9 @@ write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool
 		if used[pic.hash] {
 			at += copy(dst[at:], pic.hash[:])
 			at = put_u32(dst, at, u32(len(pic.bytes)))
+			if pending != nil && pic.validation == .Pending {
+				append(pending, Picture{hash=pic.hash, bytes=dst[at:][:len(pic.bytes)], validation=.Pending})
+			}
 			at += copy(dst[at:], pic.bytes)
 		}
 	}
@@ -319,7 +356,7 @@ Saved_Slide :: struct {
 // parse checks a whole document, of version 1 through 9, and returns its
 // slides in presentation order: the first count entries of slides. The
 // Text and shape records borrow data. Image verification uses temporary storage.
-parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
+parse :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: Codec_Error) {
 	magic := FORMAT_MAGIC
 	magic_len := min(len(data), len(magic))
 	if string(data[:magic_len]) != magic[:magic_len] {
@@ -539,10 +576,29 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 		}
 	}
 	if has_shapes {
-		if e := validate_shapes(slides[:count], ids[:n], assets); e != .None { return {}, 0, e }
+		if e := validate_shapes(slides[:count], ids[:n], assets, picture_check); e != .None { return {}, 0, e }
 	}
 	slides[0].font_data = font_data
 	return slides, count, .None
+}
+
+// Both modes verify the CRC, SHA-256 digests and asset references. On_Use
+// postpones decompressing pictures until display or serialization.
+Picture_Check :: enum { On_Load, On_Use }
+
+// The records borrow the validated bytes. Keep them alive and immutable until
+// load_prepared returns. A recovery prompt can then commit exactly what it checked.
+Prepared_Document :: struct {
+	picture_check: Picture_Check,
+	data: []u8,
+	slides: [MAX_SLIDES]Saved_Slide,
+	count: int,
+}
+
+prepare_load :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (doc: Prepared_Document, err: Codec_Error) {
+	doc.slides, doc.count, err = parse(data, picture_check)
+	if err == .None { doc.data, doc.picture_check = data, picture_check }
+	return
 }
 
 // load replaces the deck's document with the one in data. The deck may
@@ -576,11 +632,15 @@ parse :: proc(data: []u8) -> (slides: [MAX_SLIDES]Saved_Slide, count: int, err: 
 //     caller that asked for it re-reads the deck.
 //
 // A zeroed deck takes the given allocator. An open deck keeps its own.
-load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_Error {
-	saved, count, err := parse(data)
-	if err != .None {
-		return err
-	}
+load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator, picture_check := Picture_Check.On_Load) -> Codec_Error {
+	doc, err := prepare_load(data, picture_check)
+	if err != .None { return err }
+	return load_prepared(deck, &doc, allocator)
+}
+
+load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context.allocator) -> Codec_Error {
+	if doc.count == 0 { return .Corrupt }
+	data, saved, count := doc.data, doc.slides, doc.count
 	is_open := deck.allocator.procedure != nil
 	alloc := is_open ? deck.allocator : allocator
 
@@ -638,7 +698,7 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator) -> Codec_E
 	pics: [dynamic]Picture
 	shape_ids: map[u64]bool
 	extras: [MAX_SLIDES]Slide
-	e := load_shapes(saved[:count], alloc, deck.revision+1, &lists, &pics, &shape_ids)
+	e := load_shapes(saved[:count], alloc, deck.revision+1, doc.picture_check, &lists, &pics, &shape_ids)
 	if e == .None {
 		for record, i in saved[:count] {
 			if record.extension == nil { continue }
