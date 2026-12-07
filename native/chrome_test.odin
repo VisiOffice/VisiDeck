@@ -114,3 +114,72 @@ test_toolbar_scopes_layout_dropdown_and_shared_left_edges :: proc(t: ^testing.T)
 	testing.expect_value(t, len(w.chrome.scopes[0].members), 1)
 	testing.expect_value(t, w.chrome.scopes[0].members[0], w.toolbar_ids[0])
 }
+
+@(test)
+test_placeholder_frames_host_theming_and_disabled_buttons :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	find_graphic :: proc(w: ^Window, id: dagda.Object_Id) -> (sdlhost.Graphic, bool) {
+		for g in w.shapes.graphics[CHROME_GRAPHICS_START:] {
+			if g.id == id { return g, true }
+		}
+		return {}, false
+	}
+
+	// Default slide 0 has a filled title ("First") and an empty body ("").
+	canvas := window_canvas(w)
+	// #239: title & body drop Dagda's hardcoded unfocused border via transparent border.
+	testing.expect(t, w.field_colors[0].border != nil && w.field_colors[0].border.?.a == 0)
+	testing.expect(t, w.field_colors[1].border != nil && w.field_colors[1].border.?.a == 0)
+	// #238: App.palette chrome fields follow controls.palette_of(tokens).
+	testing.expect_value(t, w.chrome.palette.chrome_bar, Maybe(dagda.Color)(w.chrome.tokens.surface))
+	testing.expect_value(t, w.chrome.palette.chrome_surface, Maybe(dagda.Color)(w.chrome.tokens.surface_raised))
+	testing.expect_value(t, w.chrome.palette.chrome_border, Maybe(dagda.Color)(w.chrome.tokens.border))
+	testing.expect_value(t, w.chrome.palette.chrome_text, Maybe(dagda.Color)(w.chrome.tokens.text))
+	testing.expect_value(t, w.chrome.palette.accent, Maybe(dagda.Color)(w.chrome.tokens.accent))
+
+	// #240: filled title has NO placeholder frame; empty body has a single dashed .Frame.
+	resolved, ok := dagda.resolve_canvas(canvas, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, ok)
+	defer dagda.frame_destroy(&resolved)
+	_, has_title_frame := dagda.find(resolved, w.chrome.placeholder_frame_ids[0])
+	body_frame, has_body_frame := dagda.find(resolved, w.chrome.placeholder_frame_ids[1])
+	testing.expect(t, !has_title_frame)
+	testing.expect(t, has_body_frame)
+	testing.expect_value(t, body_frame.kind, dagda.Element_Kind.Frame)
+	g_body, g_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
+	testing.expect(t, g_ok && g_body.dash_length > 0 && g_body.dash_gap > 0 && g_body.stroke.a == 255)
+
+	// Hovering an empty placeholder replaces the dashed frame with a solid hover frame.
+	s0 := deck.slide_by_id(w.doc, w.selected)
+	w.chrome.hovered_placeholder = s0.body.info.id
+	_ = window_canvas(w)
+	g_hover, gh_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
+	testing.expect(t, gh_ok && g_hover.dash_length == 0 && g_hover.dash_gap == 0 && g_hover.stroke_width >= 1.5)
+
+	// Hovering a filled placeholder shows its solid hover frame.
+	hl := headline_id(w, s0.title.info.id)
+	w.chrome.hovered_placeholder = hl
+	_ = window_canvas(w)
+	g_thover, gth_ok := find_graphic(w, w.chrome.placeholder_frame_ids[0])
+	testing.expect(t, gth_ok && g_thover.dash_length == 0 && g_thover.stroke_width >= 1.5)
+
+	// Selecting the empty body suppresses its placeholder frame and paints accent box.frame.
+	w.chrome.hovered_placeholder = 0
+	w.box.selected = s0.body.info.id
+	sel_canvas := window_canvas(w)
+	sel_frame, sel_ok := dagda.resolve_canvas(sel_canvas, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, sel_ok)
+	defer dagda.frame_destroy(&sel_frame)
+	_, has_body_ph_when_sel := dagda.find(sel_frame, w.chrome.placeholder_frame_ids[1])
+	testing.expect(t, !has_body_ph_when_sel)
+	g_sel, gsel_ok := find_graphic(w, w.box.decorations[0].id)
+	testing.expect(t, gsel_ok && g_sel.stroke == w.chrome.tokens.accent && g_sel.stroke_width == 2)
+
+	// #243: disabled Undo/Redo stay .Button with disabled=true and have disabled_text token.
+	undo_el, undo_found := dagda.find(sel_frame, w.toolbar_ids[0])
+	testing.expect(t, undo_found && undo_el.kind == .Button && undo_el.disabled && .Activate not_in undo_el.actions)
+}

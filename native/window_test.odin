@@ -957,7 +957,8 @@ test_add_slide_button_appends_and_stops_when_full :: proc(t: ^testing.T) {
 	testing.expect_value(t, text, ADD_SLIDE_LABEL)
 	testing.expect(t, .Activate not_in actions)
 	toolbar_add := shown(t, &f.window, f.window.toolbar_ids[2])
-	testing.expect_value(t, toolbar_add.kind, dagda.Element_Kind.Label)
+	testing.expect_value(t, toolbar_add.kind, dagda.Element_Kind.Button)
+	testing.expect(t, toolbar_add.disabled)
 	testing.expect_value(t, toolbar_add.text, DECK_FULL_LABEL)
 	testing.expect_value(t, f.window.add_id, button)
 	full := f.doc.revision
@@ -1421,14 +1422,15 @@ test_duplicate_stops_when_the_deck_is_full :: proc(t: ^testing.T) {
 // Shown is one element as a driver sees it, copied out so it can be read
 // after the frame is gone.
 Shown :: struct {
-	found:   bool,
-	id:      dagda.Object_Id,
-	role:    string,
-	kind:    dagda.Element_Kind,
-	text:    string,
-	bounds:  dagda.Rect,
+	found:    bool,
+	id:       dagda.Object_Id,
+	role:     string,
+	kind:     dagda.Element_Kind,
+	disabled: bool,
+	text:     string,
+	bounds:   dagda.Rect,
 	// A menu item, which the host draws, rather than a canvas element.
-	overlay: bool,
+	overlay:  bool,
 }
 
 shown :: proc(t: ^testing.T, w: ^Window, id: dagda.Object_Id, loc := #caller_location) -> (s: Shown) {
@@ -1438,8 +1440,8 @@ shown :: proc(t: ^testing.T, w: ^Window, id: dagda.Object_Id, loc := #caller_loc
 	if !found {
 		return
 	}
-	testing.expect_value(t, .Activate in el.actions, el.kind == .Button, loc = loc)
-	return {found = true, id = id, role = el.info.role, kind = el.kind, text = el.text, bounds = el.canvas_bounds, overlay = el.window_overlay}
+	testing.expect_value(t, .Activate in el.actions, el.kind == .Button && !el.disabled, loc = loc)
+	return {found = true, id = id, role = el.info.role, kind = el.kind, disabled = el.disabled, text = el.text, bounds = el.canvas_bounds, overlay = el.window_overlay}
 }
 
 // roles_shown counts the elements a driver sees with a role.
@@ -1531,7 +1533,8 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		}
 		testing.expect(t, found)
 		testing.expect_value(t, el.info.role, toolbar_roles[i])
-		testing.expect_value(t, el.kind == .Button, command_available(w, command))
+		testing.expect_value(t, el.kind, dagda.Element_Kind.Button)
+		testing.expect_value(t, !el.disabled, command_available(w, command))
 		testing.expect(t, el.canvas_bounds.y >= MENU_BAR_HEIGHT && el.canvas_bounds.y + el.canvas_bounds.height <= toolbar_bottom)
 		testing.expect(t, el.canvas_bounds.x > left)
 		left = el.canvas_bounds.x + el.canvas_bounds.width
@@ -1565,7 +1568,9 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 		item := shown(t, w, command_id(w, command)^, loc)
 		for c, i in TOOLBAR_COMMANDS {
 			if c == command {
-				testing.expect_value(t, shown(t, w, w.toolbar_ids[i], loc).kind, item.kind, loc)
+				tb := shown(t, w, w.toolbar_ids[i], loc)
+				testing.expect_value(t, tb.kind, dagda.Element_Kind.Button, loc)
+				testing.expect_value(t, !tb.disabled, item.kind == .Button, loc)
 			}
 		}
 		testing.expect_value(t, item.kind == .Button, command_available(w, command), loc)

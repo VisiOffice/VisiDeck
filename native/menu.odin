@@ -720,8 +720,8 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 
 	measure_item :: proc(w: ^Window, item: ^Toolbar_Item, px, bh, pad_x: f32) {
 		if item.host_dropdown {
-			tw := math.ceil(chrome_measure_text(w, item.text, 18))
-			item.width = max(f32(52), tw + 10 + 24 + 4)
+			tw := math.ceil(chrome_measure_text(w, item.text, px))
+			item.width = max(bh + 24, tw + 40)
 			item.height = max(bh, 28)
 		} else if item.square {
 			tw := math.ceil(chrome_measure_text(w, item.text, px))
@@ -990,31 +990,30 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			n^ += 1
 		}
 		out[n^] = {
-			info   = {id = it.id, role = it.role},
-			kind   = it.available ? .Button : .Label,
-			text   = it.text,
-			bounds = {x, y, it.width, it.height},
+			info     = {id = it.id, role = it.role},
+			kind     = .Button,
+			text     = it.text,
+			bounds   = {x, y, it.width, it.height},
+			disabled = !it.available,
+		}
+		if it.host_dropdown {
+			chrome_add_button_style(w, it.id, chrome_dropdown_button_style(w))
+		} else if it.primary {
+			chrome_add_button_style(w, it.id, chrome_primary_button_style(w))
+		} else {
+			st := chrome_ghost_button_style(w, it.toggle_active)
+			if is_layout {
+				st.align = .Left
+				st.inset = 10
+			}
+			chrome_add_button_style(w, it.id, st)
 		}
 		if it.available {
-			if !it.host_dropdown {
-				if it.primary {
-					chrome_add_button_style(w, it.id, chrome_primary_button_style(w))
-				} else {
-					st := chrome_ghost_button_style(w, it.toggle_active)
-					if is_layout {
-						st.align = .Left
-						st.inset = 10
-					}
-					chrome_add_button_style(w, it.id, st)
-				}
-			}
 			g := clamp(it.group, 0, 3)
 			if scope_counts[g] < len(w.chrome.scope_members[g]) {
 				w.chrome.scope_members[g][scope_counts[g]] = it.id
 				scope_counts[g] += 1
 			}
-		} else {
-			chrome_add_label_style(w, it.id, chrome_disabled_label_style(w))
 		}
 		n^ += 1
 	}

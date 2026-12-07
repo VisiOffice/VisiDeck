@@ -24,9 +24,10 @@ theme_editor_fields :: proc(w: ^Window, headline, body, notes: dagda.Object_Id) 
 	p := deck.palette(w.doc.theme)
 	as_sdl :: proc(c: dagda.Color) -> sdl.Color { return {c.r, c.g, c.b, c.a} }
 	bg := as_sdl(p.background)
+	no_border := sdl.Color{0, 0, 0, 0}
 	w.field_colors = {
-		0 = {id = headline, text = as_sdl(p.title), background = bg},
-		1 = {id = body, text = as_sdl(p.body), background = bg},
+		0 = {id = headline, text = as_sdl(p.title), background = bg, border = no_border},
+		1 = {id = body, text = as_sdl(p.body), background = bg, border = no_border},
 		2 = {id = notes, text = as_sdl(p.body), background = bg},
 	}
 }

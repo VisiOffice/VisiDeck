@@ -197,10 +197,11 @@ appearance_panel_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n
 	id, role, label, avail := appearance_prepare_control(w, panel)
 	bh := max(w.chrome.button_h, f32(28))
 	y := bar.y + (bar.height - bh) * 0.5
-	w_ctrl := max(f32(160), math.ceil(chrome_measure_text(w, label, 18)) + 42)
+	w_ctrl := max(f32(160), math.ceil(chrome_measure_text(w, label, w.chrome.control_px)) + 40)
 	done_w := max(f32(64), math.ceil(chrome_measure_text(w, "Done", w.chrome.control_px)) + 24)
 	x := bar.x + 12
-	out[n] = {info = {id = id, role = role}, kind = avail ? .Button : .Label, text = label, bounds = {x, y, min(w_ctrl, max(64, bar.width - done_w - 32)), bh}}
+	out[n] = {info = {id = id, role = role}, kind = .Button, text = label, bounds = {x, y, min(w_ctrl, max(64, bar.width - done_w - 32)), bh}, disabled = !avail}
+	chrome_add_button_style(w, id, chrome_dropdown_button_style(w))
 	n += 1
 	done_x := x + out[n - 1].bounds.width + 8
 	out[n] = {info = {id = a.ids[6], role = "appearance.done"}, kind = .Button, text = "Done", bounds = {done_x, y, done_w, bh}}

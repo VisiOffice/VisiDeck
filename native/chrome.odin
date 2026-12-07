@@ -34,16 +34,15 @@ CHROME_GRAPHICS_CAP :: 64
 CHROME_LABELS_CAP :: 64
 CHROME_BUTTONS_CAP :: 64
 CHROME_A11Y_CAP :: 32
-MAX_PLACEHOLDER_DASHES :: 80
-PLACEHOLDER_DASH_LEN :: f32(10)
-PLACEHOLDER_DASH_GAP :: f32(6)
+PLACEHOLDER_DASH_LEN :: f32(8)
+PLACEHOLDER_DASH_GAP :: f32(5)
 
 ROLE_SPLIT_RAIL :: "split.rail"
 ROLE_SPLIT_NOTES :: "split.notes"
 ROLE_TOOLBAR_LAYOUT :: "toolbar.layout"
 ROLE_TOOLBAR_LAYOUT_OPTION :: "toolbar.layout.option"
 
-CHROME_ID_COUNT :: 23 + OUTLINE_PAGE_SIZE + 8 + 4
+CHROME_ID_COUNT :: 23 + OUTLINE_PAGE_SIZE + 2 + 4
 
 Split_Drag :: enum {
 	None,
@@ -107,10 +106,8 @@ Chrome_State :: struct {
 	notes_divider_line_id: dagda.Object_Id,
 	status_bg_id:         dagda.Object_Id,
 	status_border_id:     dagda.Object_Id,
-	thumb_frame_ids:      [OUTLINE_PAGE_SIZE]dagda.Object_Id,
-	placeholder_mask_ids: [2][4]dagda.Object_Id,
-	// Base ID for dashed placeholder decorations (disjoint range via dash_base).
-	dash_base_id:         dagda.Object_Id,
+	thumb_frame_ids:       [OUTLINE_PAGE_SIZE]dagda.Object_Id,
+	placeholder_frame_ids: [2]dagda.Object_Id,
 
 	// Toolbar focus scopes: History, Slide, Context, Present.
 	scope_ids:     [4]dagda.Object_Id,
@@ -163,34 +160,9 @@ chrome_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 	add(out, &n, &c.status_border_id)
 	add(out, &n, &c.measure_label_id)
 	for &id in c.thumb_frame_ids { add(out, &n, &id) }
-	for &group in c.placeholder_mask_ids {
-		for &id in group { add(out, &n, &id) }
-	}
+	for &id in c.placeholder_frame_ids { add(out, &n, &id) }
 	for &id in c.scope_ids { add(out, &n, &id) }
 	return
-}
-
-// Allocate a contiguous disjoint block of decoration IDs for empty-placeholder dashes.
-chrome_assign_dash_base :: proc(w: ^Window, used: map[dagda.Object_Id]bool) {
-	span :: u64(2 * MAX_PLACEHOLDER_DASHES)
-	base := w.chrome.dash_base_id
-	if base == 0 {
-		base = dagda.Object_Id(1 << 40)
-	}
-	for {
-		ok := true
-		for i in u64(0) ..< span {
-			if used[base + dagda.Object_Id(i)] {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			w.chrome.dash_base_id = base
-			return
-		}
-		base += dagda.Object_Id(span)
-	}
 }
 
 chrome_refresh_tokens :: proc(w: ^Window) {
@@ -212,14 +184,19 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 	c.toolbar_row_h = max(TOOLBAR_HEIGHT_BASE, c.button_h + 12)
 	c.status_row_h = max(STATUS_HEIGHT_BASE, math.ceil(c.small_px) + 12)
 
+	// Adopt Dagda v0.10.0 host chrome theming (#238) and disabled button tokens (#243):
+	// controls.palette_of fills chrome_bar, chrome_surface, chrome_border, chrome_text,
+	// chrome_highlight, chrome_highlight_text, accent, and neutral control colours so
+	// the menu bar, menus, dropdowns, and colour pickers follow VisiDeck's light/dark tokens.
 	pal := controls.palette_of(t)
 	pal.sheet = t.sheet
 	pal.letterbox = t.sheet
-	pal.button_fill = dagda.Color{}
-	pal.button_hover = t.hover
-	pal.button_pressed = t.control_pressed
-	pal.button_border = dagda.Color{}
-	pal.button_text = t.text
+	// Leave field_caret unset so Dagda derives the caret from each slide field's
+	// own ink colour (e.g. dark caret on a light slide in dark chrome).
+	pal.field_caret = nil
+	pal.button_disabled_fill = dagda.Color{}
+	pal.button_disabled_border = dagda.Color{}
+	pal.button_disabled_text = t.text_muted
 	c.palette = pal
 }
 
@@ -297,43 +274,69 @@ chrome_measure_text :: proc(w: ^Window, text: string, px: f32) -> f32 {
 	return math.ceil(f32(len(text)) * px * 0.62)
 }
 
-// Style presets matching the spec: one ghost button style and one primary
-// (Present) button style, all from dagda/controls tokens.
+// Style presets matching the spec: ghost, dropdown/picker, and primary (Present)
+// button styles, all from dagda/controls tokens with #243 disabled colours.
 chrome_ghost_button_style :: proc(w: ^Window, active := false, font_px: f32 = 0) -> dagda.Button_Style {
 	t := w.chrome.tokens
 	px := font_px > 0 ? font_px : w.chrome.control_px
 	if active {
 		return {
-			fill          = t.selection,
-			hover         = t.selection,
-			pressed       = t.control_pressed,
-			border        = t.high_contrast ? t.accent : dagda.Color{},
-			text          = t.selection_text,
-			corner_radius = 6,
-			font_size     = px,
+			fill            = t.selection,
+			hover           = t.selection,
+			pressed         = t.control_pressed,
+			border          = t.high_contrast ? t.accent : dagda.Color{},
+			text            = t.selection_text,
+			corner_radius   = 6,
+			font_size       = px,
+			disabled_fill   = dagda.Color{},
+			disabled_border = dagda.Color{},
+			disabled_text   = t.text_muted,
 		}
 	}
 	return {
-		fill          = dagda.Color{},
-		hover         = t.hover,
-		pressed       = t.control_pressed,
-		border        = t.high_contrast ? t.border_strong : dagda.Color{},
-		text          = t.text,
-		corner_radius = 6,
-		font_size     = px,
+		fill            = dagda.Color{},
+		hover           = t.hover,
+		pressed         = t.control_pressed,
+		border          = t.high_contrast ? t.border_strong : dagda.Color{},
+		text            = t.text,
+		corner_radius   = 6,
+		font_size       = px,
+		disabled_fill   = dagda.Color{},
+		disabled_border = dagda.Color{},
+		disabled_text   = t.text_muted,
+	}
+}
+
+chrome_dropdown_button_style :: proc(w: ^Window) -> dagda.Button_Style {
+	t := w.chrome.tokens
+	return {
+		fill            = t.control,
+		hover           = t.control_hover,
+		pressed         = t.control_pressed,
+		border          = t.border,
+		text            = t.text,
+		corner_radius   = 6,
+		font_size       = w.chrome.control_px,
+		inset           = 8,
+		disabled_fill   = t.surface_sunken,
+		disabled_border = t.border,
+		disabled_text   = t.text_muted,
 	}
 }
 
 chrome_primary_button_style :: proc(w: ^Window) -> dagda.Button_Style {
 	t := w.chrome.tokens
 	return {
-		fill          = t.accent,
-		hover         = t.accent_hover,
-		pressed       = t.accent_pressed,
-		border        = dagda.Color{},
-		text          = t.text_on_accent,
-		corner_radius = 6,
-		font_size     = w.chrome.control_px,
+		fill            = t.accent,
+		hover           = t.accent_hover,
+		pressed         = t.accent_pressed,
+		border          = dagda.Color{},
+		text            = t.text_on_accent,
+		corner_radius   = 6,
+		font_size       = w.chrome.control_px,
+		disabled_fill   = t.surface_sunken,
+		disabled_border = dagda.Color{},
+		disabled_text   = t.text_muted,
 	}
 }
 
@@ -513,12 +516,13 @@ chrome_slide_border_element :: proc(w: ^Window, slide: dagda.Rect, out: []dagda.
 	return 1
 }
 
-// Emit placeholder border overlays for title (slot 0) and body (slot 1):
-// - Focused or box-selected: keep Dagda's focus border / selection frame.
-// - Empty unfocused placeholder: mask Dagda's hardcoded dark 1px field outline
-//   with slide_bg and paint a light dashed frame on top.
-// - Filled unfocused placeholder: mask Dagda's outline with slide_bg (no frame),
-//   or with a subtle hover border when hovered.
+// Emit placeholder frame decorations for title (slot 0) and body (slot 1):
+// Dagda #239 drops the hardcoded unfocused text-field border (Field_Editing_Colors.border = {0,0,0,0}),
+// so VisiDeck draws its own token-styled .Frame decorations (#240) with zero mask strips:
+// - Focused or box-selected: skip (focus border / box_decorations accent frame replaces it).
+// - Hovered (empty or filled): solid hover frame replacing any dashed frame.
+// - Empty and idle: dashed stroke frame using VisiDeck tokens.
+// - Filled and idle: no frame.
 chrome_placeholder_overlays :: proc(
 	w: ^Window,
 	s: ^deck.Slide,
@@ -529,10 +533,20 @@ chrome_placeholder_overlays :: proc(
 	c := &w.chrome
 	p := deck.palette(w.doc.theme)
 	slide_bg := p.background
-	// Choose subtle hover/dash visibility suited to the slide's own lightness.
 	slide_dark := int(slide_bg.r) + int(slide_bg.g) + int(slide_bg.b) < 380
-	hover_col := slide_dark ? dagda.Color{130, 142, 164, 255} : dagda.Color{176, 184, 198, 255}
-	dash_role := slide_dark ? sdlhost.Decoration_Color_Role.Muted : sdlhost.Decoration_Color_Role.Default
+	// Pick frame tokens matching the slide surface's own lightness (a light slide
+	// inside a dark window still needs light-surface border tokens and vice versa).
+	slide_tokens := controls.tokens(slide_dark ? .Dark : .Light, c.text_scale, c.tokens.high_contrast)
+	dash_col := slide_tokens.border_strong
+	if !slide_tokens.high_contrast {
+		dash_col = {
+			u8((int(slide_tokens.border.r) + int(slide_tokens.border_strong.r)) / 2),
+			u8((int(slide_tokens.border.g) + int(slide_tokens.border_strong.g)) / 2),
+			u8((int(slide_tokens.border.b) + int(slide_tokens.border_strong.b)) / 2),
+			255,
+		}
+	}
+	hover_col := slide_tokens.border_strong
 
 	fields := [2]struct {
 		view_id: dagda.Object_Id,
@@ -556,94 +570,38 @@ chrome_placeholder_overlays :: proc(
 			continue
 		}
 		r := info.bounds
-		if r.width < 4 || r.height < 4 {
+		if r.width < 4 || r.height < 4 || n >= len(out) {
 			continue
 		}
-		hovered := c.hovered_placeholder == info.view_id
-		edge_fill := (!info.empty && hovered) ? hover_col : slide_bg
-		// Straddle fractional pixel edges with 2px strips so SDL's 1px RenderRect
-		// outline is completely masked at every window size (1180/1920/2560).
+		// Snap the overlay frame to whole canvas pixels so 1 px dashed strokes
+		// (#240) sit squarely on pixel rows/columns across software and GPU
+		// renderers instead of dropping fractional 1 px horizontal quads.
 		rx0 := math.floor(r.x)
 		ry0 := math.floor(r.y)
-		rx1 := math.ceil(r.x + r.width)
-		ry1 := math.ceil(r.y + r.height)
-		edges := [4]dagda.Rect{
-			{rx0 - 0.5, ry0 - 0.5, rx1 - rx0 + 1, 2},
-			{rx0 - 0.5, ry1 - 1.5, rx1 - rx0 + 1, 2},
-			{rx0 - 0.5, ry0 - 0.5, 2, ry1 - ry0 + 1},
-			{rx1 - 1.5, ry0 - 0.5, 2, ry1 - ry0 + 1},
-		}
-		for edge, ei in edges {
-			if n >= len(out) { break }
-			id := c.placeholder_mask_ids[slot][ei]
-			chrome_add_graphic(w, {id = id, fill = edge_fill})
-			out[n] = {info = {id = id}, kind = .Rectangle, bounds = edge}
+		r = {rx0, ry0, math.ceil(r.x + r.width) - rx0, math.ceil(r.y + r.height) - ry0}
+		hovered := c.hovered_placeholder == info.view_id
+		fid := c.placeholder_frame_ids[slot]
+		if hovered {
+			chrome_add_graphic(w, {
+				id           = fid,
+				stroke       = hover_col,
+				stroke_width = 1.5,
+			})
+			out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
 			n += 1
-		}
-		// Empty placeholders get a light dashed frame (decorations never intercept input).
-		if info.empty {
-			rw := max(1, rx1 - rx0)
-			rh := max(1, ry1 - ry0)
-			perim := 2 * (rw + rh)
-			dash_len := max(PLACEHOLDER_DASH_LEN, perim / f32(MAX_PLACEHOLDER_DASHES - 8) * 0.6)
-			dash_gap := max(PLACEHOLDER_DASH_GAP, dash_len * 0.65)
-			step := dash_len + dash_gap
-			used := 0
-			base := c.dash_base_id + dagda.Object_Id(slot * MAX_PLACEHOLDER_DASHES)
-			emit_dash :: proc(out: []dagda.Canvas_Element, n, used: ^int, base: dagda.Object_Id, rect: dagda.Rect) {
-				if used^ >= MAX_PLACEHOLDER_DASHES || n^ >= len(out) {
-					return
-				}
-				out[n^] = {info = {id = base + dagda.Object_Id(used^)}, kind = .Frame, bounds = rect}
-				used^ += 1
-				n^ += 1
-			}
-			// Top & bottom horizontal dashes.
-			for x := rx0; x < rx1; x += step {
-				dw := min(dash_len, rx1 - x)
-				if dw <= 0 { break }
-				emit_dash(out, &n, &used, base, {x, ry0, dw, 1})
-				emit_dash(out, &n, &used, base, {x, ry1 - 1, dw, 1})
-			}
-			// Left & right vertical dashes.
-			for y := ry0 + step * 0.5; y < ry1 - 1; y += step {
-				dh := min(dash_len, ry1 - 1 - y)
-				if dh <= 0 { break }
-				emit_dash(out, &n, &used, base, {rx0, y, 1, dh})
-				emit_dash(out, &n, &used, base, {rx1 - 1, y, 1, dh})
-			}
-			_ = dash_role
+		} else if info.empty {
+			chrome_add_graphic(w, {
+				id           = fid,
+				stroke       = dash_col,
+				stroke_width = 1,
+				dash_length  = PLACEHOLDER_DASH_LEN,
+				dash_gap     = PLACEHOLDER_DASH_GAP,
+			})
+			out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
+			n += 1
 		}
 	}
 	return n
-}
-
-// Resolve a placeholder border-mask strip ID back to its owning editable field.
-chrome_placeholder_for_mask :: proc(w: ^Window, id: dagda.Object_Id) -> (view_id: dagda.Object_Id, ok: bool) {
-	if id == 0 { return 0, false }
-	s := deck.slide_by_id(w.doc, w.selected)
-	if s == nil { return 0, false }
-	for slot in 0 ..< 2 {
-		for mid in w.chrome.placeholder_mask_ids[slot] {
-			if mid == id {
-				if slot == 0 {
-					return headline_id(w, s.title.info.id), true
-				}
-				return s.body.info.id, true
-			}
-		}
-	}
-	return 0, false
-}
-
-// Compute edge region for a point on a placeholder's border-mask strip.
-chrome_edge_region_for_point :: proc(r: dagda.Rect, p: dagda.Point) -> sdlhost.Edge_Region {
-	for region in ([?]sdlhost.Edge_Region{.NW, .NE, .SE, .SW, .N, .E, .S, .W}) {
-		if dagda.contains(sdlhost.edge_handle_bounds(r, BOX_HANDLE_SIZE, region), p) {
-			return region
-		}
-	}
-	return .Border
 }
 
 // Handle pointer drag on the rail and notes split dividers.
@@ -750,9 +708,7 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	next_ph: dagda.Object_Id
 
 	if target != 0 && !w.sorter.active && w.file.prompt == .None {
-		if view_id, is_mask := chrome_placeholder_for_mask(w, target); is_mask {
-			next_ph = view_id
-		} else if s := deck.slide_by_id(w.doc, w.selected); s != nil {
+		if s := deck.slide_by_id(w.doc, w.selected); s != nil {
 			hl := headline_id(w, s.title.info.id)
 			if target == hl || target == s.body.info.id {
 				next_ph = target

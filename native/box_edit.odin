@@ -103,6 +103,11 @@ box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
 
 box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element) -> int {
 	colors := &w.box.decorations
+	chrome_add_graphic(w, {
+		id           = colors[0].id,
+		stroke       = w.chrome.tokens.accent,
+		stroke_width = 2,
+	})
 	out[0] = {info = {id = colors[0].id, role = "box.frame"}, kind = .Frame, bounds = r}
 	for edge, i in BOX_HANDLES {
 		out[i+1] = {info = {id = colors[i+1].id, role = "box.handle"}, kind = .Handle,
@@ -119,18 +124,6 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 	if ev.has_target {
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
 		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
-		if view_id, is_mask := chrome_placeholder_for_mask(w, ev.target_id); is_mask {
-			if field, ok := box_snapshot(w, view_id); ok {
-				switch chrome_edge_region_for_point(box_bounds(w, field), ev.point) {
-				case .Border: return .Move
-				case .N, .S: return .Resize_NS
-				case .E, .W: return .Resize_EW
-				case .NW, .SE: return .Resize_NW_SE
-				case .NE, .SW: return .Resize_NE_SW
-				case .Interior: return .Text
-				}
-			}
-		}
 	}
 	switch ev.region {
 	case .Interior:
@@ -151,14 +144,6 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	case .Press:
 		target_id := ev.target_id
 		edge := ev.region
-		if view_id, is_mask := chrome_placeholder_for_mask(w, target_id); is_mask {
-			target_id = view_id
-			if field, ok := box_snapshot(w, view_id); ok {
-				edge = chrome_edge_region_for_point(box_bounds(w, field), ev.point)
-			} else {
-				edge = .Border
-			}
-		}
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
 		if edge == .Interior {
 			clear_selection := b.selected != 0 && (target_id == w.slide_id || is_title(w, target_id))

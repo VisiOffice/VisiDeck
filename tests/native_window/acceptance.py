@@ -51,15 +51,18 @@ CAFE = "Caf" + E_ACUTE + " menu"
 PREEDIT_BG = (62, 78, 118)
 SELECTION_BG = (58, 108, 190)
 FOCUS_BORDER = (108, 178, 255)
-CONTEXT_OUTLINE = (164, 136, 255)
+# Context-menu target outline follows Dark tokens' accent (#238).
+CONTEXT_OUTLINE = (47, 107, 224)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
         opened = [str(document)] if document and positional else (["--open", str(document)] if document else [])
+        if size:
+            opened += ["--size", size]
         if driven_clock:
             opened.append("--driven-clock")
         if add_file:
@@ -274,8 +277,8 @@ ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down", 
 ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down", "Delete Slide")
 WINDOW_W, WINDOW_H = 1180, 612
 HOST_MENU_BAR = 32
-# The host draws an unavailable item's text in this colour.
-DISABLED_TEXT = (120, 128, 146)
+# The host draws an unavailable menu item's text in this colour (Dark tokens #238).
+DISABLED_TEXT = (116, 120, 129)
 
 
 def on_screen(el: dict) -> bool:
@@ -1937,7 +1940,7 @@ class AddButton:
         assert full["id"] == button["id"], full
         assert full["kind"] == "label" and full["text"] == "Add Slide" and full["actions"] == [], full
         toolbar = agent.one(TOOLBAR_ROLES[ADD_ROLE])
-        assert (toolbar["kind"], toolbar["text"], toolbar["actions"]) == ("label", "Deck is full", []), toolbar
+        assert (toolbar["kind"], toolbar["text"], toolbar["actions"], toolbar.get("disabled")) == ("button", "Deck is full", [], True), toolbar
 
         # Full: neither a click nor an invoke changes anything.
         before = (self.titles(), agent.status(), agent.one(HEADLINE_ROLE))
@@ -2043,7 +2046,9 @@ class ButtonWhileComposing(AddButton):
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
         # Traverse backward through status Notes and toolbar Present group to Add Slide group.
-        assert [agent.one(role)["kind"] for role in TOOLBAR_ROLES.values()] == ["label", "label", "button", "button"]
+        assert [(agent.one(role)["kind"], bool(agent.one(role).get("disabled"))) for role in TOOLBAR_ROLES.values()] == [
+            ("button", True), ("button", True), ("button", False), ("button", False)
+        ]
         w.key("shift+tab", 3)
         w.key(key)
         self.wait_rows(3)
@@ -2341,15 +2346,17 @@ class CompactMenu(Duplicate):
         assert self.closed()
         titles = agent.elements(MENU_TITLE_ROLE)
         toolbar = [agent.one(role) for role in TOOLBAR_ROLES.values()]
-        assert [(el["kind"], el["text"]) for el in toolbar] == [("label", "Undo"), ("label", "Redo"), ("button", "Add Slide"), ("button", "Present")], toolbar
+        assert [(el["kind"], el["text"], bool(el.get("disabled"))) for el in toolbar] == [
+            ("button", "Undo", True), ("button", "Redo", True), ("button", "Add Slide", False), ("button", "Present", False)
+        ], toolbar
         for role in COMMAND_MENUS:
             (item,) = agent.elements(role)
             assert not on_screen(item), item
-        buttons = [el for el in agent.elements() if el["kind"] == "button" and el["visible_canvas_bounds"] is not None and el["role"] != "thumbnail.number"]
+        buttons = [el for el in agent.elements() if el["kind"] == "button" and not el.get("disabled") and el["visible_canvas_bounds"] is not None and el["role"] != "thumbnail.number"]
         assert sorted(el["role"] for el in buttons) == sorted(["toolbar.add_slide", "toolbar.layout", "toolbar.present", "split.rail", STATUS_NOTES_ROLE]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
-            assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label", f"{el['text']!r} is not painted ({image.path})"
+            assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label" or el.get("disabled"), f"{el['text']!r} is not painted ({image.path})"
         for el in titles:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4, f"menu title {el['text']!r} is not painted ({image.path})"
         print("[compact] closed: the host's menu bar over a grouped toolbar of Undo, Redo, Add Slide (+ Layout) and primary Present; every command is listed once by its role with its menu closed; no Save on toolbar and no duplicate Present in status bar")
@@ -2787,6 +2794,12 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
         strip = {"x": box["x"] - 2, "y": box["y"] + 4, "width": 2, "height": box["height"] - 8}
         return image.count(strip, CONTEXT_OUTLINE)
 
+    def corner_pixels(image: Image, box: dict) -> int:
+        # Context outline is square (hits the exact outer corner x-2, y-2);
+        # the selected thumbnail frame has corner_radius=4 so (x-2, y-2) is background.
+        corner = {"x": box["x"] - 2, "y": box["y"] - 2, "width": 1, "height": 1}
+        return image.count(corner, CONTEXT_OUTLINE)
+
     def assert_a_selected() -> None:
         assert agent.one("outline.selected")["bounds"]["y"] == agent.title(2)["bounds"]["y"]
         assert agent.one(HEADLINE_ROLE)["id"] == headline["id"]
@@ -2798,8 +2811,9 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     items = open_items(agent)
     assert [el["role"] for el in items] == list(ROW_ROLES), items
     assert_a_selected()
-    opened = edge_pixels(window.screenshot("row-outline-open"), agent.title(4)["bounds"])
-    assert opened >= old["height"] - 8, opened
+    opened_img = window.screenshot("row-outline-open")
+    opened = edge_pixels(opened_img, agent.title(4)["bounds"])
+    assert opened >= old["height"] - 8 and corner_pixels(opened_img, old) > 0, (opened, corner_pixels(opened_img, old))
 
     # A driver invokes B's own Move Up without dismissing the local popup.
     move_up = next(el for el in items if el["role"] == "outline.move_up")
@@ -2812,15 +2826,15 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     assert new["y"] + new["height"] <= old["y"], (old, new)
     assert agent.title(2)["bounds"] == old
     moved = window.screenshot("row-outline-moved")
-    at_new, at_old = edge_pixels(moved, new), edge_pixels(moved, old)
-    assert at_new >= new["height"] - 8 and at_old == 0, (at_new, at_old)
+    at_new, at_old = edge_pixels(moved, new), corner_pixels(moved, old)
+    assert at_new >= new["height"] - 8 and corner_pixels(moved, new) > 0 and at_old == 0, (at_new, corner_pixels(moved, new), at_old)
 
     window.key("escape")
     window.settle()
     assert open_items(agent) == []
     assert_a_selected()
     dismissed = window.screenshot("row-outline-dismissed")
-    assert edge_pixels(dismissed, agent.title(4)["bounds"]) == edge_pixels(dismissed, old) == 0
+    assert edge_pixels(dismissed, agent.title(4)["bounds"]) == 0 and corner_pixels(dismissed, old) == 0
     window.text("X")
     window.settle()
     assert agent.title(2)["text"] == "abXcd" and agent.title(4)["text"] == other["text"]
@@ -6397,6 +6411,192 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
     print("[dialogs] four modal panels, scrims, token colours, hit tests, Tab traps and restored caret at 1180/1920 in light/dark")
 
 
+def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Placeholder frames (#239/#240), host chrome theming (#238), and disabled
+    toolbar buttons (#243): pixel verification on all four edges at 1x, 1.5x and 2x."""
+    doc = tmp / "placeholder-frames.vdeck"
+    write_document(doc, [(1, 2, "")])
+    SLIDE_BG = (250, 251, 254)
+    DASH_LIGHT = (164, 171, 182)
+    HOVER_LIGHT = (115, 125, 141)
+    ACCENT_DARK = (47, 107, 224)
+    LIGHT_SURFACE = (255, 255, 255)
+    DARK_SURFACE = (30, 34, 42)
+    LIGHT_CONTROL = (255, 255, 255)
+    DARK_CONTROL = (42, 48, 59)
+
+    def edge_samples(image: Image, box: dict, target: tuple[int, int, int], tol: int = 18) -> dict[str, tuple[int, int]]:
+        """For each of the four sides (top, bottom, left, right), return (matching, total)
+        sample steps along the edge, skipping corner/handle regions."""
+        x0, y0 = int(round(box["x"])), int(round(box["y"]))
+        x1, y1 = int(round(box["x"] + box["width"])) - 1, int(round(box["y"] + box["height"])) - 1
+        margin_x = max(14, int(box["width"] * 0.12))
+        margin_y = max(10, int(box["height"] * 0.18))
+        # Avoid middle handles (width ~8px around midpoint) on selection frames.
+        mid_x, mid_y = (x0 + x1) // 2, (y0 + y1) // 2
+
+        def hit_band(xs, ys) -> bool:
+            for py in ys:
+                if py < 0 or py >= image.height:
+                    continue
+                row = image.rows[py]
+                for px in xs:
+                    if px < 0 or px >= image.width:
+                        continue
+                    off = px * image.bpp
+                    p = (row[off], row[off + 1], row[off + 2])
+                    if close(p, target, tol):
+                        return True
+            return False
+
+        horiz_xs = [x for x in range(x0 + margin_x, x1 - margin_x + 1, 2) if abs(x - mid_x) > 8]
+        vert_ys = [y for y in range(y0 + margin_y, y1 - margin_y + 1, 2) if abs(y - mid_y) > 8]
+        assert len(horiz_xs) >= 12 and len(vert_ys) >= 6, (box, len(horiz_xs), len(vert_ys))
+        return {
+            "top": (sum(1 for x in horiz_xs if hit_band((x,), range(y0 - 2, y0 + 4))), len(horiz_xs)),
+            "bottom": (sum(1 for x in horiz_xs if hit_band((x,), range(y1 - 3, y1 + 3))), len(horiz_xs)),
+            "left": (sum(1 for y in vert_ys if hit_band(range(x0 - 2, x0 + 4), (y,))), len(vert_ys)),
+            "right": (sum(1 for y in vert_ys if hit_band(range(x1 - 3, x1 + 3), (y,))), len(vert_ys)),
+        }
+
+    def edge_non_bg(image: Image, box: dict, bg: tuple[int, int, int] = SLIDE_BG, tol: int = 8) -> dict[str, int]:
+        x0, y0 = int(round(box["x"])), int(round(box["y"]))
+        x1, y1 = int(round(box["x"] + box["width"])) - 1, int(round(box["y"] + box["height"])) - 1
+        margin_x = max(14, int(box["width"] * 0.12))
+        margin_y = max(10, int(box["height"] * 0.18))
+        def count_band(coords) -> int:
+            bad = 0
+            for px, py in coords:
+                if 0 <= px < image.width and 0 <= py < image.height:
+                    row = image.rows[py]
+                    off = px * image.bpp
+                    p = (row[off], row[off + 1], row[off + 2])
+                    if not close(p, bg, tol):
+                        bad += 1
+            return bad
+        return {
+            "top": count_band((x, y) for x in range(x0 + margin_x, x1 - margin_x + 1, 2) for y in range(y0 - 1, y0 + 2)),
+            "bottom": count_band((x, y) for x in range(x0 + margin_x, x1 - margin_x + 1, 2) for y in range(y1 - 1, y1 + 2)),
+            "left": count_band((x, y) for y in range(y0 + margin_y, y1 - margin_y + 1, 2) for x in range(x0 - 1, x0 + 2)),
+            "right": count_band((x, y) for y in range(y0 + margin_y, y1 - margin_y + 1, 2) for x in range(x1 - 1, x1 + 2)),
+        }
+
+    scales = ((1.0, 1180, 612), (1.5, 1770, 918), (2.0, 2360, 1224))
+    filled_doc = tmp / "placeholder-frames-filled.vdeck"
+    write_document(filled_doc, [(1, 2, "Filled Title")])
+
+    # 1. Empty placeholders at 1x, 1.5x, 2x: dashed when idle, replaced by solid hover,
+    #    replaced by solid accent selection frame on all four sides.
+    for scale, width, height in scales:
+        tag = f"{scale:g}x"
+        w = Window(binary, sock, capture, doc, size=f"{width}x{height}")
+        agent = Agent(client, sock)
+        try:
+            if scale == 1.0:
+                # #243: disabled toolbar buttons stay buttons with disabled=True and refuse invoke.
+                for role in ("toolbar.undo", "toolbar.redo"):
+                    el = agent.one(role)
+                    assert el["kind"] == "button" and el.get("disabled") is True and el["actions"] == [], el
+                    code, reply = agent.call("invoke", str(el["id"]), "activate")
+                    assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
+
+            w.control(f"appearance scheme=dark text_scale={scale:g}")
+            w.control("move 10 50")
+            w.settle()
+            hl = agent.one(HEADLINE_ROLE)["bounds"]
+            bd = agent.one(BODY_ROLE)["bounds"]
+
+            idle = w.screenshot(f"ph-empty-idle-{tag}")
+            for name, box in (("headline", hl), ("body", bd)):
+                stats = edge_samples(idle, box, DASH_LIGHT)
+                for side, (hits, total) in stats.items():
+                    ratio = hits / total
+                    assert 0.20 <= ratio <= 0.85, f"empty {name} {side} not dashed at {tag}: {stats} ({idle.path})"
+
+            # Hover replaces the dashed frame with a solid hover frame on all 4 sides.
+            w.control(f"move {hl['x'] + hl['width'] * 0.5:.1f} {hl['y'] + hl['height'] * 0.5:.1f}")
+            w.settle()
+            hov = w.screenshot(f"ph-empty-hover-{tag}")
+            hstats = edge_samples(hov, hl, HOVER_LIGHT)
+            for side, (hits, total) in hstats.items():
+                assert hits / total >= 0.90, f"empty hover {side} clipped or dashed at {tag}: {hstats} ({hov.path})"
+
+            # Selection frame (box-select via border click) replaces the dashed frame on all 4 sides.
+            w.control("move 10 50")
+            w.click(hl["x"] + 1.0, hl["y"] + hl["height"] * 0.5)
+            w.settle()
+            assert agent.any("box.frame"), f"box.frame missing at {tag}"
+            sel = w.screenshot(f"ph-empty-select-{tag}")
+            sstats = edge_samples(sel, hl, ACCENT_DARK)
+            for side, (hits, total) in sstats.items():
+                assert hits / total >= 0.90, f"empty select {side} clipped at {tag}: {sstats} ({sel.path})"
+            assert w.quit() == 0
+        finally:
+            w.close()
+
+    # 2. Filled placeholders at 1x, 1.5x, 2x: frameless when idle, 4-edge hover & select frames.
+    #    Also verify #238 host chrome theming in Light and Dark at 1x.
+    for scale, width, height in scales:
+        tag = f"{scale:g}x"
+        w = Window(binary, sock, capture, filled_doc, size=f"{width}x{height}")
+        agent = Agent(client, sock)
+        try:
+            w.control(f"appearance scheme=dark text_scale={scale:g}")
+            w.settle()
+            w.click(*middle(agent.one(BODY_ROLE)))
+            w.text("Filled Body")
+            # Click slide margin so neither field is focused or box-selected.
+            slide = agent.one(SLIDE_ROLE)["bounds"]
+            w.click(slide["x"] + 6, slide["y"] + 6)
+            w.control("move 10 50")
+            w.settle()
+            assert not agent.any("box.frame")
+            hl = agent.one(HEADLINE_ROLE)["bounds"]
+            bd = agent.one(BODY_ROLE)["bounds"]
+
+            idle = w.screenshot(f"ph-filled-idle-{tag}")
+            for name, box in (("headline", hl), ("body", bd)):
+                bad = edge_non_bg(idle, box)
+                assert all(v == 0 for v in bad.values()), f"filled {name} has idle frame pixels at {tag}: {bad} ({idle.path})"
+
+            # Hover brings up a 4-sided solid frame on the filled placeholder.
+            w.control(f"move {hl['x'] + hl['width'] * 0.5:.1f} {hl['y'] + hl['height'] * 0.5:.1f}")
+            w.settle()
+            hov = w.screenshot(f"ph-filled-hover-{tag}")
+            hstats = edge_samples(hov, hl, HOVER_LIGHT)
+            for side, (hits, total) in hstats.items():
+                assert hits / total >= 0.90, f"filled hover {side} clipped at {tag}: {hstats} ({hov.path})"
+
+            # Selection frame paints all 4 sides cleanly on the filled placeholder.
+            w.control("move 10 50")
+            w.click(hl["x"] + 1.0, hl["y"] + hl["height"] * 0.5)
+            w.settle()
+            assert agent.any("box.frame"), f"filled box.frame missing at {tag}"
+            sel = w.screenshot(f"ph-filled-select-{tag}")
+            sstats = edge_samples(sel, hl, ACCENT_DARK)
+            for side, (hits, total) in sstats.items():
+                assert hits / total >= 0.90, f"filled select {side} clipped at {tag}: {sstats} ({sel.path})"
+
+            if scale == 1.0:
+                # 3. #238 Host chrome theming: menu bar and dropdown triggers follow Light and Dark tokens.
+                w.click(*middle(agent.one(HEADLINE_ROLE)))
+                w.settle()
+                for scheme, want_bar, want_ctrl in (("light", LIGHT_SURFACE, LIGHT_CONTROL), ("dark", DARK_SURFACE, DARK_CONTROL)):
+                    w.control(f"appearance scheme={scheme} text_scale=1.0")
+                    w.control("move 10 50")
+                    w.settle()
+                    shot = w.screenshot(f"host-theme-{scheme}")
+                    bar_px = shot.count({"x": 900, "y": 4, "width": 80, "height": 16}, want_bar)
+                    assert bar_px >= 800, f"menu bar did not follow {scheme} tokens ({bar_px} px, {shot.path})"
+                    font_btn = agent.one("toolbar.font_family")["bounds"]
+                    ctrl_patch = {"x": font_btn["x"] + 2, "y": font_btn["y"] + 2, "width": 12, "height": 5}
+                    assert shot.count(ctrl_patch, want_ctrl) >= 20, f"font dropdown did not follow {scheme} tokens ({shot.path})"
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[placeholder frames] dashed empty frames, frameless filled placeholders, 4-edge hover & selection frames at 1x/1.5x/2x, host Light/Dark chrome theming, and disabled toolbar buttons passed")
+
+
 def check_help_menu(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     url_log = tmp / "help-urls.log"
     # Production binary must reject --test-url-log.
@@ -6670,6 +6870,7 @@ def main() -> int:
         check_help_menu(binary, normal, client, sock, capture_dir, tmp)
         check_modal_dialogs(binary, client, sock, capture_dir, tmp)
         check_window_design(binary, client, sock, capture_dir)
+        check_placeholder_frames(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
