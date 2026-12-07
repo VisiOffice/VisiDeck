@@ -14,6 +14,7 @@ Sorter_Drag :: struct {
 	slide: deck.Slide_Id,
 	revision: dagda.Revision,
 	press: dagda.Point,
+	clicks: u8,
 	moving: bool,
 	page: int,
 	gap: int, // insertion index before removing the source, -1 outside the grid
@@ -147,7 +148,7 @@ sorter_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		w.selected = s.id
 		_, first, _ := outline_page(w)
-		d^ = {slide=s.id, revision=w.doc.revision, press=ev.point, gap=-1, page=first}
+		d^ = {slide=s.id, revision=w.doc.revision, press=ev.point, clicks=sdlhost.current_pointer_clicks(), gap=-1, page=first}
 		return true
 	case .Cancel:
 		if d.slide == 0 { return false }
@@ -168,6 +169,9 @@ sorter_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			from := deck.slide_index(w.doc, drag.slide)
 			to := drag.gap - int(from < drag.gap)
 			deck.move_slide(w.doc, drag.slide, to, PERSON, undoable=true)
+		} else if !drag.moving && drag.clicks == 2 && drag.revision == w.doc.revision {
+			w.selected = drag.slide
+			sorter_toggle(w)
 		}
 		return true
 	}

@@ -121,6 +121,9 @@ class Window:
     def click(self, x: float, y: float) -> None:
         self.control(f"click {x:.2f} {y:.2f}")
 
+    def double_click(self, x: float, y: float) -> None:
+        self.control(f"double-click {x:.2f} {y:.2f}")
+
     def key(self, name: str, times: int = 1) -> None:
         for _ in range(times):
             self.control(f"key {name}")
@@ -3933,6 +3936,7 @@ def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         a, b, c = (agent.title(i)["bounds"] for i in (2, 4, 10))
         assert a["y"] == b["y"] < c["y"] and a["x"] == c["x"] < b["x"]
         w.click(*middle(agent.title(4)))
+        assert not agent.any(HEADLINE_ROLE) and agent.any("sorter.open")
         position(2)
         for key, n in (("down", 6), ("right", 7), ("up", 3), ("left", 2), ("end", 200)):
             w.key(key)
@@ -3953,7 +3957,16 @@ def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         w.key("enter")
         assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1"
 
+        # Double-click a sorter tile to open that slide directly in the editor.
         command("view.slide_sorter")
+        assert not agent.any(HEADLINE_ROLE) and agent.any("sorter.open")
+        w.double_click(*middle(agent.title(6)))
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 3"
+        assert not agent.any("sorter.open")
+        position(3)
+
+        command("view.slide_sorter")
+        assert not agent.any(HEADLINE_ROLE) and agent.any("sorter.open")
         source = middle(agent.title(2))
         dest = agent.title(10)["bounds"]
         target = dest["x"] + dest["width"]*0.8, dest["y"] + dest["height"]/2
@@ -4006,7 +4019,7 @@ def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         assert agent.any(HEADLINE_ROLE) and not agent.any("sorter.open")
     finally:
         w.close()
-    print("[sorter] grid, paging, stable IDs, focused Enter, insertion marker, drag, cancel, history and slide commands passed")
+    print("[sorter] grid, paging, stable IDs, focused Enter, double-click, insertion marker, drag, cancel, history and slide commands passed")
 
 
 def check_mixed_bidi_body(binary: Path, client: Path, sock: Path, capture: Path) -> None:

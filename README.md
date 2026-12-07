@@ -52,7 +52,8 @@ commands on their right-click menus.
 Choose **View > Slide Sorter** to arrange slides in a thumbnail grid. Drag
 a slide to the insertion marker, or use Move Up and Move Down. **Ctrl+Z**
 undoes a move. Arrow keys select a slide, and Page Up and Page Down change
-pages, including during a drag. **Open Slide** returns to the editor.
+pages, including during a drag. Double-click a slide, or choose **Open Slide**,
+to return to the editor.
 PowerPoint exports include a notes page for every slide and preserve the
 character styles and paragraph alignment of speaker notes.
 
