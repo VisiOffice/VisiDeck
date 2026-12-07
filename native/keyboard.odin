@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strconv"
+import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -32,9 +33,17 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Select_All, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Select_All = "object.select_all", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Select_All = "Select all objects", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Select_All, Go_To_Slide, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+
+Palette_Storage :: struct {
+	modes:      [2]sdlhost.Palette_Mode,
+	info:       [len(Command) + len(NAVIGATION) + len(Extra_Action) + len(LAYOUT_PRESETS)]sdlhost.Palette_Action_Info,
+	rows:       [deck.MAX_SLIDES]sdlhost.Palette_Row,
+	row_labels: [deck.MAX_SLIDES][96]u8,
+	row_args:   [deck.MAX_SLIDES][8]u8,
+}
 
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
@@ -110,7 +119,14 @@ keyboard_sync :: proc(w: ^Window) {
 			idx += 1
 			continue
 		}
-		active := op < .Black ? editor && !w.sorter.active : w.presenting
+		active: bool
+		if op == .Go_To_Slide {
+			active = editor
+		} else if op < .Black {
+			active = editor && !w.sorter.active
+		} else {
+			active = w.presenting
+		}
 		k.actions[idx] = {EXTRA_NAMES[op], EXTRA_LABELS[op], !active}
 		idx += 1
 	}
@@ -128,6 +144,7 @@ keyboard_sync :: proc(w: ^Window) {
 		n += 1
 	}
 	aux_sync(w,n,editor)
+	palette_sync_info(w)
 	for id, i in w.editable { k.contexts[i] = {id, "text"} }
 	_, start, end := outline_page(w)
 	for i in 0..<OUTLINE_PAGE_SIZE {
@@ -240,6 +257,19 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return cycle_object(w, op == .Previous_Object ? -1 : 1)
 		case .Next_Placeholder:
 			return next_text_field(w)
+		case .Go_To_Slide:
+			n, ok := strconv.parse_int(inv.arg)
+			if !ok || n < 1 || n > w.doc.count { return false }
+			target := w.doc.order[n - 1]
+			if w.selected != target {
+				w.selected = target
+				w.box.selected, w.box.drag = 0, {}
+				w.box.multi.count, w.box.multi.moving = 0, false
+				w.box.ending_edit = 0
+				w.thumbs.navigating = false
+				w.keyboard.canvas_active = false
+			}
+			return true
 		case .Black, .White:
 			if inv.repeat { return false }
 			blank := op == .Black ? Blank_Screen.Black : Blank_Screen.White
@@ -266,4 +296,149 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 
 keyboard_status :: proc(_: rawptr, status: sdlhost.Keymap_Status) {
 	if !status.ok { fmt.eprintf("VisiDeck keymap %s: %s\n", status.path, status.error.message) }
+}
+
+palette_init :: proc(w: ^Window) {
+	if w.palette == nil { return }
+	w.palette.modes = {
+		{prefix = ":", label = "Go to slide: type a slide number or title", action = "slide.go"},
+		{prefix = ">", label = "Commands", commands = true},
+	}
+}
+
+command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
+	if w.presenting { return "Exit Present first" }
+	if w.file.prompt == .Recovery { return "Answer the recovery prompt first" }
+	#partial switch cmd {
+	case .Save:
+		return "Use Save As to choose a file"
+	case .Undo:
+		return "Nothing to undo"
+	case .Redo:
+		return "Nothing to redo"
+	case .Cut, .Copy:
+		return "Select text or an object first"
+	case .Paste:
+		return "Clipboard is empty"
+	case .Paste_Plain:
+		return "Focus a text field with text on the clipboard"
+	case .Shape_Delete:
+		return "Select a shape or text box first"
+	case .Duplicate_Box:
+		return "Select a text box first"
+	case .Add_Slide, .Duplicate:
+		return "Deck is full (200 slides)"
+	case .Move_Up:
+		return "Already at the first slide"
+	case .Move_Down:
+		return "Already at the last slide"
+	case .Delete:
+		return "A deck needs at least one slide"
+	case .Fill_Slide:
+		return "Select a picture first"
+	case .Front, .Forward:
+		return active_box(w) == 0 ? "Select an object first" : "Already at the front"
+	case .Back, .Backward:
+		return active_box(w) == 0 ? "Select an object first" : "Already at the back"
+	case .Distribute_Horizontal, .Distribute_Vertical:
+		return "Select at least three objects"
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide:
+		return "Select an object first"
+	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
+		return "Select text or a text box first"
+	case .Bullets, .Increase_Indent, .Decrease_Indent:
+		return "Focus the slide body"
+	case .Shape_Fill, .Shape_Outline:
+		return "Select a shape first"
+	}
+	return ""
+}
+
+palette_sync_info :: proc(w: ^Window) {
+	if w.palette == nil { return }
+	info := &w.palette.info
+	titles := MENU_TITLES
+	menus := COMMAND_MENU
+	idx := 0
+	for cmd in Command {
+		info[idx] = {
+			name     = action_name(cmd),
+			category = titles[menus[cmd]],
+			reason   = command_disabled_reason(w, cmd),
+		}
+		idx += 1
+	}
+	for nav in NAVIGATION {
+		info[idx] = {name = nav.name, category = "Navigation"}
+		idx += 1
+	}
+	for op in Extra_Action {
+		cat := "Object"
+		reason := ""
+		if op == .Next_Placeholder || op == .Go_To_Slide {
+			cat = "Slide"
+		} else if op >= .Black {
+			cat = "Present"
+			reason = "Available in Present mode"
+		}
+		info[idx] = {name = EXTRA_NAMES[op], category = cat, reason = reason}
+		idx += 1
+	}
+	for item in w.slide_layout.items {
+		info[idx] = {name = item.info.role, category = "Slide"}
+		idx += 1
+	}
+}
+
+contains_ascii_fold :: proc(haystack, needle: string) -> bool {
+	if len(needle) == 0 { return true }
+	if len(needle) > len(haystack) { return false }
+	fold :: proc(b: u8) -> u8 { return (b >= 'A' && b <= 'Z') ? b + 32 : b }
+	for i in 0 ..= len(haystack) - len(needle) {
+		match := true
+		for j in 0 ..< len(needle) {
+			if fold(haystack[i + j]) != fold(needle[j]) {
+				match = false
+				break
+			}
+		}
+		if match { return true }
+	}
+	return false
+}
+
+utf8_prefix :: proc(s: string, max_bytes: int) -> string {
+	if len(s) <= max_bytes { return s }
+	n := max_bytes
+	for n > 0 && (s[n] & 0xC0) == 0x80 {
+		n -= 1
+	}
+	return s[:n]
+}
+
+palette_slide_rows :: proc(data: rawptr, mode: sdlhost.Palette_Mode, query: string) -> []sdlhost.Palette_Row {
+	w := (^Window)(data)
+	if w.palette == nil || w.doc == nil { return nil }
+	p := w.palette
+	q := strings.trim_space(query)
+	order, count := deck.slide_order(w.doc)
+	n := 0
+	for slide_id, i in order[:count] {
+		s := deck.slide_by_id(w.doc, slide_id)
+		if s == nil { continue }
+		title := string(s.title.text)
+		display := len(title) > 0 ? title : "(Untitled)"
+		arg := fmt.bprintf(p.row_args[n][:], "%d", i + 1)
+		if len(q) > 0 && !strings.has_prefix(arg, q) && !contains_ascii_fold(display, q) {
+			continue
+		}
+		trimmed := utf8_prefix(display, len(p.row_labels[n]) - 8)
+		p.rows[n] = {
+			label  = fmt.bprintf(p.row_labels[n][:], "%d  %s", i + 1, trimmed),
+			arg    = arg,
+			detail = slide_id == w.selected ? "current" : "",
+		}
+		n += 1
+	}
+	return p.rows[:n]
 }

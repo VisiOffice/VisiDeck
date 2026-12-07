@@ -246,6 +246,7 @@ WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * 
 
 Window :: struct {
 	keyboard: Keyboard,
+	palette:  ^Palette_Storage,
 	viewport:   dagda.Size,
 	chrome:     Chrome_State,
 	format: Format_View,
@@ -608,6 +609,8 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.file.combined = storage.combined[:]
 	w.menus.rows = storage.objects.rows[:]
 	w.menus.objects = &storage.objects
+	w.palette = &storage.palette
+	palette_init(w)
 	w.span_storage = &storage.box_spans
 	w.label_styles = storage.labels[:]
 	w.format.styled = storage.styled[:]
@@ -1317,6 +1320,12 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		key_contexts          = w.keyboard.contexts[:],
 		keymap                = DEFAULT_KEYMAP,
 		on_keymap_status      = keyboard_status,
+		command_palette       = {
+			enabled = true,
+			modes   = w.palette != nil ? w.palette.modes[:] : nil,
+			rows    = palette_slide_rows,
+			info    = w.palette != nil ? w.palette.info[:] : nil,
+		},
 		spell_check           = {targets=w.editable[:], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
 		on_undo               = window_undo,
 		on_redo               = window_redo,
