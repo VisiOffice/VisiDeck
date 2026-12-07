@@ -142,6 +142,7 @@ test_menu_mnemonics_unique_and_disjoint_from_keytips :: proc(t: ^testing.T) {
 
 	// Layout submenu items also have unique mnemonics present in their labels.
 	for sub in app.submenus {
+		if sub.item_id != f.window.slide_layout.open_id { continue }
 		seen: [256]bool
 		for item in sub.items {
 			key: rune

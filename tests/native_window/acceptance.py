@@ -4958,6 +4958,9 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         # Put the caption in front of the credit through its own context menu.
         w.right_click(*middle(caption))
         w.settle()
+        front_menu = next(e for e in agent.elements("object.bring_to_front_menu") if on_screen(e))
+        w.click(*middle(front_menu))
+        w.settle()
         item = next(e for e in agent.elements("object.bring_to_front") if on_screen(e))
         w.click(*middle(item))
         w.settle()
@@ -7243,6 +7246,228 @@ def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: P
     print("[dagda v0.11 keyboard] command palette, Go to slide, shortcut sheet, Alt-tap mnemonics & KeyTips, canvas Tab cycling, Ctrl+Enter text focus, Ctrl+Shift+V, and context menu shortcuts passed")
 
 
+def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Issue #43: text box and placeholder right-click menu with submenus, Edit Text, clipboard, and Delete."""
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def actions_map() -> dict[str, dict]:
+        return {a["name"]: a for a in raw("actions")["actions"]}
+
+    def focused_role() -> str:
+        path = raw("focus").get("path") or []
+        return path[0]["role"] if path else ""
+
+    def visible_menu_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    try:
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        x, y = slide["x"] + 90, slide["y"] + 210
+        # Insert two independent text boxes so we can test targeting, ordering, clipboard, Edit Text, and Delete.
+        command("insert.text_box")
+        w.batch(f"down {x} {y}", f"move {x + 180} {y + 60}", f"up {x + 180} {y + 60}")
+        w.settle()
+        box1 = agent.elements("slide.text_box")[-1]
+        w.click(*middle(box1))
+        w.text("Hello")
+        w.settle()
+
+        command("insert.text_box")
+        w.batch(f"down {x + 220} {y}", f"move {x + 400} {y + 60}", f"up {x + 400} {y + 60}")
+        w.settle()
+        box2 = agent.elements("slide.text_box")[-1]
+        w.click(*middle(box2))
+        w.text("Second")
+        w.settle()
+
+        # Clear text focus, then select box2 by its border (box2 is on top; clipboard is empty).
+        w.click(slide["x"] + 20, slide["y"] + 20)
+        w.settle()
+        b2 = box2["bounds"]
+        w.click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
+        w.settle()
+        assert focused_role() == ""
+        assert agent.one("box.frame")["canvas_bounds"] == box2["canvas_bounds"]
+
+        # 1. Right-click box2's border: verify exact order, disabled states, submenus, and shortcuts.
+        w.right_click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
+        w.settle()
+        items = visible_menu_items()
+        assert [e["role"] for e in items] == [
+            "object.cut", "object.copy", "object.paste", "object.edit_text",
+            "object.bring_to_front_menu", "object.send_to_back_menu",
+            "object.align_menu", "object.fill_menu", "object.outline_menu", "object.delete",
+        ], [e["role"] for e in items]
+        by_role = {e["role"]: e for e in items}
+        assert by_role["object.cut"]["kind"] == "button"
+        assert by_role["object.copy"]["kind"] == "button"
+        assert by_role["object.paste"]["kind"] == "label"  # disabled: empty clipboard
+        assert by_role["object.edit_text"]["kind"] == "button"
+        assert by_role["object.bring_to_front_menu"]["kind"] == "label" and by_role["object.bring_to_front_menu"].get("submenu")
+        assert by_role["object.send_to_back_menu"]["kind"] == "button" and by_role["object.send_to_back_menu"].get("submenu")
+        assert by_role["object.align_menu"]["kind"] == "button" and by_role["object.align_menu"].get("submenu")
+        assert by_role["object.fill_menu"]["kind"] == "label" and by_role["object.fill_menu"].get("submenu")
+        assert by_role["object.outline_menu"]["kind"] == "label" and by_role["object.outline_menu"].get("submenu")
+        assert by_role["object.delete"]["kind"] == "button"
+
+        # Shortcuts shown on the selected text box's context menu items.
+        acts = actions_map()
+        for act_name, role, expected_key in (
+            ("edit.cut", "object.cut", "Ctrl+X"),
+            ("edit.copy", "object.copy", "Ctrl+C"),
+            ("edit.paste", "object.paste", "Ctrl+V"),
+            ("object.edit_text", "object.edit_text", "F2"),
+            ("selection.delete", "object.delete", "Delete"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+        w.key("escape")
+        w.settle()
+
+        # 2. With box2 still selected, right-click box1's border and run Align -> Center on Slide (submenu command).
+        b1_before = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
+        b1 = b1_before["bounds"]
+        w.right_click(b1["x"] + b1["width"] * 0.5, b1["y"] + 1)
+        w.settle()
+        align_row = next(e for e in visible_menu_items() if e["role"] == "object.align_menu")
+        w.click(*middle(align_row))
+        w.settle()
+        center_item = next(e for e in visible_menu_items() if e["role"] == "object.center_on_slide")
+        w.click(*middle(center_item))
+        w.settle()
+        b1_centered = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
+        assert b1_centered["bounds"]["x"] != b1_before["bounds"]["x"]
+        assert abs((b1_centered["bounds"]["x"] + b1_centered["bounds"]["width"] / 2) - (slide["x"] + slide["width"] / 2)) < 2
+        # Box1 became selected, and Ctrl+Z undoes Center on Slide in one step.
+        assert agent.one("box.frame")["canvas_bounds"] == b1_centered["canvas_bounds"]
+        w.key("ctrl+z")
+        w.settle()
+        b1_undone = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
+        assert abs(b1_undone["bounds"]["x"] - b1_before["bounds"]["x"]) < 1
+
+        # 3. Edit Text via context menu on box1 (while box2 is selected) puts caret at end and keeps box1 selected.
+        w.click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
+        w.settle()
+        w.right_click(b1["x"] + b1["width"] * 0.5, b1["y"] + 1)
+        w.settle()
+        edit_row = next(e for e in visible_menu_items() if e["role"] == "object.edit_text")
+        w.click(*middle(edit_row))
+        w.settle()
+        assert focused_role() == "slide.text_box"
+        assert agent.one("box.frame")["canvas_bounds"] == b1_undone["canvas_bounds"]
+        w.text(" world")
+        w.settle()
+        assert next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])["text"] == "Hello world"
+
+        # 4. Shift+F10 while focused in a placeholder opens its menu; Cut and Delete are disabled on placeholders.
+        hl = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(hl["x"] + 24, hl["y"] + hl["height"] * 0.5)
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE
+        w.key("shift+f10")
+        w.settle()
+        ph_items = {e["role"]: e for e in visible_menu_items()}
+        assert ph_items["object.cut"]["kind"] == "label"
+        assert ph_items["object.delete"]["kind"] == "label"
+        assert ph_items["object.copy"]["kind"] == "button"
+        assert ph_items["object.edit_text"]["kind"] == "button"
+        w.key("escape")
+        w.settle()
+
+        # 5. Right-clicking a misspelled word inside a text box keeps the spelling menu.
+        w.click(*middle(b1_undone))
+        w.text(" teh")
+        w.key("space")
+        w.settle()
+        b1_typo = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
+        w.right_click(b1_typo["bounds"]["x"] + 98, b1_typo["bounds"]["y"] + 12)
+        w.settle()
+        assert any(e["role"] == "spelling.suggestion" and on_screen(e) for e in agent.elements()), "expected spelling menu on misspelled word"
+        assert not visible_menu_items()
+        w.key("escape")
+        w.settle()
+
+        # 6. Copy -> Paste via context menu creates a duplicate text box in 1 undo step; Delete removes it in 1 undo step.
+        w.right_click(b1["x"] + 2, b1["y"] + 1)
+        w.settle()
+        copy_row = next(e for e in visible_menu_items() if e["role"] == "object.copy")
+        w.click(*middle(copy_row))
+        w.settle()
+        w.right_click(b1["x"] + 2, b1["y"] + 1)
+        w.settle()
+        paste_row = next(e for e in visible_menu_items() if e["role"] == "object.paste")
+        assert paste_row["kind"] == "button"
+        w.click(*middle(paste_row))
+        w.settle()
+        assert len(agent.elements("slide.text_box")) == 3
+        pasted = agent.elements("slide.text_box")[-1]
+        assert pasted["text"] == b1_typo["text"], (pasted["text"], b1_typo["text"])
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("slide.text_box")) == 2
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert len(agent.elements("slide.text_box")) == 3
+
+        # Delete the pasted text box via its right-click menu while box2 is selected.
+        pasted = agent.elements("slide.text_box")[-1]
+        w.click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
+        w.settle()
+        pb = pasted["bounds"]
+        w.right_click(pb["x"] + 2, pb["y"] + 1)
+        w.settle()
+        del_row = next(e for e in visible_menu_items() if e["role"] == "object.delete")
+        w.click(*middle(del_row))
+        w.settle()
+        assert len(agent.elements("slide.text_box")) == 2
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("slide.text_box")) == 3
+
+        # 7. Driver invoke on a submenu command (Send to Back) targets box1 even when another box is selected.
+        b1_menu_items = [e for e in agent.elements("object.send_to_back") if e["kind"] == "button"]
+        assert b1_menu_items
+        code, reply = agent.call("invoke", str(b1_menu_items[0]["id"]), "activate")
+        assert code == 0 and reply.get("ok"), (code, reply)
+        w.key("ctrl+z")
+        w.settle()
+
+        # 8. Rectangle gets the same menu without Edit Text, with Fill ▸ enabled.
+        command("insert.rectangle")
+        w.settle()
+        rect = agent.one("shape.rectangle")
+        w.right_click(*middle(rect))
+        w.settle()
+        rect_items = {e["role"]: e for e in visible_menu_items()}
+        assert "object.edit_text" not in rect_items
+        assert rect_items["object.fill_menu"]["kind"] == "button"
+        assert rect_items["object.outline_menu"]["kind"] == "button"
+        w.click(*middle(rect_items["object.fill_menu"]))
+        w.settle()
+        no_fill = next(e for e in visible_menu_items() if e["role"] == "object.fill" and e["text"] == "No Fill")
+        w.click(*middle(no_fill))
+        w.settle()
+        w.key("ctrl+z")
+        w.settle()
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[object menu] text box, placeholder, and shape context menu (submenus, Edit Text, Copy/Paste, Delete, shortcuts, undo) passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -7464,6 +7689,7 @@ def main() -> int:
         check_plain_text_paste(binary, client, sock, capture_dir, tmp)
         check_placeholder_frames(binary, client, sock, capture_dir, tmp)
         check_dagda_v011_keyboard(binary, client, sock, capture_dir, tmp)
+        check_text_box_context_menu(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
