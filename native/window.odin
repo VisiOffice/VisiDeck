@@ -1373,5 +1373,6 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		menus                 = w.menus.bar[:],
 		menus_hidden          = &w.presenting,
 		context_menus         = w.menus.rows[:],
+		context_menu_target   = window_context_menu_target,
 	}
 }

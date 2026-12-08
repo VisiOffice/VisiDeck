@@ -601,6 +601,9 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 	if id == 0 {
 		return false, false
 	}
+	if slide_changed, slide_handled := slide_menu_action(w, id, origin); slide_handled {
+		return slide_changed, true
+	}
 	if obj_changed, obj_handled := object_menu_action(w, id, origin); obj_handled {
 		return obj_changed, true
 	}

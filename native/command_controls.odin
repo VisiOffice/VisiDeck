@@ -15,6 +15,7 @@ Aux :: enum {
 	Row_Duplicate, Row_Up, Row_Down, Row_Delete,
 	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Change_Picture, Object_Save_As_Picture, Object_Delete,
 	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill,
+	Slide_Paste,
 }
 AUX_NAMES := [Aux]string{
 	.Previous_Page="outline.page_up", .Next_Page="outline.page_down", .Open_Tile="sorter.open", .Select_Slide="outline.select",
@@ -29,6 +30,7 @@ AUX_NAMES := [Aux]string{
 	.Object_Front="object.bring_to_front", .Object_Back="object.send_to_back", .Object_Forward="object.bring_forward",
 	.Object_Backward="object.send_backward", .Object_Center="object.center_on_slide", .Object_Middle="object.middle_on_slide",
 	.Object_Fill="object.fill_slide",
+	.Slide_Paste="canvas.paste",
 }
 AUX_LABELS := [Aux]string{
 	.Previous_Page="Previous page", .Next_Page="Next page", .Open_Tile="Open slide", .Select_Slide="Select slide",
@@ -43,9 +45,10 @@ AUX_LABELS := [Aux]string{
 	.Object_Front="Bring to front", .Object_Back="Send to back", .Object_Forward="Bring forward",
 	.Object_Backward="Send backward", .Object_Center="Center on slide", .Object_Middle="Middle on slide",
 	.Object_Fill="Fill slide",
+	.Slide_Paste="Paste onto slide",
 }
 
-AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
+AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+SLIDE_MENU_ITEMS+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
 
 aux_bind :: proc(k: ^Keyboard, op: Aux, id: dagda.Object_Id, enabled: bool, arg := "") {
 	if id == 0 { return }
@@ -127,6 +130,21 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		} else {
 			aux_bind(k, aux_op, item.info.id, true, arg)
 		}
+	}
+	if !w.sorter.active && w.menus.rows[2*OUTLINE_PAGE_SIZE].target_id != 0 {
+		slide_items := w.menus.objects.slide_items
+		bind_object(k, slide_items[int(Slide_Menu_Action.Paste)], action_name(.Paste), command_available(w, .Paste), .Slide_Paste, "")
+		bind_direct :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, action: string) {
+			if item.info.id == 0 { return }
+			k.controls[k.used] = {id = item.info.id, action = action}
+			k.used += 1
+		}
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Select_All)], EXTRA_NAMES[.Select_All])
+		bind_direct(k, slide_items[int(Slide_Menu_Action.New_Slide)], action_name(.Add_Slide))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Duplicate_Slide)], action_name(.Duplicate))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Delete_Slide)], action_name(.Delete))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Reset_Slide)], action_name(.Reset))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Present)], action_name(.Present))
 	}
 	obj_slot := 0
 	for &slot in w.menus.objects.slots {

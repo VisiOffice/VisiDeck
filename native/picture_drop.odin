@@ -223,9 +223,9 @@ save_picture_file :: proc(w: ^Window, target_id: dagda.Object_Id, path: string) 
 }
 
 // Dagda routes the Paste shortcut here when a text editor did not consume it.
-clipboard_picture_type :: proc(w: ^Window) -> string {
+clipboard_picture_type :: proc(w: ^Window, ignore_text_focus := false) -> string {
 	if w.presenting || dialog_open(w) || w.choosing != .None || w.selected == 0 ||
-	   sdlhost.current_text_command_state().has_field {
+	   (!ignore_text_focus && sdlhost.current_text_command_state().has_field) {
 		return ""
 	}
 	for mime in ([2]string{sdlhost.MIME_IMAGE_PNG, sdlhost.MIME_IMAGE_JPEG}) {
@@ -234,8 +234,8 @@ clipboard_picture_type :: proc(w: ^Window) -> string {
 	return ""
 }
 
-paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor) -> bool {
-	mime := clipboard_picture_type(w)
+paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor, ignore_text_focus := false) -> bool {
+	mime := clipboard_picture_type(w, ignore_text_focus)
 	if mime == "" { return false }
 	bytes, ok := sdlhost.clipboard_data(mime)
 	if !ok {

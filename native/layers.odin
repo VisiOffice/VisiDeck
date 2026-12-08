@@ -145,6 +145,18 @@ OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
 OBJECT_TOP_CAP :: 13
 OBJECT_CONTROLS_MAX :: 13
+SLIDE_MENU_ITEMS :: 8
+
+Slide_Menu_Action :: enum {
+	Paste,
+	Select_All,
+	New_Slide,
+	Duplicate_Slide,
+	Delete_Slide,
+	Layout_Menu,
+	Reset_Slide,
+	Present,
+}
 
 Object_Menu_Kind :: enum {
 	Text,    // title, body, independent text box
@@ -191,10 +203,145 @@ Object_Menu_Slot :: struct {
 }
 
 Object_Menus :: struct {
-	rows:     [2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS]sdlhost.Context_Menu,
-	// Entry 0 holds Slide > Layout; entries 1.. hold packed per-object submenus.
-	submenus: [1+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
-	slots:    [deck.MAX_LAYERS]Object_Menu_Slot,
+	rows:        [2*OUTLINE_PAGE_SIZE+1+deck.MAX_LAYERS]sdlhost.Context_Menu,
+	// Entry 0 holds Slide > Layout, entry 1 binds the slide context menu's Layout
+	// item to that same items slice, and entries 2.. hold packed per-object submenus.
+	submenus:    [2+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
+	slots:       [deck.MAX_LAYERS]Object_Menu_Slot,
+	slide_items: [SLIDE_MENU_ITEMS]sdlhost.Menu_Item,
+}
+
+slide_has_visible_objects :: proc(s: ^deck.Slide) -> bool {
+	if s == nil { return false }
+	for i in 0 ..< deck.layer_count(s) {
+		if deck.layer_visible(s, deck.layer_id(s, i)) { return true }
+	}
+	return false
+}
+
+slide_menu_available :: proc(w: ^Window, op: Slide_Menu_Action) -> bool {
+	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil { return false }
+	switch op {
+	case .Paste:           return (object_clipboard_has_data(w) || clipboard_picture_type(w, true) != "") && deck.layer_count(s) < deck.MAX_LAYERS
+	case .Select_All:      return slide_has_visible_objects(s)
+	case .New_Slide:       return command_available(w, .Add_Slide)
+	case .Duplicate_Slide: return command_available(w, .Duplicate)
+	case .Delete_Slide:    return command_available(w, .Delete)
+	case .Layout_Menu:     return command_available(w, .Layout)
+	case .Reset_Slide:     return command_available(w, .Reset)
+	case .Present:         return command_available(w, .Present)
+	}
+	return false
+}
+
+slide_menu_sync :: proc(w: ^Window) {
+	objs := w.menus.objects
+	if w.sorter.active || w.presenting || w.slide_id == 0 || deck.slide_by_id(w.doc, w.selected) == nil {
+		return
+	}
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Paste)], "canvas.paste", "Paste", slide_menu_available(w, .Paste))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Select_All)], "canvas.select_all", "Select All", slide_menu_available(w, .Select_All))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.New_Slide)], "canvas.new_slide", "New Slide", slide_menu_available(w, .New_Slide))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Duplicate_Slide)], "canvas.duplicate_slide", "Duplicate Slide", slide_menu_available(w, .Duplicate_Slide))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Delete_Slide)], "canvas.delete_slide", "Delete Slide", slide_menu_available(w, .Delete_Slide))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Layout_Menu)], "canvas.layout_menu", "Layout", slide_menu_available(w, .Layout_Menu))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Reset_Slide)], "canvas.reset_slide", "Reset Slide", slide_menu_available(w, .Reset_Slide))
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Present)], "canvas.present", "Present from This Slide", slide_menu_available(w, .Present))
+	objs.submenus[1] = {
+		item_id = objs.slide_items[int(Slide_Menu_Action.Layout_Menu)].info.id,
+		items   = w.slide_layout.submenus[0].items,
+	}
+	w.menus.rows[2*OUTLINE_PAGE_SIZE] = {target_id = w.slide_id, items = objs.slide_items[:]}
+}
+
+slide_menu_run :: proc(w: ^Window, op: Slide_Menu_Action, origin: sdlhost.Action_Origin) -> bool {
+	if !slide_menu_available(w, op) { return false }
+	actor := action_actor(origin)
+	switch op {
+	case .Paste:
+		select_frame(w, 0, true)
+		if object_clipboard_has_data(w) { return paste_selection(w, actor) }
+		return paste_clipboard_picture(w, actor, true)
+	case .Select_All:
+		select_objects(w, nil)
+		if w.box.selected != 0 { w.keyboard.canvas_active = true }
+		return true
+	case .New_Slide:
+		select_frame(w, 0, true)
+		added, err := deck.add_slide(w.doc, NEW_SLIDE_TITLE, actor, .Title_and_Content, w.selected)
+		if err != .None { return false }
+		if origin == .Local {
+			w.selected = added.slide
+		}
+		return true
+	case .Duplicate_Slide:
+		select_frame(w, 0, true)
+		return slide_command_run(w, w.selected, .Duplicate, origin)
+	case .Delete_Slide:
+		select_frame(w, 0, true)
+		return slide_command_run(w, w.selected, .Delete, origin)
+	case .Layout_Menu:
+		return false
+	case .Reset_Slide:
+		select_frame(w, 0, true)
+		return command_run(w, .Reset, origin)
+	case .Present:
+		select_frame(w, 0, true)
+		return command_run(w, .Present, origin)
+	}
+	return false
+}
+
+slide_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if id == 0 || w.menus.objects == nil { return false, false }
+	if w.menus.rows[2*OUTLINE_PAGE_SIZE].target_id == 0 { return false, false }
+	for item, i in w.menus.objects.slide_items {
+		if i == int(Slide_Menu_Action.Layout_Menu) { continue }
+		if item.info.id == id {
+			return slide_menu_run(w, Slide_Menu_Action(i), origin), true
+		}
+	}
+	return false, false
+}
+
+// Shift+F10 / Menu key resolution when keyboard focus has no context menu of its own:
+// on the slide canvas, open the single selected object's menu (border-selected, no caret),
+// otherwise clear any selection and open the empty-slide menu. Opt out in the sorter,
+// in Present, and whenever focus is not on the slide canvas (toolbar, outline, notes).
+window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, has_focus: bool) -> (dagda.Object_Id, bool) {
+	w := (^Window)(data)
+	_ = focused_id
+	if w == nil || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None ||
+	   w.appearance.panel != nil || w.chrome.layout_menu_open {
+		return 0, false
+	}
+	if has_focus || w.format.selection.active || w.thumbs.navigating {
+		return 0, false
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || w.slide_id == 0 {
+		return 0, false
+	}
+	sel := selected_objects(w)
+	if len(sel) == 1 {
+		id := sel[0]
+		if deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) {
+			target := id == s.title.info.id ? headline_id(w, id) : id
+			if target != 0 {
+				return target, true
+			}
+		}
+	}
+	if w.box.selected != 0 || w.box.multi.count > 0 {
+		select_frame(w, 0, true)
+		w.keyboard.canvas_active = true
+		if w.file.handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.file.handle)
+		}
+	}
+	return w.slide_id, true
 }
 
 object_menu_kind :: proc(w: ^Window, id: dagda.Object_Id) -> Object_Menu_Kind {
@@ -305,6 +452,7 @@ object_menu_sync :: proc(w: ^Window) {
 		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
 		return
 	}
+	slide_menu_sync(w)
 	// Release slots whose owner is no longer a visible layer on this slide,
 	// keeping every surviving object in its existing slot so item IDs stay stable.
 	for &slot in objs.slots {
@@ -372,10 +520,10 @@ object_menu_sync :: proc(w: ^Window) {
 		object_menu_set_item(&slot.align_sub[1], "object.middle_on_slide", "Middle on Slide", object_menu_available(w, id, .Middle_On_Slide))
 
 		target := id == s.title.info.id ? headline_id(w, id) : id
-		w.menus.rows[2*OUTLINE_PAGE_SIZE+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
+		w.menus.rows[2*OUTLINE_PAGE_SIZE+1+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
 		row_idx += 1
 
-		base := 1 + block * OBJECT_SUBMENU_COUNT
+		base := 2 + block * OBJECT_SUBMENU_COUNT
 		block += 1
 		objs.submenus[base + 0] = {item_id = front_id, items = slot.front_sub[:]}
 		objs.submenus[base + 1] = {item_id = back_id, items = slot.back_sub[:]}
@@ -516,6 +664,9 @@ object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dag
 		used^[id^] = true
 		next^ += 1
 	}
+	for &item in w.menus.objects.slide_items {
+		keep(&item.info.id, used)
+	}
 	for &slot in w.menus.objects.slots {
 		for &item in slot.top { keep(&item.info.id, used) }
 		for &item in slot.front_sub { keep(&item.info.id, used) }
@@ -523,6 +674,9 @@ object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dag
 		for &item in slot.align_sub { keep(&item.info.id, used) }
 		for &item in slot.fill_sub { keep(&item.info.id, used) }
 		for &item in slot.outline_sub { keep(&item.info.id, used) }
+	}
+	for &item in w.menus.objects.slide_items {
+		assign(&item.info.id, next, used)
 	}
 	for &slot in w.menus.objects.slots {
 		for &item in slot.top { assign(&item.info.id, next, used) }

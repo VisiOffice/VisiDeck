@@ -516,6 +516,19 @@ Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette
 (`picture.change`, `picture.save_as`).
 
+Right-clicking empty slide space opens the slide context menu: **Paste**
+(objects or a clipboard picture onto the slide, matching Edit > Paste with
+nothing selected), **Select All**, **New Slide** (inserts after the current
+slide), **Duplicate Slide**, **Delete Slide** (disabled on a one-slide deck),
+**Layout ▸** (reusing Slide > Layout), **Reset Slide**, and **Present from This
+Slide** (**Shift+F5**). Choosing a command clears any object selection first,
+and every deck-changing command runs in one undo step from either local input
+or a driver. With keyboard focus on the slide canvas, **Shift+F10** or the
+**Menu** key opens the selected object's context menu when a single object is
+border-selected (no text caret), and otherwise clears any selection and opens
+this slide menu; in the Slide Sorter, in Present, and when focus is on the
+toolbar, outline or speaker notes, those keys keep their existing behaviour.
+
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose
 a correction. The replacement is one undoable text edit.

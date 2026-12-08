@@ -321,6 +321,9 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	}
 	append_line(&b, "Tab / Shift+Tab", "Cycle slide objects (canvas)")
 	append_line(&b, primary + "Enter", "Next text field on slide")
+	if app.context_menu_target != nil {
+		append_line(&b, "Shift+F10 / Menu", "Context menu (object or slide)")
+	}
 
 	strings.write_string(&b, "\nPresent:\n")
 	for bind in PRESENT_KEY_BINDINGS {

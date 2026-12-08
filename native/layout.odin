@@ -18,6 +18,7 @@ layout_action :: proc(w: ^Window, id: dagda.Object_Id, actor: deck.Actor) -> boo
 	presets := LAYOUT_PRESETS
 	for choice, i in w.slide_layout.choices {
 		if choice == id {
+			if actor == PERSON { select_frame(w, 0, true) }
 			return deck.apply_layout(w.doc, w.selected, presets[i], actor).changed
 		}
 	}
