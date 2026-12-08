@@ -40,11 +40,11 @@ appearance_kind :: proc(command: Command) -> Appearance {
 
 appearance_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
 	if w.box.multi.count > 1 && w.box.selected != 0 && sdlhost.current_action_origin() != .Driver {
-		for id in selected_objects(w) { if _, field := deck.field_by_id(w.doc, id); field != nil { return field, 0, len(field.text) } }
+		for id in selected_objects(w) { if _, field := deck.text_field_by_id(w.doc, id); field != nil { return field, 0, len(field.text) } }
 	}
 	f, lo, hi = format_selection(w)
 	if w.box.selected != 0 && (f == nil || f.info.id != w.box.selected) {
-		_, f = deck.field_by_id(w.doc, w.box.selected)
+		_, f = deck.text_field_by_id(w.doc, w.box.selected)
 		if f == nil { return nil, 0, 0 }
 		return f, 0, len(f.text)
 	}
@@ -95,7 +95,7 @@ appearance_value :: proc(w: ^Window, k: Appearance) -> (value: deck.Character, m
 	if w.box.multi.count > 1 && (k == .Text || k == .Size || k == .Family) {
 		seen := false
 		for id in selected_objects(w) {
-			_, field := deck.field_by_id(w.doc, id)
+			_, field := deck.text_field_by_id(w.doc, id)
 			if field == nil { continue }
 			for at := 0; at < len(field.text); {
 				c, next := deck.character_segment(field.format, at, len(field.text))
@@ -437,14 +437,18 @@ step_font_size :: proc(w: ^Window, grow: bool, actor: deck.Actor) -> bool {
 	if f == nil { return false }
 	s := deck.slide_by_id(w.doc, w.selected)
 	box := deck.text_box(s, f.info.id)
+	_, shape, _ := deck.find_shape(w.doc, f.info.id)
 	step := grow ? 2 : -2
 	if box != nil && lo == hi && len(f.format.runs) == 0 && w.format.typing == nil {
 		return deck.set_box_size(w.doc, {f.info.id, f.revision}, clamp(int(deck.box_points(box))+step, 1, 400), actor).changed
 	}
+	if shape != nil && lo == hi && len(f.format.runs) == 0 && w.format.typing == nil {
+		return deck.set_shape_text_size(w.doc, {f.info.id, f.revision}, clamp(int(deck.shape_text_points(shape))+step, 1, 400), actor).changed
+	}
 	c := lo == hi ? caret_character(w, f, lo) : deck.character_at(f.format, lo)
 	size := int(c.size)
 	if size == 0 {
-		size = box != nil ? int(box.default_size != 0 ? box.default_size : 2200) : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
+		size = box != nil ? int(box.default_size != 0 ? box.default_size : 2200) : shape != nil ? int(deck.shape_text_points(shape)) * 100 : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
 	}
 	c.size = u16(clamp(size+step*100, 100, 40000))
 	if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Size, value = c}, actor).changed }

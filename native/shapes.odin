@@ -147,5 +147,18 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.shapes.zones[i+2] = {id = sh.id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 		}
 	}
-	return len(s.shapes)
+	// Text labels follow the graphics; finish_layers puts each above its shape.
+	n := len(s.shapes)
+	w.shape_text.emitted = 0
+	if editor || thumbnail {
+		for &sh in s.shapes {
+			if !shape_text_shown(w, &sh, editor) { continue }
+			id := shape_text_view_id(w, sh.id)
+			if thumbnail { id ~= w.thumbs.mask }
+			out[n] = shape_text_element(w, s, &sh, preview_rect(w, sh.id, sh.rect), sheet, id, editor, thumbnail)
+			n += 1
+			w.shape_text.emitted += 1
+		}
+	}
+	return n
 }

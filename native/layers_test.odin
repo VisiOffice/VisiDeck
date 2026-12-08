@@ -154,11 +154,12 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 		testing.expect(t, !ph_menu.items[10].enabled) // Delete disabled on placeholder
 	}
 
-	// 3. Rectangle & Line shapes: 10 items (no Edit Text); Fill & Outline follow shape rules.
+	// 3. Rectangles take text (Edit Text, 11 items with Lock); lines do not (10 items).
+	// Fill & Outline follow shape rules.
 	rect_menu, has_rect := find_object_menu(w, rect_id)
-	testing.expect(t, has_rect && len(rect_menu.items) == 10)
-	_, has_rect_edit := find_menu_item(rect_menu.items, "object.edit_text")
-	testing.expect(t, !has_rect_edit)
+	testing.expect(t, has_rect && len(rect_menu.items) == 11)
+	rect_edit, has_rect_edit := find_menu_item(rect_menu.items, "object.edit_text")
+	testing.expect(t, has_rect_edit && rect_edit.enabled)
 	rect_fill, _ := find_menu_item(rect_menu.items, "object.fill_menu")
 	rect_outline, _ := find_menu_item(rect_menu.items, "object.outline_menu")
 	testing.expect(t, rect_fill.enabled && rect_outline.enabled)

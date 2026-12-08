@@ -145,13 +145,14 @@ png_preset_label :: proc(
 @(private = "file")
 PNG_Render_Context :: struct {
 	target:        Present_Slide_Target,
-	elements:      [deck.MAX_LAYERS + 4]dagda.Canvas_Element,
+	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4]dagda.Canvas_Element,
 	graphics:      [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic,
 	images:        [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
 	label_styles:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Label_Style_Entry,
 	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Styled_Text_Entry,
 	text_families: [2 + deck.MAX_SLIDE_SHAPES]dagda.Text_Family_Entry,
 	spans:         [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Style_Span,
+	aligns:        [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
 }
@@ -161,8 +162,31 @@ png_render_context_destroy :: proc(ctx: ^PNG_Render_Context) {
 	for &sp in ctx.spans {
 		delete(sp)
 	}
+	for &a in ctx.aligns {
+		delete(a)
+	}
 	bullet_layout_destroy(&ctx.bullets)
 	release_picture_views(&ctx.picture_views)
+}
+
+// An XOR mask that keeps shape text labels clear of the slide's other IDs.
+@(private = "file")
+png_pick_text_mask :: proc(s: ^deck.Slide, bg: dagda.Object_Id) -> dagda.Object_Id {
+	taken :: proc(s: ^deck.Slide, bg, id: dagda.Object_Id) -> bool {
+		if id == 0 || id == bg || id == s.title.info.id || id == s.body.info.id { return true }
+		for sh in s.shapes { if sh.id == id { return true } }
+		for &box in s.boxes { if box.live && box.field.info.id == id { return true } }
+		return false
+	}
+	mask := dagda.Object_Id(0x2545_f491_4f6c_dd1d)
+	for {
+		free := true
+		for sh in s.shapes {
+			if sh.has_text && taken(s, bg, sh.id ~ mask) { free = false; break }
+		}
+		if free { return mask }
+		mask += 0x9e37_79b9_7f4a_7c15
+	}
 }
 
 @(private = "file")
@@ -243,13 +267,16 @@ export_slide_png_bytes :: proc(
 		png_render_context_destroy(ctx)
 		free(ctx)
 	}
+	bg_id := png_pick_bg_id(s)
 	ctx.target = {
+		text_mask       = png_pick_text_mask(s, bg_id),
 		doc             = doc,
 		slide           = slide_id,
-		sheet_id        = png_pick_bg_id(s),
+		sheet_id        = bg_id,
 		title_id        = s.title.info.id,
 		body_id         = s.body.info.id,
 		box_mask        = 0,
+		align_storage   = ctx.aligns[:],
 		picture_scale   = f32(resolved.width) / PRESENT_CANVAS_SIZE.width,
 		box_style_start = 2,
 		elements        = ctx.elements[:],

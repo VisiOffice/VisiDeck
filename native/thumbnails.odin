@@ -26,6 +26,7 @@ Canvas_Storage :: struct {
 	dialog_members: [SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	picture_views:  Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
+	shape_aligns:  [LAYER_STYLES][dynamic]dagda.Text_Paragraph_Align,
 	paste_runs:    [dynamic]deck.Run,
 	paste_buf:     strings.Builder,
 	labels:        [LAYER_STYLES + CHROME_LABELS_CAP]dagda.Label_Style_Entry,

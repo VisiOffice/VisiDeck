@@ -341,6 +341,9 @@ find_view_id_for_match :: proc(w: ^Window, m: deck.Find_Match) -> dagda.Object_I
 	if m.field == s.title.info.id {
 		return headline_id(w, s.title.info.id)
 	}
+	if _, sh, _ := deck.find_shape(w.doc, m.field); sh != nil {
+		return shape_text_view_id(w, m.field)
+	}
 	return m.field
 }
 
@@ -359,6 +362,11 @@ find_select_current :: proc(w: ^Window, backward := false) -> bool {
 	if m.is_notes && !w.notes_shown {
 		w.notes_shown = true
 		w.find.opened_notes = true
+	}
+	// A match in a shape opens that shape's text for editing.
+	if _, sh, _ := deck.find_shape(w.doc, m.field); sh != nil {
+		w.box.selected = sh.id
+		_ = shape_text_begin(w, sh.id)
 	}
 	window_sync(w)
 	view_id := find_view_id_for_match(w, m)
@@ -522,6 +530,9 @@ find_editor_doc_id :: proc(w: ^Window, view_id: dagda.Object_Id) -> (dagda.Objec
 	}
 	if b := deck.text_box(s, view_id); b != nil && b.live {
 		return b.field.info.id, true
+	}
+	if owner, sh := shape_text_view_owner(w, view_id); sh != nil && owner == s {
+		return sh.id, true
 	}
 	return 0, false
 }

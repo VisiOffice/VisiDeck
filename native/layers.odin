@@ -135,8 +135,10 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		}
 		j += 1
 	}
-	ordered: [deck.MAX_LAYERS]dagda.Canvas_Element
+	ordered: [2 * deck.MAX_LAYERS]dagda.Canvas_Element
 	k := 0
+	labels := w.shape_text.emitted
+	w.shape_text.emitted = 0
 	for i in 0..<deck.layer_count(s) {
 		id := deck.layer_id(s, i)
 		if !deck.layer_visible(s, id) { continue }
@@ -145,6 +147,13 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		else if view == .Thumbnail { view_id = id~mask }
 		for e in out[:n] {
 			if e.info.id == view_id { ordered[k] = e; k += 1; break }
+		}
+		// A shape's text label goes right above the shape.
+		if labels > 0 && view_id != title && view_id != body && deck.text_box(s, id) == nil {
+			text_id := view_id ~ w.shape_text.mask
+			for e in out[:n] {
+				if e.info.id == text_id && e.kind == .Label { ordered[k] = e; k += 1; labels -= 1; break }
+			}
 		}
 	}
 	out_n := 0
@@ -685,6 +694,10 @@ text_menu_sync :: proc(w: ^Window) {
 			row_idx += 1
 		}
 	}
+	if w.shape_text.editing != 0 && row_idx < TEXT_MENU_ROW_CAP - 1 {
+		w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = shape_text_view_id(w, w.shape_text.editing), items = objs.text_top_plain[:objs.text_plain_count]}
+		row_idx += 1
+	}
 	if w.notes_shown && s.notes.info.id != 0 {
 		w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = s.notes.info.id, items = objs.text_top_plain[:objs.text_plain_count]}
 		row_idx += 1
@@ -808,6 +821,7 @@ object_text_focus_id :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id) ->
 	if id == s.title.info.id { return headline_id(w, id) }
 	if id == s.body.info.id { return id }
 	if b := deck.text_box(s, id); b != nil && b.live { return id }
+	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil && deck.shape_takes_text(sh.kind) { return shape_text_view_id(w, id) }
 	return 0
 }
 
@@ -825,8 +839,12 @@ edit_text_object :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	w.box.multi.count, w.box.multi.moving = 0, false
 	w.box.selected = id
 	w.box.ending_edit = 0
+	w.box.drag = {}
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
+	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil {
+		focus_id = shape_text_begin(w, id)
+	}
 	_ = sdlhost.request_text_focus(focus_id)
 	return true
 }
@@ -959,7 +977,7 @@ object_menu_sync :: proc(w: ^Window) {
 		add_top(slot, &n, .Cut, "object.cut", "Cut", object_menu_available(w, id, .Cut))
 		add_top(slot, &n, .Copy, "object.copy", "Copy", object_menu_available(w, id, .Copy))
 		add_top(slot, &n, .Paste, "object.paste", "Paste", can_paste_obj)
-		if kind == .Text {
+		if kind == .Text || object_text_focus_id(w, s, id) != 0 {
 			add_top(slot, &n, .Edit_Text, "object.edit_text", "Edit Text", object_menu_available(w, id, .Edit_Text))
 		} else if kind == .Picture {
 			add_top(slot, &n, .Change_Picture, "object.change_picture", "Change Picture…", object_menu_available(w, id, .Change_Picture))
@@ -1000,6 +1018,12 @@ object_menu_sync :: proc(w: ^Window) {
 		} else if row_idx < OBJECT_MENU_ROW_CAP {
 			w.menus.rows[OBJECT_MENU_ROW_START + row_idx] = {target_id = id, items = slot.top[:slot.top_count]}
 			row_idx += 1
+			// Right-clicking a shape's text, when it is not being edited, is
+			// right-clicking the shape.
+			if _, sh, _ := deck.find_shape(w.doc, id); sh != nil && sh.id != w.shape_text.editing && shape_text_shown(w, sh, true) && row_idx < OBJECT_MENU_ROW_CAP {
+				w.menus.rows[OBJECT_MENU_ROW_START + row_idx] = {target_id = shape_text_view_id(w, id), items = slot.top[:slot.top_count]}
+				row_idx += 1
+			}
 		}
 
 		base := OBJECT_SUBMENU_BASE + block * OBJECT_SUBMENU_COUNT

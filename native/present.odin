@@ -466,6 +466,12 @@ Present_Slide_Target :: struct {
 	styled_texts:    []dagda.Styled_Text_Entry,
 	text_families:   []dagda.Text_Family_Entry,
 	span_storage:    [][dynamic]dagda.Text_Style_Span,
+	// Shape text labels use the shape's ID XOR text_mask, and per-slot
+	// paragraph alignments from align_storage. window, when there is one,
+	// measures bottom-aligned text.
+	text_mask:       dagda.Object_Id,
+	align_storage:   [][dynamic]dagda.Text_Paragraph_Align,
+	window:          ^Window,
 	bullets:         ^Bullet_Layout,
 	picture_views:   ^Picture_Views,
 }
@@ -548,6 +554,30 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		n += 1
 	}
 
+	// Text inside rectangles and ellipses, ordered above each shape below.
+	labels := 0
+	box_idx := 0
+	if target.text_mask != 0 {
+		for &sh in s.shapes {
+			if !deck.shape_takes_text(sh.kind) || !sh.has_text || len(sh.text.text) == 0 { continue }
+			id := sh.id ~ target.text_mask
+			at := target.box_style_start + box_idx
+			box_idx += 1
+			px := max(4, f32(deck.shape_text_points(&sh)) * text_scale)
+			area := deck.slide_bounds(deck.shape_text_rect(doc, s, &sh, sh.rect), sheet)
+			text := string(sh.text.text)
+			bounds, valign := shape_text_bounds(target.window, area, shape_text_valign(doc, s, &sh), text, px, false)
+			target.label_styles[at] = {id = id, style = {box = .None, color = deck.shape_text_color(doc, s, &sh), font_size = px, valign = valign, align = .Center, inset = 0}}
+			present_set_styled(target, at, id, sh.text.format, text_scale)
+			if at < len(target.align_storage) {
+				target.styled_texts[at].paragraph_aligns = shape_text_aligns(sh.text.format, text, &target.align_storage[at])
+			}
+			target.elements[n] = {info = {id = id, role = "present.shape_text"}, kind = .Label, text = text, bounds = bounds}
+			n += 1
+			labels += 1
+		}
+	}
+
 	target.label_styles[0] = {
 		id = target.title_id,
 		style = {
@@ -580,7 +610,6 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	target.elements[n] = {info = {id = target.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
 
-	box_idx := 0
 	for &box in s.boxes {
 		if !box.live {
 			continue
@@ -605,7 +634,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		n += 1
 	}
 
-	ordered: [deck.MAX_LAYERS]dagda.Canvas_Element
+	ordered: [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES]dagda.Canvas_Element
 	k := 0
 	for i in 0 ..< deck.layer_count(s) {
 		id := deck.layer_id(s, i)
@@ -625,6 +654,16 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 				ordered[k] = e
 				k += 1
 				break
+			}
+		}
+		if labels > 0 && view_id == id && id != s.title.info.id && id != s.body.info.id && deck.text_box(s, id) == nil {
+			for e in target.elements[first_layer:n] {
+				if e.info.id == id ~ target.text_mask && e.kind == .Label {
+					ordered[k] = e
+					k += 1
+					labels -= 1
+					break
+				}
 			}
 		}
 	}
@@ -680,6 +719,9 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 			title_id        = w.present.title_id,
 			body_id         = w.present.body_id,
 			box_mask        = w.thumbs.mask,
+			text_mask       = w.shape_text.mask,
+			align_storage   = w.shape_text.aligns[:],
+			window          = w,
 			picture_scale   = 1,
 			box_style_start = THUMB_STYLES_START + 2 * OUTLINE_PAGE_SIZE,
 			elements        = w.elements,

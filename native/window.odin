@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + GUIDE_ELEMENT_COUNT + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -269,6 +269,7 @@ Window :: struct {
 	rebuild_handle: sdlhost.Rebuild_Handle,
 	appearance: Appearance_View,
 	shapes: Shape_View,
+	shape_text: Shape_Text_State,
 	thumbs: Thumbnails,
 	sorter: Sorter,
 	selection_pane: Selection_Pane,
@@ -593,6 +594,7 @@ sync_view_ids :: proc(w: ^Window) {
 	object_menus_sync_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	thumbnail_namespace(w, used)
+	shape_text_namespace(w, used)
 	// Row IDs exist only while the pane is open, so the mask is checked
 	// against every live ID only then; opening the pane forces this pass.
 	w.selection_pane.mask_valid = w.selection_pane.open
@@ -612,6 +614,7 @@ sync_view_ids :: proc(w: ^Window) {
 // over the deck whose titles use it; nothing of the old document's
 // editing state means anything then.
 window_sync :: proc(w: ^Window) {
+	shape_text_sync(w)
 	order, count := deck.slide_order(w.doc)
 	if w.count == 0 {
 		w.sorter.drag = {}
@@ -645,6 +648,10 @@ window_sync :: proc(w: ^Window) {
 		j := 0
 		for b in s.boxes {
 			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
+		}
+		if w.shape_text.editing != 0 {
+			view := shape_text_view_id(w, w.shape_text.editing)
+			w.editable[3+j], w.multiline[2+j] = view, view
 		}
 	}
 	if w.symbol.open {
@@ -697,6 +704,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.find.current = -1
 	palette_init(w)
 	w.span_storage = &storage.box_spans
+	w.shape_text.aligns = &storage.shape_aligns
 	w.label_styles = storage.labels[:]
 	w.format.styled = storage.styled[:]
 	w.format.families = storage.families[:]
@@ -1125,6 +1133,10 @@ field_snapshot :: proc(w: ^Window, field: dagda.Object_Id) -> (deck.Title_Snapsh
 	if field != 0 && !is_title(w, field) {
 		snap, err := deck.snapshot(w.doc, field)
 		if err == .None { return snap, true }
+		if _, sh := shape_text_view_owner(w, field); sh != nil {
+			snap, err = deck.text_snapshot(w.doc, sh.id)
+			return snap, err == .None
+		}
 	}
 	for known in w.fields[:w.count] {
 		if field == known.title || field == known.headline {
@@ -1427,10 +1439,24 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // window_pointer selects a slide when its outline row is pressed with
 // the primary button. The host keeps a secondary press, which opens the
 // row's menu, and every press while a menu is open.
-window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
+window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	ev := event
 	if w.symbol.open { return symbol_pointer(w, ev) }
 	if dialog_open(w) { return false }
+	// A press on a shape's text, while it is not being edited, is a press on
+	// the shape. A double-click on a rectangle or ellipse edits its text.
+	if ev.has_target && !w.presenting {
+		if shape := shape_text_hit(w, ev.target_id); shape != 0 {
+			ev.target_id, ev.region = shape, .Interior
+		}
+		if ev.phase == .Press && ev.modifiers == {} && w.file.prompt == .None && !w.sorter.active &&
+		   w.painter.mode == .Off && !w.placement.active && sdlhost.current_pointer_clicks() >= 2 {
+			if s, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil && s.id == w.selected && deck.shape_takes_text(sh.kind) {
+				return edit_text_object(w, sh.id)
+			}
+		}
+	}
 	if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) {
 		w.keyboard.canvas_active = false
 	}

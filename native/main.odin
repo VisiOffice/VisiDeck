@@ -109,6 +109,7 @@ run :: proc() -> int {
 	defer free(storage)
 	defer {
 		for spans in storage.box_spans { delete(spans) }
+		for aligns in storage.shape_aligns { delete(aligns) }
 		delete(storage.find.matches)
 		delete(storage.paste_runs)
 		strings.builder_destroy(&storage.paste_buf)

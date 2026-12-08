@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; delete(s.find.matches); delete(s.paste_runs); strings.builder_destroy(&s.paste_buf); free(s)}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; for aligns in s.shape_aligns { delete(aligns) }; delete(s.find.matches); delete(s.paste_runs); strings.builder_destroy(&s.paste_buf); free(s)}, storage)
 	return storage
 }
 

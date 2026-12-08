@@ -172,10 +172,14 @@ box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, 
 	return BOX_DECORATIONS
 }
 
-box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
+box_pointer_shape :: proc(data: rawptr, event: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
 	w := (^Window)(data)
 	if w.presenting {
-		return present_pointer_shape(data, ev)
+		return present_pointer_shape(data, event)
+	}
+	ev := event
+	if ev.has_target {
+		if shape := shape_text_hit(w, ev.target_id); shape != 0 { ev.target_id, ev.region = shape, .Interior }
 	}
 	if shape, ok := guide_pointer_shape(w, ev.target_id); ok { return shape }
 	if ev.has_target {
@@ -351,6 +355,7 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	w := (^Window)(data)
 	prior := w.format.selection
 	w.format.selection = selection
+	shape_text_selection(w, selection)
 	moved := prior.id!=selection.id || prior.active!=selection.active || prior.anchor!=selection.anchor || prior.caret!=selection.caret
 	if moved { w.format.typing=nil; w.appearance.pending_family=nil }
 	if !selection.active { w.box.ending_edit = 0; w.painter.clear_ending_next = false; return moved }
@@ -431,6 +436,13 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 			w.appearance.pending_family = nil
 		}
 		return true
+	}
+	// Enter on a selected rectangle or ellipse starts editing its text.
+	if key == .Enter && mods == {} && !repeat && origin == .Local && w.box.selected != 0 && w.box.multi.count <= 1 &&
+	   !w.format.selection.active && w.file.prompt == .None {
+		if _, sh, _ := deck.find_shape(w.doc, w.box.selected); sh != nil && deck.shape_takes_text(sh.kind) {
+			return edit_text_object(w, sh.id)
+		}
 	}
 	if key == .Escape && mods == {} && !repeat && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
 		select_frame(w, 0)

@@ -54,7 +54,7 @@ format_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
 	if !s.active { return }
 	snap, ok := field_snapshot(w, s.id)
 	if !ok || snap.slide != w.selected { return }
-	_, field = deck.field_by_id(w.doc, snap.object.id)
+	_, field = deck.text_field_by_id(w.doc, snap.object.id)
 	lo = dagda.clamp_grapheme_boundary(snap.text, min(s.anchor, s.caret))
 	hi = dagda.clamp_grapheme_boundary(snap.text, max(s.anchor, s.caret))
 	return
@@ -64,7 +64,7 @@ format_button_state :: proc(w: ^Window, bit: u8) -> dagda.Toggle_State {
 	if w.box.multi.count > 1 {
 		state: Maybe(dagda.Toggle_State)
 		for id in selected_objects(w) {
-			_, field := deck.field_by_id(w.doc, id)
+			_, field := deck.text_field_by_id(w.doc, id)
 			if field == nil || len(field.text) == 0 { continue }
 			v := deck.range_state(field.format, 0, len(field.text), bit)
 			if known, ok := state.?; ok && known != v { return .Mixed }
@@ -91,7 +91,8 @@ alignment_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
 	last := deck.paragraph_at(text, max(lo, hi-1))
 	matches := 0
 	for i in first ..= last {
-		if deck.alignment_at(field.format, i) == paragraph_alignment(command) { matches += 1 }
+		align := deck.is_shape_text(field) ? deck.shape_paragraph_align(field.format, i) : deck.alignment_at(field.format, i)
+		if align == paragraph_alignment(command) { matches += 1 }
 	}
 	if matches == 0 { return .Off }
 	return matches == last-first+1 ? .On : .Mixed
@@ -135,7 +136,7 @@ format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdl
 		// A correction inherits the corrected word, even if a different
 		// typing style was pending at the caret.
 		if snap, ok := field_snapshot(w, p.field_id); ok {
-			_, f := deck.field_by_id(w.doc, snap.object.id)
+			_, f := deck.text_field_by_id(w.doc, snap.object.id)
 			w.format.pending.style = deck.character_at(f.format, p.range_start)
 		}
 	} else if p.source == .Paste {
