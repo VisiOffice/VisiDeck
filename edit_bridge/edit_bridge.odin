@@ -151,6 +151,12 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 						extra_at += 1
 					}
 				}
+				if deck.shape_takes_text(sh.kind) {
+					for op in SHAPE_TEXT_EDITS {
+						edits[extra_at] = {object_id=sh.id, edit=op.name, argument=op.argument}
+						extra_at += 1
+					}
+				}
 			}
 		}
 	}
@@ -158,7 +164,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := 26*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
+	max_edits := 26*b.d.count + (1 + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*deck.live_box_count(s) }
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]

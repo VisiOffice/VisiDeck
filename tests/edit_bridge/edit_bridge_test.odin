@@ -685,3 +685,41 @@ guide_edits_preview_commit_and_undo :: proc(t: ^testing.T) {
 	stale := dagda.Action_Target{dagda.Object_Id(slide.id), slide.layer_revision + 1}
 	testing.expect_value(t, commit(&d, edits, stale, "remove_guide", "0").result, dagda.Edit_Result.Stale_Revision)
 }
+
+@(test)
+shape_text_edits_preview_refuse_stale_targets_and_skip_lines :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	ellipse, _ := deck.insert_shape(&d, d.order[0], {kind = .Ellipse, rect = {0, 0, 2_000_000, 1_000_000}}, {})
+	line, _ := deck.insert_shape(&d, d.order[0], {kind = .Line, rect = {0, 0, 2_000_000, 1}}, {})
+	_, sh, _ := deck.find_shape(&d, ellipse)
+	for spec in ([6]struct{name, arg: string}{
+		{"replace_text", "Label"}, {bridge.CHAR_STYLE, "0,5,bold,on"}, {bridge.PARA_ALIGN, "0,0,right"},
+		{bridge.SIZE, "0,5,30"}, {"set_font_size", "28"}, {bridge.VALIGN, "top"},
+	}) {
+		target := dagda.Action_Target{ellipse, sh.revision}
+		arg := dagda.argument_text(spec.arg)
+		before := d.revision
+		p, check := bridge.preview(&b, target, spec.name, arg)
+		testing.expect_value(t, check.result, dagda.Edit_Result.Applied)
+		dagda.preview_destroy(&p)
+		testing.expect_value(t, d.revision, before)
+		testing.expect(t, bridge.commit(&b, target, spec.name, arg, AGENT).changed)
+		testing.expect_value(t, bridge.commit(&b, target, spec.name, arg, AGENT).result, dagda.Edit_Result.Stale_Revision)
+		_, sh, _ = deck.find_shape(&d, ellipse)
+	}
+	testing.expect_value(t, string(sh.text.text), "Label")
+	testing.expect_value(t, sh.text.body_props.valign, deck.Text_V_Align.Top)
+	testing.expect_value(t, deck.shape_text_points(sh), u16(28))
+	testing.expect_value(t, deck.shape_paragraph_align(sh.text.format, 0), dagda.Label_H_Align.Right)
+	_, lsh, _ := deck.find_shape(&d, line)
+	res := bridge.commit(&b, {line, lsh.revision}, "replace_text", dagda.argument_text("x"), AGENT)
+	testing.expect_value(t, res.result, dagda.Edit_Result.Unknown_Edit)
+	testing.expect_value(t, deck.undo(&d, AGENT).err, deck.Error.None)
+	_, sh, _ = deck.find_shape(&d, ellipse)
+	testing.expect_value(t, sh.text.body_props.valign, deck.Text_V_Align.Inherit)
+}

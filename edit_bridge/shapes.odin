@@ -12,6 +12,14 @@ SHAPE_EDITS :: [?]Shape_Edit{
 	{"set_corner_radius", .Text}, {"set_line_points", .Text},
 }
 
+// Rectangles and ellipses also take the text edits of a text box. Their text
+// shares the shape's ID and revision.
+VALIGN :: "set_text_valign"
+SHAPE_TEXT_EDITS :: [?]Shape_Edit{
+	{EDIT_REPLACE_TEXT, .Text}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {FAMILY, .Text},
+	{SIZE, .Text}, {INK, .Text}, {"set_font_size", .Text}, {VALIGN, .Text},
+}
+
 shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
 	switch edit {
 	case "set_fill": return kind == .Rectangle || kind == .Ellipse
@@ -51,7 +59,21 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		read: int
 		size, ok := strconv.parse_int(arg, 10, &read)
 		if !ok || read != len(arg) { return {err = .Invalid_Position} }
+		if _, sh, _ := deck.find_shape(d, target.id); sh != nil {
+			return deck.set_shape_text_size(d, target, size, actor, apply)
+		}
 		return deck.set_box_size(d, target, size, actor, apply)
+	case VALIGN:
+		valign: deck.Text_V_Align
+		switch arg {
+		case "top":    valign = .Top
+		case "middle": valign = .Middle
+		case "bottom": valign = .Bottom
+		case:
+			_, sh, _ := deck.find_shape(d, target.id)
+			return {err = sh == nil ? .Unknown_Object : .Invalid_Position, revision = sh != nil ? sh.revision : 0}
+		}
+		return deck.set_shape_text_valign(d, target, valign, actor, apply)
 	case "restack","delete_text_box","bring_forward","send_backward":
 		s, rev := deck.object_revision(d, target.id)
 		if s == nil { return {err = .Unknown_Object} }
