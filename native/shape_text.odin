@@ -30,6 +30,9 @@ Shape_Text_State :: struct {
 	// yet to receive the focus asked for it.
 	editing: dagda.Object_Id,
 	pending: bool,
+	// Whether the frame builder has asked the host for the label's focus.
+	// Pointer callbacks cannot ask for it, so a double-click relies on this.
+	asked:   bool,
 	// Labels shape_elements emitted for the view finish_layers is ordering.
 	emitted: int,
 	aligns:  ^[LAYER_STYLES][dynamic]dagda.Text_Paragraph_Align,
@@ -165,6 +168,10 @@ shape_text_element :: proc(w: ^Window, s: ^deck.Slide, sh: ^deck.Shape, rect: de
 		boxes := deck.live_box_count(s)
 		w.field_colors[3 + boxes] = {id = id, text = sdl.Color{color.r, color.g, color.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
 		chrome_add_a11y(w, {id = id, role = .Text_Field, name = "Shape text"})
+		if w.shape_text.pending && !w.shape_text.asked {
+			w.shape_text.asked = true
+			_ = sdlhost.request_text_focus(id)
+		}
 	}
 	role := thumbnail ? "thumbnail.shape_text" : deck.ROLE_SHAPE_TEXT
 	return {info = {id = id, role = role}, kind = .Label, text = text, bounds = bounds}
@@ -181,7 +188,7 @@ shape_text_begin :: proc(w: ^Window, id: dagda.Object_Id) -> dagda.Object_Id {
 		w.ids_revision = 0
 		window_sync(w)
 	}
-	w.shape_text.pending = true
+	w.shape_text.pending, w.shape_text.asked = true, false
 	return shape_text_view_id(w, id)
 }
 

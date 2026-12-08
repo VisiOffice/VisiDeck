@@ -5503,6 +5503,111 @@ def check_damaged_picture(binary: Path, good_doc: Path, tmp: Path) -> None:
     assert path.read_bytes() == original
 
 
+def check_shape_text(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Issue #63: type into an ellipse, end editing with Escape, move the
+    ellipse with its text, and undo; Enter on a selected rectangle edits it;
+    drivers see the text edits; lines take no text."""
+    doc = tmp / "shape-text.vdeck"
+    write_document(doc, [(1, 2, "Shape text")])
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc)
+
+    def raw(op: str, **fields):
+        code, reply = agent.call("raw", json.dumps({"op": op, **fields}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def focused_role() -> str:
+        res = raw("focus")
+        path = res.get("path") or []
+        return path[0]["role"] if res.get("focused") and path else ""
+
+    def await_state(pred, label: str, timeout: float = 3.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return
+            time.sleep(0.02)
+        assert pred(), f"timed out waiting for: {label}"
+
+    try:
+        click_command(w, agent, agent.one("insert.ellipse"))
+        w.settle()
+        ellipse = agent.one("shape.ellipse")
+        assert not agent.any("shape.text"), "a shape without text draws none"
+
+        # Double-click opens the ellipse's text; typing goes into it.
+        w.double_click(*middle(ellipse))
+        await_state(lambda: focused_role() == "shape.text", "ellipse text focused")
+        rev, depth = agent.status()
+        w.text("Hello")
+        await_state(lambda: [e["text"] for e in agent.any("shape.text")] == ["Hello"], "typed into the ellipse")
+        assert agent.status()[0] > rev
+        label = agent.one("shape.text")
+        eb, lb = ellipse["bounds"], label["bounds"]
+        assert eb["x"] < lb["x"] and lb["x"] + lb["width"] < eb["x"] + eb["width"], (eb, lb)
+
+        # Escape ends editing and leaves the ellipse selected: arrows nudge it.
+        w.key("escape")
+        await_state(lambda: focused_role() == "", "Escape ended editing")
+        assert agent.one("shape.text")["text"] == "Hello"
+        typed = agent.status()
+
+        # Dragging from the text moves the ellipse, and the text with it.
+        x, y = middle(agent.one("shape.text"))
+        w.control(f"down {x} {y}")
+        w.control(f"move {x + 40} {y + 20}")
+        w.control(f"up {x + 40} {y + 20}")
+        w.settle()
+        moved = agent.one("shape.ellipse")["bounds"]
+        assert abs(moved["x"] - eb["x"] - 40) < 1 and abs(moved["y"] - eb["y"] - 20) < 1, (moved, eb)
+        moved_label = agent.one("shape.text")["bounds"]
+        assert abs(moved_label["x"] - lb["x"] - 40) < 1, (moved_label, lb)
+        assert agent.status() == (typed[0] + 1, typed[1] + 1)
+
+        # Undo moves both back in one step, then takes the text away.
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("shape.ellipse")["bounds"] == eb
+        assert agent.one("shape.text")["bounds"]["x"] == lb["x"]
+        assert agent.one("shape.text")["text"] == "Hello"
+        while agent.any("shape.text") and agent.status()[1] > depth:
+            w.key("ctrl+z")
+            w.settle()
+        assert not agent.any("shape.text")
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert agent.any("shape.text")
+
+        # Drivers see the shape's text edits, with vertical alignment.
+        code, info = agent.call("edits", str(ellipse["id"]))
+        names = [e["name"] for e in info["edits"]]
+        assert code == 0 and "replace_text" in names and "set_text_valign" in names, info
+        code, reply = agent.call("commit", str(ellipse["id"]), "replace_text", str(info["revision"]), "text", "Driven")
+        assert code == 0, reply
+        w.settle()
+        assert agent.one("shape.text")["text"] == "Driven"
+
+        # Enter on a selected rectangle starts editing its text; lines take none.
+        click_command(w, agent, agent.one("insert.rectangle"))
+        w.settle()
+        w.key("enter")
+        await_state(lambda: focused_role() == "shape.text", "rectangle text focused by Enter")
+        w.text("Box")
+        await_state(lambda: sorted(e["text"] for e in agent.any("shape.text")) == ["Box", "Driven"], "typed into the rectangle")
+        w.key("escape")
+        await_state(lambda: focused_role() == "", "Escape ended rectangle editing")
+        click_command(w, agent, agent.one("insert.line"))
+        w.settle()
+        line = agent.one("shape.line")
+        code, info = agent.call("edits", str(line["id"]))
+        assert code == 0 and "replace_text" not in [e["name"] for e in info["edits"]], info
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[shape text] type into an ellipse, Escape, move with its text, undo, Enter, driver edits passed")
+
+
 def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "shapes.vdeck"
     write_document(doc, [(1, 2, "Shapes")])
@@ -8521,14 +8626,14 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.key("ctrl+z")
         w.settle()
 
-        # 8. Rectangle gets the same menu without Edit Text, with Fill ▸ enabled.
+        # 8. Rectangle gets the same menu, Edit Text included (it takes text), with Fill ▸ enabled.
         command("insert.rectangle")
         w.settle()
         rect = agent.one("shape.rectangle")
         w.right_click(*middle(rect))
         w.settle()
         rect_items = {e["role"]: e for e in visible_menu_items()}
-        assert "object.edit_text" not in rect_items
+        assert rect_items["object.edit_text"]["kind"] == "button"
         assert rect_items["object.fill_menu"]["kind"] == "button"
         assert rect_items["object.outline_menu"]["kind"] == "button"
         w.click(*middle(rect_items["object.fill_menu"]))
@@ -11430,6 +11535,7 @@ def main() -> int:
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
+        check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
