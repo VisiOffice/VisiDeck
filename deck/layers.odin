@@ -151,7 +151,7 @@ insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor,
 	s := slide_by_id(d, slide)
 	if s == nil { return 0, .Unknown_Slide }
 	if slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS { return 0, .Deck_Full }
-	if !valid_rect(rect) || points == 0 || points>400 { return 0, .Invalid_Position }
+	if !valid_rect_for_deck(d, rect) || points == 0 || points>400 { return 0, .Invalid_Position }
 	original: Text_Box
 	if source != nil { original = source^ }
 	slot := len(s.boxes)

@@ -109,7 +109,8 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 			}
 			v, rest = i32(n), tail
 		}
-		candidate, ok := deck.line_between(next, points[0], points[1], points[2], points[3])
+		sw, sh_h := deck.slide_dimensions(d)
+		candidate, ok := deck.line_between(next, points[0], points[1], points[2], points[3], sw, sh_h)
 		if !ok {
 			return bad
 		}
@@ -128,7 +129,7 @@ insert_box_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, r: dagda.Rec
 	if slide == nil { return {err = .Unknown_Object} }
 	if slide.layer_revision != target.base_revision { return {err = .Stale_Revision, revision = slide.layer_revision} }
 	rect := box_rect(r)
-	if !deck.valid_rect(rect) { return {err = .Invalid_Position, revision = slide.layer_revision} }
+	if !deck.valid_rect_for_deck(d, rect) { return {err = .Invalid_Position, revision = slide.layer_revision} }
 	if deck.slide_object_count(slide) >= deck.MAX_SLIDE_OBJECTS || deck.layer_count(slide) >= deck.MAX_LAYERS { return {err = .Deck_Full, revision = slide.layer_revision} }
 	if !apply { return {revision = slide.layer_revision} }
 	_, err := deck.insert_text_box(d, slide.id, rect, actor)

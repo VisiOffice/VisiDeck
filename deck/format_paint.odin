@@ -287,8 +287,9 @@ group_paint :: proc(d: ^Deck, slide: Slide_Id, items: []Group_Paint_Item, actor:
 				d.fonts = prev_fonts
 				return {err = .Unknown_Object}
 			}
+			sw, sh_h := slide_dimensions(d)
 			after := normalize_shape_colors(item.shape_after)
-			if !valid_shape(after, allow_inherit_zero = false) || after.id != sh.id || after.kind != sh.kind || after.image != sh.image {
+			if !valid_shape(after, sw, sh_h, allow_inherit_zero = false) || after.id != sh.id || after.kind != sh.kind || after.image != sh.image {
 				free_group(d, g)
 				d.fonts = prev_fonts
 				return {err = .Invalid_Position}

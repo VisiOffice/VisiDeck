@@ -254,6 +254,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 	for &item, i in g.items {
 		r := item.is_box ? &item.box.field.rect : &item.shape.rect
 		r.x, r.y = i32(i64(r.x) + dx), i32(i64(r.y) + dy)
+		r^ = clamp_rect_to_slide(r^, slide_w, slide_h)
 		item.expected_rect = r^
 		inserted[i] = item.id
 	}

@@ -58,18 +58,19 @@ valid_rect :: proc(rect: Box_Rect) -> bool {
 }
 
 check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) -> Commit_Result {
+	sw, sh_h := slide_dimensions(deck)
 	_, sh, _ := find_shape(deck, box.id)
 	if sh != nil {
 		err: Error
 		if sh.revision != box.base_revision { err = .Stale_Revision }
-		else if !valid_rect(rect) || (sh.kind == .Picture && !valid_rect(picture_size(sh.rect, rect))) { err = .Invalid_Position }
+		else if !valid_rect_in(rect, sw, sh_h) || (sh.kind == .Picture && !valid_rect_in(picture_size(sh.rect, rect), sw, sh_h)) { err = .Invalid_Position }
 		return {revision=sh.revision, err=err}
 	}
 	field, err := resolve(deck, box)
 	if field == nil {
 		return {err = err}
 	}
-	if err == .None && (field.info.role == ROLE_NOTES || !valid_rect(rect)) {
+	if err == .None && (field.info.role == ROLE_NOTES || !valid_rect_in(rect, sw, sh_h)) {
 		err = .Invalid_Position
 	}
 	return {revision = field.revision, err = err}
@@ -142,10 +143,13 @@ project_box :: proc(rect, initial: Box_Rect, sheet, initial_bounds: dagda.Rect) 
 apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor) -> Commit_Result {
 	s := slide_by_id(d, id)
 	if s == nil { return {err = .Unknown_Slide} }
+	sw, sh := slide_dimensions(d)
 	next := layout_placement(layout)
+	next.title = clamp_rect_to_slide(next.title, sw, sh)
+	next.body = clamp_rect_to_slide(next.body, sw, sh)
 	before := placement_of(s)
 	if before == next { return {revision = d.revision} }
-	if !valid_rect(next.title) || !valid_rect(next.body) { return {err = .Invalid_Position} }
+	if !valid_rect_in(next.title, sw, sh) || !valid_rect_in(next.body, sw, sh) { return {err = .Invalid_Position} }
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
 	after_title_meta := s.title_meta
 	after_body_meta := s.body_meta

@@ -837,7 +837,10 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
+	sw, sh := slide_dimensions(deck)
 	place := layout_placement(layout)
+	place.title = clamp_rect_to_slide(place.title, sw, sh)
+	place.body = clamp_rect_to_slide(place.body, sw, sh)
 	slide := free_slide_slot(deck)
 	slide^ = {
 		id                 = Slide_Id(slide_id),

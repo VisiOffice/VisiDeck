@@ -548,6 +548,42 @@ valid_rect_in :: proc(rect: Box_Rect, slide_w, slide_h: i32) -> bool {
 	       i64(rect.x) + i64(rect.width) > 0 && i64(rect.y) + i64(rect.height) > 0
 }
 
+slide_dimensions :: proc(d: ^Deck) -> (w, h: i32) {
+	if d == nil {
+		return SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU
+	}
+	w = d.slide_width != 0 ? d.slide_width : SLIDE_WIDTH_EMU
+	h = d.slide_height != 0 ? d.slide_height : SLIDE_HEIGHT_EMU
+	return
+}
+
+valid_rect_for_deck :: proc(d: ^Deck, rect: Box_Rect) -> bool {
+	w, h := slide_dimensions(d)
+	return valid_rect_in(rect, w, h)
+}
+
+// Clamp a rectangle so it intersects the target slide [0, slide_w) x [0, slide_h).
+// Rectangles that already intersect the slide are returned unchanged.
+clamp_rect_to_slide :: proc(rect: Box_Rect, slide_w, slide_h: i32) -> Box_Rect {
+	r := rect
+	if r.width <= 0 { r.width = 1 }
+	if r.height <= 0 { r.height = 1 }
+	if valid_rect_in(r, slide_w, slide_h) {
+		return r
+	}
+	if r.x >= slide_w {
+		r.x = max(0, slide_w - r.width)
+	} else if i64(r.x) + i64(r.width) <= 0 {
+		r.x = 0
+	}
+	if r.y >= slide_h {
+		r.y = max(0, slide_h - r.height)
+	} else if i64(r.y) + i64(r.height) <= 0 {
+		r.y = 0
+	}
+	return r
+}
+
 valid_guide :: proc(g: Guide, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLIDE_HEIGHT_EMU) -> bool {
 	if g.orientation == .Vertical {
 		return g.position >= 0 && g.position <= slide_w

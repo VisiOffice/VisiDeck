@@ -206,8 +206,9 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 	if slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS {
 		return 0, .Deck_Full
 	}
+	sw, sh_h := slide_dimensions(d)
 	next := normalize_shape_colors(shape)
-	if !valid_rect(next.rect) {
+	if !valid_rect_in(next.rect, sw, sh_h) {
 		return 0, .Invalid_Position
 	}
 	if next.kind == .Picture && len(bytes) > 0 {
@@ -227,7 +228,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 			}
 		}
 	}
-	if !valid_shape(next, allow_inherit_zero = false) {
+	if !valid_shape(next, sw, sh_h, allow_inherit_zero = false) {
 		return 0, .Invalid_Position
 	}
 	add_asset := next.kind == .Picture && picture_by_hash(d, next.image) == nil
@@ -341,8 +342,9 @@ modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: in
 	if sh.revision != target.base_revision {
 		return {err = .Stale_Revision, revision = sh.revision}
 	}
+	sw, sh_h := slide_dimensions(d)
 	norm := to >= 0 ? normalize_shape_colors(after) : Shape{}
-	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(norm, allow_inherit_zero = false) || norm.id != sh.id || norm.kind != sh.kind ||
+	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(norm, sw, sh_h, allow_inherit_zero = false) || norm.id != sh.id || norm.kind != sh.kind ||
 	   norm.image != sh.image)) { return {err = .Invalid_Position, revision = sh.revision} }
 	if to == i && shape_equal(norm, sh^, ignore_revision = true) {
 		return {revision = sh.revision}
@@ -424,7 +426,7 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 
 // A line's endpoints are given in slide EMU. The one-EMU envelope on
 // a constant axis keeps horizontal and vertical lines selectable.
-line_between :: proc(shape: Shape, x1, y1, x2, y2: i32) -> (Shape, bool) {
+line_between :: proc(shape: Shape, x1, y1, x2, y2: i32, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLIDE_HEIGHT_EMU) -> (Shape, bool) {
 	width := max(i64(1), abs(i64(x2)-i64(x1)))
 	height := max(i64(1), abs(i64(y2)-i64(y1)))
 	if width > i64(max(i32)) || height > i64(max(i32)) {
@@ -433,7 +435,7 @@ line_between :: proc(shape: Shape, x1, y1, x2, y2: i32) -> (Shape, bool) {
 	next := shape
 	next.rect = {min(x1, x2), min(y1, y2), i32(width), i32(height)}
 	next.line_ends = u8(x1>x2) | (u8(y1>y2)<<1) | (u8(x2>x1)<<2) | (u8(y2>y1)<<3)
-	return next, valid_rect(next.rect)
+	return next, valid_rect_in(next.rect, slide_w, slide_h)
 }
 
 // Remove a selected object by ID. A restack destination is always a live

@@ -623,3 +623,84 @@ test_v10_slide_and_object_clipboard_and_picture_gc :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(src.pictures), 2)
 	testing.expect(t, deck.picture_by_hash(&src, fake_hash) == nil)
 }
+
+@(test)
+test_v10_slide_size_enforced_on_edits_and_pastes :: proc(t: ^testing.T) {
+	// Create a 4:3 deck (9,144,000 x 6,858,000) and reload via SLSZ.
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	d.slide_width = 9_144_000
+	for &mph in d.masters[0].placeholders {
+		mph.rect = deck.clamp_rect_to_slide(mph.rect, d.slide_width, d.slide_height)
+	}
+	for &l in d.masters[0].layouts {
+		for &lph in l.placeholders {
+			if lph.has_rect {
+				lph.rect = deck.clamp_rect_to_slide(lph.rect, d.slide_width, d.slide_height)
+			}
+		}
+	}
+	file, serr := deck.save(&d)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	defer delete(file)
+
+	e: deck.Deck
+	testing.expect_value(t, deck.load(&e, file), deck.Codec_Error.None)
+	defer deck.destroy(&e)
+	testing.expect_value(t, e.slide_width, i32(9_144_000))
+
+	o, _ := deck.slide_order(&e)
+	s := deck.slide_by_id(&e, o[1])
+	off_slide := deck.Box_Rect{10_000_000, 100_000, 1_000_000, 500_000}
+
+	// Moving title, inserting a shape, or inserting a text box outside 4:3 bounds is rejected.
+	move_res := deck.set_box_rect(&e, deck.target_of(deck.field_snapshot(s, &s.title)), off_slide, PERSON)
+	testing.expect_value(t, move_res.err, deck.Error.Invalid_Position)
+	testing.expect(t, !move_res.changed)
+
+	_, sh_err := deck.insert_shape(&e, o[1], {kind = .Rectangle, rect = off_slide, fill = deck.color_from_rgba({10, 20, 30, 255})}, PERSON)
+	testing.expect_value(t, sh_err, deck.Error.Invalid_Position)
+
+	_, tb_err := deck.insert_text_box(&e, o[1], off_slide, PERSON)
+	testing.expect_value(t, tb_err, deck.Error.Invalid_Position)
+
+	// Pasting a slide from a 16:9 deck with objects at x=10,000,000 clamps them into 4:3 bounds.
+	wide: deck.Deck
+	testing.expect_value(t, deck.init(&wide, {"Wide 1", "Wide 2"}), deck.Error.None)
+	defer deck.destroy(&wide)
+	wo, _ := deck.slide_order(&wide)
+	ws := deck.slide_by_id(&wide, wo[1])
+	testing.expect(t, deck.set_box_rect(&wide, deck.target_of(deck.field_snapshot(ws, &ws.title)), off_slide, PERSON).changed)
+	sh_id, is_err := deck.insert_shape(&wide, wo[1], {kind = .Rectangle, rect = {11_000_000, 200_000, 1_000_000, 500_000}, fill = deck.color_from_rgba({1, 2, 3, 255})}, PERSON)
+	testing.expect_value(t, is_err, deck.Error.None)
+	tb_id, itb_err := deck.insert_text_box(&wide, wo[1], {100_000, 200_000, 500_000, 400_000}, PERSON)
+	testing.expect_value(t, itb_err, deck.Error.None)
+
+	clip_slide, cs_err := deck.copy_slide(&wide, wo[1])
+	testing.expect_value(t, cs_err, deck.Codec_Error.None)
+	defer delete(clip_slide)
+	pasted_snap, ps_err := deck.paste_slide(&e, o[1], clip_slide, PERSON)
+	testing.expect_value(t, ps_err, deck.Error.None)
+	ps := deck.slide_by_id(&e, pasted_snap.slide)
+	testing.expect(t, deck.valid_rect_for_deck(&e, ps.title.rect))
+	testing.expect(t, deck.valid_rect_for_deck(&e, ps.shapes[0].rect))
+	testing.expect(t, deck.valid_rect_for_deck(&e, ps.boxes[0].field.rect))
+
+	// Pasting widely spaced objects from a 16:9 deck into a 4:3 deck also clamps all rects into bounds.
+	sel := [2]dagda.Object_Id{tb_id, sh_id}
+	clip_objs, co_err := deck.copy_objects(&wide, wo[1], sel[:])
+	testing.expect_value(t, co_err, deck.Codec_Error.None)
+	defer delete(clip_objs)
+	inserted: [4]dagda.Object_Id
+	n_pasted, po_err := deck.paste_objects(&e, o[0], clip_objs, PERSON, inserted[:])
+	testing.expect_value(t, po_err, deck.Error.None)
+	testing.expect_value(t, n_pasted, 2)
+
+	file2, serr2 := deck.save(&e)
+	testing.expect_value(t, serr2, deck.Codec_Error.None)
+	defer delete(file2)
+	f: deck.Deck
+	testing.expect_value(t, deck.load(&f, file2), deck.Codec_Error.None)
+	deck.destroy(&f)
+}

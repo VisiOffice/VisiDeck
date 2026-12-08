@@ -396,12 +396,14 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		body                = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = d.revision, format = formats[1], text = body, rect = from.body.rect},
 		notes               = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = d.revision, format = formats[2], text = notes},
 	}
+	sw, sh_h := slide_dimensions(d)
 	slide.shapes = shapes
 	for &sh in slide.shapes {
 		sh.id = fresh_shape_id(d)
 		d.shape_ids[u64(sh.id)] = true
 		d.shape_cursor = u64(sh.id) + 1
 		sh.revision = d.revision
+		sh.rect = clamp_rect_to_slide(sh.rect, sw, sh_h)
 	}
 	slide.boxes, slide.layers = extras.boxes, extras.layers
 	for &b in slide.boxes {
@@ -409,13 +411,16 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		d.shape_ids[u64(id)] = true
 		d.shape_cursor = u64(id) + 1
 		b.field.info.id, b.field.revision = id, d.revision
+		b.field.rect = clamp_rect_to_slide(b.field.rect, sw, sh_h)
 	}
 	if !slide.title_meta.has_rect {
 		slide.title.rect = resolve_placeholder_rect(d, slide, slide.title_meta.kind, slide.title_meta.index, false, slide.title.rect)
 	}
+	slide.title.rect = clamp_rect_to_slide(slide.title.rect, sw, sh_h)
 	if !slide.body_meta.has_rect {
 		slide.body.rect = resolve_placeholder_rect(d, slide, slide.body_meta.kind, slide.body_meta.index, false, slide.body.rect)
 	}
+	slide.body.rect = clamp_rect_to_slide(slide.body.rect, sw, sh_h)
 	for &ph in slide.extra_placeholders {
 		id := fresh_shape_id(d)
 		d.shape_ids[u64(id)] = true
@@ -424,6 +429,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		if !ph.has_rect {
 			ph.field.rect = resolve_placeholder_rect(d, slide, ph.kind, ph.index, false, ph.field.rect)
 		}
+		ph.field.rect = clamp_rect_to_slide(ph.field.rect, sw, sh_h)
 	}
 	remap_id :: proc(from, to: ^Slide, id: dagda.Object_Id) -> dagda.Object_Id {
 		if id == 0 { return 0 }
