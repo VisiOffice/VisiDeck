@@ -447,7 +447,8 @@ slide_clipboard_context :: proc(w: ^Window) -> (deck.Slide_Id, bool) {
 
 // slide_command_available is when a command can act on a given slide,
 // from where that slide is now.
-slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command) -> bool {
+// has_clip lets a caller that checks many rows ask the system clipboard once.
+slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command, has_clip: Maybe(bool) = nil) -> bool {
 	index, count, found := slide_position(w, slide)
 	if !found || w.presenting || w.file.prompt == .Recovery {
 		return false
@@ -458,7 +459,9 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 	case .Copy:
 		return w.file.prompt == .None
 	case .Paste:
-		return w.file.prompt == .None && slide_clipboard_has_data(w) && count < deck.MAX_SLIDES
+		clip, known := has_clip.?
+		if !known { clip = slide_clipboard_has_data(w) }
+		return w.file.prompt == .None && clip && count < deck.MAX_SLIDES
 	case .New_Slide:
 		return count < deck.MAX_SLIDES
 	case .Duplicate:
@@ -917,6 +920,7 @@ menus_sync :: proc(w: ^Window) {
 	if objs != nil {
 		for &sub in objs.submenus[ROW_SUBMENU_BASE:OBJECT_SUBMENU_BASE] { sub = {} }
 	}
+	row_clip := slide_clipboard_has_data(w)
 	for slide, slot in order[start:end] {
 		field := w.fields[start + slot]
 		s := deck.slide_by_id(w.doc, slide)
@@ -925,7 +929,7 @@ menus_sync :: proc(w: ^Window) {
 			objs.row_items[slot][int(command)] = {
 				info    = {id = field.row_ids[command], role = slide_roles[command]},
 				text    = labels[command],
-				enabled = slide_command_available(w, slide, command),
+				enabled = slide_command_available(w, slide, command, row_clip),
 			}
 		}
 		w.menus.rows[slot] = {target_id = field.title, items = objs.row_items[slot][:]}

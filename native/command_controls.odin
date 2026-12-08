@@ -112,6 +112,11 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		k.controls[k.used] = {id = item.info.id, action = action}
 		k.used += 1
 	}
+	// Each availability check can query the system clipboard; ask once per
+	// frame, not once per row.
+	row_cut, row_copy := command_available(w, .Cut), command_available(w, .Copy)
+	row_paste := command_available(w, .Paste) && !has_text_field
+	row_reset, row_up, row_down := command_available(w, .Reset), command_available(w, .Move_Up), command_available(w, .Move_Down)
 	_, start, end := outline_page(w)
 	for slot in 0..<end-start {
 		s := deck.slide_by_id(w.doc,w.doc.order[start+slot])
@@ -120,16 +125,16 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		for alias in ([2]int{slot,slot+OUTLINE_PAGE_SIZE}) {
 			for item, i in w.menus.rows[alias].items {
 				switch Slide_Command(i) {
-				case .Cut:       bind_object(k, item, action_name(.Cut), command_available(w, .Cut), .Row_Cut, arg)
-				case .Copy:      bind_object(k, item, action_name(.Copy), command_available(w, .Copy), .Row_Copy, arg)
-				case .Paste:     bind_object(k, item, action_name(.Paste), command_available(w, .Paste) && !has_text_field, .Row_Paste, arg)
+				case .Cut:       bind_object(k, item, action_name(.Cut), row_cut, .Row_Cut, arg)
+				case .Copy:      bind_object(k, item, action_name(.Copy), row_copy, .Row_Copy, arg)
+				case .Paste:     bind_object(k, item, action_name(.Paste), row_paste, .Row_Paste, arg)
 				case .New_Slide: bind_direct(k, item, action_name(.Add_Slide))
 				case .Duplicate: bind_direct(k, item, action_name(.Duplicate))
 				case .Delete:    bind_direct(k, item, action_name(.Delete))
 				case .Layout:    // Submenu trigger; not a command.
-				case .Reset:     bind_object(k, item, action_name(.Reset), command_available(w, .Reset), .Row_Reset, arg)
-				case .Move_Up:   bind_object(k, item, action_name(.Move_Up), command_available(w, .Move_Up), .Row_Up, arg)
-				case .Move_Down: bind_object(k, item, action_name(.Move_Down), command_available(w, .Move_Down), .Row_Down, arg)
+				case .Reset:     bind_object(k, item, action_name(.Reset), row_reset, .Row_Reset, arg)
+				case .Move_Up:   bind_object(k, item, action_name(.Move_Up), row_up, .Row_Up, arg)
+				case .Move_Down: bind_object(k, item, action_name(.Move_Down), row_down, .Row_Down, arg)
 				case .Present:   bind_direct(k, item, action_name(.Present))
 				}
 			}
