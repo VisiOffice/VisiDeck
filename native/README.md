@@ -301,6 +301,7 @@ anything to undo.
 | View | Fit Slide | `view.zoom_fit` | in Normal View |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
+| View | Use Presenter View | `view.use_presenter_view` | editing (checked by default with two displays) |
 | View | Grid and Guides ▸ Show Grid | `view.show_grid` | in Normal View |
 | View | Grid and Guides ▸ Show Guides | `view.show_guides` | in Normal View |
 | View | Grid and Guides ▸ Grid Spacing ▸ | `view.grid_spacing.*` | in Normal View |
@@ -556,6 +557,48 @@ presentation carries on in the window (`App.on_fullscreen`).
 - The keyboard reaches the controls as it reaches any button: Tab to one,
   then Enter or Space.
 
+### Presenter view
+
+When two or more displays are connected and **View > Use Presenter View**
+(`view.use_presenter_view`, checked by default with two displays) is enabled,
+starting Present opens two windows alongside the editor using Dagda's
+`sdlhost.run_multi` / `sdlhost.open_window` (`presenter.odin`):
+
+- **Audience window** (`VisiDeck — Slide Show`): requests borderless fullscreen
+  and renders only the slide (black/white screens, "End of slide show", and the
+  auto-hiding corner bar), sharing `build_audience_canvas` with single-display
+  Present. It never shows speaker notes or presenter controls.
+- **Presenter window** (`VisiDeck — Presenter View`): shows the current slide
+  (large), the next slide (or "End of presentation"), scrollable speaker notes
+  with **A-** / **A+** text size buttons, slide position ("N of M"), elapsed
+  time since Present started (using Dagda's `sdlhost.set_interval`, redrawing
+  at most once a second and only while presenting) with **Pause**/**Resume**
+  and **Reset**, the local clock time, and **Previous**, **Next**,
+  **Black Screen**, and **End Show** buttons.
+
+Advancing, going back, number+Enter jumps, **B**/**W** blank screens, and
+**Escape** work from either window and update both once. Ending the show closes
+both show windows and returns focus to the editor on the slide the show ended
+on. If the audience display disconnects (or the audience window closes) during
+a show, the show continues in the remaining presenter window as a single-display
+show without losing slide position, elapsed time or blank state.
+
+On a single display, **Use Presenter View** defaults off and Present runs in
+the existing window as before; press **P** (`present.swap_view`, also in the
+command palette) or click **Audience View** in Presenter View to swap that
+window between audience and presenter views.
+
+**Known Dagda v0.14.0 host gaps:** Dagda v0.14.0 has no supported API to list
+displays with bounds/names, open or fullscreen a window on a chosen display, or
+deliver display added/removed notifications, so VisiDeck opens the audience
+window with `sdlhost.open_window` + `sdlhost.request_fullscreen` and checks for
+display removal on the presenter tick and `on_window_closed`. Dagda v0.14.0's
+`run_multi` also omits headless `--snap`/`--final-frame`/`--script`/`--trace`
+modes, omits the `palette`/`palette-set` driver ops, and trims whitespace from
+`--control-stdin` `text` lines; VisiDeck uses `sdlhost.run_multi` for normal
+desktop sessions and multi-display test runs while falling back to `sdlhost.run`
+for headless/scripted runs and single-display `--control-stdin` runs.
+
 ### Bulleted body text
 
 While editing a body, Enter continues a `- ` or `• ` item with its marker and
@@ -795,7 +838,8 @@ and active bindings. `primary` is Ctrl on Linux and Windows and Cmd on macOS.
 Ctrl+M adds a slide, Ctrl+D duplicates it, F5 presents from the start, and
 Shift+F5 presents from the current slide. Ctrl+L/E/R aligns text and
 Ctrl+Shift+comma/period decreases/increases its size. In Present, B and W
-toggle black and white screens. Type a slide number and press Enter to jump.
+toggle black and white screens, P swaps Presenter and Audience views on a
+single display, and typing a slide number followed by Enter jumps to that slide.
 
 Press **Ctrl+Shift+P** (`Cmd+Shift+P` on macOS) to open the **command palette**,
 which searches every VisiDeck action and runs it in the current context. Type
