@@ -743,7 +743,7 @@ test_presenter_two_window_shared_show_state :: proc(t: ^testing.T) {
 
 	rev, depth := f.doc.revision, deck.history_len(&f.doc)
 	testing.expect(t, present_enter(w, order[0]))
-	testing.expect(t, w.presenting && w.present.two_window && !w.present.in_editor_window)
+	testing.expect(t, w.presenting && w.present.two_window && w.present.show_windows)
 
 	// Build both dedicated audience and presenter canvases over the shared Presentation.
 	aud := new(Audience_Window_State)
@@ -962,7 +962,7 @@ test_presenter_single_display_swap_and_setting :: proc(t: ^testing.T) {
 	testing.expect(t, !present_use_presenter_view(w))
 	order, _ := deck.slide_order(&f.doc)
 	testing.expect(t, present_enter(w, order[0]))
-	testing.expect(t, w.presenting && w.present.in_editor_window && !w.present.two_window)
+	testing.expect(t, w.presenting && !w.present.show_windows && !w.present.two_window)
 	testing.expect_value(t, w.present.view, Present_View.Audience)
 
 	// Audience canvas initially.
@@ -997,7 +997,7 @@ test_presenter_single_display_swap_and_setting :: proc(t: ^testing.T) {
 	testing.expect(t, command_run(w, .Use_Presenter_View, .Local))
 	testing.expect(t, !present_use_presenter_view(w))
 	testing.expect(t, present_enter(w, order[0]))
-	testing.expect(t, w.presenting && w.present.in_editor_window && !w.present.two_window)
+	testing.expect(t, w.presenting && !w.present.show_windows && !w.present.two_window)
 	testing.expect_value(t, w.present.view, Present_View.Audience)
 	testing.expect(t, present_exit(w))
 }

@@ -157,9 +157,10 @@ Presentation :: struct {
 	slide:              deck.Slide_Id,
 	// True after stepping forward past the last slide ("End of slide show").
 	at_end:             bool,
-	// True when the show runs inside the editor window (single-display mode);
-	// false when not presenting or when running in dedicated show windows.
-	in_editor_window:   bool,
+	// True while the show runs in its own windows (audience and presenter,
+	// or the presenter window left when the audience display goes) rather
+	// than in the editor window.
+	show_windows:       bool,
 	// True when both dedicated audience and presenter windows are open.
 	two_window:         bool,
 	// Active view for single-window mode (or after audience display disconnect).
@@ -413,7 +414,7 @@ present_single_tick_fired :: proc(data: rawptr, id: sdlhost.Timer_Id) -> bool {
 	if w.present.tick_timer != id {
 		return false
 	}
-	if !w.presenting || !w.present.in_editor_window || w.present.view != .Presenter {
+	if !w.presenting || w.present.show_windows || w.present.view != .Presenter {
 		sdlhost.cancel_timer(id)
 		w.present.tick_timer = 0
 		return false
@@ -464,7 +465,7 @@ present_show_controls :: proc(w: ^Window) {
 }
 
 present_controls_visible :: proc(w: ^Window) -> bool {
-	if !w.presenting || !w.present.in_editor_window || w.present.view != .Audience {
+	if !w.presenting || w.present.show_windows || w.present.view != .Audience {
 		return false
 	}
 	if !w.present.fullscreen {
@@ -486,7 +487,7 @@ present_controls_visible :: proc(w: ^Window) -> bool {
 // reports no target and zero point, so it does not wake the bar.
 present_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	w := (^Window)(user_data)
-	if !w.presenting || !w.present.in_editor_window || w.present.view != .Audience || !w.present.fullscreen {
+	if !w.presenting || w.present.show_windows || w.present.view != .Audience || !w.present.fullscreen {
 		return
 	}
 	if !ev.has_target && ev.point == {} {
@@ -500,7 +501,7 @@ present_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 // or after leaving Present (or full screen).
 present_pointer_shape :: proc(user_data: rawptr, _: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
 	w := (^Window)(user_data)
-	if w.presenting && w.present.in_editor_window && w.present.view == .Audience && w.present.fullscreen && !present_controls_visible(w) {
+	if w.presenting && !w.present.show_windows && w.present.view == .Audience && w.present.fullscreen && !present_controls_visible(w) {
 		return .Hidden
 	}
 	return .Auto
@@ -535,7 +536,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	want_presenter := present_use_presenter_view(w)
 	if displays >= 2 && want_presenter {
 		if sess := sdlhost.current_window_session(); sess != nil {
-			w.present.in_editor_window = false
+			w.present.show_windows = true
 			w.present.two_window = true
 			w.present.view = .Presenter
 			if present_open_two_windows(w, sess) {
@@ -545,7 +546,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 		} else {
 			// Headless unit test without a Window_Session: still record
 			// two-window show state so unit tests can exercise it directly.
-			w.present.in_editor_window = false
+			w.present.show_windows = true
 			w.present.two_window = true
 			w.present.view = .Presenter
 			return true
@@ -553,7 +554,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	}
 
 	// Single-display mode (or "Use Presenter View" turned off).
-	w.present.in_editor_window = true
+	w.present.show_windows = false
 	w.present.two_window = false
 	if displays < 2 && want_presenter {
 		w.present.view = .Presenter
@@ -573,12 +574,12 @@ present_exit :: proc(w: ^Window) -> bool {
 	if !w.presenting {
 		return false
 	}
-	was_in_editor := w.present.in_editor_window
+	was_in_editor := !w.present.show_windows
 	if _, _, found := slide_position(w, w.present.slide); found {
 		w.selected = w.present.slide
 	}
 	w.presenting = false
-	w.present.in_editor_window = false
+	w.present.show_windows = false
 	w.present.two_window = false
 	w.present.view = .Audience
 	w.present.slide = 0
@@ -616,13 +617,13 @@ present_swap_view :: proc(w: ^Window) -> bool {
 	}
 	if w.present.view == .Audience {
 		w.present.view = .Presenter
-		if w.present.in_editor_window {
+		if !w.present.show_windows {
 			present_timer_cancel(w)
 			present_single_tick_start(w)
 		}
 	} else {
 		w.present.view = .Audience
-		if w.present.in_editor_window {
+		if !w.present.show_windows {
 			present_single_tick_stop(w)
 		}
 	}
@@ -685,9 +686,10 @@ present_on_window_closed :: proc(w: ^Window, session: ^sdlhost.Window_Session, w
 	_ = remaining
 	if wid == w.editor_window_id {
 		w.editor_window_id = 0
-		if w.presenting && !w.present.in_editor_window {
+		if w.presenting && w.present.show_windows {
 			w.presenting = false
 			w.present.two_window = false
+			w.present.show_windows = false
 			present_close_show_windows(w, session)
 		}
 		return
@@ -725,7 +727,7 @@ present_on_window_closed :: proc(w: ^Window, session: ^sdlhost.Window_Session, w
 }
 
 present_notify_siblings :: proc(w: ^Window) {
-	if !w.presenting || w.present.in_editor_window {
+	if !w.presenting || !w.present.show_windows {
 		return
 	}
 	cur := sdlhost.current_window_id()
@@ -1011,7 +1013,7 @@ present_handle_action :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> boo
 // presentation is the person's view: a driver's activation changes nothing.
 // handled is false for any other ID.
 present_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
-	if w.presenting && w.present.in_editor_window && w.present.view == .Presenter {
+	if w.presenting && !w.present.show_windows && w.present.view == .Presenter {
 		if p_changed, p_handled := presenter_control_action(w, id, w.present.presenter_ids[:], origin); p_handled {
 			return p_changed, true
 		}

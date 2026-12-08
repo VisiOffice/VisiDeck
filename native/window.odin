@@ -1243,7 +1243,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.zoom.canvas_zoom = {}
 	w.zoom.chrome_used = 0
 	window_sync(w)
-	if w.presenting && w.present.in_editor_window {
+	if w.presenting && !w.present.show_windows {
 		w.box.selected, w.box.drag = 0, {}
 		return present_canvas(w)
 	}
@@ -1669,7 +1669,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		on_text_before_commit = format_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],
-		menus_hidden          = &w.present.in_editor_window,
+		menus_hidden          = &w.presenting,
 		context_menus         = w.menus.rows[:],
 		context_menu_target   = window_context_menu_target,
 	}
