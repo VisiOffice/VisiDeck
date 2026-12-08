@@ -12,6 +12,7 @@
   {"keys": "primary-r", "action": "format.align_right"},
   {"keys": "primary-shift-period", "action": "format.larger_text"},
   {"keys": "primary-shift-comma", "action": "format.smaller_text"},
+  {"keys": "primary-shift-l", "action": "arrange.lock"},
   {"keys": "primary-a", "action": "object.select_all"},
   {"keys": "tab", "action": "object.next"},
   {"keys": "shift-tab", "action": "object.previous"},

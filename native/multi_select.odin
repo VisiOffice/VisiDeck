@@ -13,6 +13,7 @@ Object_Selection :: struct {
 	original: [deck.MAX_LAYERS]deck.Box_Rect,
 	dx, dy: i64,
 	moving: bool,
+	move_count: int, // unlocked members captured by group_begin_move
 }
 
 selected_objects :: proc(w: ^Window) -> []dagda.Object_Id {
@@ -86,20 +87,25 @@ marquee_bounds :: proc(m: ^Object_Selection) -> dagda.Rect {
 	return {min(m.start.x, m.end.x), min(m.start.y, m.end.y), abs(m.end.x - m.start.x), abs(m.end.y - m.start.y)}
 }
 
-group_begin_move :: proc(w: ^Window) {
+// Only unlocked members move. Reports false when every member is locked.
+group_begin_move :: proc(w: ^Window) -> bool {
 	m := &w.box.multi
-	for id, i in selected_objects(w) {
+	m.move_count = 0
+	for id in selected_objects(w) {
+		if object_locked(w, id) { continue }
 		f, _ := box_snapshot(w, id)
-		m.targets[i], m.original[i] = deck.target_of(f), f.rect
+		m.targets[m.move_count], m.original[m.move_count] = deck.target_of(f), f.rect
+		m.move_count += 1
 	}
 	m.dx, m.dy = 0, 0
-	m.moving = true
+	m.moving = m.move_count > 0
+	return m.moving
 }
 
 group_delta :: proc(w: ^Window, dx, dy: i64) {
 	m := &w.box.multi
 	m.dx, m.dy = dx, dy
-	for r in m.original[: m.count] {
+	for r in m.original[: m.move_count] {
 		m.dx = clamp(m.dx, 1 - i64(r.width) - i64(r.x), deck.SLIDE_WIDTH_EMU - 1 - i64(r.x))
 		m.dy = clamp(m.dy, 1 - i64(r.height) - i64(r.y), deck.SLIDE_HEIGHT_EMU - 1 - i64(r.y))
 	}
@@ -108,7 +114,7 @@ group_delta :: proc(w: ^Window, dx, dy: i64) {
 preview_rect :: proc(w: ^Window, id: dagda.Object_Id, r: deck.Box_Rect) -> deck.Box_Rect {
 	m := &w.box.multi
 	if m.moving {
-		for t, i in m.targets[: m.count] {
+		for t, i in m.targets[: m.move_count] {
 			if t.id == id { return box_offset(m.original[i], .Border, m.dx, m.dy) }
 		}
 	}
@@ -119,8 +125,8 @@ group_finish_move :: proc(w: ^Window) -> bool {
 	m := &w.box.multi
 	defer m.moving = false
 	rects: [deck.MAX_LAYERS]deck.Box_Rect
-	for r, i in m.original[: m.count] { rects[i] = box_offset(r, .Border, m.dx, m.dy) }
-	return deck.group_geometry(w.doc, w.selected, m.targets[: m.count], rects[: m.count], PERSON).changed
+	for r, i in m.original[: m.move_count] { rects[i] = box_offset(r, .Border, m.dx, m.dy) }
+	return deck.group_geometry(w.doc, w.selected, m.targets[: m.move_count], rects[: m.move_count], PERSON).changed
 }
 
 group_pointer_move :: proc(w: ^Window, at: dagda.Point) {
@@ -132,11 +138,15 @@ group_pointer_move :: proc(w: ^Window, at: dagda.Point) {
 
 // Use EMU throughout. The two outside objects anchor distribution, including
 // when the available space requires a negative gap between adjacent objects.
-arrange_selection :: proc(w: ^Window, ids: []dagda.Object_Id, command: Command, actor: deck.Actor) -> bool {
-	n := len(ids)
-	if n == 0 { return false }
+// Locked objects never move: they anchor an alignment like any other member
+// and are left out of a distribution.
+arrange_selection :: proc(w: ^Window, selection: []dagda.Object_Id, command: Command, actor: deck.Actor) -> bool {
 	vertical := command == .Align_Top || command == .Middle_On_Slide || command == .Align_Bottom || command == .Distribute_Vertical
 	distribute := command == .Distribute_Horizontal || command == .Distribute_Vertical
+	unlocked_buf: [deck.MAX_LAYERS]dagda.Object_Id
+	ids := distribute ? unlocked_objects(w, selection, unlocked_buf[:]) : selection
+	n := len(ids)
+	if n == 0 { return false }
 	if distribute && n < 3 { return false }
 	targets: [deck.MAX_LAYERS]dagda.Action_Target
 	rects: [deck.MAX_LAYERS]deck.Box_Rect
@@ -168,5 +178,12 @@ arrange_selection :: proc(w: ^Window, ids: []dagda.Object_Id, command: Command, 
 		if vertical { rects[i].y = i32(at) } else { rects[i].x = i32(at) }
 	}
 	if n == 1 { return deck.set_box_rect(w.doc, targets[0], rects[0], actor).changed }
-	return deck.group_geometry(w.doc, w.selected, targets[: n], rects[: n], actor).changed
+	moving := 0
+	for i in 0..<n {
+		if object_locked(w, targets[i].id) { continue }
+		targets[moving], rects[moving] = targets[i], rects[i]
+		moving += 1
+	}
+	if moving == 0 { return false }
+	return deck.group_geometry(w.doc, w.selected, targets[: moving], rects[: moving], actor).changed
 }

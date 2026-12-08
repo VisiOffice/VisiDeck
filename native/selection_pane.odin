@@ -384,7 +384,7 @@ selection_pane_can_reorder :: proc(w: ^Window, step: int) -> bool {
 		return false
 	}
 	obj := selection_pane_active_object(w)
-	if obj == 0 {
+	if obj == 0 || object_locked(w, obj) {
 		return false
 	}
 	vis: [deck.MAX_LAYERS]dagda.Object_Id

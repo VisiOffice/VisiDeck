@@ -67,8 +67,18 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	}
 	if command == .Text_Box { painter_cancel(w); w.placement.active = true; w.placement.down = false; return true }
 	if command == .Shape_Delete && actor == PERSON && len(selected_objects(w)) > 1 {
-		changed := deck.group_delete(w.doc, w.selected, selected_objects(w), actor).changed
-		if changed { select_frame(w, 0) }
+		// Locked members stay on the slide and stay selected.
+		buf: [deck.MAX_LAYERS]dagda.Object_Id
+		unlocked := unlocked_objects(w, selected_objects(w), buf[:])
+		if len(unlocked) == 0 { return false }
+		changed := deck.group_delete(w.doc, w.selected, unlocked, actor).changed
+		if changed {
+			kept: [deck.MAX_LAYERS]dagda.Object_Id
+			k := 0
+			for id in selected_objects(w) { if object_locked(w, id) { kept[k] = id; k += 1 } }
+			select_frame(w, 0)
+			for id in kept[:k] { toggle_object_selection(w, id) }
+		}
 		return changed
 	}
 	id := active_box(w)

@@ -279,6 +279,7 @@ Window :: struct {
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
+	lock_single: [1]dagda.Object_Id,
 	box_styles_used: int,
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	placeholders: [5+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
@@ -490,7 +491,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -1325,7 +1326,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	for id, i in selected_objects(w) {
 		field, _ := box_snapshot(w, id)
-		n += box_decorations(w, box_bounds(w, field), w.elements[n:], i)
+		n += box_decorations(w, box_bounds(w, field), w.elements[n:], i, object_locked(w, id))
 	}
 	if w.box.multi.marquee {
 		w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}

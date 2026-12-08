@@ -46,15 +46,24 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	if s == nil { return false }
 	i := deck.layer_index(s, id)
 	if i<0 { return false }
+	multi := w.box.multi.count > 1 && object_selected(w, id)
 	#partial switch c {
-	case .Distribute_Horizontal, .Distribute_Vertical: return w.box.multi.count >= 3
-	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide: return true
+	case .Distribute_Horizontal, .Distribute_Vertical:
+		if w.box.multi.count < 3 { return false }
+		buf: [deck.MAX_LAYERS]dagda.Object_Id
+		return len(unlocked_objects(w, selected_objects(w), buf[:])) >= 3
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide:
+		return multi ? selection_has_unlocked(w) : !object_locked(w, id)
+	case .Duplicate_Box: return deck.text_box(s, id) != nil && deck.layer_count(s)<deck.MAX_LAYERS
+	}
+	// A locked object cannot be restacked, refilled or deleted.
+	if object_locked(w, id) { return false }
+	#partial switch c {
 	case .Fill_Slide:
 		_, sh, _ := deck.find_shape(w.doc, id)
 		return sh != nil && sh.kind == .Picture
 	case .Forward, .Front: return i+1<deck.layer_count(s)
 	case .Backward, .Back: return i>0
-	case .Duplicate_Box: return deck.text_box(s, id) != nil && deck.layer_count(s)<deck.MAX_LAYERS
 	case .Shape_Delete: return id != s.title.info.id && id != s.body.info.id
 	}
 	return false
@@ -176,7 +185,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
 OBJECT_TOP_CAP :: 13
-OBJECT_CONTROLS_MAX :: 13
+OBJECT_CONTROLS_MAX :: 14
 SLIDE_MENU_ITEMS :: 8
 TEXT_SUBMENU_COUNT :: 3 // Font, Size, Text Color
 TEXT_TOP_CAP :: 14
@@ -255,6 +264,7 @@ Object_Menu_Action :: enum {
 	Outline_Choice,
 	Delete,
 	Fill_Slide,
+	Lock,
 }
 
 Object_Menu_Slot :: struct {
@@ -858,6 +868,7 @@ object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_A
 	case .Fill_Menu, .Fill_Choice:       return appearance_available_for(w, id, .Fill)
 	case .Outline_Menu, .Outline_Choice: return appearance_available_for(w, id, .Outline)
 	case .Fill_Slide:                    return layer_command_available(w, id, .Fill_Slide)
+	case .Lock:                          return lock_available_for(w, []dagda.Object_Id{id})
 	}
 	return false
 }
@@ -951,6 +962,7 @@ object_menu_sync :: proc(w: ^Window) {
 			fill_id = add_top(slot, &n, .Fill_Menu, "object.fill_menu", "Fill", object_menu_available(w, id, .Fill_Menu))
 			outline_id = add_top(slot, &n, .Outline_Menu, "object.outline_menu", "Outline", object_menu_available(w, id, .Outline_Menu))
 		}
+		add_top(slot, &n, .Lock, "object.lock", lock_label(w, []dagda.Object_Id{id}), object_menu_available(w, id, .Lock))
 		add_top(slot, &n, .Delete, "object.delete", "Delete", object_menu_available(w, id, .Delete))
 		slot.top_count = n
 
@@ -1060,6 +1072,9 @@ object_menu_run :: proc(w: ^Window, target: dagda.Object_Id, op: Object_Menu_Act
 		changed := run_layer_command(w, target, .Shape_Delete, actor)
 		if changed { select_frame(w, 0, true) }
 		return changed
+	case .Lock:
+		select_frame(w, target)
+		return lock_run(w, []dagda.Object_Id{target}, actor) || sel_changed
 	}
 	return false
 }

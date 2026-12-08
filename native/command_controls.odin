@@ -15,7 +15,7 @@ Aux :: enum {
 	Close_Appearance, New_Layout, Add_Layout,
 	Row_Cut, Row_Copy, Row_Paste, Row_New, Row_Duplicate, Row_Delete, Row_Reset, Row_Up, Row_Down, Row_Present,
 	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Change_Picture, Object_Save_As_Picture, Object_Delete,
-	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill,
+	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill, Object_Lock,
 	Slide_Paste,
 }
 AUX_NAMES := [Aux]string{
@@ -34,7 +34,7 @@ AUX_NAMES := [Aux]string{
 	.Object_Edit_Text="object.context_edit_text", .Object_Change_Picture="object.change_picture", .Object_Save_As_Picture="object.save_as_picture", .Object_Delete="object.delete",
 	.Object_Front="object.bring_to_front", .Object_Back="object.send_to_back", .Object_Forward="object.bring_forward",
 	.Object_Backward="object.send_backward", .Object_Center="object.center_on_slide", .Object_Middle="object.middle_on_slide",
-	.Object_Fill="object.fill_slide",
+	.Object_Fill="object.fill_slide", .Object_Lock="object.lock",
 	.Slide_Paste="canvas.paste",
 }
 AUX_LABELS := [Aux]string{
@@ -53,7 +53,7 @@ AUX_LABELS := [Aux]string{
 	.Object_Edit_Text="Edit object text", .Object_Change_Picture="Change picture", .Object_Save_As_Picture="Save as picture", .Object_Delete="Delete object",
 	.Object_Front="Bring to front", .Object_Back="Send to back", .Object_Forward="Bring forward",
 	.Object_Backward="Send backward", .Object_Center="Center on slide", .Object_Middle="Middle on slide",
-	.Object_Fill="Fill slide",
+	.Object_Fill="Fill slide", .Object_Lock="Lock or unlock object",
 	.Slide_Paste="Paste onto slide",
 }
 
@@ -186,6 +186,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		}
 	}
 	fill_slide_global := command_available(w, .Fill_Slide)
+	lock_global := command_available(w, .Lock)
 	front_global, fwd_global := command_available(w, .Front), command_available(w, .Forward)
 	back_global, bwd_global := command_available(w, .Back), command_available(w, .Backward)
 	center_global, middle_global := command_available(w, .Center_On_Slide), command_available(w, .Middle_On_Slide)
@@ -204,6 +205,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 			case .Change_Picture:  bind_object(k, item, EXTRA_NAMES[.Change_Picture], change_pic_global, .Object_Change_Picture, arg)
 			case .Save_As_Picture: bind_object(k, item, EXTRA_NAMES[.Save_As_Picture], save_pic_global, .Object_Save_As_Picture, arg)
 			case .Fill_Slide:      bind_object(k, item, action_name(.Fill_Slide), fill_slide_global, .Object_Fill, arg)
+			case .Lock:            bind_object(k, item, action_name(.Lock), lock_global && object_selected(w, slot.owner_id), .Object_Lock, arg)
 			case .Delete:          bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
 			}
 		}
