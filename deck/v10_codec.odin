@@ -2053,21 +2053,25 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 	declared := get_u32(data, len(FORMAT_MAGIC) + 4)
 	sections_end := len(data) - FORMAT_CHECKSUM_SIZE
 
-	// Pass 1a: framing walk so any truncation returns .Truncated before CRC check,
-	// while valid documents followed by trailing bytes return .Corrupt.
+	// Pass 1a: linear framing walk with a running CRC-32 so any truncation returns
+	// .Truncated before CRC check, while valid documents followed by trailing bytes
+	// return .Corrupt in O(N) time.
+	running_crc := hash.crc32(data[:FORMAT_HEADER_SIZE])
 	at := FORMAT_HEADER_SIZE
 	for at < sections_end {
-		if len(data) - at > FORMAT_CHECKSUM_SIZE && get_u32(data, at) == hash.crc32(data[:at]) {
+		if get_u32(data, at) == running_crc {
 			return {}, .Corrupt
 		}
 		if sections_end - at < 8 { return {}, .Truncated }
 		length := u64(get_u32(data, at + 4))
 		if length > u64(sections_end - (at + 8)) { return {}, .Truncated }
-		at += 8 + int(length)
+		next := at + 8 + int(length)
+		running_crc = hash.crc32(data[at:next], running_crc)
+		at = next
 	}
 
-	// Pass 1b: CRC-32 verification.
-	if get_u32(data, sections_end) != hash.crc32(data[:sections_end]) {
+	// Pass 1b: CRC-32 verification (reuses the running CRC computed in Pass 1a).
+	if get_u32(data, sections_end) != running_crc {
 		return {}, .Corrupt
 	}
 

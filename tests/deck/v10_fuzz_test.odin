@@ -2,6 +2,7 @@ package deck_test
 
 import "core:hash"
 import "core:testing"
+import "core:time"
 import deck "../../deck"
 import scenario "../codec_scenario"
 
@@ -487,4 +488,40 @@ test_v10_single_byte_bit_flips_never_crash_or_leak :: proc(t: ^testing.T) {
 			deck.destroy(&fresh)
 		}
 	}
+}
+
+@(test)
+test_v10_many_ancillary_sections_linear_time :: proc(t: ^testing.T) {
+	small := make_small_v10(t)
+	defer delete(small)
+
+	// 400,000 empty ancillary sections ("zzzz", 8 B each) -> ~3.2 MB.
+	// A quadratic CRC scan would take minutes/hours; linear running CRC takes tens of ms.
+	count :: 400_000
+	body_end := len(small) - deck.FORMAT_CHECKSUM_SIZE
+	doc := make([]u8, len(small) + 8 * count)
+	defer delete(doc)
+	p := copy(doc, small[:body_end])
+	for _ in 0 ..< count {
+		doc[p], doc[p + 1], doc[p + 2], doc[p + 3] = 'z', 'z', 'z', 'z'
+		p = deck.put_u32(doc, p + 4, 0)
+	}
+	deck.put_u32(doc, p, hash.crc32(doc[:p]))
+
+	start := time.now()
+	_, err := deck.prepare_load(doc)
+	elapsed := time.since(start)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	testing.expectf(t, elapsed < 1 * time.Second, "prepare_load of %d ancillary sections (%d bytes) took %v", count, len(doc), elapsed)
+
+	// Appending trailing bytes after the valid CRC must still report .Corrupt quickly.
+	trailing := make([]u8, len(doc) + 5)
+	defer delete(trailing)
+	copy(trailing, doc)
+	trailing[len(doc)] = 0xFF
+	t_start := time.now()
+	_, terr := deck.prepare_load(trailing)
+	t_elapsed := time.since(t_start)
+	testing.expect_value(t, terr, deck.Codec_Error.Corrupt)
+	testing.expectf(t, t_elapsed < 1 * time.Second, "trailing-byte check took %v", t_elapsed)
 }
