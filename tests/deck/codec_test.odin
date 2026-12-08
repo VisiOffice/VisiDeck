@@ -257,8 +257,8 @@ test_oversized_deck_is_refused_before_allocating_or_writing :: proc(t: ^testing.
 	allocator := mem.Allocator{procedure = fail_allocator_proc, data = &state}
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {FIRST, SECOND}, allocator), deck.Error.None)
-	real := d.slides[1].title.text
-	d.slides[1].title.text = mem.byte_slice(raw_data(real), int(max(u32)) + 1)
+	real := deck.title_field(d.slides[1]).text
+	deck.title_field(d.slides[1]).text = mem.byte_slice(raw_data(real), int(max(u32)) + 1)
 
 	_, size_err := deck.saved_size(&d)
 	testing.expect_value(t, size_err, deck.Codec_Error.Text_Too_Long)
@@ -281,7 +281,7 @@ test_oversized_deck_is_refused_before_allocating_or_writing :: proc(t: ^testing.
 		}
 	}
 
-	d.slides[1].title.text = real
+	deck.title_field(d.slides[1]).text = real
 	deck.destroy(&d)
 }
 

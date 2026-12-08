@@ -189,10 +189,8 @@ find_matches :: proc(d: ^Deck, query: string, opts: Find_Options, out: ^[dynamic
 			id := layer_id(s, li)
 			if !layer_visible(s, id) { continue }
 			f: ^Field
-			if id == s.title.info.id {
-				f = &s.title
-			} else if id == s.body.info.id {
-				f = &s.body
+			if ph := placeholder_by_id(s, id); ph != nil {
+				f = &ph.field
 			} else if b := text_box(s, id); b != nil && b.live {
 				f = &b.field
 			} else {

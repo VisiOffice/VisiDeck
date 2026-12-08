@@ -102,8 +102,9 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	aux_bind(k,.Open_Tile,w.sorter.open,w.sorter.active)
 	aux_bind(k,.Close_Appearance,w.appearance.ids[6],w.appearance.panel != nil)
 	aux_bind(k,.New_Layout,w.chrome.layout_btn_id,command_available(w,.Add_Slide) && !w.sorter.active)
+	preset_roles := LAYOUT_PRESET_ROLES
 	for id, i in w.chrome.layout_option_ids {
-		aux_bind(k,.Add_Layout,id,command_available(w,.Add_Slide) && !w.sorter.active,w.slide_layout.items[i].info.role)
+		aux_bind(k,.Add_Layout,id,command_available(w,.Add_Slide) && !w.sorter.active,preset_roles[i])
 	}
 	for i in 0..<w.file.recent_count {
 		path, _ := file_recent(w,i)
@@ -155,7 +156,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		}
 	}
 	sel := deck.slide_by_id(w.doc, w.selected)
-	sel_headline := sel != nil ? headline_id(w, sel.title.info.id) : 0
+	sel_headline := sel != nil ? headline_id(w, deck.title_field(sel).info.id) : 0
 	edit_text_global := !w.sorter.active && object_can_edit_text(w, active_box(w))
 	change_pic_global := !w.sorter.active && object_can_change_picture(w, active_box(w))
 	save_pic_global := !w.sorter.active && object_can_save_picture(w, active_box(w))
@@ -196,7 +197,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	obj_slot := 0
 	for &slot in w.menus.objects.slots {
 		if slot.owner_id == 0 || slot.top_count == 0 { continue }
-		target_id := (sel != nil && slot.owner_id == sel.title.info.id) ? sel_headline : slot.owner_id
+		target_id := (sel != nil && slot.owner_id == deck.title_field(sel).info.id) ? sel_headline : slot.owner_id
 		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+obj_slot][:], "%d", target_id)
 		obj_slot += 1
 		for item, i in slot.top[:slot.top_count] {

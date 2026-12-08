@@ -131,268 +131,86 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		return {}, .Alloc_Failed
 	}
 
-	title := clone_text(string(from.title.text), d.allocator) or_return
-	body, body_err := clone_text(string(from.body.text), d.allocator)
-	if body_err != .None {
-		delete(title, d.allocator)
-		return {}, body_err
-	}
-	notes, notes_err := clone_text(string(from.notes.text), d.allocator)
+	notes := clone_text(string(from.notes.text), d.allocator) or_return
+	table := d.fonts
+	notes_format, notes_err := clone_format(from.notes.format, d.allocator)
 	if notes_err != .None {
-		delete(title, d.allocator)
-		delete(body, d.allocator)
+		delete(notes, d.allocator)
 		return {}, notes_err
 	}
-
-	table := d.fonts
-	formats: [3]Formatting
-	for field, i in ([3]Field{from.title, from.body, from.notes}) {
-		f, fe := clone_format(field.format, d.allocator)
-		if fe != .None || !remap_format_fonts(&src.fonts, &table, &f) {
-			if fe == .None { free_format(f) }
-			for prior in formats[:i] { free_format(prior) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, fe != .None ? fe : .Invalid_Text
-		}
-		formats[i] = f
-	}
-
-	cloned_footer: Header_Footer
-	if from.has_footer_override {
-		ferr: Error
-		cloned_footer, ferr = clone_header_footer(from.footer, d.allocator)
-		if ferr != .None {
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, ferr
-		}
-	}
-
+	phs: [dynamic]Slide_Placeholder
+	phs.allocator = d.allocator
 	shapes: [dynamic]Shape
-	if len(from.shapes) != 0 {
-		shapes.allocator = d.allocator
-		if !reserve_shape_ids(d, len(from.shapes)) || reserve(&shapes, len(from.shapes)) != nil {
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, .Alloc_Failed
-		}
-		for original in from.shapes {
-			cloned_sh, sh_err := clone_shape(original, d.allocator)
-			if sh_err != .None || (cloned_sh.has_text && !remap_format_fonts(&src.fonts, &table, &cloned_sh.text.format)) {
-				if sh_err == .None { free_shape(cloned_sh, d.allocator) }
-				for prior in shapes { free_shape(prior, d.allocator) }
-				delete(shapes)
-				free_header_footer(cloned_footer, d.allocator)
-				for f in formats { free_format(f) }
-				delete(title, d.allocator)
-				delete(body, d.allocator)
-				delete(notes, d.allocator)
-				return {}, sh_err != .None ? sh_err : .Invalid_Text
-			}
-			append(&shapes, cloned_sh)
-		}
-	}
-
-	extra_phs: [dynamic]Slide_Placeholder
-	if len(from.extra_placeholders) > 0 {
-		extra_phs.allocator = d.allocator
-		if !reserve_shape_ids(d, len(from.shapes) + len(from.extra_placeholders)) || reserve(&extra_phs, len(from.extra_placeholders)) != nil {
-			for prior in shapes { free_shape(prior, d.allocator) }
-			delete(shapes)
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, .Alloc_Failed
-		}
-		for ph in from.extra_placeholders {
-			cph, ph_err := clone_slide_placeholder(ph, d.allocator)
-			if ph_err != .None || !remap_format_fonts(&src.fonts, &table, &cph.field.format) {
-				if ph_err == .None { free_slide_placeholder(cph, d.allocator) }
-				for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-				delete(extra_phs)
-				for prior in shapes { free_shape(prior, d.allocator) }
-				delete(shapes)
-				free_header_footer(cloned_footer, d.allocator)
-				for f in formats { free_format(f) }
-				delete(title, d.allocator)
-				delete(body, d.allocator)
-				delete(notes, d.allocator)
-				return {}, ph_err != .None ? ph_err : .Invalid_Text
-			}
-			append(&extra_phs, cph)
-		}
-	}
-
+	shapes.allocator = d.allocator
+	cloned_footer: Header_Footer
 	extras := Slide{}
+	extras.layers.allocator, extras.boxes.allocator = d.allocator, d.allocator
+	slide_ext: []u8
+	pic_count := len(d.pictures)
+	ok := false
+	defer if !ok {
+		for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
+		resize(&d.pictures, pic_count)
+		delete(slide_ext, d.allocator)
+		free_text_boxes(&extras, d.allocator)
+		free_header_footer(cloned_footer, d.allocator)
+		for prior in shapes { free_shape(prior, d.allocator) }
+		delete(shapes)
+		for prior in phs { free_slide_placeholder(prior, d.allocator) }
+		delete(phs)
+		free_format(notes_format)
+		delete(notes, d.allocator)
+	}
+	if !remap_format_fonts(&src.fonts, &table, &notes_format) { return {}, .Invalid_Text }
+	if !reserve_shape_ids(d, len(from.shapes) + len(from.boxes) + len(from.placeholders)) ||
+	   reserve(&phs, len(from.placeholders)) != nil || reserve(&shapes, len(from.shapes)) != nil {
+		return {}, .Alloc_Failed
+	}
+	for ph in from.placeholders {
+		cph := clone_slide_placeholder(ph, d.allocator) or_return
+		append(&phs, cph)
+		if !remap_format_fonts(&src.fonts, &table, &phs[len(phs)-1].field.format) { return {}, .Invalid_Text }
+	}
+	if from.has_footer_override {
+		cloned_footer = clone_header_footer(from.footer, d.allocator) or_return
+	}
+	for original in from.shapes {
+		cloned_sh := clone_shape(original, d.allocator) or_return
+		append(&shapes, cloned_sh)
+		if cloned_sh.has_text && !remap_format_fonts(&src.fonts, &table, &shapes[len(shapes)-1].text.format) { return {}, .Invalid_Text }
+	}
 	if len(from.layers) > 0 {
-		extras.layers.allocator, extras.boxes.allocator = d.allocator, d.allocator
 		box_count := live_box_count(from)
-		ok := reserve_shape_ids(d, len(from.shapes) + box_count + len(from.extra_placeholders)) &&
-		      reserve(&extras.layers, len(from.layers)) == nil &&
-		      reserve(&extras.boxes, box_count) == nil
-		fail_err := Error.Alloc_Failed
-		for &b in from.boxes {
-			if !ok || !b.live { continue }
-			cloned, ce := clone_box(&b, d.allocator)
-			if ce != .None {
-				ok = false
-				fail_err = ce
-				break
-			}
-			if !remap_format_fonts(&src.fonts, &table, &cloned.field.format) {
-				free_text_box(cloned, d.allocator)
-				ok = false
-				fail_err = .Invalid_Text
-				break
-			}
-			append(&extras.boxes, cloned)
+		if reserve(&extras.layers, len(from.layers)) != nil || reserve(&extras.boxes, box_count) != nil {
+			return {}, .Alloc_Failed
 		}
-		if !ok {
-			free_text_boxes(&extras, d.allocator)
-			for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-			delete(extra_phs)
-			for prior in shapes { free_shape(prior, d.allocator) }
-			delete(shapes)
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, fail_err
+		for &b in from.boxes {
+			if !b.live { continue }
+			cloned := clone_box(&b, d.allocator) or_return
+			append(&extras.boxes, cloned)
+			if !remap_format_fonts(&src.fonts, &table, &extras.boxes[len(extras.boxes)-1].field.format) { return {}, .Invalid_Text }
 		}
 	}
 
 	// Copy any image assets referenced by the pasted slide not already held by the destination deck.
 	needed_pics, np_err := make(map[Image_Hash]bool, len(src.pictures))
-	if np_err != nil {
-		free_text_boxes(&extras, d.allocator)
-		for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-		delete(extra_phs)
-		for prior in shapes { free_shape(prior, d.allocator) }
-		delete(shapes)
-		free_header_footer(cloned_footer, d.allocator)
-		for f in formats { free_format(f) }
-		delete(title, d.allocator)
-		delete(body, d.allocator)
-		delete(notes, d.allocator)
-		return {}, .Alloc_Failed
-	}
+	if np_err != nil { return {}, .Alloc_Failed }
 	defer delete(needed_pics)
 	collect_slide_pictures(from, &needed_pics)
 
 	d.pictures.allocator = d.allocator
-	pic_count := len(d.pictures)
 	if len(needed_pics) > 0 {
-		if reserve(&d.pictures, pic_count + len(needed_pics)) != nil {
-			free_text_boxes(&extras, d.allocator)
-			for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-			delete(extra_phs)
-			for prior in shapes { free_shape(prior, d.allocator) }
-			delete(shapes)
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, .Alloc_Failed
-		}
+		if reserve(&d.pictures, pic_count + len(needed_pics)) != nil { return {}, .Alloc_Failed }
 		for pic in src.pictures {
 			if !needed_pics[pic.hash] || picture_by_hash(d, pic.hash) != nil { continue }
 			bytes, perr := make([]u8, len(pic.bytes), d.allocator)
-			if perr != nil {
-				for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
-				resize(&d.pictures, pic_count)
-				free_text_boxes(&extras, d.allocator)
-				for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-				delete(extra_phs)
-				for prior in shapes { free_shape(prior, d.allocator) }
-				delete(shapes)
-				free_header_footer(cloned_footer, d.allocator)
-				for f in formats { free_format(f) }
-				delete(title, d.allocator)
-				delete(body, d.allocator)
-				delete(notes, d.allocator)
-				return {}, .Alloc_Failed
-			}
+			if perr != nil { return {}, .Alloc_Failed }
 			copy(bytes, pic.bytes)
 			append(&d.pictures, Picture{hash = pic.hash, bytes = bytes, validation = pic.validation})
 		}
 	}
-
-	title_name: []u8
-	body_name: []u8
-	if len(from.title_name) > 0 {
-		tn, terr := clone_text(string(from.title_name), d.allocator)
-		if terr != .None {
-			for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
-			resize(&d.pictures, pic_count)
-			free_text_boxes(&extras, d.allocator)
-			for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-			delete(extra_phs)
-			for prior in shapes { free_shape(prior, d.allocator) }
-			delete(shapes)
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, .Alloc_Failed
-		}
-		title_name = tn
-	}
-	if len(from.body_name) > 0 {
-		bn, berr := clone_text(string(from.body_name), d.allocator)
-		if berr != .None {
-			delete(title_name, d.allocator)
-			for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
-			resize(&d.pictures, pic_count)
-			free_text_boxes(&extras, d.allocator)
-			for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-			delete(extra_phs)
-			for prior in shapes { free_shape(prior, d.allocator) }
-			delete(shapes)
-			free_header_footer(cloned_footer, d.allocator)
-			for f in formats { free_format(f) }
-			delete(title, d.allocator)
-			delete(body, d.allocator)
-			delete(notes, d.allocator)
-			return {}, .Alloc_Failed
-		}
-		body_name = bn
-	}
-
-	slide_ext, slide_ext_err := clone_bytes(from.unknown_ext, d.allocator)
-	title_ext, title_ext_err := clone_bytes(from.title_ext, d.allocator)
-	body_ext, body_ext_err := clone_bytes(from.body_ext, d.allocator)
-	if slide_ext_err != .None || title_ext_err != .None || body_ext_err != .None {
-		delete(slide_ext, d.allocator)
-		delete(title_ext, d.allocator)
-		delete(body_ext, d.allocator)
-		delete(title_name, d.allocator)
-		delete(body_name, d.allocator)
-		for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
-		resize(&d.pictures, pic_count)
-		free_text_boxes(&extras, d.allocator)
-		for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
-		delete(extra_phs)
-		for prior in shapes { free_shape(prior, d.allocator) }
-		delete(shapes)
-		free_header_footer(cloned_footer, d.allocator)
-		for f in formats { free_format(f) }
-		delete(title, d.allocator)
-		delete(body, d.allocator)
-		delete(notes, d.allocator)
-		return {}, .Alloc_Failed
-	}
+	slide_ext = clone_bytes(from.unknown_ext, d.allocator) or_return
+	ok = true
 
 	// Nothing below can fail.
 	dest_layout_id, dest_preset := match_destination_layout(d, src, from)
@@ -410,18 +228,12 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		background          = from.background,
 		has_footer_override = from.has_footer_override,
 		footer              = cloned_footer,
-		title_meta          = from.title_meta,
-		body_meta           = from.body_meta,
-		title_name          = title_name,
-		body_name           = body_name,
 		unknown_ext         = slide_ext,
-		title_ext           = title_ext,
-		body_ext            = body_ext,
-		extra_placeholders  = extra_phs,
-		title               = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = d.revision, format = formats[0], text = title, rect = from.title.rect},
-		body                = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = d.revision, format = formats[1], text = body, rect = from.body.rect},
-		notes               = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = d.revision, format = formats[2], text = notes},
+		placeholders        = phs,
+		notes               = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = d.revision, format = notes_format, text = notes},
 	}
+	title_field(slide).info.id = dagda.Object_Id(title_id)
+	body_field(slide).info.id = dagda.Object_Id(body_id)
 	sw, sh_h := slide_dimensions(d)
 	slide.shapes = shapes
 	for &sh in slide.shapes {
@@ -439,19 +251,14 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		b.field.info.id, b.field.revision = id, d.revision
 		b.field.rect = clamp_rect_to_slide(b.field.rect, sw, sh_h)
 	}
-	if !slide.title_meta.has_rect {
-		slide.title.rect = resolve_placeholder_rect(d, slide, slide.title_meta.kind, slide.title_meta.index, false, slide.title.rect)
-	}
-	slide.title.rect = clamp_rect_to_slide(slide.title.rect, sw, sh_h)
-	if !slide.body_meta.has_rect {
-		slide.body.rect = resolve_placeholder_rect(d, slide, slide.body_meta.kind, slide.body_meta.index, false, slide.body.rect)
-	}
-	slide.body.rect = clamp_rect_to_slide(slide.body.rect, sw, sh_h)
-	for &ph in slide.extra_placeholders {
-		id := fresh_shape_id(d)
-		d.shape_ids[u64(id)] = true
-		d.shape_cursor = u64(id) + 1
-		ph.field.info.id, ph.field.revision = id, d.revision
+	for &ph, k in slide.placeholders {
+		if k >= FIRST_EXTRA_SLOT {
+			id := fresh_shape_id(d)
+			d.shape_ids[u64(id)] = true
+			d.shape_cursor = u64(id) + 1
+			ph.field.info.id = id
+		}
+		ph.field.revision = d.revision
 		if !ph.has_rect {
 			ph.field.rect = resolve_placeholder_rect(d, slide, ph.kind, ph.index, false, ph.field.rect)
 		}
@@ -459,8 +266,9 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 	}
 	remap_id :: proc(from, to: ^Slide, id: dagda.Object_Id) -> dagda.Object_Id {
 		if id == 0 { return 0 }
-		if id == from.title.info.id { return to.title.info.id }
-		if id == from.body.info.id { return to.body.info.id }
+		for ph, k in from.placeholders {
+			if ph.field.info.id == id { return to.placeholders[k].field.info.id }
+		}
 		for sh, j in from.shapes { if sh.id == id { return to.shapes[j].id } }
 		j := 0
 		for b in from.boxes {
@@ -468,13 +276,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 			if b.field.info.id == id { return to.boxes[j].field.info.id }
 			j += 1
 		}
-		for ph, k in from.extra_placeholders {
-			if ph.field.info.id == id { return to.extra_placeholders[k].field.info.id }
-		}
 		return 0
-	}
-	for &ph in slide.extra_placeholders {
-		ph.layer_anchor = remap_id(from, slide, ph.layer_anchor)
 	}
 	for id in from.layers {
 		append(&slide.layers, remap_id(from, slide, id))

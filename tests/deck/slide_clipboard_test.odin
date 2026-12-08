@@ -19,20 +19,20 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 
 	s := deck.slide_by_id(&src, src.order[1])
 	testing.expect(t, deck.apply_layout(&src, s.id, .Section_Header, PERSON).changed)
-	testing.expect(t, deck.commit(&src, {s.title.info.id, s.title.revision}, "Styled Heading", PERSON).changed)
-	testing.expect(t, deck.commit(&src, {s.body.info.id, s.body.revision}, "Line one\nLine two", PERSON).changed)
+	testing.expect(t, deck.commit(&src, {deck.title_field(s).info.id, deck.title_field(s).revision}, "Styled Heading", PERSON).changed)
+	testing.expect(t, deck.commit(&src, {deck.body_field(s).info.id, deck.body_field(s).revision}, "Line one\nLine two", PERSON).changed)
 	testing.expect(t, deck.commit(&src, {s.notes.info.id, s.notes.revision}, "Speaker note", PERSON).changed)
 
 	// Formatting + explicit font family on title, body, notes.
-	testing.expect(t, deck.edit_format(&src, {s.title.info.id, s.title.revision}, {start = 0, end = 6, bit = deck.BOLD, enabled = true}, PERSON).changed)
-	testing.expect(t, deck.edit_family(&src, {s.title.info.id, s.title.revision}, 0, 6, "Georgia", PERSON).changed)
-	testing.expect(t, deck.edit_format(&src, {s.body.info.id, s.body.revision}, {start = 0, end = 8, bit = deck.ITALIC, enabled = true}, PERSON).changed)
-	testing.expect(t, deck.edit_format(&src, {s.body.info.id, s.body.revision}, {start = 0, end = 8, align = .Center}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&src, {deck.title_field(s).info.id, deck.title_field(s).revision}, {start = 0, end = 6, bit = deck.BOLD, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.edit_family(&src, {deck.title_field(s).info.id, deck.title_field(s).revision}, 0, 6, "Georgia", PERSON).changed)
+	testing.expect(t, deck.edit_format(&src, {deck.body_field(s).info.id, deck.body_field(s).revision}, {start = 0, end = 8, bit = deck.ITALIC, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&src, {deck.body_field(s).info.id, deck.body_field(s).revision}, {start = 0, end = 8, align = .Center}, PERSON).changed)
 	testing.expect(t, deck.edit_format(&src, {s.notes.info.id, s.notes.revision}, {start = 0, end = 7, bit = deck.UNDERLINE, enabled = true}, PERSON).changed)
 
 	// Moved title rect, rectangle shape, picture, and independent formatted text box.
 	moved_rect := deck.Box_Rect{700_000, 500_000, 6_000_000, 1_100_000}
-	testing.expect(t, deck.set_box_rect(&src, {s.title.info.id, s.title.revision}, moved_rect, PERSON).changed)
+	testing.expect(t, deck.set_box_rect(&src, {deck.title_field(s).info.id, deck.title_field(s).revision}, moved_rect, PERSON).changed)
 	rect_id, rerr := deck.insert_shape(&src, s.id, {kind = .Rectangle, rect = {200_000, 2_000_000, 2_000_000, 1_200_000}, fill = deck.color_from_rgba({20, 90, 180, 255})}, PERSON)
 	testing.expect_value(t, rerr, deck.Error.None)
 	pic_id, perr := deck.insert_shape(&src, s.id, {kind = .Picture, rect = {3_000_000, 2_000_000, 1_600_000, 800_000}}, PERSON, png)
@@ -55,7 +55,7 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 	testing.expect_value(t, deck.init(&dst, {"Alpha", "Omega"}), deck.Error.None)
 	defer deck.destroy(&dst)
 	dst0 := deck.slide_by_id(&dst, dst.order[0])
-	testing.expect(t, deck.edit_family(&dst, {dst0.title.info.id, dst0.title.revision}, 0, 5, "Liberation Sans", PERSON).changed)
+	testing.expect(t, deck.edit_family(&dst, {deck.title_field(dst0).info.id, deck.title_field(dst0).revision}, 0, 5, "Liberation Sans", PERSON).changed)
 	alpha_id, omega_id := dst.order[0], dst.order[1]
 
 	hist_before := deck.history_len(&dst)
@@ -72,14 +72,14 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 	testing.expect(t, ps != nil)
 	if ps == nil { return }
 	testing.expect_value(t, ps.layout, deck.Slide_Layout.Section_Header)
-	testing.expect_value(t, string(ps.title.text), "Styled Heading")
-	testing.expect_value(t, string(ps.body.text), "Line one\nLine two")
+	testing.expect_value(t, string(deck.title_field(ps).text), "Styled Heading")
+	testing.expect_value(t, string(deck.body_field(ps).text), "Line one\nLine two")
 	testing.expect_value(t, string(ps.notes.text), "Speaker note")
-	testing.expect_value(t, ps.title.rect, moved_rect)
-	testing.expect_value(t, deck.style_at(ps.title.format, 0), deck.BOLD)
-	testing.expect_value(t, deck.font_name(&dst.fonts, deck.character_at(ps.title.format, 0).family), "Georgia")
-	testing.expect_value(t, deck.style_at(ps.body.format, 0), deck.ITALIC)
-	testing.expect_value(t, deck.alignment_at(ps.body.format, 0), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.title_field(ps).rect, moved_rect)
+	testing.expect_value(t, deck.style_at(deck.title_field(ps).format, 0), deck.BOLD)
+	testing.expect_value(t, deck.font_name(&dst.fonts, deck.character_at(deck.title_field(ps).format, 0).family), "Georgia")
+	testing.expect_value(t, deck.style_at(deck.body_field(ps).format, 0), deck.ITALIC)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(ps).format, 0), dagda.Label_H_Align.Center)
 	testing.expect_value(t, deck.style_at(ps.notes.format, 0), deck.UNDERLINE)
 
 	testing.expect_value(t, len(ps.shapes), 2)
@@ -113,7 +113,7 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 	testing.expect_value(t, dst.count, 3)
 	testing.expect_value(t, dst.order[1], pasted.slide)
 	restored := deck.slide_by_id(&dst, pasted.slide)
-	testing.expect_value(t, string(restored.title.text), "Styled Heading")
+	testing.expect_value(t, string(deck.title_field(restored).text), "Styled Heading")
 	testing.expect_value(t, len(restored.shapes), 2)
 	testing.expect_value(t, len(restored.boxes), 1)
 

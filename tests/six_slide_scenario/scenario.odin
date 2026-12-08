@@ -51,7 +51,7 @@ SAVED_ORDER :: [COUNT]int{0, 5, 1, 2, 3, 4}
 // The title the added slides start with, before they are renamed.
 PLACEHOLDER :: "Untitled slide"
 
-MAX_DOCUMENT :: 2048
+MAX_DOCUMENT :: 4096
 
 Outcome :: enum i32 {
 	Passed,

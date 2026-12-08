@@ -109,7 +109,7 @@ test_toolbar_scopes_layout_dropdown_and_shared_left_edges :: proc(t: ^testing.T)
 	order, count := deck.slide_order(&f.doc)
 	added := deck.slide_by_id(&f.doc, order[count - 1])
 	testing.expect_value(t, added.layout, deck.Slide_Layout.Section_Header)
-	testing.expect_value(t, added.title.rect.x, added.body.rect.x)
+	testing.expect_value(t, deck.title_field(added).rect.x, deck.body_field(added).rect.x)
 	_ = window_canvas(w)
 	testing.expect_value(t, len(w.chrome.scopes[0].members), 1)
 	testing.expect_value(t, w.chrome.scopes[0].members[0], w.toolbar_ids[0])
@@ -155,8 +155,8 @@ test_placeholder_frames_host_theming_and_disabled_buttons :: proc(t: ^testing.T)
 
 	// PowerPoint behavior: hovering an empty or filled placeholder does NOT emit a hover frame.
 	s0 := deck.slide_by_id(w.doc, w.selected)
-	hl := headline_id(w, s0.title.info.id)
-	window_hover(w, {has_target = true, target_id = s0.body.info.id})
+	hl := headline_id(w, deck.title_field(s0).info.id)
+	window_hover(w, {has_target = true, target_id = deck.body_field(s0).info.id})
 	_ = window_canvas(w)
 	g_empty_hov, geh_ok := find_graphic(w, w.chrome.placeholder_frame_ids[1])
 	testing.expect(t, geh_ok && g_empty_hov.dash_length > 0 && g_empty_hov.dash_gap > 0)
@@ -196,7 +196,7 @@ test_placeholder_frames_host_theming_and_disabled_buttons :: proc(t: ^testing.T)
 		testing.expect(t, t_px == want_dash_px[si] && t_px == b_px && t_px == l_px && t_px == r_px)
 		dagda.frame_destroy(&ef)
 
-		w.box.selected = s0.body.info.id
+		w.box.selected = deck.body_field(s0).info.id
 		sc := window_canvas(w)
 		sf, sok := dagda.resolve_canvas(sc, DEFAULT_WINDOW_SIZE)
 		testing.expect(t, sok)

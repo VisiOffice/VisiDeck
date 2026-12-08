@@ -48,8 +48,8 @@ test_format_painter_text_to_text_and_word_click :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	s := deck.slide_by_id(w.doc, w.selected)
-	body := &s.body
-	title := &s.title
+	body := deck.body_field(s)
+	title := deck.title_field(s)
 
 	testing.expect(t, deck.commit(w.doc, {body.info.id, body.revision}, "  - Source item\nPlain target line", PERSON).changed)
 	// Style "Source" (bytes 4..10): bold + underline + Liberation Serif + 26pt + blue + right-aligned.
@@ -268,7 +268,7 @@ test_format_painter_sticky_mode_escape_and_cross_slide :: proc(t: ^testing.T) {
 
 	// Switch to slide 2 via thumbnail click: stays Sticky, then paint r_dst2!
 	_ = window_canvas(w)
-	s2_title := deck.slide_by_id(w.doc, s2).title.info.id
+	s2_title := deck.title_field(deck.slide_by_id(w.doc, s2)).info.id
 	testing.expect(t, window_pointer(w, {phase = .Press, has_target = true, target_id = s2_title, point = {40, 180}, region = .Interior}))
 	testing.expect_value(t, w.selected, s2)
 	testing.expect_value(t, w.painter.mode, Painter_Mode.Sticky)
@@ -337,10 +337,10 @@ test_format_painter_pointer_shape :: proc(t: ^testing.T) {
 	testing.expect_value(t, berr, deck.Error.None)
 	_ = window_canvas(w)
 
-	headline := headline_id(w, s.title.info.id)
-	body := s.body.info.id
+	headline := headline_id(w, deck.title_field(s).info.id)
+	body := deck.body_field(s).info.id
 	notes := s.notes.info.id
-	thumb := s.title.info.id
+	thumb := deck.title_field(s).info.id
 	tb_btn := w.toolbar_ids[toolbar_cmd_index(.Format_Painter)]
 
 	// Off: normal pointer shapes.

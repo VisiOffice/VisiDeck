@@ -141,11 +141,11 @@ test_symbol_availability_disabled_reason_and_insertion_targets :: proc(t: ^testi
 	testing.expect(t, !w.symbol.open)
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	headline := headline_id(w, s.title.info.id)
+	headline := headline_id(w, deck.title_field(s).info.id)
 
 	// 1. Insert in title replacing a selection, inheriting caret formatting, in ONE undo step.
-	testing.expect(t, deck.edit_format(&f.doc, {s.title.info.id, s.title.revision}, {start = 0, end = len(s.title.text), bit = deck.BOLD, enabled = true}, PERSON).changed)
-	testing.expect(t, deck.edit_format(&f.doc, {s.title.info.id, s.title.revision}, {start = 0, end = len(s.title.text), property = .Ink, value = {ink = 0x01ff2233}}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&f.doc, {deck.title_field(s).info.id, deck.title_field(s).revision}, {start = 0, end = len(deck.title_field(s).text), bit = deck.BOLD, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&f.doc, {deck.title_field(s).info.id, deck.title_field(s).revision}, {start = 0, end = len(deck.title_field(s).text), property = .Ink, value = {ink = 0x01ff2233}}, PERSON).changed)
 	w.format.selection = {active = true, id = headline, anchor = 10, caret = 17} // "results" in "Quarterly results"
 	testing.expect(t, command_available(w, .Symbol))
 	testing.expect(t, command_run(w, .Symbol, .Local))
@@ -155,31 +155,31 @@ test_symbol_availability_disabled_reason_and_insertion_targets :: proc(t: ^testi
 	symbol_set_query(w, "euro")
 	testing.expect(t, symbol_insert_selected(w, PERSON))
 	testing.expect(t, !w.symbol.open)
-	testing.expect_value(t, string(s.title.text), "Quarterly €")
+	testing.expect_value(t, string(deck.title_field(s).text), "Quarterly €")
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	// Inserted symbol inherits bold + ink of the caret/selection position.
-	sym_char := deck.character_at(s.title.format, 10)
+	sym_char := deck.character_at(deck.title_field(s).format, 10)
 	testing.expect(t, sym_char.bits & deck.BOLD != 0)
 	testing.expect_value(t, sym_char.ink, u32(0x01ff2233))
 
 	// Single undo step restores exact original text.
 	testing.expect(t, window_undo(w))
-	testing.expect_value(t, string(s.title.text), "Quarterly results")
+	testing.expect_value(t, string(deck.title_field(s).text), "Quarterly results")
 	testing.expect(t, window_redo(w))
-	testing.expect_value(t, string(s.title.text), "Quarterly €")
+	testing.expect_value(t, string(deck.title_field(s).text), "Quarterly €")
 
 	// 2. Insert into an empty body placeholder at caret 0 with pending typing style.
-	w.format.selection = {active = true, id = s.body.info.id, anchor = 0, caret = 0}
+	w.format.selection = {active = true, id = deck.body_field(s).info.id, anchor = 0, caret = 0}
 	w.format.typing = deck.Character{bits = deck.ITALIC}
 	testing.expect(t, command_run(w, .Symbol, .Local))
 	symbol_set_query(w, "for all")
 	hist_body := deck.history_len(&f.doc)
 	testing.expect(t, symbol_insert_selected(w, PERSON))
-	testing.expect_value(t, string(s.body.text), "∀")
+	testing.expect_value(t, string(deck.body_field(s).text), "∀")
 	testing.expect_value(t, deck.history_len(&f.doc), hist_body + 1)
-	testing.expect(t, deck.character_at(s.body.format, 0).bits & deck.ITALIC != 0)
+	testing.expect(t, deck.character_at(deck.body_field(s).format, 0).bits & deck.ITALIC != 0)
 	testing.expect(t, window_undo(w))
-	testing.expect_value(t, string(s.body.text), "")
+	testing.expect_value(t, string(deck.body_field(s).text), "")
 
 	// 3. Insert into an independent text box.
 	box_id, box_err := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_000_000, 3_000_000, 1_000_000}, PERSON)
@@ -220,8 +220,8 @@ test_symbol_keyboard_grid_navigation_and_cancel :: proc(t: ^testing.T) {
 	window_canvas(w)
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	headline := headline_id(w, s.title.info.id)
-	w.format.selection = {active = true, id = headline, anchor = len(s.title.text), caret = len(s.title.text)}
+	headline := headline_id(w, deck.title_field(s).info.id)
+	w.format.selection = {active = true, id = headline, anchor = len(deck.title_field(s).text), caret = len(deck.title_field(s).text)}
 
 	// Seed two recent symbols so "Recently used" appears first.
 	w.symbol.recent_loaded = true
@@ -298,6 +298,6 @@ test_symbol_keyboard_grid_navigation_and_cancel :: proc(t: ^testing.T) {
 	testing.expect_value(t, dec.kind, sdlhost.Text_Edit_Decision_Kind.Accept)
 	testing.expect(t, window_commit(w, symbol_id(w, SYMBOL_ID_SEARCH), "rightwards arrow\n"))
 	testing.expect(t, !w.symbol.open)
-	testing.expect_value(t, string(s.title.text), "Quarterly results→")
+	testing.expect_value(t, string(deck.title_field(s).text), "Quarterly results→")
 	testing.expect_value(t, w.symbol.recent[0], rune('→'))
 }

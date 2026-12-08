@@ -20,8 +20,7 @@ lock_flag :: proc(d: ^Deck, id: dagda.Object_Id) -> (s: ^Slide, flag: ^bool) {
 // slide_lock_flag is lock_flag limited to one slide's objects.
 slide_lock_flag :: proc(s: ^Slide, id: dagda.Object_Id) -> ^bool {
 	if s == nil || id == 0 { return nil }
-	if s.title.info.id == id { return &s.title_meta.locked }
-	if s.body.info.id == id { return &s.body_meta.locked }
+	if ph := placeholder_by_id(s, id); ph != nil { return &ph.locked }
 	for &sh in s.shapes { if sh.id == id { return &sh.locked } }
 	for &b in s.boxes { if b.live && b.field.info.id == id { return &b.locked } }
 	return nil

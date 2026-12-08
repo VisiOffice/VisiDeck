@@ -142,7 +142,7 @@ test_guides_sit_behind_selection_frames_and_out_of_present :: proc(t: ^testing.T
 	testing.expect(t, command_run(w, .Add_Vertical_Guide, .Local))
 	testing.expect(t, command_run(w, .Show_Grid, .Local))
 	s := deck.slide_by_id(&f.doc, w.selected)
-	select_frame(w, s.body.info.id)
+	select_frame(w, deck.body_field(s).info.id)
 	guide := element_index(w, ROLE_GUIDE)
 	grid := element_index(w, ROLE_GRID_LINE)
 	frame := element_index(w, "box.frame")

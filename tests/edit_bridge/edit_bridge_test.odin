@@ -593,12 +593,12 @@ test_format_edits_preview_reject_stale_and_commit :: proc(t: ^testing.T) {
 	defer bridge.destroy(&b)
 	s := deck.slide_by_id(&d,d.order[0])
 	for name,i in ([2]string{bridge.CHAR_STYLE,bridge.PARA_ALIGN}) {
-		target := dagda.Action_Target{s.title.info.id,s.title.revision}
+		target := dagda.Action_Target{deck.title_field(s).info.id,deck.title_field(s).revision}
 		arg := dagda.argument_text(i==0 ? "0,2,bold,on" : "0,0,center")
 		prev,checked := bridge.preview(&b,target,name,arg)
 		testing.expect_value(t,checked.result,dagda.Edit_Result.Applied)
 		dagda.preview_destroy(&prev)
-		testing.expect_value(t,s.title.revision,target.base_revision)
+		testing.expect_value(t,deck.title_field(s).revision,target.base_revision)
 		testing.expect(t,bridge.commit(&b,target,name,arg,AGENT).changed)
 		_,stale := bridge.preview(&b,target,name,arg)
 		testing.expect_value(t,stale.result,dagda.Edit_Result.Stale_Revision)

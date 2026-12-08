@@ -588,14 +588,14 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			valign    = .Middle,
 		},
 	}
-	present_set_styled(target, 0, target.title_id, s.title.format, text_scale)
-	title_bounds := deck.project_box(s.title.rect, deck.DEFAULT_TITLE_RECT, sheet, PRESENT_TITLE)
-	target.elements[n] = {info = {id = target.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = string(s.title.text), bounds = title_bounds}
+	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale)
+	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, PRESENT_TITLE)
+	target.elements[n] = {info = {id = target.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
 	n += 1
 
-	body_bounds := deck.project_box(s.body.rect, deck.DEFAULT_BODY_RECT, sheet, PRESENT_BODY)
-	body_label := bullet_label(target.bullets, string(s.body.text), body_bounds.width, s.body.format)
-	body_format := target.bullets.transformed ? target.bullets.format : s.body.format
+	body_bounds := deck.project_box(deck.body_field(s).rect, deck.DEFAULT_BODY_RECT, sheet, PRESENT_BODY)
+	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_bounds.width, deck.body_field(s).format)
+	body_format := target.bullets.transformed ? target.bullets.format : deck.body_field(s).format
 	target.label_styles[1] = {
 		id = target.body_id,
 		style = {
@@ -610,11 +610,9 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	target.elements[n] = {info = {id = target.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
 
-	for &box in s.boxes {
-		if !box.live {
-			continue
-		}
-		f := &box.field
+	it := 0
+	for t in deck.next_free_text(doc, s, &it) {
+		f := t.field
 		id := f.info.id ~ target.box_mask
 		bounds := deck.slide_bounds(f.rect, sheet)
 		at := target.box_style_start + box_idx
@@ -624,13 +622,13 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			style = {
 				box       = .None,
 				color     = colors.body,
-				font_size = max(4, (f32(box.default_size != 0 ? box.default_size : 2200) / 100.0) * text_scale),
+				font_size = max(4, (f32(t.default_size) / 100.0) * text_scale),
 				valign    = .Top,
 				align     = .Left,
 			},
 		}
 		present_set_styled(target, at, id, f.format, text_scale)
-		target.elements[n] = {info = {id = id, role = "present.text_box"}, kind = .Label, text = string(f.text), bounds = bounds}
+		target.elements[n] = {info = {id = id, role = t.box != nil ? "present.text_box" : "present.placeholder"}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
 	}
 
@@ -642,11 +640,11 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			continue
 		}
 		view_id := id
-		if id == s.title.info.id {
+		if id == deck.title_field(s).info.id {
 			view_id = target.title_id
-		} else if id == s.body.info.id {
+		} else if id == deck.body_field(s).info.id {
 			view_id = target.body_id
-		} else if target.box_mask != 0 && deck.text_box(s, id) != nil {
+		} else if target.box_mask != 0 && deck.is_free_text(s, id) {
 			view_id = id ~ target.box_mask
 		}
 		for e in target.elements[first_layer:n] {
@@ -656,7 +654,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 				break
 			}
 		}
-		if labels > 0 && view_id == id && id != s.title.info.id && id != s.body.info.id && deck.text_box(s, id) == nil {
+		if labels > 0 && view_id == id && id != deck.title_field(s).info.id && id != deck.body_field(s).info.id && !deck.is_free_text(s, id) {
 			for e in target.elements[first_layer:n] {
 				if e.info.id == id ~ target.text_mask && e.kind == .Label {
 					ordered[k] = e

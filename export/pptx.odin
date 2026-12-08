@@ -43,7 +43,7 @@ pptx_slide_placement :: proc(d: ^deck.Deck, slide_id: deck.Slide_Id) -> PPTX_Sli
 	title, body := deck.DEFAULT_TITLE_RECT, deck.DEFAULT_BODY_RECT
 	if slide_id != 0 {
 		if slide := deck.slide_by_id(d, slide_id); slide != nil {
-			title, body = slide.title.rect, slide.body.rect
+			title, body = deck.title_field(slide).rect, deck.body_field(slide).rect
 		}
 	}
 	xfrm :: proc(r: deck.Box_Rect) -> PPTX_Box {
@@ -762,20 +762,31 @@ build_slide_xml :: proc(
 		id := deck.layer_id(slide, at)
 		if !deck.layer_visible(slide, id) { continue }
 		switch id {
-		case slide.title.info.id:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(slide.title_meta.locked))
+		case deck.title_field(slide).info.id:
+			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.title_ph(slide).locked))
 			write_xfrm(b, placement.title)
 			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
-			write_field_paragraphs(b, &slide.title, 3600, colors.title,fonts)
+			write_field_paragraphs(b, deck.title_field(slide), 3600, colors.title,fonts)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
-		case slide.body.info.id:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(slide.body_meta.locked))
+		case deck.body_field(slide).info.id:
+			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.body_ph(slide).locked))
 			write_xfrm(b, placement.body)
 			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
-			write_field_paragraphs(b, &slide.body, 2200, colors.body,fonts,true)
+			write_field_paragraphs(b, deck.body_field(slide), 2200, colors.body,fonts,true)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case:
-			if box := deck.text_box(slide, id); box != nil {
+			if t, is_text := deck.free_text(d, slide, id); is_text && t.placeholder != nil {
+				ph := t.placeholder
+				type_names := [deck.Placeholder_Type]string{.Title = "title", .Body = "body", .Subtitle = "subTitle", .Object = "obj", .Picture = "pic", .Date = "dt", .Footer = "ftr", .Slide_Number = "sldNum"}
+				shape_names := [deck.Placeholder_Type]string{.Title = "Title", .Body = "Text Placeholder", .Subtitle = "Subtitle", .Object = "Content Placeholder", .Picture = "Picture Placeholder", .Date = "Date Placeholder", .Footer = "Footer Placeholder", .Slide_Number = "Slide Number Placeholder"}
+				fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s %d"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="%s" idx="%d"/></p:nvPr></p:nvSpPr><p:spPr>`,
+					4+len(shapes)+at, shape_names[ph.kind], 4+len(shapes)+at-1, lock_attrs(ph.locked), type_names[ph.kind], ph.index)
+				r := t.field.rect
+				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
+				strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+				write_field_paragraphs(b, t.field, int(t.default_size), colors.body, fonts, ph.kind != .Title)
+				strings.write_string(b, `</p:txBody></p:sp>` + "\n")
+			} else if box := deck.text_box(slide, id); box != nil {
 				if box.locked {
 					fmt.sbprintf(b,`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box"/><p:cNvSpPr txBox="1"><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr>`, 4+len(shapes)+at)
 				} else {

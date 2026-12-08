@@ -150,7 +150,8 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
 			if item.kind == .Paint && len(item.text) > 0 {
-				activating := (f == &s.title && !s.title_meta.present) || (f == &s.body && !s.body_meta.present)
+				ph := placeholder_of_field(s, f)
+				activating := ph != nil && !ph.present && len(f.text) == 0
 				if activating && slide_placeholder_count(s) >= MAX_PLACEHOLDERS { return .Deck_Full }
 			}
 		case .Shape:
@@ -197,8 +198,7 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 		case .Geometry:
 			rect^, item.rect = item.rect, rect^
 			item.expected_rect = rect^
-			if item.id == s.title.info.id { s.title_meta.has_rect, item.has_rect = item.has_rect, s.title_meta.has_rect }
-			else if item.id == s.body.info.id { s.body_meta.has_rect, item.has_rect = item.has_rect, s.body_meta.has_rect }
+			if ph := placeholder_by_id(s, item.id); ph != nil { ph.has_rect, item.has_rect = item.has_rect, ph.has_rect }
 		case .Format, .Clear, .Paint:
 			tf := f
 			if tf == nil {

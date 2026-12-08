@@ -749,7 +749,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 	}
 	for id in shape_ids { used_ids[id] = true }
 
-	master, merr := build_default_master(loaded_theme, loaded_fonts.default_family, deck.revision + 1, &used_ids, alloc)
+	master, merr := build_default_master(loaded_theme, loaded_fonts.default_family, deck.revision + 1, &used_ids, alloc, extended = true)
 	masters: [dynamic]Master
 	if merr == .None {
 		masters.allocator = alloc
@@ -758,6 +758,19 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 			merr = .Alloc_Failed
 		} else {
 			append(&masters, master)
+		}
+	}
+	phs: [MAX_SLIDES][dynamic]Slide_Placeholder
+	if merr == .None {
+		for i in 0 ..< count {
+			list, ok := new_placeholders(alloc)
+			if !ok {
+				for j in 0 ..< i { delete(phs[j]) }
+				free_masters(&masters, alloc)
+				merr = .Alloc_Failed
+				break
+			}
+			phs[i] = list
 		}
 	}
 	if merr != .None {
@@ -783,21 +796,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 		delete(deck.retired_ids)
 		deck.retired_ids = nil
 		for &slide in deck.slides {
-			free_text_boxes(&slide, alloc)
-			for sh in slide.shapes { free_shape(sh, alloc) }
-			delete(slide.shapes)
-			for ph in slide.extra_placeholders { free_slide_placeholder(ph, alloc) }
-			delete(slide.extra_placeholders)
-			free_header_footer(slide.footer, alloc)
-			for f in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(f.format) }
-			delete(slide.title.text, alloc)
-			delete(slide.body.text, alloc)
-			delete(slide.notes.text, alloc)
-			delete(slide.title_name, alloc)
-			delete(slide.body_name, alloc)
-			delete(slide.unknown_ext, alloc)
-			delete(slide.title_ext, alloc)
-			delete(slide.body_ext, alloc)
+			free_slide_contents(&slide, alloc)
 		}
 		clear_history(deck)
 		clear_all_redo(deck)
@@ -842,14 +841,16 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 			layout_id          = layout_id_for_preset(deck, slide.layout),
 			show_master_shapes = true,
 			background         = {kind = .Inherit},
-			title_meta         = title_meta,
-			body_meta          = body_meta,
 			shapes             = lists[i],
+			placeholders       = phs[i],
 			id                 = slide.slide,
-			title              = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, format=formats[3 * i], text = texts[3 * i], rect = slide.title_rect},
-			body               = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, format=formats[3 * i + 1], text = texts[3 * i + 1], rect = slide.body_rect},
 			notes              = {info = {id = slide.notes, role = ROLE_NOTES}, revision = deck.revision, format=formats[3 * i + 2], text = texts[3 * i + 2]},
 		}
+		s := &deck.slides[i]
+		set_placeholder_meta(title_ph(s), title_meta)
+		set_placeholder_meta(body_ph(s), body_meta)
+		title_field(s)^ = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, format=formats[3 * i], text = texts[3 * i], rect = slide.title_rect}
+		body_field(s)^ = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, format=formats[3 * i + 1], text = texts[3 * i + 1], rect = slide.body_rect}
 		deck.order[i] = slide.slide
 	}
 	return .None

@@ -116,7 +116,7 @@ shape_free_v3_opens_with_layout_and_notes :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&f.d, v3), deck.Codec_Error.None)
 	s = deck.slide_by_id(&f.d, f.slides[0])
 	testing.expect_value(t, string(s.notes.text), "speaker notes")
-	testing.expect_value(t, s.title.rect, deck.layout_placement(.Title_Slide).title)
+	testing.expect_value(t, deck.title_field(s).rect, deck.layout_placement(.Title_Slide).title)
 	testing.expect_value(t, len(s.shapes), 0)
 }
 
@@ -330,7 +330,7 @@ replace_picture_fits_frame_keeps_order_undoes_and_drops_unused_bytes :: proc(t: 
 	testing.expect_value(t, sh.rect, orig_frame)
 	testing.expect_value(t, deck.layer_index(s, pic_id), orig_layer)
 	// Trigger clear_redo -> collect_pictures drops JPEG since nothing in live/deleted/history/redo uses it.
-	testing.expect_value(t, deck.commit(d, {id = s.title.info.id, base_revision = s.title.revision}, "Changed", PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.commit(d, {id = deck.title_field(s).info.id, base_revision = deck.title_field(s).revision}, "Changed", PERSON).err, deck.Error.None)
 	testing.expect(t, deck.picture_by_hash(d, deck.picture_hash(jpeg)) == nil)
 	testing.expect(t, deck.picture_by_hash(d, orig_hash) != nil)
 

@@ -294,6 +294,12 @@ resolve_placeholder_rect :: proc(
 		return rect
 	}
 	m, l := slide_master_layout(d, s)
+	return layout_placeholder_rect(m, l, kind, index)
+}
+
+// layout_placeholder_rect is where a layout, or failing that its master,
+// puts a placeholder of this kind and index.
+layout_placeholder_rect :: proc(m: ^Master, l: ^Layout, kind: Placeholder_Type, index: u32) -> Box_Rect {
 	if lph := match_layout_placeholder(l, kind, index); lph != nil && lph.has_rect {
 		return lph.rect
 	}
@@ -301,6 +307,12 @@ resolve_placeholder_rect :: proc(
 		return mph.rect
 	}
 	return default_placeholder_rect(kind)
+}
+
+// resolve_slide_placeholder_rect is a slide placeholder's rectangle: its
+// own when it has one, else its layout's.
+resolve_slide_placeholder_rect :: proc(d: ^Deck, s: ^Slide, ph: ^Slide_Placeholder) -> Box_Rect {
+	return resolve_placeholder_rect(d, s, ph.kind, ph.index, ph.has_rect, ph.field.rect)
 }
 
 resolve_body_props :: proc(

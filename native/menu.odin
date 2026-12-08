@@ -289,7 +289,7 @@ FILE_COMMAND_COUNT :: int(Command.Export) + 1
 // Slide and the slide context menu's Hide Slide, Grid and Guides, Format > Text
 // at Top / in Middle / at Bottom, the text context menu, then
 // each visible row's and thumbnail's Layout submenu and Hide Slide.
-HIDE_CHECK :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
+HIDE_CHECK :: len(deck.Theme) + 3 + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 TEXT_CHECKS_START :: VALIGN_CHECKS_START + 3
@@ -1141,14 +1141,14 @@ menus_sync :: proc(w: ^Window) {
 				text    = layout_labels[i],
 				enabled = layout_ok,
 			}
-			w.menus.checks[ROW_CHECK_BASE + slot*len(LAYOUT_PRESETS) + i] = {id = lid, checked = s.layout == preset}
+			w.menus.checks[ROW_CHECK_BASE + slot*len(LAYOUT_PRESETS) + i] = {id = lid, checked = s.layout_id == deck.layout_id_for_preset(w.doc, preset)}
 			alid := lid ~ w.thumbs.mask
 			objs.row_layout_items[alias][i] = {
 				info    = {id = alid, role = thumb_layout_roles[i]},
 				text    = layout_labels[i],
 				enabled = layout_ok,
 			}
-			w.menus.checks[ROW_CHECK_BASE + alias*len(LAYOUT_PRESETS) + i] = {id = alid, checked = s.layout == preset}
+			w.menus.checks[ROW_CHECK_BASE + alias*len(LAYOUT_PRESETS) + i] = {id = alid, checked = s.layout_id == deck.layout_id_for_preset(w.doc, preset)}
 		}
 		objs.submenus[ROW_SUBMENU_BASE + slot] = {
 			item_id = objs.row_items[slot][int(Slide_Command.Layout)].info.id,

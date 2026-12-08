@@ -222,11 +222,24 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8) -> s
 	if s == nil || id == 0 {
 		return ""
 	}
-	if id == s.title.info.id {
+	if id == deck.title_field(s).info.id {
 		return "Title"
 	}
-	if id == s.body.info.id {
+	if id == deck.body_field(s).info.id {
 		return "Body"
+	}
+	if k := deck.placeholder_slot(s, id); k >= deck.FIRST_EXTRA_SLOT {
+		ph := &s.placeholders[k]
+		kind_names := [deck.Placeholder_Type]string{
+			.Title = "Title", .Body = "Body", .Subtitle = "Subtitle", .Object = "Content",
+			.Picture = "Picture Placeholder", .Date = "Date", .Footer = "Footer", .Slide_Number = "Slide Number",
+		}
+		preview_buf: [24]u8
+		preview := object_text_preview(string(ph.field.text), preview_buf[:])
+		if len(preview) > 0 {
+			return fmt.bprintf(buf, "%s %d: %s", kind_names[ph.kind], ph.index, preview)
+		}
+		return fmt.bprintf(buf, "%s %d", kind_names[ph.kind], ph.index)
 	}
 	box_ord := 0
 	for &b in s.boxes {

@@ -14,7 +14,7 @@ lock_is_one_undo_step_and_refuses_moves :: proc(t: ^testing.T) {
 	testing.expect_value(t, e, deck.Error.None)
 	shape, se := deck.insert_shape(&d, s.id, {kind = .Rectangle, rect = {100_000, 100_000, 1_000_000, 500_000}, fill = deck.color_from_rgba({1, 2, 3, 255}), outline = deck.color_transparent()}, PERSON)
 	testing.expect_value(t, se, deck.Error.None)
-	ids := [3]dagda.Object_Id{s.title.info.id, box, shape}
+	ids := [3]dagda.Object_Id{deck.title_field(s).info.id, box, shape}
 	before := deck.history_len(&d)
 	testing.expect(t, deck.set_locked(&d, s.id, ids[:], true, PERSON).changed)
 	testing.expect_value(t, deck.history_len(&d), before + 1)
@@ -71,22 +71,22 @@ lock_refuses_undo_that_would_move_a_locked_object :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.init(&d, {"Title", "Next"}), deck.Error.None)
 	defer deck.destroy(&d)
 	s := deck.slide_by_id(&d, d.order[0])
-	moved := s.title.rect
+	moved := deck.title_field(s).rect
 	moved.y += 95_250
-	testing.expect(t, deck.set_box_rect(&d, {s.title.info.id, s.title.revision}, moved, PERSON).changed)
+	testing.expect(t, deck.set_box_rect(&d, {deck.title_field(s).info.id, deck.title_field(s).revision}, moved, PERSON).changed)
 	// Another author locks the title; the person's move can no longer be undone.
-	testing.expect(t, deck.set_object_locked(&d, {s.title.info.id, s.title.revision}, true, PEER).changed)
+	testing.expect(t, deck.set_object_locked(&d, {deck.title_field(s).info.id, deck.title_field(s).revision}, true, PEER).changed)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.Undo_Conflict)
-	testing.expect_value(t, s.title.rect, moved)
+	testing.expect_value(t, deck.title_field(s).rect, moved)
 	// Reset Slide keeps the locked title where it is.
-	testing.expect(t, deck.set_box_rect(&d, {s.body.info.id, s.body.revision}, {0, 0, 1_000_000, 1_000_000}, PEER).changed)
+	testing.expect(t, deck.set_box_rect(&d, {deck.body_field(s).info.id, deck.body_field(s).revision}, {0, 0, 1_000_000, 1_000_000}, PEER).changed)
 	testing.expect(t, deck.reset_slide(&d, s.id, PEER).changed)
-	testing.expect_value(t, s.title.rect, moved)
-	testing.expect(t, s.title_meta.locked)
+	testing.expect_value(t, deck.title_field(s).rect, moved)
+	testing.expect(t, deck.title_ph(s).locked)
 	testing.expect_value(t, deck.undo(&d, PEER).err, deck.Error.None)
-	testing.expect(t, s.title_meta.locked)
+	testing.expect(t, deck.title_ph(s).locked)
 	// A stale target is refused.
-	testing.expect_value(t, deck.set_object_locked(&d, {s.title.info.id, s.title.revision - 1}, false, PEER).err, deck.Error.Stale_Revision)
+	testing.expect_value(t, deck.set_object_locked(&d, {deck.title_field(s).info.id, deck.title_field(s).revision - 1}, false, PEER).err, deck.Error.Stale_Revision)
 }
 
 @(test)
@@ -97,7 +97,7 @@ lock_survives_save_duplicate_and_not_paste :: proc(t: ^testing.T) {
 	s := deck.slide_by_id(&d, d.order[0])
 	box, _ := deck.insert_text_box(&d, s.id, deck.DEFAULT_BODY_RECT, PERSON)
 	shape, _ := deck.insert_shape(&d, s.id, {kind = .Ellipse, rect = deck.DEFAULT_TITLE_RECT, fill = deck.color_transparent(), outline = deck.color_transparent()}, PERSON)
-	ids := [4]dagda.Object_Id{s.title.info.id, s.body.info.id, box, shape}
+	ids := [4]dagda.Object_Id{deck.title_field(s).info.id, deck.body_field(s).info.id, box, shape}
 	testing.expect(t, deck.set_locked(&d, s.id, ids[:], true, PERSON).changed)
 	data, se := deck.save(&d)
 	testing.expect_value(t, se, deck.Codec_Error.None)
@@ -109,7 +109,7 @@ lock_survives_save_duplicate_and_not_paste :: proc(t: ^testing.T) {
 	dup, de := deck.duplicate_slide(&d, s.id, PERSON)
 	testing.expect_value(t, de, deck.Error.None)
 	copy_slide := deck.slide_by_id(&d, dup.slide)
-	testing.expect(t, copy_slide.title_meta.locked && copy_slide.body_meta.locked)
+	testing.expect(t, deck.title_ph(copy_slide).locked && deck.body_ph(copy_slide).locked)
 	testing.expect(t, copy_slide.shapes[0].locked)
 	for b in copy_slide.boxes { if b.live { testing.expect(t, b.locked) } }
 

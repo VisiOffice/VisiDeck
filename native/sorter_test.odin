@@ -300,20 +300,20 @@ test_rail_and_sorter_menu_actions_select_slide_first_and_undo :: proc(t: ^testin
 
 	// 3. Reset Slide on non-selected slide1 selects slide1 locally and resets its moved box in 1 undo step.
 	s1 := deck.slide_by_id(&f.doc, slide1)
-	orig_rect := s1.title.rect
+	orig_rect := deck.title_field(s1).rect
 	moved_rect := orig_rect
 	moved_rect.x += 400_000
-	testing.expect_value(t, deck.set_box_rect(&f.doc, {s1.title.info.id, s1.title.revision}, moved_rect, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.set_box_rect(&f.doc, {deck.title_field(s1).info.id, deck.title_field(s1).revision}, moved_rect, PERSON).err, deck.Error.None)
 	w.selected = slide2
 	window_canvas(w)
 	hist = deck.history_len(&f.doc)
 	changed, handled = menu_context_action(w, w.menus.rows[0].items[int(Slide_Command.Reset)].info.id, .Local)
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, w.selected, slide1)
-	testing.expect_value(t, deck.slide_by_id(&f.doc, slide1).title.rect, orig_rect)
+	testing.expect_value(t, deck.title_field(deck.slide_by_id(&f.doc, slide1)).rect, orig_rect)
 	testing.expect_value(t, deck.history_len(&f.doc), hist + 1)
 	testing.expect(t, undo_for_author(w, PERSON))
-	testing.expect_value(t, deck.slide_by_id(&f.doc, slide1).title.rect, moved_rect)
+	testing.expect_value(t, deck.title_field(deck.slide_by_id(&f.doc, slide1)).rect, moved_rect)
 
 	// 4. New Slide on slide1 inserts at index 1 (before slide2) in 1 undo step; .Local selects it, .Driver keeps selection.
 	w.selected = slide2
@@ -393,10 +393,10 @@ test_slide_copy_cut_paste_between_two_windows :: proc(t: ^testing.T) {
 	s2 := deck.slide_by_id(&f1.doc, f1.b.slide)
 	png := #load("../tests/fixtures/shape-tile.png", []u8)
 	testing.expect(t, deck.apply_layout(&f1.doc, s2.id, .Section_Header, PERSON).changed)
-	testing.expect(t, deck.commit(&f1.doc, {s2.title.info.id, s2.title.revision}, "Window One Slide", PERSON).changed)
-	testing.expect(t, deck.edit_format(&f1.doc, {s2.title.info.id, s2.title.revision}, {start = 0, end = 6, bit = deck.BOLD, enabled = true}, PERSON).changed)
-	testing.expect(t, deck.edit_family(&f1.doc, {s2.title.info.id, s2.title.revision}, 0, 6, "Georgia", PERSON).changed)
-	testing.expect(t, deck.commit(&f1.doc, {s2.body.info.id, s2.body.revision}, "Shared body", PERSON).changed)
+	testing.expect(t, deck.commit(&f1.doc, {deck.title_field(s2).info.id, deck.title_field(s2).revision}, "Window One Slide", PERSON).changed)
+	testing.expect(t, deck.edit_format(&f1.doc, {deck.title_field(s2).info.id, deck.title_field(s2).revision}, {start = 0, end = 6, bit = deck.BOLD, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.edit_family(&f1.doc, {deck.title_field(s2).info.id, deck.title_field(s2).revision}, 0, 6, "Georgia", PERSON).changed)
+	testing.expect(t, deck.commit(&f1.doc, {deck.body_field(s2).info.id, deck.body_field(s2).revision}, "Shared body", PERSON).changed)
 	testing.expect(t, deck.commit(&f1.doc, {s2.notes.info.id, s2.notes.revision}, "Shared note", PERSON).changed)
 	_, rerr := deck.insert_shape(&f1.doc, s2.id, {kind = .Rectangle, rect = {300_000, 2_000_000, 1_500_000, 900_000}, fill = deck.color_from_rgba({40, 110, 200, 255})}, PERSON)
 	testing.expect_value(t, rerr, deck.Error.None)
@@ -435,10 +435,10 @@ test_slide_copy_cut_paste_between_two_windows :: proc(t: ^testing.T) {
 	testing.expect(t, pasted != nil)
 	if pasted == nil { return }
 	testing.expect_value(t, pasted.layout, deck.Slide_Layout.Section_Header)
-	testing.expect_value(t, string(pasted.title.text), "Window One Slide")
-	testing.expect_value(t, deck.style_at(pasted.title.format, 0), deck.BOLD)
-	testing.expect_value(t, deck.font_name(&f2.doc.fonts, deck.character_at(pasted.title.format, 0).family), "Georgia")
-	testing.expect_value(t, string(pasted.body.text), "Shared body")
+	testing.expect_value(t, string(deck.title_field(pasted).text), "Window One Slide")
+	testing.expect_value(t, deck.style_at(deck.title_field(pasted).format, 0), deck.BOLD)
+	testing.expect_value(t, deck.font_name(&f2.doc.fonts, deck.character_at(deck.title_field(pasted).format, 0).family), "Georgia")
+	testing.expect_value(t, string(deck.body_field(pasted).text), "Shared body")
 	testing.expect_value(t, string(pasted.notes.text), "Shared note")
 	testing.expect_value(t, len(pasted.shapes), 2)
 	testing.expect_value(t, len(pasted.boxes), 1)

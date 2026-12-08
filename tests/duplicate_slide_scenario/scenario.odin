@@ -39,7 +39,7 @@ COPY_BODY_EDITED :: "Vendor delay — 1 week\nMitigation: second source ✓\nOwn
 COUNT :: 7
 EXPECTED_ORDER :: [COUNT]deck.Slide_Id{1, 11, 13, 3, 5, 7, 9}
 
-MAX_DOCUMENT :: 2048
+MAX_DOCUMENT :: 4096
 
 Outcome :: enum i32 {
 	Passed,

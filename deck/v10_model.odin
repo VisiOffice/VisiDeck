@@ -285,6 +285,7 @@ Layout_Placeholder :: struct {
 
 Slide_Placeholder :: struct {
 	field:        Field,
+	present:      bool, // false only for an absent primary title or body stand-in
 	kind:         Placeholder_Type,
 	index:        u32,
 	has_rect:     bool,
@@ -294,7 +295,6 @@ Slide_Placeholder :: struct {
 	image:        Image_Hash,
 	name:         Name_Text,
 	hidden:       bool,
-	layer_anchor: dagda.Object_Id,
 	unknown_ext:  []u8,
 }
 
@@ -934,52 +934,44 @@ is_primary_body_kind :: proc(kind: Placeholder_Type) -> bool {
 	return kind == .Body || kind == .Subtitle || kind == .Object
 }
 
+// slide_placeholder_count is how many placeholders the slide shows and
+// saves: every one but an absent, empty primary title or body.
 slide_placeholder_count :: proc(s: ^Slide) -> int {
 	if s == nil { return 0 }
-	n := len(s.extra_placeholders)
-	if s.title_meta.present || len(s.title.text) > 0 { n += 1 }
-	if s.body_meta.present || len(s.body.text) > 0 { n += 1 }
+	n := 0
+	for &ph, k in s.placeholders {
+		if placeholder_shown(&ph, k) { n += 1 }
+	}
 	return n
 }
 
-extra_has_placeholder_key :: proc(s: ^Slide, kind: Placeholder_Type, index: u32) -> bool {
+// placeholder_shown reports whether the placeholder at slot k is on the
+// slide: always for one after the primary title and body, which are shown
+// when present or once they hold text.
+placeholder_shown :: proc(ph: ^Slide_Placeholder, k: int) -> bool {
+	return k >= FIRST_EXTRA_SLOT || ph.present || len(ph.field.text) > 0
+}
+
+// placeholder_key_taken reports whether a placeholder of the slide other
+// than the one at slot except, and one that is shown, has (kind, index).
+placeholder_key_taken :: proc(s: ^Slide, kind: Placeholder_Type, index: u32, except := -1) -> bool {
 	if s == nil { return false }
-	for ph in s.extra_placeholders {
-		if ph.kind == kind && ph.index == index {
-			return true
-		}
+	for &ph, k in s.placeholders {
+		if k == except || !placeholder_shown(&ph, k) { continue }
+		if ph.kind == kind && ph.index == index { return true }
 	}
 	return false
 }
 
-// Pick a placeholder (kind, index) that does not collide with s.extra_placeholders
-// or an optional sibling key. Prefers (want_kind, want_index), then (cur_kind, cur_index)
-// if already conflict-free, then the lowest unused index for want_kind.
-unique_placeholder_key :: proc(
-	s: ^Slide,
-	want_kind: Placeholder_Type,
-	want_index: u32,
-	cur_kind: Placeholder_Type,
-	cur_index: u32,
-	has_sibling := false,
-	sibling_kind := Placeholder_Type.Title,
-	sibling_index: u32 = 0,
-) -> (kind: Placeholder_Type, index: u32, matched_want: bool) {
-	conflicts :: proc(s: ^Slide, k: Placeholder_Type, idx: u32, has_sib: bool, sk: Placeholder_Type, si: u32) -> bool {
-		if has_sib && k == sk && idx == si { return true }
-		return extra_has_placeholder_key(s, k, idx)
+// unique_placeholder_key is (want_kind, want_index) when no other shown
+// placeholder of the slide has that key, else want_kind with the lowest
+// free index above want_index.
+unique_placeholder_key :: proc(s: ^Slide, except: int, want_kind: Placeholder_Type, want_index: u32) -> (kind: Placeholder_Type, index: u32) {
+	index = want_index
+	for placeholder_key_taken(s, want_kind, index, except) {
+		index += 1
 	}
-	if !conflicts(s, want_kind, want_index, has_sibling, sibling_kind, sibling_index) {
-		return want_kind, want_index, true
-	}
-	if !conflicts(s, cur_kind, cur_index, has_sibling, sibling_kind, sibling_index) {
-		return cur_kind, cur_index, false
-	}
-	idx := want_index
-	for conflicts(s, want_kind, idx, has_sibling, sibling_kind, sibling_index) {
-		idx += 1
-	}
-	return want_kind, idx, false
+	return want_kind, index
 }
 
 // Allocate the next free ID starting at cursor^, skipping any ID present in used.
@@ -1003,6 +995,7 @@ build_default_master :: proc(
 	revision: dagda.Revision,
 	used: ^map[u64]bool,
 	alloc: mem.Allocator,
+	extended := false,
 ) -> (m: Master, err: Error) {
 	cursor := MASTER_ID_START
 	m.id = Master_Id(next_master_id(&cursor, used))
@@ -1042,7 +1035,7 @@ build_default_master :: proc(
 		m = {}
 	}
 
-	if reserve(&m.placeholders, 5) != nil || reserve(&m.layouts, 4) != nil {
+	if reserve(&m.placeholders, 5) != nil || reserve(&m.layouts, extended ? 4 + len(EXTENDED_LAYOUTS) : 4) != nil {
 		ok = false
 		return {}, .Alloc_Failed
 	}
@@ -1184,7 +1177,73 @@ build_default_master :: proc(
 		append(&m.layouts, l)
 	}
 
+	if extended {
+		for spec in EXTENDED_LAYOUTS {
+			l := Layout{
+				id                 = Layout_Id(next_master_id(&cursor, used)),
+				revision           = revision,
+				kind               = spec.kind,
+				show_master_shapes = true,
+				background         = {kind = .Inherit},
+			}
+			l.name, _ = name_from_string(spec.name)
+			l.placeholders.allocator = alloc
+			l.art.allocator = alloc
+			if reserve(&l.placeholders, 1 + len(spec.content) + 3) != nil {
+				ok = false
+				return {}, .Alloc_Failed
+			}
+			append(&l.placeholders, Layout_Placeholder{id = dagda.Object_Id(next_master_id(&cursor, used)), revision = revision, kind = .Title, index = 0})
+			for c in spec.content {
+				if c.rect.width == 0 { break }
+				append(&l.placeholders, Layout_Placeholder{
+					id = dagda.Object_Id(next_master_id(&cursor, used)), revision = revision,
+					kind = c.kind, index = c.index, has_rect = true, rect = c.rect,
+				})
+			}
+			for mph in master_phs[2:] {
+				append(&l.placeholders, Layout_Placeholder{id = dagda.Object_Id(next_master_id(&cursor, used)), revision = revision, kind = mph.kind, index = mph.index})
+			}
+			append(&m.layouts, l)
+		}
+	}
+
 	return m, .None
+}
+
+Layout_Content_Spec :: struct {
+	kind:  Placeholder_Type,
+	index: u32,
+	rect:  Box_Rect,
+}
+
+Layout_Spec :: struct {
+	kind:    Layout_Kind,
+	name:    string,
+	content: [4]Layout_Content_Spec,
+}
+
+// Two columns share the default body's band, with a 0.33-inch gap.
+@(private = "file") COLUMN_WIDTH :: i32(5_215_719)
+@(private = "file") RIGHT_COLUMN_X :: i32(6_248_401)
+@(private = "file") HEADING_HEIGHT :: i32(609_600)
+@(private = "file") COMPARISON_BODY_Y :: i32(3_051_412)
+
+// Layouts a new deck has besides the four every deck has had. Each keeps
+// the master's title and its date, footer and slide-number placeholders.
+EXTENDED_LAYOUTS :: [3]Layout_Spec{
+	{kind = .Title_Only, name = "Title Only"},
+	{kind = .Two_Content, name = "Two Content", content = {
+		{.Body, 1, {727_881, 2_365_612, COLUMN_WIDTH, 3_882_030}},
+		{.Body, 2, {RIGHT_COLUMN_X, 2_365_612, COLUMN_WIDTH, 3_882_030}},
+		{}, {},
+	}},
+	{kind = .Comparison, name = "Comparison", content = {
+		{.Body, 1, {727_881, 2_365_612, COLUMN_WIDTH, HEADING_HEIGHT}},
+		{.Object, 2, {727_881, COMPARISON_BODY_Y, COLUMN_WIDTH, 3_196_230}},
+		{.Body, 3, {RIGHT_COLUMN_X, 2_365_612, COLUMN_WIDTH, HEADING_HEIGHT}},
+		{.Object, 4, {RIGHT_COLUMN_X, COMPARISON_BODY_Y, COLUMN_WIDTH, 3_196_230}},
+	}},
 }
 
 layout_id_for_preset :: proc(d: ^Deck, preset: Slide_Layout) -> Layout_Id {

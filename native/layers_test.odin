@@ -23,8 +23,8 @@ find_object_menu :: proc(w: ^Window, id: dagda.Object_Id) -> (sdlhost.Context_Me
 	// Map headline view ID back to the slide's title document ID when looking up
 	// an object menu.
 	owner_id := id
-	if s := deck.slide_by_id(w.doc, w.selected); s != nil && id == headline_id(w, s.title.info.id) {
-		owner_id = s.title.info.id
+	if s := deck.slide_by_id(w.doc, w.selected); s != nil && id == headline_id(w, deck.title_field(s).info.id) {
+		owner_id = deck.title_field(s).info.id
 	}
 	if target := object_menu_target_id(w, owner_id); target != 0 {
 		return find_context_menu(w, target)
@@ -77,7 +77,7 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	testing.expect_value(t, deck.change_layer(&f.doc, {box_id, rev}, deck.layer_count(s) - 1, PERSON).err, deck.Error.None)
 	window_canvas(w)
 
-	headline := headline_id(w, s.title.info.id)
+	headline := headline_id(w, deck.title_field(s).info.id)
 
 	// 1. Text box (top layer): exact 10 top-level items in order.
 	box_menu, has_box := find_object_menu(w, box_id)
@@ -140,7 +140,7 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	testing.expect(t, !outline_sub[0].enabled)
 
 	// 2. Title & Body placeholders: same 11 items, Cut and Delete disabled, Copy, Edit Text and Lock enabled.
-	for ph_id in ([2]dagda.Object_Id{headline, s.body.info.id}) {
+	for ph_id in ([2]dagda.Object_Id{headline, deck.body_field(s).info.id}) {
 		ph_menu, has_ph := find_object_menu(w, ph_id)
 		testing.expect(t, has_ph)
 		testing.expect_value(t, len(ph_menu.items), len(want_text_roles))
@@ -769,7 +769,9 @@ test_slide_context_menu_items_enabled_states_and_shortcuts :: proc(t: ^testing.T
 	// Layout reuses Slide > Layout's submenu items slice without building a second copy.
 	testing.expect_value(t, w.menus.objects.submenus[0].item_id, w.slide_layout.open_id)
 	layout_sub, has_layout_sub := find_submenu_items(w, sm.items[int(Slide_Menu_Action.Layout_Menu)].info.id)
-	testing.expect(t, has_layout_sub && len(layout_sub) == len(LAYOUT_PRESETS))
+	// It lists the deck's seven layouts.
+	testing.expect(t, has_layout_sub && len(layout_sub) == len(w.doc.masters[0].layouts))
+	testing.expect_value(t, len(layout_sub), 7)
 	testing.expect_value(t, raw_data(layout_sub), raw_data(w.slide_layout.submenus[0].items))
 
 	// Action-control mappings bind items to the existing named actions for shortcut display.
@@ -789,7 +791,7 @@ test_slide_context_menu_items_enabled_states_and_shortcuts :: proc(t: ^testing.T
 
 	// Empty Blank slide (no text in placeholders, no shapes) disables Select All; adding a shape re-enables it.
 	s0 := deck.slide_by_id(&f.doc, w.selected)
-	testing.expect(t, window_commit(w, headline_id(w, s0.title.info.id), ""))
+	testing.expect(t, window_commit(w, headline_id(w, deck.title_field(s0).info.id), ""))
 	testing.expect(t, deck.apply_layout(&f.doc, w.selected, .Blank, PERSON).changed)
 	window_canvas(w)
 	sm, _ = find_object_menu(w, w.slide_id)
@@ -947,19 +949,19 @@ test_slide_context_menu_actions_paste_layout_insert_after_and_undo :: proc(t: ^t
 
 	// 6. Reset Slide via slide menu restores moved title in 1 undo step.
 	s := deck.slide_by_id(&f.doc, w.selected)
-	orig_title_rect := s.title.rect
+	orig_title_rect := deck.title_field(s).rect
 	moved_rect := orig_title_rect
 	moved_rect.x += 500_000
-	testing.expect_value(t, deck.set_box_rect(&f.doc, {s.title.info.id, s.title.revision}, moved_rect, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.set_box_rect(&f.doc, {deck.title_field(s).info.id, deck.title_field(s).revision}, moved_rect, PERSON).err, deck.Error.None)
 	window_canvas(w)
 	sm, _ = find_object_menu(w, w.slide_id)
 	hist_before = deck.history_len(&f.doc)
 	changed, handled = menu_context_action(w, sm.items[int(Slide_Menu_Action.Reset_Slide)].info.id, .Driver)
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
-	testing.expect_value(t, deck.slide_by_id(&f.doc, w.selected).title.rect, orig_title_rect)
+	testing.expect_value(t, deck.title_field(deck.slide_by_id(&f.doc, w.selected)).rect, orig_title_rect)
 	testing.expect(t, undo_for_author(w, PERSON))
-	testing.expect_value(t, deck.slide_by_id(&f.doc, w.selected).title.rect, moved_rect)
+	testing.expect_value(t, deck.title_field(deck.slide_by_id(&f.doc, w.selected)).rect, moved_rect)
 	window_canvas(w)
 
 	// 7. Present from This Slide enters Present on current slide for .Local, ignored for .Driver.
@@ -1011,17 +1013,17 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	box_m, has_box_m := find_context_menu(w, target)
 	testing.expect(t, has_box_m && box_m.items[0].info.role == "object.cut")
 
-	select_frame(w, s.body.info.id)
+	select_frame(w, deck.body_field(s).info.id)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, object_menu_target_id(w, s.body.info.id))
+	testing.expect_value(t, target, object_menu_target_id(w, deck.body_field(s).info.id))
 	body_m, has_body_m := find_context_menu(w, target)
 	testing.expect(t, has_body_m && body_m.items[0].info.role == "object.cut")
 
-	select_frame(w, s.title.info.id)
+	select_frame(w, deck.title_field(s).info.id)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, object_menu_target_id(w, s.title.info.id))
+	testing.expect_value(t, target, object_menu_target_id(w, deck.title_field(s).info.id))
 	title_m, has_title_m := find_context_menu(w, target)
 	testing.expect(t, has_title_m && title_m.items[0].info.role == "object.cut")
 
@@ -1044,7 +1046,7 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	w.thumbs.navigating = true
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, s.title.info.id)
+	testing.expect_value(t, target, deck.title_field(s).info.id)
 	w.thumbs.navigating = false
 
 	w.format.selection = {active = true, id = s.notes.info.id}
@@ -1062,7 +1064,7 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	window_canvas(w)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, s.title.info.id)
+	testing.expect_value(t, target, deck.title_field(s).info.id)
 	testing.expect(t, sorter_toggle(w))
 
 	testing.expect(t, command_run(w, .Present, .Local))
@@ -1083,8 +1085,8 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	w := &f.window
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	hl := headline_id(w, s.title.info.id)
-	body_id := s.body.info.id
+	hl := headline_id(w, deck.title_field(s).info.id)
+	body_id := deck.body_field(s).info.id
 	notes_id := s.notes.info.id
 	box_id, berr := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_000_000, 3_000_000, 900_000}, PERSON)
 	testing.expect_value(t, berr, deck.Error.None)
@@ -1283,7 +1285,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	defer strings.builder_destroy(&w.bullet_edit_text)
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	body_id := s.body.info.id
+	body_id := deck.body_field(s).info.id
 	notes_id := s.notes.info.id
 	testing.expect(t, window_commit(w, body_id, "Hello world"))
 	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
@@ -1321,7 +1323,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	window_canvas(w)
 	c, has = find_menu_check(w, bold_id);   testing.expect(t, has && c)
 	c, has = find_menu_check(w, italic_id); testing.expect(t, has && !c)
-	testing.expect_value(t, deck.range_state(deck.slide_by_id(&f.doc, w.selected).body.format, 0, 5, deck.BOLD), dagda.Toggle_State.On)
+	testing.expect_value(t, deck.range_state(deck.body_field(deck.slide_by_id(&f.doc, w.selected)).format, 0, 5, deck.BOLD), dagda.Toggle_State.On)
 	testing.expect(t, undo_for_author(w, PERSON))
 	window_canvas(w)
 	c, has = find_menu_check(w, bold_id);   testing.expect(t, has && !c)
@@ -1348,7 +1350,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	changed, handled = menu_context_action(w, bullets_id, .Local)
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
-	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "- Hello world")
+	testing.expect_value(t, string(deck.body_field(deck.slide_by_id(&f.doc, w.selected)).text), "- Hello world")
 	window_canvas(w)
 	c, has = find_menu_check(w, bullets_id); testing.expect(t, has && c)
 	testing.expect(t, undo_for_author(w, PERSON))
@@ -1359,7 +1361,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	changed, handled = menu_context_action(w, inc_id, .Local)
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
-	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "  Hello world")
+	testing.expect_value(t, string(deck.body_field(deck.slide_by_id(&f.doc, w.selected)).text), "  Hello world")
 	window_canvas(w)
 	bm, _ = find_context_menu(w, body_id)
 	testing.expect(t, bm.items[10].enabled) // Decrease Indent now enabled
@@ -1367,7 +1369,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	changed, handled = menu_context_action(w, dec_id, .Local)
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
-	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "Hello world")
+	testing.expect_value(t, string(deck.body_field(deck.slide_by_id(&f.doc, w.selected)).text), "Hello world")
 	window_canvas(w)
 	bm, _ = find_context_menu(w, body_id)
 	testing.expect(t, !bm.items[10].enabled)
@@ -1429,8 +1431,8 @@ test_text_border_strips_object_menu_and_keep_focus :: proc(t: ^testing.T) {
 	w := &f.window
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	hl := headline_id(w, s.title.info.id)
-	body_id := s.body.info.id
+	hl := headline_id(w, deck.title_field(s).info.id)
+	body_id := deck.body_field(s).info.id
 	box_id, berr := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_200_000, 3_000_000, 900_000}, PERSON)
 	testing.expect_value(t, berr, deck.Error.None)
 	c := window_canvas(w)
@@ -1438,11 +1440,11 @@ test_text_border_strips_object_menu_and_keep_focus :: proc(t: ^testing.T) {
 	// Every visible text object emits four border hit-strips whose IDs map back
 	// to their owning object and bind the object's Context_Menu, while the field
 	// ID itself carries the text menu.
-	for owner_id in ([3]dagda.Object_Id{s.title.info.id, body_id, box_id}) {
+	for owner_id in ([3]dagda.Object_Id{deck.title_field(s).info.id, body_id, box_id}) {
 		slot := object_menu_slot_for(w, owner_id)
 		testing.expect(t, slot != nil && slot.kind == .Text)
 		if slot == nil { continue }
-		view_id := owner_id == s.title.info.id ? hl : owner_id
+		view_id := owner_id == deck.title_field(s).info.id ? hl : owner_id
 		tm, has_tm := find_context_menu(w, view_id)
 		testing.expect(t, has_tm && tm.items[0].info.role == "text.cut")
 		for bid in slot.border_ids {

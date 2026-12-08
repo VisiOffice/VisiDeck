@@ -186,81 +186,45 @@ Wire_Obj :: struct {
 @(private = "package")
 slide_wire_objects :: proc(s: ^Slide, out: ^[MAX_LAYERS]Wire_Obj) -> int {
 	n := 0
-	emitted_extra: [MAX_PLACEHOLDERS]bool
-	extra_n := min(len(s.extra_placeholders), MAX_PLACEHOLDERS)
-
-	emit_chained :: proc(s: ^Slide, anchor: dagda.Object_Id, extra_n: int, emitted: ^[MAX_PLACEHOLDERS]bool, out: ^[MAX_LAYERS]Wire_Obj, n: ^int) {
-		for i in 0 ..< extra_n {
-			if emitted[i] { continue }
-			if s.extra_placeholders[i].layer_anchor == anchor {
-				emitted[i] = true
-				ph_id := s.extra_placeholders[i].field.info.id
-				if n^ < MAX_LAYERS {
-					out[n^] = {kind = .Extra_PH, index = i, id = ph_id}
-					n^ += 1
-				}
-				emit_chained(s, ph_id, extra_n, emitted, out, n)
-			}
-		}
-	}
-
-	// Extra placeholders anchored at the very back (anchor == 0).
-	emit_chained(s, 0, extra_n, &emitted_extra, out, &n)
-
+	emitted: [MAX_PLACEHOLDERS + FIRST_EXTRA_SLOT]bool
 	total := layer_count(s)
 	for i in 0 ..< total {
 		id := layer_id(s, i)
-		if id == s.title.info.id {
-			if s.title_meta.present || len(s.title.text) > 0 {
-				if n < MAX_LAYERS {
-					out[n] = {kind = .Title, id = id}
-					n += 1
-				}
+		if n >= MAX_LAYERS { break }
+		if k := placeholder_slot(s, id); k >= 0 {
+			ph := &s.placeholders[k]
+			if k < len(emitted) { emitted[k] = true }
+			// An absent primary title or body is a stand-in and is not saved.
+			if k < FIRST_EXTRA_SLOT && !ph.present && len(ph.field.text) == 0 { continue }
+			kind := k == TITLE_SLOT ? Wire_Obj_Kind.Title : k == BODY_SLOT ? Wire_Obj_Kind.Body : Wire_Obj_Kind.Extra_PH
+			out[n] = {kind = kind, index = k, id = id}
+			n += 1
+			continue
+		}
+		found := false
+		for sh, si in s.shapes {
+			if sh.id == id {
+				out[n] = {kind = .Shape, index = si, id = id}
+				n += 1
+				found = true
+				break
 			}
-		} else if id == s.body.info.id {
-			if s.body_meta.present || len(s.body.text) > 0 {
-				if n < MAX_LAYERS {
-					out[n] = {kind = .Body, id = id}
+		}
+		if !found {
+			for b, bi in s.boxes {
+				if b.live && b.field.info.id == id {
+					out[n] = {kind = .Box, index = bi, id = id}
 					n += 1
-				}
-			}
-		} else {
-			found := false
-			for sh, si in s.shapes {
-				if sh.id == id {
-					if n < MAX_LAYERS {
-						out[n] = {kind = .Shape, index = si, id = id}
-						n += 1
-					}
-					found = true
 					break
 				}
 			}
-			if !found {
-				for b, bi in s.boxes {
-					if b.live && b.field.info.id == id {
-						if n < MAX_LAYERS {
-							out[n] = {kind = .Box, index = bi, id = id}
-							n += 1
-						}
-						break
-					}
-				}
-			}
 		}
-		emit_chained(s, id, extra_n, &emitted_extra, out, &n)
 	}
-
-	// Any extra placeholders whose anchor was removed still round-trip at the top.
-	for i in 0 ..< extra_n {
-		if emitted_extra[i] { continue }
-		emitted_extra[i] = true
-		ph_id := s.extra_placeholders[i].field.info.id
-		if n < MAX_LAYERS {
-			out[n] = {kind = .Extra_PH, index = i, id = ph_id}
-			n += 1
-		}
-		emit_chained(s, ph_id, extra_n, &emitted_extra, out, &n)
+	// A placeholder missing from the z-order still round-trips, on top.
+	for k in FIRST_EXTRA_SLOT ..< min(len(s.placeholders), len(emitted)) {
+		if emitted[k] || n >= MAX_LAYERS { continue }
+		out[n] = {kind = .Extra_PH, index = k, id = s.placeholders[k].field.info.id}
+		n += 1
 	}
 	return n
 }
@@ -510,24 +474,10 @@ v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
 	obj_n := 0
 	for obj in objs[:count] {
 		switch obj.kind {
-		case .Title:
+		case .Title, .Body, .Extra_PH:
 			ph_n += 1
 			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
-			tn, ok := name_from_string(string(s.title_name))
-			if !ok { return 0, .Invalid_Text }
-			sz := v10_placeholder_size(s.title.text, s.title.format, s.title_meta.has_rect, s.title_meta.body_props, false, tn, s.title_meta.hidden, s.title_ext) or_return
-			n += sz
-		case .Body:
-			ph_n += 1
-			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
-			bn, ok := name_from_string(string(s.body_name))
-			if !ok { return 0, .Invalid_Text }
-			sz := v10_placeholder_size(s.body.text, s.body.format, s.body_meta.has_rect, s.body_meta.body_props, false, bn, s.body_meta.hidden, s.body_ext) or_return
-			n += sz
-		case .Extra_PH:
-			ph_n += 1
-			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
-			ph := &s.extra_placeholders[obj.index]
+			ph := &s.placeholders[obj.index]
 			sz := v10_placeholder_size(ph.field.text, ph.field.format, ph.has_rect, ph.body_props, ph.has_image, ph.name, ph.hidden, ph.unknown_ext) or_return
 			n += sz
 		case .Shape:
@@ -663,9 +613,13 @@ v10_default_mstr_section_size :: proc() -> int {
 	// Layout 1 "Title Slide" (11): 11+11 + bg(1) + ph_count(1) + 2*(14+16+1+2=33) + art(1) = 91
 	// Layout 2 "Section Header" (14): 11+14 + bg(1) + ph_count(1) + 2*(14+16+1+2=33) + art(1) = 94
 	// Layout 3 "Blank" (5): 11+5 + bg(1) + ph_count(1) + art(1) = 19
-	// MSTR payload = 1 (master_count) + 82+19+155+155+166+1+1 + 116+91+94+19 = 900
-	// Plus section header 8 B = 908 B.
-	return 8 + 1 + 82 + 19 + 155 + 155 + 166 + 1 + 1 + 116 + 91 + 94 + 19
+	// A new deck's master also has (Layout_Placeholder 17 B, or 33 B with a rect):
+	// Layout 4 "Title Only" (10): 11+10 + bg(1) + ph_count(1) + 4*17 + art(1) = 92
+	// Layout 5 "Two Content" (11): 11+11 + 1 + 1 + 17 + 2*33 + 3*17 + 1 = 159
+	// Layout 6 "Comparison" (10): 11+10 + 1 + 1 + 17 + 4*33 + 3*17 + 1 = 224
+	// MSTR payload = 1 (master_count) + 82+19+155+155+166+1+1 + 116+91+94+19 + 92+159+224 = 1375
+	// Plus section header 8 B = 1383 B.
+	return 8 + 1 + 82 + 19 + 155 + 155 + 166 + 1 + 1 + 116 + 91 + 94 + 19 + 92 + 159 + 224
 }
 
 // --- Writers ---
@@ -1093,24 +1047,8 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 	p = put_u16(dst, p, u16(count))
 	for obj in objs[:count] {
 		switch obj.kind {
-		case .Title:
-			tn, _ := name_from_string(string(s.title_name))
-			p = write_v10_placeholder(
-				dst, p, s.title.info.id, s.title_meta.kind, s.title_meta.index,
-				s.title_meta.has_rect, s.title.rect, s.title_meta.body_props,
-				s.title_meta.locked, false, {}, s.title.text, s.title.format,
-				tn, s.title_meta.hidden, s.title_ext,
-			)
-		case .Body:
-			bn, _ := name_from_string(string(s.body_name))
-			p = write_v10_placeholder(
-				dst, p, s.body.info.id, s.body_meta.kind, s.body_meta.index,
-				s.body_meta.has_rect, s.body.rect, s.body_meta.body_props,
-				s.body_meta.locked, false, {}, s.body.text, s.body.format,
-				bn, s.body_meta.hidden, s.body_ext,
-			)
-		case .Extra_PH:
-			ph := &s.extra_placeholders[obj.index]
+		case .Title, .Body, .Extra_PH:
+			ph := &s.placeholders[obj.index]
 			p = write_v10_placeholder(
 				dst, p, ph.field.info.id, ph.kind, ph.index,
 				ph.has_rect, ph.field.rect, ph.body_props,
@@ -2459,21 +2397,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	defer if !staged_ok {
 		for i in 0 ..< loaded_slides {
 			s := &slides[i]
-			free_text_boxes(s, alloc)
-			for sh in s.shapes { free_shape(sh, alloc) }
-			delete(s.shapes)
-			for ph in s.extra_placeholders { free_slide_placeholder(ph, alloc) }
-			delete(s.extra_placeholders)
-			free_header_footer(s.footer, alloc)
-			for f in ([3]Field{s.title, s.body, s.notes}) { free_format(f.format) }
-			delete(s.title.text, alloc)
-			delete(s.body.text, alloc)
-			delete(s.notes.text, alloc)
-			delete(s.title_name, alloc)
-			delete(s.body_name, alloc)
-			delete(s.unknown_ext, alloc)
-			delete(s.title_ext, alloc)
-			delete(s.body_ext, alloc)
+			free_slide_contents(s, alloc)
 		}
 	}
 
@@ -2509,7 +2433,9 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		s.shapes.allocator = alloc
 		s.boxes.allocator = alloc
 		s.layers.allocator = alloc
-		s.extra_placeholders.allocator = alloc
+		list, list_ok := new_placeholders(alloc)
+		if !list_ok { return .Alloc_Failed }
+		s.placeholders = list
 
 		sid, _ := r_u64(&sr)
 		all_ids[sid] = true
@@ -2549,15 +2475,15 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		s.has_footer_override = has_fovr
 		s.footer = sfooter
 		s.notes = {info = {id = dagda.Object_Id(notes_id), role = ROLE_NOTES}, revision = next_rev, text = notes_text, format = notes_fmt}
-		s.title = {info = {role = ROLE_TITLE}, revision = next_rev, rect = place.title}
-		s.body = {info = {role = ROLE_BODY}, revision = next_rev, rect = place.body}
-		s.title_meta = {present = false, kind = .Title, index = 0, has_rect = preset == .Blank}
-		s.body_meta = {present = false, kind = preset == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = preset == .Blank}
+		title_field(s)^ = {info = {role = ROLE_TITLE}, revision = next_rev, rect = place.title}
+		body_field(s)^ = {info = {role = ROLE_BODY}, revision = next_rev, rect = place.body}
+		set_placeholder_meta(title_ph(s), {present = false, kind = .Title, index = 0, has_rect = preset == .Blank})
+		set_placeholder_meta(body_ph(s), {present = false, kind = preset == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = preset == .Blank})
 
 		obj_count, _ := r_u16(&sr)
 
-		// Temporary list of decoded objects on this slide to assign Title/Body vs extra_placeholders
-		// and reconstruct exact z-order (layers + extra_placeholders layer_anchor).
+		// Decoded objects in wire (z) order, so the primary title and body
+		// can be picked before the placeholder list and layers are built.
 		Raw_Obj_Kind :: enum u8 { PH, Shape, Box }
 		Raw_Obj :: struct {
 			kind: Raw_Obj_Kind,
@@ -2687,108 +2613,66 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		title_ph_idx := pick_primary_title(sl, temp_phs[:temp_ph_n])
 		body_ph_idx := pick_primary_body(sl, temp_phs[:temp_ph_n])
 
-		// Move primary Title & Body into Slide.title / Slide.body.
-		if title_ph_idx >= 0 {
-			ph := temp_phs[title_ph_idx]
-			if ph.name.length > 0 {
-				tn, terr := make([]u8, int(ph.name.length), alloc)
-				if terr != nil { return .Alloc_Failed }
-				copy(tn, ph.name.bytes[:ph.name.length])
-				s.title_name = tn
-			}
-			s.title = ph.field
-			s.title.info.role = ROLE_TITLE
-			s.title_ext = ph.unknown_ext
-			s.title_meta = {
-				present    = true,
-				kind       = ph.kind,
-				index      = ph.index,
-				has_rect   = ph.has_rect,
-				body_props = ph.body_props,
-				locked     = ph.locked,
-				hidden     = ph.hidden,
-			}
-			temp_phs[title_ph_idx] = {}
-		}
-		if body_ph_idx >= 0 {
-			ph := temp_phs[body_ph_idx]
-			if ph.name.length > 0 {
-				bn, berr := make([]u8, int(ph.name.length), alloc)
-				if berr != nil { return .Alloc_Failed }
-				copy(bn, ph.name.bytes[:ph.name.length])
-				s.body_name = bn
-			}
-			s.body = ph.field
-			s.body.info.role = ROLE_BODY
-			s.body_ext = ph.unknown_ext
-			s.body_meta = {
-				present    = true,
-				kind       = ph.kind,
-				index      = ph.index,
-				has_rect   = ph.has_rect,
-				body_props = ph.body_props,
-				locked     = ph.locked,
-				hidden     = ph.hidden,
-			}
-			temp_phs[body_ph_idx] = {}
-		}
-
-		// Reconstruct z-order: build layers for {shapes, boxes, title, body} and
-		// anchor every extra placeholder to the preceding object in wire order.
+		// The primary title and body take the first two slots; every
+		// other placeholder follows in wire order. All of them keep
+		// their place in the slide's z-order.
 		extra_count := temp_ph_n - (title_ph_idx >= 0 ? 1 : 0) - (body_ph_idx >= 0 ? 1 : 0)
-		if extra_count > 0 {
-			if reserve(&s.extra_placeholders, extra_count) != nil { return .Alloc_Failed }
-			if shape_ids == nil {
-				m_ids, me := make(map[u64]bool, extra_count, alloc)
-				if me != nil { return .Alloc_Failed }
-				shape_ids = m_ids
-			}
+		if reserve(&s.placeholders, FIRST_EXTRA_SLOT + extra_count) != nil { return .Alloc_Failed }
+		if extra_count > 0 && shape_ids == nil {
+			m_ids, me := make(map[u64]bool, extra_count, alloc)
+			if me != nil { return .Alloc_Failed }
+			shape_ids = m_ids
 		}
-		if reserve(&s.layers, len(s.shapes) + len(s.boxes) + 2) != nil { return .Alloc_Failed }
-
-		prev_wire_id: dagda.Object_Id = 0
+		for slot, which in ([2]int{title_ph_idx, body_ph_idx}) {
+			if slot < 0 { continue }
+			ph := temp_phs[slot]
+			ph.present = true
+			ph.field.info.role = which == 0 ? ROLE_TITLE : ROLE_BODY
+			s.placeholders[which] = ph
+			temp_phs[slot] = {}
+		}
+		if reserve(&s.layers, raw_n + 2) != nil { return .Alloc_Failed }
 		for ro in raw_objs[:raw_n] {
 			if ro.kind == .PH && ro.idx != title_ph_idx && ro.idx != body_ph_idx {
 				ph := temp_phs[ro.idx]
-				ph.layer_anchor = prev_wire_id
-				append(&s.extra_placeholders, ph)
+				ph.present = true
+				ph.field.info.role = ROLE_PLACEHOLDER
+				append(&s.placeholders, ph)
 				shape_ids[u64(ph.field.info.id)] = true
 				temp_phs[ro.idx] = {}
-			} else {
-				append(&s.layers, ro.id)
 			}
-			prev_wire_id = ro.id
+			append(&s.layers, ro.id)
 		}
 	}
 
 	// Assign non-colliding in-memory IDs to any omitted title/body placeholders
-	// (e.g. Blank slides) and append them to s.layers so Slice 1 editor stays invariant-safe.
+	// (e.g. Blank slides) and append them to s.layers as absent stand-ins.
 	dummy_title_cursor: u64 = 1
 	dummy_body_cursor: u64 = max(u64)
 	for si in 0 ..< sec.slide_count {
 		s := &slides[si]
-		if s.title.info.id == 0 {
+		if title_field(s).info.id == 0 {
 			for all_ids[dummy_title_cursor] { dummy_title_cursor += 1 }
-			s.title.info.id = dagda.Object_Id(dummy_title_cursor)
+			title_field(s).info.id = dagda.Object_Id(dummy_title_cursor)
 			all_ids[dummy_title_cursor] = true
 			dummy_title_cursor += 1
-			append(&s.layers, s.title.info.id)
+			append(&s.layers, title_field(s).info.id)
 		}
-		if s.body.info.id == 0 {
+		if body_field(s).info.id == 0 {
 			for all_ids[dummy_body_cursor] { dummy_body_cursor -= 1 }
-			s.body.info.id = dagda.Object_Id(dummy_body_cursor)
+			body_field(s).info.id = dagda.Object_Id(dummy_body_cursor)
 			all_ids[dummy_body_cursor] = true
 			dummy_body_cursor -= 1
-			append(&s.layers, s.body.info.id)
+			append(&s.layers, body_field(s).info.id)
 		}
 		// If layers matches implicit legacy order (shapes..., title, body) and no boxes,
 		// keep layers nil only when both title and body are present and order is implicit.
-		if len(s.boxes) == 0 && len(s.layers) == len(s.shapes) + 2 {
+		if len(s.boxes) == 0 && len(s.placeholders) == FIRST_EXTRA_SLOT && len(s.layers) == len(s.shapes) + 2 {
 			is_implicit := true
 			for sh, idx in s.shapes {
 				if s.layers[idx] != sh.id { is_implicit = false; break }
 			}
-			if is_implicit && s.layers[len(s.shapes)] == s.title.info.id && s.layers[len(s.shapes) + 1] == s.body.info.id {
+			if is_implicit && s.layers[len(s.shapes)] == title_field(s).info.id && s.layers[len(s.shapes) + 1] == body_field(s).info.id {
 				delete(s.layers)
 				s.layers = nil
 			}
@@ -2808,21 +2692,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		delete(d.retired_ids)
 		d.retired_ids = nil
 		for &slide in d.slides {
-			free_text_boxes(&slide, alloc)
-			for sh in slide.shapes { free_shape(sh, alloc) }
-			delete(slide.shapes)
-			for ph in slide.extra_placeholders { free_slide_placeholder(ph, alloc) }
-			delete(slide.extra_placeholders)
-			free_header_footer(slide.footer, alloc)
-			for f in ([3]Field{slide.title, slide.body, slide.notes}) { free_format(f.format) }
-			delete(slide.title.text, alloc)
-			delete(slide.body.text, alloc)
-			delete(slide.notes.text, alloc)
-			delete(slide.title_name, alloc)
-			delete(slide.body_name, alloc)
-			delete(slide.unknown_ext, alloc)
-			delete(slide.title_ext, alloc)
-			delete(slide.body_ext, alloc)
+			free_slide_contents(&slide, alloc)
 		}
 		clear_history(d)
 		clear_all_redo(d)

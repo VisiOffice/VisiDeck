@@ -5,7 +5,7 @@ import "dagda:dagda/sdlhost"
 import sdl "vendor:sdl3"
 import deck "../deck"
 
-LAYER_STYLES :: THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+(1+OUTLINE_PAGE_SIZE)*deck.MAX_SLIDE_SHAPES
+LAYER_STYLES :: THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+(1+OUTLINE_PAGE_SIZE)*(deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS)
 Layer_View :: enum { Editor, Thumbnail }
 Placement :: struct { id: dagda.Object_Id, active, down: bool, press: dagda.Point }
 
@@ -64,7 +64,7 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 		return sh != nil && sh.kind == .Picture
 	case .Forward, .Front: return i+1<deck.layer_count(s)
 	case .Backward, .Back: return i>0
-	case .Shape_Delete: return id != s.title.info.id && id != s.body.info.id
+	case .Shape_Delete: return deck.placeholder_by_id(s, id) == nil
 	}
 	return false
 }
@@ -108,19 +108,19 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 	mask := view == .Editor ? dagda.Object_Id(0) : w.thumbs.mask
 	colors := deck.palette(w.doc.theme)
 	j := 0
-	for &box in s.boxes {
-		if !box.live { continue }
-		f := &box.field
+	it := 0
+	for t in deck.next_free_text(w.doc, s, &it) {
+		f := t.field
 		id := f.info.id~mask
 		rect := preview_rect(w, f.info.id, f.rect)
 		bounds := deck.slide_bounds(rect, sheet)
-		role := deck.ROLE_TEXT_BOX
-		if view == .Thumbnail { bounds = thumbnail_clip(bounds, sheet); role = "thumbnail.text_box" }
+		role := t.box != nil ? deck.ROLE_TEXT_BOX : deck.ROLE_PLACEHOLDER
+		if view == .Thumbnail { bounds = thumbnail_clip(bounds, sheet); role = t.box != nil ? "thumbnail.text_box" : "thumbnail.placeholder" }
 		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
 		w.box_styles_used += 1
-		box_pt := f32(box.default_size != 0 ? box.default_size : 2200) / 100.0
+		box_pt := f32(t.default_size) / 100.0
 		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
@@ -131,7 +131,8 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 				w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 			}
 			w.field_colors[3+j] = {id = id, text = sdl.Color{colors.body.r, colors.body.g, colors.body.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
-			chrome_add_a11y(w, {id = id, role = .Text_Field, name = "Text box"})
+			// The host keeps the name past this frame, so it is a constant.
+			chrome_add_a11y(w, {id = id, role = .Text_Field, name = t.box != nil ? "Text box" : placeholder_a11y_name(t.placeholder.kind)})
 		}
 		j += 1
 	}
@@ -143,13 +144,13 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		id := deck.layer_id(s, i)
 		if !deck.layer_visible(s, id) { continue }
 		view_id := id
-		if id == s.title.info.id { view_id = title } else if id == s.body.info.id { view_id = body }
+		if id == deck.title_field(s).info.id { view_id = title } else if id == deck.body_field(s).info.id { view_id = body }
 		else if view == .Thumbnail { view_id = id~mask }
 		for e in out[:n] {
 			if e.info.id == view_id { ordered[k] = e; k += 1; break }
 		}
 		// A shape's text label goes right above the shape.
-		if labels > 0 && view_id != title && view_id != body && deck.text_box(s, id) == nil {
+		if labels > 0 && view_id != title && view_id != body && !deck.is_free_text(s, id) {
 			text_id := view_id ~ w.shape_text.mask
 			for e in out[:n] {
 				if e.info.id == text_id && e.kind == .Label { ordered[k] = e; k += 1; labels -= 1; break }
@@ -164,7 +165,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		out[out_n] = el
 		out_n += 1
 		if !emit_borders { continue }
-		doc_id := el.info.id == title ? s.title.info.id : el.info.id
+		doc_id := el.info.id == title ? deck.title_field(s).info.id : el.info.id
 		slot := object_menu_slot_for(w, doc_id)
 		if slot == nil || slot.kind != .Text { continue }
 		r := el.bounds
@@ -344,7 +345,7 @@ border_owner :: proc(w: ^Window, id: dagda.Object_Id) -> (doc_id: dagda.Object_I
 		if slot.owner_id == 0 || slot.kind != .Text { continue }
 		for bid in slot.border_ids {
 			if bid == id {
-				vid := slot.owner_id == s.title.info.id ? headline_id(w, slot.owner_id) : slot.owner_id
+				vid := slot.owner_id == deck.title_field(s).info.id ? headline_id(w, slot.owner_id) : slot.owner_id
 				return slot.owner_id, vid, true
 			}
 		}
@@ -678,19 +679,20 @@ text_menu_sync :: proc(w: ^Window) {
 	// Bind the text menu to every visible text field on the current slide (and
 	// speaker notes when shown).
 	row_idx := 0
-	if deck.layer_visible(s, s.title.info.id) {
-		if hl := headline_id(w, s.title.info.id); hl != 0 {
+	if deck.layer_visible(s, deck.title_field(s).info.id) {
+		if hl := headline_id(w, deck.title_field(s).info.id); hl != 0 {
 			w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = hl, items = objs.text_top_plain[:objs.text_plain_count]}
 			row_idx += 1
 		}
 	}
-	if deck.layer_visible(s, s.body.info.id) {
-		w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = s.body.info.id, items = objs.text_top_body[:objs.text_body_count]}
+	if deck.layer_visible(s, deck.body_field(s).info.id) {
+		w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = deck.body_field(s).info.id, items = objs.text_top_body[:objs.text_body_count]}
 		row_idx += 1
 	}
-	for b in s.boxes {
-		if b.live && deck.layer_visible(s, b.field.info.id) && row_idx < TEXT_MENU_ROW_CAP - 1 {
-			w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = b.field.info.id, items = objs.text_top_plain[:objs.text_plain_count]}
+	it := 0
+	for t in deck.next_free_text(w.doc, s, &it) {
+		if deck.layer_visible(s, t.field.info.id) && row_idx < TEXT_MENU_ROW_CAP - 1 {
+			w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = t.field.info.id, items = objs.text_top_plain[:objs.text_plain_count]}
 			row_idx += 1
 		}
 	}
@@ -780,11 +782,11 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 	}
 	if w.sorter.active {
 		if w.sorter.drag.slide != 0 { return 0, false }
-		return s.title.info.id, true
+		return deck.title_field(s).info.id, true
 	}
 	if w.thumbs.navigating {
 		if !w.chrome.rail_shown { return 0, false }
-		return s.title.info.id, true
+		return deck.title_field(s).info.id, true
 	}
 	if w.slide_id == 0 {
 		return 0, false
@@ -818,9 +820,9 @@ object_menu_kind :: proc(w: ^Window, id: dagda.Object_Id) -> Object_Menu_Kind {
 
 object_text_focus_id :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id) -> dagda.Object_Id {
 	if s == nil || id == 0 || !deck.layer_visible(s, id) { return 0 }
-	if id == s.title.info.id { return headline_id(w, id) }
-	if id == s.body.info.id { return id }
-	if b := deck.text_box(s, id); b != nil && b.live { return id }
+	if id == deck.title_field(s).info.id { return headline_id(w, id) }
+	if id == deck.body_field(s).info.id { return id }
+	if deck.is_free_text(s, id) { return id }
 	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil && deck.shape_takes_text(sh.kind) { return shape_text_view_id(w, id) }
 	return 0
 }
@@ -1208,4 +1210,18 @@ object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dag
 		for &item in slot.fill_sub { assign(&item.info.id, next, used) }
 		for &item in slot.outline_sub { assign(&item.info.id, next, used) }
 	}
+}
+
+placeholder_a11y_name :: proc(kind: deck.Placeholder_Type) -> string {
+	switch kind {
+	case .Title:        return "Title placeholder"
+	case .Body:         return "Text placeholder"
+	case .Subtitle:     return "Subtitle placeholder"
+	case .Object:       return "Content placeholder"
+	case .Picture:      return "Picture placeholder"
+	case .Date:         return "Date placeholder"
+	case .Footer:       return "Footer placeholder"
+	case .Slide_Number: return "Slide number placeholder"
+	}
+	return "Placeholder"
 }

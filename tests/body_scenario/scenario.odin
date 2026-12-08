@@ -32,7 +32,7 @@ EXPECTED_BODIES :: [deck.SLIDE_COUNT]dagda.Object_Id{dagda.Object_Id(max(u64) - 
 EXPECTED_TITLE_TEXTS :: [deck.SLIDE_COUNT]string{TITLE, codec_scenario.EDITED}
 EXPECTED_BODY_TEXTS :: [deck.SLIDE_COUNT]string{BODY, ""}
 
-MAX_DOCUMENT :: 2048
+MAX_DOCUMENT :: 4096
 
 Outcome :: enum i32 {
 	Passed,

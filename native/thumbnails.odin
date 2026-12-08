@@ -165,7 +165,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 	n += 1
 
 	layers_start := n
-	for field, i in ([2]^deck.Field{&s.title, &s.body}) {
+	for field, i in ([2]^deck.Field{deck.title_field(s), deck.body_field(s)}) {
 		id := field.info.id ~ mask
 		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960)
 		rect := field.rect
@@ -186,7 +186,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 		n += 1
 	}
 	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail = true)
-	n = layers_start + finish_layers(w, s, sheet, out[layers_start:], n - layers_start, s.title.info.id ~ mask, s.body.info.id ~ mask, .Thumbnail)
+	n = layers_start + finish_layers(w, s, sheet, out[layers_start:], n - layers_start, deck.title_field(s).info.id ~ mask, deck.body_field(s).info.id ~ mask, .Thumbnail)
 	if s.hidden {
 		// A hidden slide stays in place, dimmed, with its number struck
 		// through. The veil names the state for a driver or screen reader.
@@ -202,7 +202,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 	}
 	// One transparent hit surface keeps right-click, driver edits and selection
 	// attached to the document title, wherever the pointer lands in the picture.
-	out[n] = {info = s.title.info, kind = .Rectangle, text = string(s.title.text), bounds = sheet}
+	out[n] = {info = deck.title_field(s).info, kind = .Rectangle, text = string(deck.title_field(s).text), bounds = sheet}
 	n += 1
 	if selected {
 		out[n] = {info = {id = w.mark_id, role = ROLE_SELECTED}, kind = .Frame, bounds = sheet}

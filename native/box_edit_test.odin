@@ -175,8 +175,8 @@ test_modifier_click_claims_and_toggles_multi_selection :: proc(t: ^testing.T) {
 	_ = window_canvas(w)
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	headline := headline_id(w, s.title.info.id)
-	body_id := s.body.info.id
+	headline := headline_id(w, deck.title_field(s).info.id)
+	body_id := deck.body_field(s).info.id
 	notes_id := s.notes.info.id
 	rect_id, rerr := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
 	testing.expect_value(t, rerr, deck.Error.None)
@@ -209,12 +209,12 @@ test_modifier_click_claims_and_toggles_multi_selection :: proc(t: ^testing.T) {
 	// Toggle selection across title, rectangle, body and independent text box.
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Interior, modifiers = {.Ctrl}}))
 	testing.expect_value(t, len(selected_objects(w)), 1)
-	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect_value(t, w.box.selected, deck.title_field(s).info.id)
 	testing.expect(t, w.keyboard.canvas_active)
 
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = rect_id, region = .Interior, modifiers = {.Shift}}))
 	testing.expect_value(t, len(selected_objects(w)), 2)
-	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, rect_id))
+	testing.expect(t, object_selected(w, deck.title_field(s).info.id) && object_selected(w, rect_id))
 
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = body_id, region = .Interior, modifiers = {.Ctrl}}))
 	testing.expect_value(t, len(selected_objects(w)), 3)
@@ -228,7 +228,7 @@ test_modifier_click_claims_and_toggles_multi_selection :: proc(t: ^testing.T) {
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = rect_id, region = .Interior, modifiers = {.Ctrl}}))
 	testing.expect_value(t, len(selected_objects(w)), 3)
 	testing.expect(t, !object_selected(w, rect_id))
-	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, body_id) && object_selected(w, box_id))
+	testing.expect(t, object_selected(w, deck.title_field(s).info.id) && object_selected(w, body_id) && object_selected(w, box_id))
 
 	// Shift+click on a box border also toggles it out.
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = body_id, region = .Border, modifiers = {.Shift}}))
@@ -260,8 +260,8 @@ test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
 	_ = window_canvas(w)
 
 	s := deck.slide_by_id(&f.doc, w.selected)
-	headline := headline_id(w, s.title.info.id)
-	body_id := s.body.info.id
+	headline := headline_id(w, deck.title_field(s).info.id)
+	body_id := deck.body_field(s).info.id
 	notes_id := s.notes.info.id
 	box_id, berr := deck.insert_text_box(&f.doc, s.id, {4_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
 	testing.expect_value(t, berr, deck.Error.None)
@@ -277,7 +277,7 @@ test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
 	w.format.selection = {active = true, id = headline, anchor = 3, caret = 3}
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
 	testing.expect(t, !w.format.selection.active)
-	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect_value(t, w.box.selected, deck.title_field(s).info.id)
 	testing.expect(t, w.keyboard.canvas_active)
 	testing.expect_value(t, w.doc.revision, rev_before)
 	testing.expect_value(t, deck.history_len(&f.doc), history_before)
@@ -293,7 +293,7 @@ test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
 
 	// Repeated Escape does not clear selection.
 	testing.expect(t, !navigation_key(w, .Escape, {}, true, .Local))
-	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect_value(t, w.box.selected, deck.title_field(s).info.id)
 
 	// Second Escape clears selection without touching undo history.
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
@@ -312,9 +312,9 @@ test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
 	testing.expect(t, !w.format.selection.active)
 	testing.expect_value(t, w.box.selected, body_id)
 	testing.expect(t, w.keyboard.canvas_active)
-	body_before := s.body.rect
+	body_before := deck.body_field(s).rect
 	testing.expect(t, navigation_key(w, .Right, {}, false, .Local))
-	testing.expect_value(t, s.body.rect.x, body_before.x + BOX_NUDGE_EMU)
+	testing.expect_value(t, deck.body_field(s).rect.x, body_before.x + BOX_NUDGE_EMU)
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
 	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
 
@@ -326,7 +326,7 @@ test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.box.selected, box_id)
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Interior, modifiers = {.Ctrl}}))
 	testing.expect_value(t, len(selected_objects(w)), 2)
-	testing.expect(t, object_selected(w, box_id) && object_selected(w, s.title.info.id))
+	testing.expect(t, object_selected(w, box_id) && object_selected(w, deck.title_field(s).info.id))
 	// Re-enter box edit, Escape to frame-select only box_id, then Delete removes it.
 	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))

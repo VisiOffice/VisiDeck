@@ -338,8 +338,8 @@ find_toggle_whole_word :: proc(w: ^Window) -> bool {
 find_view_id_for_match :: proc(w: ^Window, m: deck.Find_Match) -> dagda.Object_Id {
 	s := deck.slide_by_id(w.doc, m.slide)
 	if s == nil { return 0 }
-	if m.field == s.title.info.id {
-		return headline_id(w, s.title.info.id)
+	if m.field == deck.title_field(s).info.id {
+		return headline_id(w, deck.title_field(s).info.id)
 	}
 	if _, sh, _ := deck.find_shape(w.doc, m.field); sh != nil {
 		return shape_text_view_id(w, m.field)
@@ -519,17 +519,17 @@ find_editor_doc_id :: proc(w: ^Window, view_id: dagda.Object_Id) -> (dagda.Objec
 	if view_id == 0 { return 0, false }
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil { return 0, false }
-	if view_id == headline_id(w, s.title.info.id) {
-		return s.title.info.id, true
+	if view_id == headline_id(w, deck.title_field(s).info.id) {
+		return deck.title_field(s).info.id, true
 	}
-	if view_id == s.body.info.id {
-		return s.body.info.id, true
+	if view_id == deck.body_field(s).info.id {
+		return deck.body_field(s).info.id, true
 	}
 	if view_id == s.notes.info.id {
 		return s.notes.info.id, w.notes_shown
 	}
-	if b := deck.text_box(s, view_id); b != nil && b.live {
-		return b.field.info.id, true
+	if deck.is_free_text(s, view_id) {
+		return view_id, true
 	}
 	if owner, sh := shape_text_view_owner(w, view_id); sh != nil && owner == s {
 		return sh.id, true

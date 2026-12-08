@@ -17,7 +17,7 @@ test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	deck.put_u32(plain, len(plain) - 4, hash.crc32(plain[:len(plain) - 4]))
 	testing.expect_value(t, deck.load(&f.d, plain), deck.Codec_Error.None)
 	s := deck.slide_by_id(&f.d, f.d.order[0])
-	for field in ([3]^deck.Field{&s.title, &s.body, &s.notes}) {
+	for field in ([3]^deck.Field{deck.title_field(s), deck.body_field(s), &s.notes}) {
 		testing.expect_value(t, len(field.format.runs), 0)
 		testing.expect_value(t, len(field.format.aligns), 0)
 		id := field.info.id
@@ -43,7 +43,7 @@ test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	again, _ := deck.save(&f.d)
 	defer delete(again)
 	testing.expect_value(t, string(again), string(data))
-	for field in ([3]^deck.Field{&s.title, &s.body, &s.notes}) {
+	for field in ([3]^deck.Field{deck.title_field(s), deck.body_field(s), &s.notes}) {
 		testing.expect_value(t, deck.style_at(field.format, 2), deck.BOLD | deck.ITALIC)
 		testing.expect_value(t, deck.alignment_at(field.format, 1), dagda.Label_H_Align.Right)
 	}
@@ -54,7 +54,7 @@ test_typing_across_runs_and_paragraphs :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {"aaa", "Second"}), deck.Error.None)
 	defer deck.destroy(&d)
-	f := &deck.slide_by_id(&d, d.order[0]).title
+	f := deck.title_field(deck.slide_by_id(&d, d.order[0]))
 	id := f.info.id
 	testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start = 1, end = 2, bit = deck.BOLD, enabled = true}, PERSON).changed)
 	testing.expect(t, deck.edit_format(&d, {id, f.revision}, {align = .Center}, PERSON).changed)
@@ -78,7 +78,7 @@ test_corrupt_style_table_is_rejected_before_recovery_or_open :: proc(t: ^testing
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {"Café", "End"}), deck.Error.None)
 	defer deck.destroy(&d)
-	f := &deck.slide_by_id(&d, d.order[0]).title
+	f := deck.title_field(deck.slide_by_id(&d, d.order[0]))
 	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start=0, end=5, bit=deck.BOLD, enabled=true}, PERSON).changed)
 	data, err := deck.save(&d)
 	testing.expect_value(t, err, deck.Codec_Error.None)
@@ -161,7 +161,7 @@ test_list_change_preserves_each_paragraph_format_and_history :: proc(t: ^testing
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {"List", "Second"}), deck.Error.None)
 	defer deck.destroy(&d)
-	f := &deck.slide_by_id(&d, d.order[0]).body
+	f := deck.body_field(deck.slide_by_id(&d, d.order[0]))
 	id := f.info.id
 	testing.expect(t, deck.commit(&d, {id, f.revision}, "one\ntwo", PERSON).changed)
 	testing.expect(t, deck.edit_format(&d, {id, f.revision}, {start=2, end=5, bit=deck.BOLD, enabled=true}, PERSON).changed)

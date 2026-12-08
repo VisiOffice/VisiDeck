@@ -60,8 +60,8 @@ test_selection_pane_object_display_names_and_stability :: proc(t: ^testing.T) {
 
 	s = deck.slide_by_id(&f.doc, w.selected)
 	buf: [64]u8
-	testing.expect_value(t, object_display_name(s, s.title.info.id, buf[:]), "Title")
-	testing.expect_value(t, object_display_name(s, s.body.info.id, buf[:]), "Body")
+	testing.expect_value(t, object_display_name(s, deck.title_field(s).info.id, buf[:]), "Title")
+	testing.expect_value(t, object_display_name(s, deck.body_field(s).info.id, buf[:]), "Body")
 	testing.expect_value(t, object_display_name(s, rect1, buf[:]), "Rectangle 1")
 	testing.expect_value(t, object_display_name(s, rect2, buf[:]), "Rectangle 2")
 	testing.expect_value(t, object_display_name(s, ell1, buf[:]), "Ellipse 1")
@@ -79,7 +79,7 @@ test_selection_pane_object_display_names_and_stability :: proc(t: ^testing.T) {
 	testing.expect_value(t, rows[0].info.id, box2 ~ w.selection_pane.mask)
 	testing.expect_value(t, rows[1].info.id, box1 ~ w.selection_pane.mask)
 	testing.expect_value(t, rows[2].info.id, pic1 ~ w.selection_pane.mask)
-	testing.expect_value(t, rows[n - 1].info.id, s.title.info.id ~ w.selection_pane.mask)
+	testing.expect_value(t, rows[n - 1].info.id, deck.title_field(s).info.id ~ w.selection_pane.mask)
 
 	// Reordering Rectangle 1 to front keeps its name "Rectangle 1" and ID stable.
 	_, rev := deck.object_revision(&f.doc, rect1)
@@ -181,8 +181,8 @@ test_selection_pane_two_way_selection_and_multi_select :: proc(t: ^testing.T) {
 	// Display order: [ell1, rect1, body, title].
 	row_ell := ell1 ~ w.selection_pane.mask
 	row_rect := rect1 ~ w.selection_pane.mask
-	row_body := s.body.info.id ~ w.selection_pane.mask
-	row_title := s.title.info.id ~ w.selection_pane.mask
+	row_body := deck.body_field(s).info.id ~ w.selection_pane.mask
+	row_title := deck.title_field(s).info.id ~ w.selection_pane.mask
 
 	// Plain click selects one object on canvas.
 	w.selection_pane.test_mods = sdlhost.Key_Mods{}
@@ -201,12 +201,12 @@ test_selection_pane_two_way_selection_and_multi_select :: proc(t: ^testing.T) {
 	testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row_title, point = {1000, 200}}))
 	testing.expect(t, selection_pane_pointer(w, {phase = .Release, has_target = true, target_id = row_title, point = {1000, 200}}))
 	testing.expect_value(t, len(selected_objects(w)), 2)
-	testing.expect(t, object_selected(w, rect1) && object_selected(w, s.title.info.id))
+	testing.expect(t, object_selected(w, rect1) && object_selected(w, deck.title_field(s).info.id))
 
 	testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row_rect, point = {1000, 140}}))
 	testing.expect(t, selection_pane_pointer(w, {phase = .Release, has_target = true, target_id = row_rect, point = {1000, 140}}))
 	testing.expect_value(t, len(selected_objects(w)), 1)
-	testing.expect(t, !object_selected(w, rect1) && object_selected(w, s.title.info.id))
+	testing.expect(t, !object_selected(w, rect1) && object_selected(w, deck.title_field(s).info.id))
 
 	// Shift-click from Ellipse 1 to Body selects contiguous rows [ell1, rect1, body].
 	w.selection_pane.test_mods = sdlhost.Key_Mods{}
@@ -215,13 +215,13 @@ test_selection_pane_two_way_selection_and_multi_select :: proc(t: ^testing.T) {
 	testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row_body, point = {1000, 170}}))
 	testing.expect(t, selection_pane_pointer(w, {phase = .Release, has_target = true, target_id = row_body, point = {1000, 170}}))
 	testing.expect_value(t, len(selected_objects(w)), 3)
-	testing.expect(t, object_selected(w, ell1) && object_selected(w, rect1) && object_selected(w, s.body.info.id))
-	testing.expect(t, !object_selected(w, s.title.info.id))
+	testing.expect(t, object_selected(w, ell1) && object_selected(w, rect1) && object_selected(w, deck.body_field(s).info.id))
+	testing.expect(t, !object_selected(w, deck.title_field(s).info.id))
 	w.selection_pane.test_mods = nil
 
 	// Canvas selection and text editing reflect in row button highlight styles.
 	select_frame(w, 0, true)
-	w.format.selection = {active = true, id = s.body.info.id}
+	w.format.selection = {active = true, id = deck.body_field(s).info.id}
 	window_canvas(w)
 	body_highlighted := false
 	ell_highlighted := false
@@ -251,13 +251,13 @@ test_selection_pane_drag_and_keyboard_reorder_with_undo :: proc(t: ^testing.T) {
 	vis: [8]dagda.Object_Id
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
 	testing.expect_value(t, vis[0], ell1)
-	testing.expect_value(t, vis[3], s.title.info.id)
+	testing.expect_value(t, vis[3], deck.title_field(s).info.id)
 
 	// Drag Title (bottom row) to top of list (gap 0) -> 1 undo step.
 	depth_before := deck.history_len(&f.doc)
 	vp := w.selection_pane.list_rect
 	step := w.selection_pane.row_step
-	row_title := s.title.info.id ~ w.selection_pane.mask
+	row_title := deck.title_field(s).info.id ~ w.selection_pane.mask
 	press_pt := dagda.Point{vp.x + 40, vp.y + 3 * step + 10}
 	drop_pt := dagda.Point{vp.x + 40, vp.y + 2}
 	testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row_title, point = press_pt}))
@@ -269,21 +269,21 @@ test_selection_pane_drag_and_keyboard_reorder_with_undo :: proc(t: ^testing.T) {
 	s = deck.slide_by_id(&f.doc, w.selected)
 	testing.expect_value(t, deck.history_len(&f.doc), depth_before + 1)
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
-	testing.expect_value(t, vis[0], s.title.info.id)
+	testing.expect_value(t, vis[0], deck.title_field(s).info.id)
 	testing.expect_value(t, vis[1], ell1)
-	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect_value(t, w.box.selected, deck.title_field(s).info.id)
 
 	// Undo reverses the drag in one step; Redo reapplies it.
 	testing.expect(t, undo_for_author(w, PERSON))
 	s = deck.slide_by_id(&f.doc, w.selected)
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
 	testing.expect_value(t, vis[0], ell1)
-	testing.expect_value(t, vis[3], s.title.info.id)
+	testing.expect_value(t, vis[3], deck.title_field(s).info.id)
 
 	testing.expect(t, redo_for_author(w, PERSON))
 	s = deck.slide_by_id(&f.doc, w.selected)
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
-	testing.expect_value(t, vis[0], s.title.info.id)
+	testing.expect_value(t, vis[0], deck.title_field(s).info.id)
 
 	// Escape (.Cancel) during drag leaves order unchanged.
 	rev_before := f.doc.revision
@@ -303,14 +303,14 @@ test_selection_pane_drag_and_keyboard_reorder_with_undo :: proc(t: ^testing.T) {
 	s = deck.slide_by_id(&f.doc, w.selected)
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
 	testing.expect_value(t, vis[0], ell1)
-	testing.expect_value(t, vis[1], s.title.info.id)
+	testing.expect_value(t, vis[1], deck.title_field(s).info.id)
 
 	// Move Up button restores Title to index 0.
 	changed, handled := selection_pane_action(w, w.selection_pane.up_btn_id, .Local)
 	testing.expect(t, handled && changed)
 	s = deck.slide_by_id(&f.doc, w.selected)
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 4)
-	testing.expect_value(t, vis[0], s.title.info.id)
+	testing.expect_value(t, vis[0], deck.title_field(s).info.id)
 
 	// Collaborator/agent edits are reflected in the pane on the next frame.
 	collab := deck.Actor{author = 9, origin = .Agent}
@@ -362,16 +362,16 @@ test_edit_select_all_and_select_objects :: proc(t: ^testing.T) {
 	// Select All selects every visible object on the slide (Title, Body, Rectangle 1).
 	testing.expect(t, keyboard_action(w, {name = "object.select_all", source = .Palette, origin = .Local}))
 	testing.expect_value(t, len(selected_objects(w)), 3)
-	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, s.body.info.id) && object_selected(w, rect1))
+	testing.expect(t, object_selected(w, deck.title_field(s).info.id) && object_selected(w, deck.body_field(s).info.id) && object_selected(w, rect1))
 
 	// Select Objects leaves any active text edit and selects every visible object.
 	select_frame(w, 0, true)
-	headline := headline_id(w, s.title.info.id)
+	headline := headline_id(w, deck.title_field(s).info.id)
 	w.format.selection = {active = true, id = headline}
 	testing.expect(t, keyboard_action(w, {name = "object.select_objects", source = .Palette, origin = .Local}))
 	testing.expect_value(t, w.box.ending_edit, headline)
 	testing.expect_value(t, len(selected_objects(w)), 3)
-	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, s.body.info.id) && object_selected(w, rect1))
+	testing.expect(t, object_selected(w, deck.title_field(s).info.id) && object_selected(w, deck.body_field(s).info.id) && object_selected(w, rect1))
 
 	// Empty Blank slide disables both Select All and Select Objects.
 	blank, _ := deck.add_slide(&f.doc, "", PERSON, .Blank)
@@ -417,26 +417,26 @@ test_selection_pane_f6_and_keyboard_navigation :: proc(t: ^testing.T) {
 	w.format.selection = {}
 	// Simulate host honoring sdlhost.request_focus(list_scope_id) -> initial row (rect1).
 	row_rect := rect1 ~ w.selection_pane.mask
-	row_body := s.body.info.id ~ w.selection_pane.mask
-	row_title := s.title.info.id ~ w.selection_pane.mask
+	row_body := deck.body_field(s).info.id ~ w.selection_pane.mask
+	row_title := deck.title_field(s).info.id ~ w.selection_pane.mask
 	testing.expect(t, window_focus_change(w, {id = row_rect, entered = true}))
 	testing.expect_value(t, current_editor_region(w), Editor_Region.Selection_Pane)
 	testing.expect_value(t, w.selection_pane.cursor, rect1) // top (front-most) row
 
 	// Dagda's .Toolbar scope moves focus on Up/Down and activates on Enter/Space.
 	testing.expect(t, window_focus_change(w, {id = row_body, entered = true}))
-	testing.expect_value(t, w.selection_pane.cursor, s.body.info.id)
+	testing.expect_value(t, w.selection_pane.cursor, deck.body_field(s).info.id)
 	changed, handled := selection_pane_action(w, row_body, .Local)
 	testing.expect(t, handled && changed)
-	testing.expect_value(t, w.box.selected, s.body.info.id)
+	testing.expect_value(t, w.box.selected, deck.body_field(s).info.id)
 
 	// Ctrl+Space toggles multi-select on the focused row; Shift+Space extends range
 	// (both via keymap actions and via Space activation with modifier state).
 	testing.expect(t, window_focus_change(w, {id = row_title, entered = true}))
-	testing.expect_value(t, w.selection_pane.cursor, s.title.info.id)
+	testing.expect_value(t, w.selection_pane.cursor, deck.title_field(s).info.id)
 	testing.expect(t, keyboard_action(w, {name = "selection_pane.toggle_select", source = .Key, origin = .Local}))
 	testing.expect_value(t, len(selected_objects(w)), 2)
-	testing.expect(t, object_selected(w, s.body.info.id) && object_selected(w, s.title.info.id))
+	testing.expect(t, object_selected(w, deck.body_field(s).info.id) && object_selected(w, deck.title_field(s).info.id))
 	w.selection_pane.test_mods = sdlhost.Key_Mods{.Ctrl}
 	act_c, act_h := selection_pane_action(w, row_title, .Local)
 	testing.expect(t, act_h && act_c)
@@ -454,15 +454,15 @@ test_selection_pane_f6_and_keyboard_navigation :: proc(t: ^testing.T) {
 	s = deck.slide_by_id(&f.doc, w.selected)
 	vis: [8]dagda.Object_Id
 	testing.expect_value(t, selection_pane_visible_objects(s, vis[:]), 3)
-	testing.expect_value(t, vis[1], s.title.info.id)
-	testing.expect_value(t, vis[2], s.body.info.id)
+	testing.expect_value(t, vis[1], deck.title_field(s).info.id)
+	testing.expect_value(t, vis[2], deck.body_field(s).info.id)
 
 	// Shift+Down extends selection from the focused row.
 	testing.expect(t, selection_pane_select_object(w, rect1, {}))
 	testing.expect(t, window_focus_change(w, {id = row_rect, entered = true}))
 	testing.expect(t, navigation_key(w, .Down, {.Shift}, false, .Local))
 	testing.expect_value(t, len(selected_objects(w)), 2)
-	testing.expect(t, object_selected(w, rect1) && object_selected(w, s.title.info.id))
+	testing.expect(t, object_selected(w, rect1) && object_selected(w, deck.title_field(s).info.id))
 
 	// Next F6 goes to Rail (blurs Selection Pane); Shift+F6 returns; Escape goes to Canvas.
 	testing.expect(t, keyboard_action(w, {name = "region.next", source = .Key, origin = .Local}))

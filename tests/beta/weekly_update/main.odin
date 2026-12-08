@@ -357,8 +357,8 @@ reimport_check :: proc(orig_vdeck_path, pptx_path: string) -> int {
 		so := deck.slide_by_id(&orig, o_order[idx])
 		si := deck.slide_by_id(&imported, i_order[idx])
 		names := [3]string{"title", "body", "notes"}
-		fo := [3]^deck.Field{&so.title, &so.body, &so.notes}
-		fi := [3]^deck.Field{&si.title, &si.body, &si.notes}
+		fo := [3]^deck.Field{deck.title_field(so), deck.body_field(so), &so.notes}
+		fi := [3]^deck.Field{deck.title_field(si), deck.body_field(si), &si.notes}
 		for f in 0 ..< 3 {
 			if string(fo[f].text) != string(fi[f].text) {
 				fmt.eprintf("slide %d %s text mismatch:\n  want: %q\n  got:  %q\n", idx + 1, names[f], string(fo[f].text), string(fi[f].text))

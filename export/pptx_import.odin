@@ -321,6 +321,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 	defer if rels != nil { xml.destroy(rels) }
 	has_placeholder := false
 	title_locked, body_locked := false, false
+	seen_title, seen_body := false, false
 	for el in doc.elements {
 		if xml_name(el.ident) != "spTree" { continue }
 		for child in el.value {
@@ -387,15 +388,37 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
+					ph_kind: deck.Placeholder_Type
 					switch xml_attr(doc, ph,"type") {
-					case "title","ctrTitle": f = &s.title
-					case "body","subTitle","obj","": f = &s.body
+					case "title","ctrTitle": f, ph_kind = deck.title_field(s), .Title
+					case "body": f, ph_kind = deck.body_field(s), .Body
+					case "subTitle": f, ph_kind = deck.body_field(s), .Subtitle
+					case "obj","": f, ph_kind = deck.body_field(s), .Object
 					case: continue
 					}
+					// The first title and the first body-like placeholder are the
+					// slide's own title and body; each further one keeps its text
+					// as a placeholder of its own.
+					seen := f == deck.title_field(s) ? &seen_title : &seen_body
+					if seen^ {
+						ph_index := u32(0)
+						if v, ok := strconv.parse_int(xml_attr(doc, ph, "idx")); ok && v >= 0 && v <= int(max(u32)) { ph_index = u32(v) }
+						if !placed {
+							m, l := deck.slide_master_layout(d, s)
+							rect = deck.layout_placeholder_rect(m, l, ph_kind, ph_index)
+						}
+						extra, e := deck.append_placeholder(d, s, ph_kind, ph_index, rect, placed)
+						if e == .Deck_Full { continue }
+						if e != .None || !import_text_body(doc, tx, &extra.field, d.allocator, &d.fonts) { return false }
+						extra.locked = locked
+						has_placeholder = true
+						continue
+					}
+					seen^ = true
 					has_placeholder = true
 					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
 					// Applied after the loop, since a locked placeholder cannot be restacked.
-					if f == &s.title { title_locked = locked } else { body_locked = locked }
+					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
 				} else if !import_graphic(doc, id, rect, d, s, locked) {
 					// Some producers attach an empty text body to a graphic.
 					return false
@@ -404,14 +427,14 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 		}
 		break
 	}
-	s.title_meta.locked, s.body_meta.locked = title_locked, body_locked
+	deck.title_ph(s).locked, deck.body_ph(s).locked = title_locked, body_locked
 	if !has_placeholder {
 		s.layout = .Blank
 		s.layout_id = deck.layout_id_for_preset(d, .Blank)
-		s.title_meta.present = len(s.title.text) > 0
-		s.title_meta.has_rect = true
-		s.body_meta.present = len(s.body.text) > 0
-		s.body_meta.has_rect = true
+		deck.title_ph(s).present = len(deck.title_field(s).text) > 0
+		deck.title_ph(s).has_rect = true
+		deck.body_ph(s).present = len(deck.body_field(s).text) > 0
+		deck.body_ph(s).has_rect = true
 	}
 	return true
 }
@@ -433,12 +456,12 @@ import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, a
 			field = &slide.notes
 		} else {
 			switch kind {
-			case "title", "ctrTitle": field = &slide.title
-			case "body", "subTitle", "obj", "": field = &slide.body
+			case "title", "ctrTitle": field = deck.title_field(slide)
+			case "body", "subTitle", "obj", "": field = deck.body_field(slide)
 			case: continue
 			}
 		}
-		seen := field == &slide.title ? &seen_title : &seen_body
+		seen := field == deck.title_field(slide) ? &seen_title : &seen_body
 		if seen^ { continue }
 		seen^ = true
 		if !import_text_body(d, tx, field, alloc,fonts) { return false }

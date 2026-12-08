@@ -45,7 +45,7 @@ collect_slide_pictures :: proc(s: ^Slide, used: ^map[Image_Hash]bool) {
 			used^[sh.image] = true
 		}
 	}
-	for ph in s.extra_placeholders {
+	for ph in extra_placeholders(s) {
 		if ph.kind == .Picture && ph.has_image && ph.image != {} {
 			used^[ph.image] = true
 		}

@@ -16,7 +16,7 @@ group_edits_keep_ids_order_and_other_authors_work :: proc(t: ^testing.T) {
 	testing.expect(t, deck.commit(&d, {box, b.field.revision}, "Credit", PERSON).changed)
 	shape, err := deck.insert_shape(&d, s.id, {kind = .Ellipse, rect = deck.DEFAULT_TITLE_RECT}, PERSON)
 	testing.expect_value(t, err, deck.Error.None)
-	ids := [3]dagda.Object_Id{s.title.info.id, box, shape}
+	ids := [3]dagda.Object_Id{deck.title_field(s).info.id, box, shape}
 	before := deck.history_len(&d)
 	testing.expect(t, deck.group_format(&d, s.id, ids[:], {bit = deck.BOLD, enabled = true}, PERSON).changed)
 	testing.expect_value(t, deck.history_len(&d), before + 1)
@@ -27,10 +27,10 @@ group_edits_keep_ids_order_and_other_authors_work :: proc(t: ^testing.T) {
 	// A changed member refuses the whole undo, including the untouched title.
 	testing.expect(t, deck.commit(&d, {box, b.field.revision}, "Agent edit", PEER).changed)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.Undo_Conflict)
-	testing.expect_value(t, deck.style_at(s.title.format, 0), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.title_field(s).format, 0), deck.BOLD)
 	testing.expect_value(t, deck.undo(&d, PEER).err, deck.Error.None)
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
-	testing.expect_value(t, deck.style_at(s.title.format, 0), u8(0))
+	testing.expect_value(t, deck.style_at(deck.title_field(s).format, 0), u8(0))
 	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
 
 	testing.expect(t, deck.group_delete(&d, s.id, ids[:], PERSON).changed)

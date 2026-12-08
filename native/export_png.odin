@@ -148,11 +148,11 @@ PNG_Render_Context :: struct {
 	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4]dagda.Canvas_Element,
 	graphics:      [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic,
 	images:        [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
-	label_styles:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Label_Style_Entry,
-	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Styled_Text_Entry,
-	text_families: [2 + deck.MAX_SLIDE_SHAPES]dagda.Text_Family_Entry,
-	spans:         [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Style_Span,
-	aligns:        [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Paragraph_Align,
+	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Label_Style_Entry,
+	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Styled_Text_Entry,
+	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Text_Family_Entry,
+	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS][dynamic]dagda.Text_Style_Span,
+	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
 }
@@ -173,7 +173,7 @@ png_render_context_destroy :: proc(ctx: ^PNG_Render_Context) {
 @(private = "file")
 png_pick_text_mask :: proc(s: ^deck.Slide, bg: dagda.Object_Id) -> dagda.Object_Id {
 	taken :: proc(s: ^deck.Slide, bg, id: dagda.Object_Id) -> bool {
-		if id == 0 || id == bg || id == s.title.info.id || id == s.body.info.id { return true }
+		if id == 0 || id == bg || deck.placeholder_by_id(s, id) != nil { return true }
 		for sh in s.shapes { if sh.id == id { return true } }
 		for &box in s.boxes { if box.live && box.field.info.id == id { return true } }
 		return false
@@ -193,7 +193,7 @@ png_pick_text_mask :: proc(s: ^deck.Slide, bg: dagda.Object_Id) -> dagda.Object_
 png_pick_bg_id :: proc(s: ^deck.Slide) -> dagda.Object_Id {
 	candidate := dagda.Object_Id(1)
 	for {
-		collision := candidate == s.title.info.id || candidate == s.body.info.id
+		collision := deck.placeholder_by_id(s, candidate) != nil
 		if !collision {
 			for sh in s.shapes {
 				if sh.id == candidate {
@@ -273,8 +273,8 @@ export_slide_png_bytes :: proc(
 		doc             = doc,
 		slide           = slide_id,
 		sheet_id        = bg_id,
-		title_id        = s.title.info.id,
-		body_id         = s.body.info.id,
+		title_id        = deck.title_field(s).info.id,
+		body_id         = deck.body_field(s).info.id,
 		box_mask        = 0,
 		align_storage   = ctx.aligns[:],
 		picture_scale   = f32(resolved.width) / PRESENT_CANVAS_SIZE.width,

@@ -12,6 +12,8 @@ EDIT_SET_RECT :: "set_rect"
 EDIT_SET_HIDDEN :: "set_hidden"
 // Capacity of the original text-and-box discovery table.
 MAX_EDITS :: 26 * deck.MAX_SLIDES
+// Edits advertised for each placeholder after a slide's title and body.
+PLACEHOLDER_EDIT_COUNT :: 3 + len(FORMAT_EDITS)
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -82,8 +84,8 @@ advertise_fields :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on:
 	text_at, extra_at := 0, boxes
 	for slide_id in order[:n] {
 		slide := deck.slide_by_id(d, slide_id)
-		for field in ([2]^deck.Field{&slide.title, &slide.body}) {
-			if field == &slide.body && body_on != 0 && slide_id != body_on {
+		for field in ([2]^deck.Field{deck.title_field(slide), deck.body_field(slide)}) {
+			if field == deck.body_field(slide) && body_on != 0 && slide_id != body_on {
 				continue
 			}
 			edits[text_at] = {object_id = field.info.id, edit = EDIT_REPLACE_TEXT, argument = .Text}
@@ -96,8 +98,8 @@ advertise_fields :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on:
 	}
 	for id in order[:n] {
 		s := deck.slide_by_id(d,id)
-		for f in ([3]^deck.Field{&s.title,&s.body,&s.notes}) {
-			if f==&s.body && body_on!=0 && body_on!=id { continue }
+		for f in ([3]^deck.Field{deck.title_field(s),deck.body_field(s),&s.notes}) {
+			if f==deck.body_field(s) && body_on!=0 && body_on!=id { continue }
 			for name in FORMAT_EDITS {
 				edits[extra_at] = {object_id=f.info.id,edit=name,argument=.Text}
 				extra_at+=1
@@ -125,13 +127,25 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_REPLACE_ALL,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_SET_HIDDEN,argument=.Text},
 				{object_id = dagda.Object_Id(slide.id), edit = "insert_text_box", argument = .Rect},
-				{object_id = slide.title.info.id, edit = "restack", argument = .Text},
-				{object_id = slide.body.info.id, edit = "restack", argument = .Text},
+				{object_id = deck.title_field(slide).info.id, edit = "restack", argument = .Text},
+				{object_id = deck.body_field(slide).info.id, edit = "restack", argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
 			// The window offers the deck's guide edits on the slide it shows.
 			if body_on != 0 {
 				for name in GUIDE_EDITS {
 					edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = name, argument = .Text}
+					extra_at += 1
+				}
+			}
+			// Further placeholders edit like the body: text, rectangle,
+			// character and paragraph formatting, and stacking order.
+			for ph in deck.extra_placeholders(slide) {
+				for op in ([3]Shape_Edit{{EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {"restack", .Text}}) {
+					edits[extra_at] = {object_id = ph.field.info.id, edit = op.name, argument = op.argument}
+					extra_at += 1
+				}
+				for name in FORMAT_EDITS {
+					edits[extra_at] = {object_id = ph.field.info.id, edit = name, argument = .Text}
 					extra_at += 1
 				}
 			}
@@ -165,7 +179,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
 	max_edits := 26*b.d.count + (1 + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
-	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*deck.live_box_count(s) }
+	for id in b.d.order[:b.d.count] {
+		s := deck.slide_by_id(b.d, id)
+		max_edits += 10*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s))
+	}
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
 	} else {

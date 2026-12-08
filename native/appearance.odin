@@ -449,7 +449,7 @@ step_font_size :: proc(w: ^Window, grow: bool, actor: deck.Actor) -> bool {
 	c := lo == hi ? caret_character(w, f, lo) : deck.character_at(f.format, lo)
 	size := int(c.size)
 	if size == 0 {
-		size = box != nil ? int(box.default_size != 0 ? box.default_size : 2200) : shape != nil ? int(deck.shape_text_points(shape)) * 100 : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
+		size = box != nil ? int(box.default_size != 0 ? box.default_size : 2200) : shape != nil ? int(deck.shape_text_points(shape)) * 100 : f == deck.title_field(s) ? 3600 : f == &s.notes ? 1200 : 2200
 	}
 	c.size = u16(clamp(size+step*100, 100, 40000))
 	if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Size, value = c}, actor).changed }

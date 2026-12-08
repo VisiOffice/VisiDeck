@@ -14,7 +14,7 @@ test_find_order_slides_layers_and_notes :: proc(t: ^testing.T) {
 	s1 := deck.slide_by_id(&d, order[0])
 	s2 := deck.slide_by_id(&d, order[1])
 
-	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s1, &s1.body)), "alpha body", PERSON).changed)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), "alpha body", PERSON).changed)
 	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s1, &s1.notes)), "alpha notes", PERSON).changed)
 	box_id, berr := deck.insert_text_box(&d, s1.id, {1_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
 	testing.expect_value(t, berr, deck.Error.None)
@@ -30,13 +30,13 @@ test_find_order_slides_layers_and_notes :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(matches), 6)
 
 	// Slide 1: title -> body -> text box -> notes, then Slide 2: title -> notes.
-	testing.expect_value(t, matches[0].field, s1.title.info.id)
+	testing.expect_value(t, matches[0].field, deck.title_field(s1).info.id)
 	testing.expect_value(t, matches[0].is_notes, false)
-	testing.expect_value(t, matches[1].field, s1.body.info.id)
+	testing.expect_value(t, matches[1].field, deck.body_field(s1).info.id)
 	testing.expect_value(t, matches[2].field, box_id)
 	testing.expect_value(t, matches[3].field, s1.notes.info.id)
 	testing.expect_value(t, matches[3].is_notes, true)
-	testing.expect_value(t, matches[4].field, s2.title.info.id)
+	testing.expect_value(t, matches[4].field, deck.title_field(s2).info.id)
 	testing.expect_value(t, matches[5].field, s2.notes.info.id)
 	testing.expect_value(t, matches[5].is_notes, true)
 
@@ -46,8 +46,8 @@ test_find_order_slides_layers_and_notes :: proc(t: ^testing.T) {
 	count = deck.find_matches(&d, "alpha", {}, &matches)
 	testing.expect_value(t, count, 6)
 	testing.expect_value(t, matches[0].field, box_id)
-	testing.expect_value(t, matches[1].field, s1.title.info.id)
-	testing.expect_value(t, matches[2].field, s1.body.info.id)
+	testing.expect_value(t, matches[1].field, deck.title_field(s1).info.id)
+	testing.expect_value(t, matches[2].field, deck.body_field(s1).info.id)
 	testing.expect_value(t, matches[3].field, s1.notes.info.id)
 }
 
@@ -111,12 +111,12 @@ test_replace_match_preserves_formatting_and_inherits_first_char :: proc(t: ^test
 
 	res := deck.replace_match(&d, matches[0], "presentation", PERSON)
 	testing.expect(t, res.changed)
-	testing.expect_value(t, string(s1.title.text), "Hello presentation today")
+	testing.expect_value(t, string(deck.title_field(s1).text), "Hello presentation today")
 	// "Hello" stays italic, "presentation" takes 'w's bold style, "today" stays underlined.
-	testing.expect_value(t, deck.style_at(s1.title.format, 0), deck.ITALIC)
-	testing.expect_value(t, deck.style_at(s1.title.format, 6), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.title.format, 17), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.title.format, 19), deck.UNDERLINE)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 0), deck.ITALIC)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 6), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 17), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 19), deck.UNDERLINE)
 }
 
 @(test)
@@ -130,10 +130,10 @@ test_replace_all_single_undo_preserves_formatting_and_origin :: proc(t: ^testing
 	s2 := deck.slide_by_id(&d, order[1])
 
 	// Formatted body on slide 1 with two paragraphs, centered second paragraph, and bold "alpha".
-	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s1, &s1.body)), "first alpha\nsecond alpha end", PERSON).changed)
-	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, &s1.body)), {start = 6, end = 11, bit = deck.BOLD, enabled = true}, PERSON).changed)
-	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, &s1.body)), {start = 12, end = 28, align = .Center}, PERSON).changed)
-	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, &s1.body)), {start = 25, end = 28, bit = deck.ITALIC, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), "first alpha\nsecond alpha end", PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), {start = 6, end = 11, bit = deck.BOLD, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), {start = 12, end = 28, align = .Center}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), {start = 25, end = 28, bit = deck.ITALIC, enabled = true}, PERSON).changed)
 
 	// Text box on slide 1 and speaker notes on slide 2.
 	box_id, _ := deck.insert_text_box(&d, s1.id, {1_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
@@ -159,35 +159,35 @@ test_replace_all_single_undo_preserves_formatting_and_origin :: proc(t: ^testing
 	testing.expect(t, has_info)
 	testing.expect_value(t, info.actor, AGENT)
 
-	testing.expect_value(t, string(s1.title.text), "beta one")
-	testing.expect_value(t, string(s1.body.text), "first beta\nsecond beta end")
-	testing.expect_value(t, deck.style_at(s1.body.format, 6), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.body.format, 9), deck.BOLD)
-	testing.expect_value(t, deck.alignment_at(s1.body.format, 0), dagda.Label_H_Align.Left)
-	testing.expect_value(t, deck.alignment_at(s1.body.format, 1), dagda.Label_H_Align.Center)
-	testing.expect_value(t, deck.style_at(s1.body.format, 23), deck.ITALIC)
+	testing.expect_value(t, string(deck.title_field(s1).text), "beta one")
+	testing.expect_value(t, string(deck.body_field(s1).text), "first beta\nsecond beta end")
+	testing.expect_value(t, deck.style_at(deck.body_field(s1).format, 6), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.body_field(s1).format, 9), deck.BOLD)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s1).format, 0), dagda.Label_H_Align.Left)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s1).format, 1), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.style_at(deck.body_field(s1).format, 23), deck.ITALIC)
 	bsnap2, _ := deck.snapshot(&d, box_id)
 	testing.expect_value(t, bsnap2.text, "box beta")
-	testing.expect_value(t, string(s2.title.text), "beta two")
+	testing.expect_value(t, string(deck.title_field(s2).text), "beta two")
 	testing.expect_value(t, string(s2.notes.text), "notes beta")
 
 	// ONE undo reverses all 6 replacements and restores original formatting.
 	ures := deck.undo(&d, PERSON)
 	testing.expect_value(t, ures.err, deck.Error.None)
 	testing.expect_value(t, deck.history_len(&d), history_before)
-	testing.expect_value(t, string(s1.title.text), "Alpha one")
-	testing.expect_value(t, string(s1.body.text), "first alpha\nsecond alpha end")
-	testing.expect_value(t, deck.style_at(s1.body.format, 6), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.body.format, 25), deck.ITALIC)
+	testing.expect_value(t, string(deck.title_field(s1).text), "Alpha one")
+	testing.expect_value(t, string(deck.body_field(s1).text), "first alpha\nsecond alpha end")
+	testing.expect_value(t, deck.style_at(deck.body_field(s1).format, 6), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.body_field(s1).format, 25), deck.ITALIC)
 	bsnap3, _ := deck.snapshot(&d, box_id)
 	testing.expect_value(t, bsnap3.text, "box alpha")
-	testing.expect_value(t, string(s2.title.text), "Alpha two")
+	testing.expect_value(t, string(deck.title_field(s2).text), "Alpha two")
 	testing.expect_value(t, string(s2.notes.text), "notes alpha")
 
 	// ONE redo reapplies all 6 replacements.
 	rres := deck.redo(&d, PERSON)
 	testing.expect_value(t, rres.err, deck.Error.None)
-	testing.expect_value(t, string(s1.title.text), "beta one")
+	testing.expect_value(t, string(deck.title_field(s1).text), "beta one")
 	testing.expect_value(t, string(s2.notes.text), "notes beta")
 
 	// If a peer edits one of the affected fields, undo is refused cleanly.
@@ -195,7 +195,7 @@ test_replace_all_single_undo_preserves_formatting_and_origin :: proc(t: ^testing
 	conflict := deck.undo(&d, PERSON)
 	testing.expect_value(t, conflict.err, deck.Error.Undo_Conflict)
 	testing.expect_value(t, string(s2.notes.text), "peer edit")
-	testing.expect_value(t, string(s1.title.text), "beta one")
+	testing.expect_value(t, string(deck.title_field(s1).text), "beta one")
 }
 
 @(test)
@@ -206,18 +206,18 @@ test_replace_all_then_align_survives_save_reload :: proc(t: ^testing.T) {
 
 	order, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, order[1])
-	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "alpha\nsecond", PERSON).changed)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, deck.body_field(s))), "alpha\nsecond", PERSON).changed)
 
 	// Center paragraph 0 -> Replace All -> right-align paragraph 1 -> save -> reload.
-	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, &s.body)), {start = 0, end = 5, align = .Center}, PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, deck.body_field(s))), {start = 0, end = 5, align = .Center}, PERSON).changed)
 	n, rres := deck.replace_all(&d, "alpha", "beta", {}, PERSON)
 	testing.expect_value(t, rres.err, deck.Error.None)
 	testing.expect_value(t, n, 1)
-	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, &s.body)), {start = 5, end = 11, align = .Right}, PERSON).changed)
-	testing.expect_value(t, deck.alignment_at(s.body.format, 0), dagda.Label_H_Align.Center)
-	testing.expect_value(t, deck.alignment_at(s.body.format, 1), dagda.Label_H_Align.Right)
-	testing.expect_value(t, len(s.body.format.paragraphs), 2)
-	testing.expect_value(t, len(s.body.format.aligns), 2)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, deck.body_field(s))), {start = 5, end = 11, align = .Right}, PERSON).changed)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 0), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 1), dagda.Label_H_Align.Right)
+	testing.expect_value(t, len(deck.body_field(s).format.paragraphs), 2)
+	testing.expect_value(t, len(deck.body_field(s).format.aligns), 2)
 
 	data, serr := deck.save(&d)
 	testing.expect_value(t, serr, deck.Codec_Error.None)
@@ -228,8 +228,8 @@ test_replace_all_then_align_survives_save_reload :: proc(t: ^testing.T) {
 	defer deck.destroy(&reloaded)
 	o2, _ := deck.slide_order(&reloaded)
 	s2 := deck.slide_by_id(&reloaded, o2[1])
-	testing.expect_value(t, deck.alignment_at(s2.body.format, 0), dagda.Label_H_Align.Center)
-	testing.expect_value(t, deck.alignment_at(s2.body.format, 1), dagda.Label_H_Align.Right)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s2).format, 0), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s2).format, 1), dagda.Label_H_Align.Right)
 }
 
 @(test)
@@ -240,7 +240,7 @@ test_replace_all_preserves_full_paragraph_styles :: proc(t: ^testing.T) {
 
 	order, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, order[1])
-	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "alpha item\nsecond alpha", PERSON).changed)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, deck.body_field(s))), "alpha item\nsecond alpha", PERSON).changed)
 
 	p0_style := deck.Paragraph_Style{
 		mask         = deck.PARA_MASK_ALL,
@@ -261,23 +261,23 @@ test_replace_all_preserves_full_paragraph_styles :: proc(t: ^testing.T) {
 		level        = 1,
 		line_spacing = 1500,
 	}
-	s.body.format.paragraphs.allocator = d.allocator
-	s.body.format.aligns.allocator = d.allocator
-	testing.expect(t, deck.add_paragraph_style(&s.body.format, 0, p0_style))
-	testing.expect(t, deck.add_paragraph_style(&s.body.format, 1, p1_style))
+	deck.body_field(s).format.paragraphs.allocator = d.allocator
+	deck.body_field(s).format.aligns.allocator = d.allocator
+	testing.expect(t, deck.add_paragraph_style(&deck.body_field(s).format, 0, p0_style))
+	testing.expect(t, deck.add_paragraph_style(&deck.body_field(s).format, 1, p1_style))
 
 	// Replace All with a multiline replacement on paragraph 0 and single-line on paragraph 1.
 	n, rres := deck.replace_all(&d, "alpha", "beta\ngamma", {}, PERSON)
 	testing.expect_value(t, rres.err, deck.Error.None)
 	testing.expect_value(t, n, 2)
-	testing.expect_value(t, string(s.body.text), "beta\ngamma item\nsecond beta\ngamma")
-	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 0), p0_style)
-	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 1), p0_style)
-	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 2), p1_style)
-	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 3), p1_style)
-	testing.expect_value(t, len(s.body.format.aligns), 2)
-	testing.expect_value(t, deck.alignment_at(s.body.format, 2), dagda.Label_H_Align.Right)
-	testing.expect_value(t, deck.alignment_at(s.body.format, 3), dagda.Label_H_Align.Right)
+	testing.expect_value(t, string(deck.body_field(s).text), "beta\ngamma item\nsecond beta\ngamma")
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 0), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 1), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 2), p1_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 3), p1_style)
+	testing.expect_value(t, len(deck.body_field(s).format.aligns), 2)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 2), dagda.Label_H_Align.Right)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 3), dagda.Label_H_Align.Right)
 
 	data, serr := deck.save(&d)
 	testing.expect_value(t, serr, deck.Codec_Error.None)
@@ -287,8 +287,8 @@ test_replace_all_preserves_full_paragraph_styles :: proc(t: ^testing.T) {
 	defer deck.destroy(&reloaded)
 	o2, _ := deck.slide_order(&reloaded)
 	s2 := deck.slide_by_id(&reloaded, o2[1])
-	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 0), p0_style)
-	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 1), p0_style)
-	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 2), p1_style)
-	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 3), p1_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s2).format, 0), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s2).format, 1), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s2).format, 2), p1_style)
+	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s2).format, 3), p1_style)
 }

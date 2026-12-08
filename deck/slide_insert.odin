@@ -20,12 +20,12 @@ Slide_State :: struct {
 
 slide_state :: proc(s: ^Slide) -> Slide_State {
 	return {
-		title               = field_hash(&s.title),
-		body                = field_hash(&s.body),
+		title               = field_hash(title_field(s)),
+		body                = field_hash(body_field(s)),
 		notes               = field_hash(&s.notes),
 		shapes              = object_hash(s),
-		title_rect          = s.title.rect,
-		body_rect           = s.body.rect,
+		title_rect          = title_field(s).rect,
+		body_rect           = body_field(s).rect,
 		layout              = s.layout,
 		layout_id           = s.layout_id,
 		hidden              = s.hidden,
@@ -33,8 +33,8 @@ slide_state :: proc(s: ^Slide) -> Slide_State {
 		background          = s.background,
 		has_footer_override = s.has_footer_override,
 		footer_hash         = s.has_footer_override ? header_footer_hash(s.footer) : 0,
-		title_meta          = s.title_meta,
-		body_meta           = s.body_meta,
+		title_meta          = placeholder_meta(title_ph(s)),
+		body_meta           = placeholder_meta(body_ph(s)),
 	}
 }
 
@@ -90,7 +90,7 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 	unordered_remove(&deck.deleted, i)
 	// Pre-delete targets stay stale. Earlier text edits can still
 	// be undone against the restored incarnation of each field.
-	for field in ([3]^Field{&slide.title, &slide.body, &slide.notes}) {
+	for field in ([3]^Field{title_field(slide), body_field(slide), &slide.notes}) {
 		rebase_history(deck, field.info.id, field.revision, deck.revision)
 		field.revision = deck.revision
 	}
@@ -99,7 +99,8 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 		rebase_history(deck, box.field.info.id, box.field.revision, deck.revision)
 		box.field.revision = deck.revision
 	}
-	for &ph in slide.extra_placeholders {
+	for &ph in extra_placeholders(slide) {
+		rebase_history(deck, ph.field.info.id, ph.field.revision, deck.revision)
 		ph.field.revision = deck.revision
 	}
 	return slide
@@ -107,21 +108,7 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 
 free_removed_slide :: proc(deck: ^Deck, slide: Slide) {
 	local := slide
-	free_text_boxes(&local, deck.allocator)
-	for sh in slide.shapes { free_shape(sh, deck.allocator) }
-	delete(slide.shapes)
-	for ph in slide.extra_placeholders { free_slide_placeholder(ph, deck.allocator) }
-	delete(slide.extra_placeholders)
-	free_header_footer(slide.footer, deck.allocator)
-	for field in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(field.format) }
-	delete(slide.title.text, deck.allocator)
-	delete(slide.body.text, deck.allocator)
-	delete(slide.notes.text, deck.allocator)
-	delete(slide.title_name, deck.allocator)
-	delete(slide.body_name, deck.allocator)
-	delete(slide.unknown_ext, deck.allocator)
-	delete(slide.title_ext, deck.allocator)
-	delete(slide.body_ext, deck.allocator)
+	free_slide_contents(&local, deck.allocator)
 }
 
 undo_insert :: proc(d: ^Deck, index: int, actor: Actor) -> Undo_Result {
@@ -133,8 +120,8 @@ undo_insert :: proc(d: ^Deck, index: int, actor: Actor) -> Undo_Result {
 	}
 	// A peer can still hold a redo against a field even after this author
 	// abandons the insertion. Keep its IDs reserved after freeing its data.
-	ids := [?]u64{u64(id), u64(s.title.info.id), u64(s.body.info.id), u64(s.notes.info.id)}
-	extra_n := len(ids) + len(s.extra_placeholders)
+	ids := [?]u64{u64(id), u64(title_field(s).info.id), u64(body_field(s).info.id), u64(s.notes.info.id)}
+	extra_n := len(ids) + len(extra_placeholders(s))
 	if d.retired_ids == nil {
 		reserved, err := make(map[u64]bool, extra_n, d.allocator)
 		if err != nil { return {err=.Alloc_Failed} }
@@ -143,8 +130,8 @@ undo_insert :: proc(d: ^Deck, index: int, actor: Actor) -> Undo_Result {
 		return {err=.Alloc_Failed}
 	}
 	extra_ids: [MAX_PLACEHOLDERS]u64
-	extra_count := min(len(s.extra_placeholders), MAX_PLACEHOLDERS)
-	for i in 0..<extra_count { extra_ids[i] = u64(s.extra_placeholders[i].field.info.id) }
+	extra_count := min(len(extra_placeholders(s)), MAX_PLACEHOLDERS)
+	for i in 0..<extra_count { extra_ids[i] = u64(extra_placeholders(s)[i].field.info.id) }
 	if err := detach_slide(d, s); err != .None { return {err=err} }
 	for reserved in ids { d.retired_ids[reserved] = true }
 	for reserved in extra_ids[:extra_count] { d.retired_ids[reserved] = true }

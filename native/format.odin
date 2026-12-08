@@ -38,7 +38,7 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 	}
 	preview:=w.appearance.preview
 	if preview.id!=0 && preview.property==.Text && preview.start<preview.end {
-		if preview.id==id || (slot==0 && !w.presenting && preview.id==deck.slide_by_id(w.doc,w.selected).title.info.id) || preview.id~w.thumbs.mask==id {
+		if preview.id==id || (slot==0 && !w.presenting && preview.id==deck.title_field(deck.slide_by_id(w.doc,w.selected)).info.id) || preview.id~w.thumbs.mask==id {
 			append(spans,dagda.Text_Style_Span{preview.start,preview.end,{color=preview.color}})
 		}
 	}

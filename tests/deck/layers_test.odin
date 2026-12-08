@@ -17,8 +17,8 @@ legacy_objects_and_independent_boxes_round_trip :: proc(t: ^testing.T) {
 	// Build a genuine v7 file with one shape on slide 0; v7's graphic
 	// inventory was followed by the two placeholders implicitly.
 	base_v2 := build_doc_v2({
-		{u64(s.id), u64(s.title.info.id), "Photo", u64(s.body.info.id), ""},
-		{u64(d.order[1]), u64(deck.slide_by_id(&d, d.order[1]).title.info.id), "End", u64(deck.slide_by_id(&d, d.order[1]).body.info.id), ""},
+		{u64(s.id), u64(deck.title_field(s).info.id), "Photo", u64(deck.body_field(s).info.id), ""},
+		{u64(d.order[1]), u64(deck.title_field(deck.slide_by_id(&d, d.order[1])).info.id), "End", u64(deck.body_field(deck.slide_by_id(&d, d.order[1])).info.id), ""},
 	})
 	defer delete(base_v2)
 	base_v9 := scenario.default_v9(base_v2, {0, 1}, true)
@@ -36,7 +36,7 @@ legacy_objects_and_independent_boxes_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&d, v7), deck.Codec_Error.None)
 	s = deck.slide_by_id(&d, d.order[0])
 	testing.expect_value(t, deck.layer_id(s, 0), shape)
-	testing.expect_value(t, deck.layer_id(s, 1), s.title.info.id)
+	testing.expect_value(t, deck.layer_id(s, 1), deck.title_field(s).info.id)
 	box, added := deck.insert_text_box(&d, s.id, r, PERSON)
 	testing.expect_value(t, added, deck.Error.None)
 	b := deck.text_box(s, box)

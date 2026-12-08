@@ -15,13 +15,13 @@ test_find_bar_open_cache_highlights_and_wrap :: proc(t: ^testing.T) {
 	s1 := deck.slide_by_id(&f.doc, order[0])
 	s2 := deck.slide_by_id(&f.doc, order[1])
 
-	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, &s1.body)), "quarterly plan and plan two", PERSON).changed)
+	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, deck.body_field(s1))), "quarterly plan and plan two", PERSON).changed)
 	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, &s1.notes)), "notes plan here", PERSON).changed)
 	box_id, berr := deck.insert_text_box(&f.doc, s1.id, {1_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
 	testing.expect_value(t, berr, deck.Error.None)
 	bsnap, _ := deck.snapshot(&f.doc, box_id)
 	testing.expect(t, deck.commit(&f.doc, deck.target_of(bsnap), "box plan", PERSON).changed)
-	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s2, &s2.title)), "Slide two Plan", PERSON).changed)
+	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s2, deck.title_field(s2))), "Slide two Plan", PERSON).changed)
 
 	// Closed find bar emits zero bar height and zero highlight spans.
 	window_canvas(w)
@@ -122,8 +122,8 @@ test_find_replace_and_replace_all_undo_and_options :: proc(t: ^testing.T) {
 	s1 := deck.slide_by_id(&f.doc, order[0])
 	s2 := deck.slide_by_id(&f.doc, order[1])
 
-	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, &s1.title)), "Plan planning plan", PERSON).changed)
-	testing.expect(t, deck.edit_format(&f.doc, deck.target_of(deck.field_snapshot(s1, &s1.title)), {start = 0, end = 4, bit = deck.BOLD, enabled = true}, PERSON).changed)
+	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, deck.title_field(s1))), "Plan planning plan", PERSON).changed)
+	testing.expect(t, deck.edit_format(&f.doc, deck.target_of(deck.field_snapshot(s1, deck.title_field(s1))), {start = 0, end = 4, bit = deck.BOLD, enabled = true}, PERSON).changed)
 	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s2, &s2.notes)), "slide two plan", PERSON).changed)
 
 	testing.expect(t, command_run(w, .Replace, .Local))
@@ -154,10 +154,10 @@ test_find_replace_and_replace_all_undo_and_options :: proc(t: ^testing.T) {
 	// Single Replace replaces bold "Plan" with "roadmap" keeping bold, and moves to next match.
 	changed, handled = find_action(w, find_id(w, FIND_ID_REPLACE_BTN), .Local)
 	testing.expect(t, changed && handled)
-	testing.expect_value(t, string(s1.title.text), "roadmap planning plan")
-	testing.expect_value(t, deck.style_at(s1.title.format, 0), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.title.format, 6), deck.BOLD)
-	testing.expect_value(t, deck.style_at(s1.title.format, 8), u8(0))
+	testing.expect_value(t, string(deck.title_field(s1).text), "roadmap planning plan")
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 0), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 6), deck.BOLD)
+	testing.expect_value(t, deck.style_at(deck.title_field(s1).format, 8), u8(0))
 	testing.expect_value(t, len(find_matches_slice(w)), 2)
 
 	// Replace All as Driver replaces remaining 2 matches in ONE undo step with Agent origin.
@@ -169,11 +169,11 @@ test_find_replace_and_replace_all_undo_and_options :: proc(t: ^testing.T) {
 	info, ok := deck.history_at(&f.doc, deck.history_len(&f.doc) - 1)
 	testing.expect(t, ok)
 	testing.expect_value(t, info.actor, AGENT)
-	testing.expect_value(t, string(s1.title.text), "roadmap planning roadmap")
+	testing.expect_value(t, string(deck.title_field(s1).text), "roadmap planning roadmap")
 	testing.expect_value(t, string(s2.notes.text), "slide two roadmap")
 
 	// Single undo reverts both Replace All changes at once.
 	testing.expect(t, window_undo(w))
-	testing.expect_value(t, string(s1.title.text), "roadmap planning plan")
+	testing.expect_value(t, string(deck.title_field(s1).text), "roadmap planning plan")
 	testing.expect_value(t, string(s2.notes.text), "slide two plan")
 }

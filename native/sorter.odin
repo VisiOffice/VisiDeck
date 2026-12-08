@@ -145,7 +145,7 @@ sorter_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	case .Press:
 		if !ev.has_target { return false }
 		s, f := deck.field_by_id(w.doc, ev.target_id)
-		if f == nil || f != &s.title {
+		if f == nil || f != deck.title_field(s) {
 			s, f = deck.field_by_id(w.doc, ev.target_id ~ w.thumbs.mask)
 			if f == nil || f != &s.notes { return false }
 		}

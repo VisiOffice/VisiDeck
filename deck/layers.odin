@@ -58,7 +58,7 @@ layer_count :: proc(s: ^Slide) -> int {
 layer_id :: proc(s: ^Slide, at: int) -> dagda.Object_Id {
 	if len(s.layers) != 0 { return s.layers[at] }
 	if at < len(s.shapes) { return s.shapes[at].id }
-	return at == len(s.shapes) ? s.title.info.id : s.body.info.id
+	return at == len(s.shapes) ? title_field(s).info.id : body_field(s).info.id
 }
 
 layer_index :: proc(s: ^Slide, id: dagda.Object_Id) -> int {
@@ -67,9 +67,10 @@ layer_index :: proc(s: ^Slide, id: dagda.Object_Id) -> int {
 }
 
 layer_visible :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
-	if s.layout == .Blank {
-		if id == s.title.info.id { return len(s.title.text) != 0 }
-		if id == s.body.info.id { return len(s.body.text) != 0 }
+	// An absent primary title or body is a stand-in, shown only once it has
+	// text. On a Blank slide the primary title and body show only with text.
+	for &ph in s.placeholders[:min(len(s.placeholders), FIRST_EXTRA_SLOT)] {
+		if ph.field.info.id == id && (!ph.present || s.layout == .Blank) { return len(ph.field.text) != 0 }
 	}
 	return true
 }
@@ -80,7 +81,7 @@ prepare_layers :: proc(s: ^Slide, alloc: mem.Allocator, extra: int) -> bool {
 	if reserve(&s.layers, n+extra) != nil { return false }
 	if len(s.layers) == 0 {
 		for sh in s.shapes { append(&s.layers, sh.id) }
-		append(&s.layers, s.title.info.id, s.body.info.id)
+		append(&s.layers, title_field(s).info.id, body_field(s).info.id)
 	}
 	return true
 }
@@ -125,7 +126,11 @@ clone_box :: proc(source: ^Text_Box, alloc: mem.Allocator) -> (box: Text_Box, er
 
 object_hash :: proc(s: ^Slide) -> u64 {
 	h := shape_list_hash(s.shapes[:])
-	h = (h ~ text_hash(s.title_name) ~ text_hash(s.body_name) ~ text_hash(s.unknown_ext) ~ text_hash(s.title_ext) ~ text_hash(s.body_ext)) * 1099511628211
+	h = (h ~ text_hash(s.unknown_ext)) * 1099511628211
+	// The primary title and body have their own text hashes in Slide_State.
+	for &ph in s.placeholders[:min(len(s.placeholders), FIRST_EXTRA_SLOT)] {
+		h = (h ~ text_hash(ph.name.bytes[:ph.name.length]) ~ text_hash(ph.unknown_ext)) * 1099511628211
+	}
 	for i in 0..<layer_count(s) {
 		id := layer_id(s, i)
 		h = (h ~ u64(id))*1099511628211
@@ -137,11 +142,11 @@ object_hash :: proc(s: ^Slide) -> u64 {
 			}
 		}
 	}
-	for &ph in s.extra_placeholders {
+	for &ph in extra_placeholders(s) {
 		h = (h ~ u64(ph.field.info.id) ~ u64(ph.kind) ~ (u64(ph.index) << 8))*1099511628211
 		h = (h ~ field_hash(&ph.field) ~ body_props_hash(ph.body_props))*1099511628211
 		h = (h ~ u64(ph.has_rect ? 1 : 0) ~ (u64(ph.locked ? 1 : 0) << 1) ~ (u64(ph.has_image ? 1 : 0) << 2) ~ (u64(ph.hidden ? 1 : 0) << 3))*1099511628211
-		h = (h ~ u64(ph.layer_anchor) ~ text_hash(ph.name.bytes[:ph.name.length]) ~ text_hash(ph.unknown_ext))*1099511628211
+		h = (h ~ text_hash(ph.name.bytes[:ph.name.length]) ~ text_hash(ph.unknown_ext))*1099511628211
 		for v in ([4]i32{ph.field.rect.x, ph.field.rect.y, ph.field.rect.width, ph.field.rect.height}) {
 			h = (h ~ u64(u32(v)))*1099511628211
 		}
@@ -217,8 +222,7 @@ record_layer :: proc(d: ^Deck, s: ^Slide, op: Layer_Change, actor: Actor, kind: 
 		f = &b.field
 		b.live = op.to >= 0
 		step.hash, step.rect, step.points = field_hash(f), f.rect, b.default_size
-	} else if op.id == s.title.info.id { f = &s.title }
-	else if op.id == s.body.info.id { f = &s.body }
+	} else if ph := placeholder_by_id(s, op.id); ph != nil { f = &ph.field }
 	else if _, sh, _ := find_shape(d, op.id); sh != nil { sh.revision = d.revision }
 	if f != nil {
 		rebase_history(d, op.id, f.revision, d.revision)
@@ -311,4 +315,85 @@ replay_box_size :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Un
 	}
 	record_box_size(d, s, text_box(s, id), sizes, actor, undoing ? .Undo : .Redo)
 	return {object = id, revision = d.revision}
+}
+
+// Free_Text is text the editor draws in its own rectangle, apart from the
+// slide's primary title and body: a live text box or a further
+// placeholder. default_size is its unformatted text size in hundredths of
+// a point.
+Free_Text :: struct {
+	field:        ^Field,
+	box:          ^Text_Box,
+	placeholder:  ^Slide_Placeholder,
+	default_size: u16,
+}
+
+// next_free_text walks a slide's live text boxes, then its further
+// placeholders: `it := 0; for t in next_free_text(d, s, &it) {...}`.
+next_free_text :: proc(d: ^Deck, s: ^Slide, it: ^int) -> (t: Free_Text, ok: bool) {
+	if s == nil { return }
+	for it^ < len(s.boxes) {
+		b := &s.boxes[it^]
+		it^ += 1
+		if b.live {
+			return {field = &b.field, box = b, default_size = b.default_size != 0 ? b.default_size : 2200}, true
+		}
+	}
+	k := FIRST_EXTRA_SLOT + it^ - len(s.boxes)
+	if k < len(s.placeholders) {
+		it^ += 1
+		ph := &s.placeholders[k]
+		return {field = &ph.field, placeholder = ph, default_size = placeholder_text_size(d, s, ph)}, true
+	}
+	return
+}
+
+// free_text finds a live text box or further placeholder by its ID.
+free_text :: proc(d: ^Deck, s: ^Slide, id: dagda.Object_Id) -> (t: Free_Text, ok: bool) {
+	if s == nil || id == 0 { return }
+	if b := text_box(s, id); b != nil && b.live {
+		return {field = &b.field, box = b, default_size = b.default_size != 0 ? b.default_size : 2200}, true
+	}
+	if ph := placeholder_by_id(s, id); ph != nil && placeholder_slot(s, id) >= FIRST_EXTRA_SLOT {
+		return {field = &ph.field, placeholder = ph, default_size = placeholder_text_size(d, s, ph)}, true
+	}
+	return
+}
+
+// is_free_text reports whether id is a live text box or further placeholder.
+is_free_text :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
+	if b := text_box(s, id); b != nil && b.live { return true }
+	return s != nil && id != 0 && placeholder_slot(s, id) >= FIRST_EXTRA_SLOT
+}
+
+// placeholder_text_size is the size a placeholder's unformatted text takes
+// from its layout and master, in hundredths of a point.
+placeholder_text_size :: proc(d: ^Deck, s: ^Slide, ph: ^Slide_Placeholder) -> u16 {
+	size := resolve_character(d, s, 0, {}, true, ph.kind, ph.index).size
+	return size != 0 ? size : 2200
+}
+
+// append_placeholder puts a new, empty placeholder on top of a slide that
+// is still being built, outside undo, for importers. A key the slide
+// already uses moves to the next free index.
+append_placeholder :: proc(d: ^Deck, s: ^Slide, kind: Placeholder_Type, index: u32, rect: Box_Rect, has_rect: bool) -> (^Slide_Placeholder, Error) {
+	if slide_placeholder_count(s) >= MAX_PLACEHOLDERS || layer_count(s) >= MAX_LAYERS { return nil, .Deck_Full }
+	if !reserve_shape_ids(d, 1) || !prepare_layers(s, d.allocator, 1) || reserve(&s.placeholders, len(s.placeholders) + 1) != nil {
+		return nil, .Alloc_Failed
+	}
+	key_kind, key_index := unique_placeholder_key(s, -1, kind, index)
+	id := fresh_shape_id(d)
+	d.shape_ids[u64(id)] = true
+	d.shape_cursor = u64(id) + 1
+	d.revision += 1
+	append(&s.placeholders, Slide_Placeholder{
+		field    = {info = {id = id, role = ROLE_PLACEHOLDER}, revision = d.revision, rect = rect},
+		present  = true,
+		kind     = key_kind,
+		index    = key_index,
+		has_rect = has_rect,
+	})
+	append(&s.layers, id)
+	s.layer_revision = d.revision
+	return &s.placeholders[len(s.placeholders) - 1], .None
 }

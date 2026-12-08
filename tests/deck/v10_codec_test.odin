@@ -151,17 +151,17 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 	s1.has_footer_override = true
 	s1.footer = {flags = deck.FOOTER_SHOW_FOOTER, date_format = .Short_EU}
 	s1.footer.footer_text, _ = deck.clone_text("Slide 2 Note", d.allocator)
-	s1.title_meta.locked = true
-	s1.title_meta.hidden = true
-	s1.title_meta.body_props = {valign = .Top, has_insets = true, insets = {50, 50, 50, 50}}
-	s1.title_name, _ = deck.clone_text("Custom Headline", d.allocator)
-	s1.body_name, _ = deck.clone_text("Main Copy", d.allocator)
+	deck.title_ph(s1).locked = true
+	deck.title_ph(s1).hidden = true
+	deck.title_ph(s1).body_props = {valign = .Top, has_insets = true, insets = {50, 50, 50, 50}}
+	deck.title_ph(s1).name, _ = deck.name_from_string("Custom Headline")
+	deck.body_ph(s1).name, _ = deck.name_from_string("Main Copy")
 
 	// Set extended formatting on slide 1 title (highlight, char_spacing, strikethrough, justify, numbered list).
-	s1.title.format.runs.allocator = d.allocator
-	s1.title.format.paragraphs.allocator = d.allocator
-	s1.title.format.aligns.allocator = d.allocator
-	append(&s1.title.format.runs, deck.Run{
+	deck.title_field(s1).format.runs.allocator = d.allocator
+	deck.title_field(s1).format.paragraphs.allocator = d.allocator
+	deck.title_field(s1).format.aligns.allocator = d.allocator
+	append(&deck.title_field(s1).format.runs, deck.Run{
 		start = 0,
 		end   = 4,
 		style = {
@@ -174,7 +174,7 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 			char_spacing = 120,
 		},
 	})
-	append(&s1.title.format.paragraphs, deck.Paragraph_Entry{
+	append(&deck.title_field(s1).format.paragraphs, deck.Paragraph_Entry{
 		paragraph = 0,
 		style = {
 			mask         = deck.PARA_MASK_ALL,
@@ -245,7 +245,7 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 
 	// Explicit layer order: sh_id, title, tb_id, body.
 	s1.layers.allocator = d.allocator
-	append(&s1.layers, sh_id, s1.title.info.id, tb_id, s1.body.info.id)
+	append(&s1.layers, sh_id, deck.title_field(s1).info.id, tb_id, deck.body_field(s1).info.id)
 
 	// Two extra placeholders: one anchored at very back (0), one anchored right after title!
 	ph1_id := deck.fresh_shape_id(d)
@@ -258,8 +258,7 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 	ph1_txt, _ := deck.clone_text("Second column content", d.allocator)
 	ph1_name, _ := deck.name_from_string("Right Column")
 	ph2_name, _ := deck.name_from_string("Hero Photo")
-	s1.extra_placeholders.allocator = d.allocator
-	append(&s1.extra_placeholders, deck.Slide_Placeholder{
+	append(&s1.placeholders, deck.Slide_Placeholder{
 		field = {
 			info = {id = ph1_id, role = deck.ROLE_PLACEHOLDER},
 			rect = {4_500_000, 2_000_000, 4_000_000, 3_000_000},
@@ -272,9 +271,8 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 		locked       = true,
 		name         = ph1_name,
 		hidden       = false,
-		layer_anchor = 0, // back of slide
 	})
-	append(&s1.extra_placeholders, deck.Slide_Placeholder{
+	append(&s1.placeholders, deck.Slide_Placeholder{
 		field = {
 			info = {id = ph2_id, role = deck.ROLE_PLACEHOLDER},
 			rect = {500_000, 3_500_000, 2_000_000, 2_000_000},
@@ -286,12 +284,15 @@ build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
 		image        = h_png,
 		name         = ph2_name,
 		hidden       = true,
-		layer_anchor = s1.title.info.id, // directly above title
 	})
+	// The first sits at the back of the slide, the second directly above the title.
+	testing.expect(t, deck.prepare_layers(s1, d.allocator, 2))
+	inject_at(&s1.layers, 0, ph1_id)
+	inject_at(&s1.layers, deck.layer_index(s1, deck.title_field(s1).info.id) + 1, ph2_id)
 
 	// Ensure slide 0 rects fit in 4:3 width 9_144_000 (title/body rects on slide 0 inherit).
-	d.slides[0].title_meta.has_rect = false
-	d.slides[0].body_meta.has_rect = false
+	deck.title_ph(d.slides[0]).has_rect = false
+	deck.body_ph(d.slides[0]).has_rect = false
 	// Adjust master/layout placeholder rects to fit within 4:3 slide width (9_144_000).
 	for &mph in m.placeholders {
 		if i64(mph.rect.x) + i64(mph.rect.width) > 9_144_000 {
@@ -344,15 +345,15 @@ test_v10_full_round_trip_and_byte_identical_resave :: proc(t: ^testing.T) {
 	testing.expect_value(t, rs1.background.kind, deck.Background_Kind.Solid)
 	testing.expect(t, rs1.has_footer_override)
 	testing.expect_value(t, string(rs1.footer.footer_text), "Slide 2 Note")
-	testing.expect(t, rs1.title_meta.locked && rs1.title_meta.hidden)
-	testing.expect_value(t, string(rs1.title_name), "Custom Headline")
-	testing.expect_value(t, string(rs1.body_name), "Main Copy")
-	testing.expect_value(t, len(rs1.title.format.runs), 1)
-	testing.expect_value(t, rs1.title.format.runs[0].style.char_spacing, i16(120))
-	testing.expect_value(t, rs1.title.format.runs[0].style.highlight, deck.ink_value({255, 255, 0, 255}))
-	testing.expect_value(t, len(rs1.title.format.paragraphs), 1)
-	testing.expect_value(t, rs1.title.format.paragraphs[0].style.align, deck.Paragraph_Align.Justify)
-	testing.expect_value(t, rs1.title.format.paragraphs[0].style.bullet_kind, deck.Bullet_Kind.Arabic)
+	testing.expect(t, deck.title_ph(rs1).locked && deck.title_ph(rs1).hidden)
+	testing.expect_value(t, deck.name_string(&deck.title_ph(rs1).name), "Custom Headline")
+	testing.expect_value(t, deck.name_string(&deck.body_ph(rs1).name), "Main Copy")
+	testing.expect_value(t, len(deck.title_field(rs1).format.runs), 1)
+	testing.expect_value(t, deck.title_field(rs1).format.runs[0].style.char_spacing, i16(120))
+	testing.expect_value(t, deck.title_field(rs1).format.runs[0].style.highlight, deck.ink_value({255, 255, 0, 255}))
+	testing.expect_value(t, len(deck.title_field(rs1).format.paragraphs), 1)
+	testing.expect_value(t, deck.title_field(rs1).format.paragraphs[0].style.align, deck.Paragraph_Align.Justify)
+	testing.expect_value(t, deck.title_field(rs1).format.paragraphs[0].style.bullet_kind, deck.Bullet_Kind.Arabic)
 	testing.expect_value(t, len(rs1.shapes), 1)
 	testing.expect(t, rs1.shapes[0].has_text && rs1.shapes[0].locked && rs1.shapes[0].hidden)
 	testing.expect_value(t, string(rs1.shapes[0].text.text), "Inside Box")
@@ -360,11 +361,11 @@ test_v10_full_round_trip_and_byte_identical_resave :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(rs1.boxes), 1)
 	testing.expect(t, rs1.boxes[0].locked && !rs1.boxes[0].hidden)
 	testing.expect_value(t, deck.name_string(&rs1.boxes[0].name), "Note Box")
-	testing.expect_value(t, len(rs1.extra_placeholders), 2)
-	testing.expect_value(t, string(rs1.extra_placeholders[0].field.text), "Second column content")
-	testing.expect_value(t, deck.name_string(&rs1.extra_placeholders[0].name), "Right Column")
-	testing.expect(t, rs1.extra_placeholders[1].has_image && rs1.extra_placeholders[1].hidden)
-	testing.expect_value(t, deck.name_string(&rs1.extra_placeholders[1].name), "Hero Photo")
+	testing.expect_value(t, len(deck.extra_placeholders(rs1)), 2)
+	testing.expect_value(t, string(deck.extra_placeholders(rs1)[0].field.text), "Second column content")
+	testing.expect_value(t, deck.name_string(&deck.extra_placeholders(rs1)[0].name), "Right Column")
+	testing.expect(t, deck.extra_placeholders(rs1)[1].has_image && deck.extra_placeholders(rs1)[1].hidden)
+	testing.expect_value(t, deck.name_string(&deck.extra_placeholders(rs1)[1].name), "Hero Photo")
 
 	// Saving the unmodified reloaded v10 deck MUST be byte-identical!
 	testing.expect(t, deck.VERIFY_V10_SAVE, "write-side v10 reparse check must be enabled in test builds")
@@ -447,9 +448,9 @@ test_v10_fixtures_migrate_and_resave_byte_identically :: proc(t: ^testing.T) {
 		if !testing.expectf(t, deck.load(&d1, raw) == .None, "failed to load fixture %s", path) { continue }
 		defer deck.destroy(&d1)
 
-		// Synthesized master + 4 built-in layouts present.
+		// Synthesized master with the seven built-in layouts.
 		testing.expect_value(t, len(d1.masters), 1)
-		testing.expect_value(t, len(d1.masters[0].layouts), 4)
+		testing.expect_value(t, len(d1.masters[0].layouts), 7)
 
 		v10_bytes, serr := deck.save(&d1)
 		if !testing.expect_value(t, serr, deck.Codec_Error.None) { continue }
@@ -470,11 +471,11 @@ test_v10_fixtures_migrate_and_resave_byte_identically :: proc(t: ^testing.T) {
 			s2 := deck.slide_by_id(&d2, o2[i])
 			testing.expect_value(t, s2.layout, s1.layout)
 			testing.expect_value(t, s2.layout_id, s1.layout_id)
-			testing.expect_value(t, string(s2.title.text), string(s1.title.text))
-			testing.expect_value(t, string(s2.body.text), string(s1.body.text))
+			testing.expect_value(t, string(deck.title_field(s2).text), string(deck.title_field(s1).text))
+			testing.expect_value(t, string(deck.body_field(s2).text), string(deck.body_field(s1).text))
 			testing.expect_value(t, string(s2.notes.text), string(s1.notes.text))
-			testing.expect_value(t, s2.title.rect, s1.title.rect)
-			testing.expect_value(t, s2.body.rect, s1.body.rect)
+			testing.expect_value(t, deck.title_field(s2).rect, deck.title_field(s1).rect)
+			testing.expect_value(t, deck.body_field(s2).rect, deck.body_field(s1).rect)
 			testing.expect_value(t, deck.resolve_background(&d2, s2), deck.resolve_background(&d1, s1))
 			testing.expect_value(t, len(s2.shapes), len(s1.shapes))
 			testing.expect_value(t, len(s2.boxes), len(s1.boxes))
@@ -508,19 +509,19 @@ test_v10_duplicate_slide_and_undo_redo_preserve_all_fields :: proc(t: ^testing.T
 	testing.expect_value(t, dup.background, src.background)
 	testing.expect_value(t, dup.has_footer_override, src.has_footer_override)
 	testing.expect_value(t, string(dup.footer.footer_text), string(src.footer.footer_text))
-	testing.expect_value(t, string(dup.title_name), string(src.title_name))
-	testing.expect_value(t, string(dup.body_name), string(src.body_name))
-	testing.expect_value(t, dup.title_meta, src.title_meta)
-	testing.expect_value(t, dup.body_meta, src.body_meta)
+	testing.expect_value(t, deck.name_string(&deck.title_ph(dup).name), deck.name_string(&deck.title_ph(src).name))
+	testing.expect_value(t, deck.name_string(&deck.body_ph(dup).name), deck.name_string(&deck.body_ph(src).name))
+	testing.expect_value(t, deck.placeholder_meta(deck.title_ph(dup)), deck.placeholder_meta(deck.title_ph(src)))
+	testing.expect_value(t, deck.placeholder_meta(deck.body_ph(dup)), deck.placeholder_meta(deck.body_ph(src)))
 	testing.expect_value(t, len(dup.shapes), 1)
 	testing.expect(t, dup.shapes[0].id != src.shapes[0].id && dup.shapes[0].has_text)
 	testing.expect_value(t, string(dup.shapes[0].text.text), "Inside Box")
-	testing.expect_value(t, len(dup.extra_placeholders), 2)
-	testing.expect(t, dup.extra_placeholders[0].field.info.id != src.extra_placeholders[0].field.info.id)
-	testing.expect_value(t, string(dup.extra_placeholders[0].field.text), "Second column content")
-	testing.expect_value(t, dup.extra_placeholders[0].layer_anchor, dagda.Object_Id(0))
-	testing.expect_value(t, dup.extra_placeholders[1].layer_anchor, dup.title.info.id)
-	testing.expect(t, dup.extra_placeholders[1].has_image)
+	testing.expect_value(t, len(deck.extra_placeholders(dup)), 2)
+	testing.expect(t, deck.extra_placeholders(dup)[0].field.info.id != deck.extra_placeholders(src)[0].field.info.id)
+	testing.expect_value(t, string(deck.extra_placeholders(dup)[0].field.text), "Second column content")
+	testing.expect_value(t, deck.layer_index(dup, deck.extra_placeholders(dup)[0].field.info.id), 0)
+	testing.expect_value(t, deck.layer_index(dup, deck.extra_placeholders(dup)[1].field.info.id), deck.layer_index(dup, deck.title_field(dup).info.id) + 1)
+	testing.expect(t, deck.extra_placeholders(dup)[1].has_image)
 
 	// Save/reload with duplicated slide works cleanly (no duplicate IDs).
 	saved, serr := deck.save(&d)
@@ -533,7 +534,7 @@ test_v10_duplicate_slide_and_undo_redo_preserve_all_fields :: proc(t: ^testing.T
 	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
 	testing.expect_value(t, deck.slide_count(&d), 3)
 	restored := deck.slide_by_id(&d, dup_snap.slide)
-	testing.expect(t, restored != nil && len(restored.extra_placeholders) == 2)
+	testing.expect(t, restored != nil && len(deck.extra_placeholders(restored)) == 2)
 }
 
 @(test)
@@ -565,12 +566,12 @@ test_v10_slide_and_object_clipboard_and_picture_gc :: proc(t: ^testing.T) {
 	testing.expect(t, pasted.hidden)
 	testing.expect(t, !pasted.show_master_shapes)
 	testing.expect_value(t, string(pasted.footer.footer_text), "Slide 2 Note")
-	testing.expect_value(t, string(pasted.title_name), "Custom Headline")
-	testing.expect_value(t, len(pasted.extra_placeholders), 2)
-	testing.expect_value(t, pasted.extra_placeholders[1].layer_anchor, pasted.title.info.id)
+	testing.expect_value(t, deck.name_string(&deck.title_ph(pasted).name), "Custom Headline")
+	testing.expect_value(t, len(deck.extra_placeholders(pasted)), 2)
+	testing.expect_value(t, deck.layer_index(pasted, deck.extra_placeholders(pasted)[1].field.info.id), deck.layer_index(pasted, deck.title_field(pasted).info.id) + 1)
 	testing.expect(t, pasted.shapes[0].has_text && string(pasted.shapes[0].text.text) == "Inside Box")
 	// Picture referenced by Picture extra_placeholder was copied into dst.pictures!
-	testing.expect(t, deck.picture_by_hash(&dst, pasted.extra_placeholders[1].image) != nil)
+	testing.expect(t, deck.picture_by_hash(&dst, deck.extra_placeholders(pasted)[1].image) != nil)
 	// Fonts remapped into dst.fonts!
 	testing.expect(t, dst.fonts.count >= 2)
 
@@ -582,9 +583,9 @@ test_v10_slide_and_object_clipboard_and_picture_gc :: proc(t: ^testing.T) {
 	// 2. copy_objects / paste_objects: select shape (with Shape_Text & locked=true),
 	//    title placeholder, and populated Picture extra placeholder!
 	sel_ids := [?]dagda.Object_Id{
-		src_slide.extra_placeholders[0].field.info.id, // Object placeholder -> Text_Box
+		deck.extra_placeholders(src_slide)[0].field.info.id, // Object placeholder -> Text_Box
 		src_slide.shapes[0].id,                        // Rectangle with Shape_Text -> Shape
-		src_slide.extra_placeholders[1].field.info.id, // Picture placeholder -> Shape.Picture
+		deck.extra_placeholders(src_slide)[1].field.info.id, // Picture placeholder -> Shape.Picture
 	}
 	clip_objs, oerr := deck.copy_objects(&src, src_slide.id, sel_ids[:])
 	if !testing.expect_value(t, oerr, deck.Codec_Error.None) { return }
@@ -656,7 +657,7 @@ test_v10_slide_size_enforced_on_edits_and_pastes :: proc(t: ^testing.T) {
 	off_slide := deck.Box_Rect{10_000_000, 100_000, 1_000_000, 500_000}
 
 	// Moving title, inserting a shape, or inserting a text box outside 4:3 bounds is rejected.
-	move_res := deck.set_box_rect(&e, deck.target_of(deck.field_snapshot(s, &s.title)), off_slide, PERSON)
+	move_res := deck.set_box_rect(&e, deck.target_of(deck.field_snapshot(s, deck.title_field(s))), off_slide, PERSON)
 	testing.expect_value(t, move_res.err, deck.Error.Invalid_Position)
 	testing.expect(t, !move_res.changed)
 
@@ -672,7 +673,7 @@ test_v10_slide_size_enforced_on_edits_and_pastes :: proc(t: ^testing.T) {
 	defer deck.destroy(&wide)
 	wo, _ := deck.slide_order(&wide)
 	ws := deck.slide_by_id(&wide, wo[1])
-	testing.expect(t, deck.set_box_rect(&wide, deck.target_of(deck.field_snapshot(ws, &ws.title)), off_slide, PERSON).changed)
+	testing.expect(t, deck.set_box_rect(&wide, deck.target_of(deck.field_snapshot(ws, deck.title_field(ws))), off_slide, PERSON).changed)
 	sh_id, is_err := deck.insert_shape(&wide, wo[1], {kind = .Rectangle, rect = {11_000_000, 200_000, 1_000_000, 500_000}, fill = deck.color_from_rgba({1, 2, 3, 255})}, PERSON)
 	testing.expect_value(t, is_err, deck.Error.None)
 	tb_id, itb_err := deck.insert_text_box(&wide, wo[1], {100_000, 200_000, 500_000, 400_000}, PERSON)
@@ -684,7 +685,7 @@ test_v10_slide_size_enforced_on_edits_and_pastes :: proc(t: ^testing.T) {
 	pasted_snap, ps_err := deck.paste_slide(&e, o[1], clip_slide, PERSON)
 	testing.expect_value(t, ps_err, deck.Error.None)
 	ps := deck.slide_by_id(&e, pasted_snap.slide)
-	testing.expect(t, deck.valid_rect_for_deck(&e, ps.title.rect))
+	testing.expect(t, deck.valid_rect_for_deck(&e, deck.title_field(ps).rect))
 	testing.expect(t, deck.valid_rect_for_deck(&e, ps.shapes[0].rect))
 	testing.expect(t, deck.valid_rect_for_deck(&e, ps.boxes[0].field.rect))
 
@@ -713,18 +714,17 @@ test_v10_layout_switch_keeps_unique_keys_and_stable_main_body :: proc(t: ^testin
 	defer deck.destroy(&d)
 	order, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, order[0]) // Title Slide: body is Subtitle(1)
-	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "Keep subtitle", PERSON).changed)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, deck.body_field(s))), "Keep subtitle", PERSON).changed)
 
 	// Add an extra Body(1) anchored at the very back (written before Subtitle(1) on wire).
-	s.extra_placeholders.allocator = d.allocator
 	id := deck.fresh_shape_id(&d)
 	testing.expect(t, deck.reserve_shape_ids(&d, 1))
 	d.shape_ids[u64(id)] = true
 	d.shape_cursor = u64(id) + 1
 	extra_txt, _ := deck.clone_text("Extra body", d.allocator)
-	append(&s.extra_placeholders, deck.Slide_Placeholder{
+	append(&s.placeholders, deck.Slide_Placeholder{
 		field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT, text = extra_txt},
-		kind = .Body, index = 1, has_rect = true, layer_anchor = 0,
+		kind = .Body, index = 1, has_rect = true,
 	})
 
 	file, err := deck.save(&d)
@@ -737,11 +737,11 @@ test_v10_layout_switch_keeps_unique_keys_and_stable_main_body :: proc(t: ^testin
 	defer deck.destroy(&e)
 	o2, _ := deck.slide_order(&e)
 	s2 := deck.slide_by_id(&e, o2[0])
-	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Subtitle)
-	testing.expect_value(t, string(s2.body.text), "Keep subtitle")
-	testing.expect_value(t, len(s2.extra_placeholders), 1)
-	testing.expect_value(t, s2.extra_placeholders[0].kind, deck.Placeholder_Type.Body)
-	testing.expect_value(t, string(s2.extra_placeholders[0].field.text), "Extra body")
+	testing.expect_value(t, deck.body_ph(s2).kind, deck.Placeholder_Type.Subtitle)
+	testing.expect_value(t, string(deck.body_field(s2).text), "Keep subtitle")
+	testing.expect_value(t, len(deck.extra_placeholders(s2)), 1)
+	testing.expect_value(t, deck.extra_placeholders(s2)[0].kind, deck.Placeholder_Type.Body)
+	testing.expect_value(t, string(deck.extra_placeholders(s2)[0].field.text), "Extra body")
 
 	// Switching to Title and Content and saving must keep keys unique and reopen cleanly.
 	testing.expect(t, deck.apply_layout(&e, o2[0], .Title_and_Content, PERSON).changed)
@@ -762,8 +762,8 @@ test_v10_layout_switch_keeps_unique_keys_and_stable_main_body :: proc(t: ^testin
 	defer deck.destroy(&f)
 	o3, _ := deck.slide_order(&f)
 	s3 := deck.slide_by_id(&f, o3[0])
-	testing.expect_value(t, s3.body_meta.kind, deck.Placeholder_Type.Subtitle)
-	testing.expect_value(t, string(s3.body.text), "Keep subtitle")
+	testing.expect_value(t, deck.body_ph(s3).kind, deck.Placeholder_Type.Subtitle)
+	testing.expect_value(t, string(deck.body_field(s3).text), "Keep subtitle")
 }
 
 @(test)
@@ -775,14 +775,13 @@ test_v10_object_placeholder_becomes_primary_body :: proc(t: ^testing.T) {
 	order, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, order[1])
 	// Replace Slide 2's Body(1) with an Object(1) placeholder carrying real text.
-	s.body_meta.present = false
-	s.extra_placeholders.allocator = d.allocator
+	deck.body_ph(s).present = false
 	id := deck.fresh_shape_id(&d)
 	testing.expect(t, deck.reserve_shape_ids(&d, 1))
 	d.shape_ids[u64(id)] = true
 	d.shape_cursor = u64(id) + 1
 	obj_txt, _ := deck.clone_text("Object body content", d.allocator)
-	append(&s.extra_placeholders, deck.Slide_Placeholder{
+	append(&s.placeholders, deck.Slide_Placeholder{
 		field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT, text = obj_txt},
 		kind = .Object, index = 1, has_rect = true,
 	})
@@ -796,13 +795,13 @@ test_v10_object_placeholder_becomes_primary_body :: proc(t: ^testing.T) {
 	defer deck.destroy(&reloaded)
 	o2, _ := deck.slide_order(&reloaded)
 	s2 := deck.slide_by_id(&reloaded, o2[1])
-	testing.expect(t, s2.body_meta.present)
-	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Object)
-	testing.expect_value(t, s2.body_meta.index, u32(1))
-	testing.expect_value(t, s2.body.info.id, id)
-	testing.expect_value(t, s2.body.info.role, deck.ROLE_BODY)
-	testing.expect_value(t, string(s2.body.text), "Object body content")
-	testing.expect_value(t, len(s2.extra_placeholders), 0)
+	testing.expect(t, deck.body_ph(s2).present)
+	testing.expect_value(t, deck.body_ph(s2).kind, deck.Placeholder_Type.Object)
+	testing.expect_value(t, deck.body_ph(s2).index, u32(1))
+	testing.expect_value(t, deck.body_field(s2).info.id, id)
+	testing.expect_value(t, deck.body_field(s2).info.role, deck.ROLE_BODY)
+	testing.expect_value(t, string(deck.body_field(s2).text), "Object body content")
+	testing.expect_value(t, len(deck.extra_placeholders(s2)), 0)
 
 	// Re-save is byte-identical.
 	file2, err2 := deck.save(&reloaded)
@@ -820,18 +819,19 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 	order, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, order[1])
-	s.title_meta.present = false
-	s.body_meta.present = false
-	delete(s.title.text, d.allocator)
-	s.title.text = nil
-	s.extra_placeholders.allocator = d.allocator
+	deck.title_ph(s).present = false
+	deck.body_ph(s).present = false
+	delete(deck.title_field(s).text, d.allocator)
+	deck.title_field(s).text = nil
 	for i in 0 ..< deck.MAX_PLACEHOLDERS {
 		id := deck.fresh_shape_id(&d)
 		testing.expect(t, deck.reserve_shape_ids(&d, 1))
 		d.shape_ids[u64(id)] = true
 		d.shape_cursor = u64(id) + 1
-		append(&s.extra_placeholders, deck.Slide_Placeholder{
-			field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT},
+		// Each holds text, so a layout change has to keep it.
+		text, _ := deck.clone_text("Kept", d.allocator)
+		append(&s.placeholders, deck.Slide_Placeholder{
+			field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT, text = text},
 			kind = .Object, index = u32(10 + i), has_rect = true,
 		})
 	}
@@ -844,11 +844,11 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	defer deck.destroy(&e)
 	o2, _ := deck.slide_order(&e)
 	s2 := deck.slide_by_id(&e, o2[1])
-	testing.expect(t, !s2.title_meta.present)
-	testing.expect(t, s2.body_meta.present)
-	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Object)
-	testing.expect_value(t, s2.body_meta.index, u32(10))
-	testing.expect_value(t, len(s2.extra_placeholders), deck.MAX_PLACEHOLDERS - 1)
+	testing.expect(t, !deck.title_ph(s2).present)
+	testing.expect(t, deck.body_ph(s2).present)
+	testing.expect_value(t, deck.body_ph(s2).kind, deck.Placeholder_Type.Object)
+	testing.expect_value(t, deck.body_ph(s2).index, u32(10))
+	testing.expect_value(t, len(deck.extra_placeholders(s2)), deck.MAX_PLACEHOLDERS - 1)
 	testing.expect_value(t, deck.slide_placeholder_count(s2), deck.MAX_PLACEHOLDERS)
 
 	// Unmodified re-save is byte-identical.
@@ -858,7 +858,7 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	delete(resaved)
 
 	// Typing into the absent stand-in title must be refused with Deck_Full.
-	res := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, &s2.title)), "Typed title", PERSON)
+	res := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, deck.title_field(s2))), "Typed title", PERSON)
 	testing.expect_value(t, res.err, deck.Error.Deck_Full)
 	testing.expect(t, !res.changed)
 
@@ -868,7 +868,7 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	testing.expect(t, !lres.changed)
 
 	// Editing the existing Object(10) primary body still succeeds (stays at 16 placeholders).
-	bres := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, &s2.body)), "Edited object", PERSON)
+	bres := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, deck.body_field(s2))), "Edited object", PERSON)
 	testing.expect(t, bres.changed)
 	file2, err2 := deck.save(&e)
 	testing.expect_value(t, err2, deck.Codec_Error.None)
@@ -884,30 +884,29 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	defer deck.destroy(&d15)
 	o15, _ := deck.slide_order(&d15)
 	s15 := deck.slide_by_id(&d15, o15[1])
-	s15.title_meta.present = false
-	s15.body_meta.present = false
-	delete(s15.title.text, d15.allocator)
-	s15.title.text = nil
-	s15.extra_placeholders.allocator = d15.allocator
+	deck.title_ph(s15).present = false
+	deck.body_ph(s15).present = false
+	delete(deck.title_field(s15).text, d15.allocator)
+	deck.title_field(s15).text = nil
 	for i in 0 ..< deck.MAX_PLACEHOLDERS - 1 {
 		id := deck.fresh_shape_id(&d15)
 		testing.expect(t, deck.reserve_shape_ids(&d15, 1))
 		d15.shape_ids[u64(id)] = true
 		d15.shape_cursor = u64(id) + 1
-		append(&s15.extra_placeholders, deck.Slide_Placeholder{
+		append(&s15.placeholders, deck.Slide_Placeholder{
 			field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT},
 			kind = .Picture, index = u32(20 + i), has_rect = true,
 		})
 	}
 	// First activation succeeds (15 -> 16).
-	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.title)), "16th", PERSON).changed)
+	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, deck.title_field(s15))), "16th", PERSON).changed)
 	testing.expect_value(t, deck.slide_placeholder_count(s15), deck.MAX_PLACEHOLDERS)
 	// Second activation refused (would be 17).
-	testing.expect_value(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.body)), "17th", PERSON).err, deck.Error.Deck_Full)
+	testing.expect_value(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, deck.body_field(s15))), "17th", PERSON).err, deck.Error.Deck_Full)
 	// Undo releases the 16th slot back to 15 so body activation succeeds.
 	testing.expect_value(t, deck.undo(&d15, PERSON).err, deck.Error.None)
 	testing.expect_value(t, deck.slide_placeholder_count(s15), deck.MAX_PLACEHOLDERS - 1)
-	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.body)), "Now 16th", PERSON).changed)
+	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, deck.body_field(s15))), "Now 16th", PERSON).changed)
 	b15, s15err := deck.save(&d15)
 	testing.expect_value(t, s15err, deck.Codec_Error.None)
 	defer delete(b15)
@@ -938,8 +937,8 @@ test_v10_unknown_ancillary_sections_and_ext_subtags_preserved :: proc(t: ^testin
 	o, _ := deck.slide_order(&d)
 	s := deck.slide_by_id(&d, o[1])
 	s.unknown_ext = clone_sub(raw_sub[:], &d)
-	s.title_ext = clone_sub(raw_sub[:], &d)
-	s.body_ext = clone_sub(raw_sub[:], &d)
+	deck.title_ph(s).unknown_ext = clone_sub(raw_sub[:], &d)
+	deck.body_ph(s).unknown_ext = clone_sub(raw_sub[:], &d)
 
 	sh_id, sh_err := deck.insert_shape(&d, o[1], {kind = .Rectangle, rect = {100_000, 100_000, 1_000_000, 500_000}, fill = deck.color_from_rgba({10, 20, 30, 255})}, PERSON)
 	testing.expect_value(t, sh_err, deck.Error.None)
@@ -981,8 +980,8 @@ test_v10_unknown_ancillary_sections_and_ext_subtags_preserved :: proc(t: ^testin
 	o2, _ := deck.slide_order(&reloaded)
 	rs := deck.slide_by_id(&reloaded, o2[1])
 	testing.expect_value(t, string(rs.unknown_ext), string(raw_sub[:]))
-	testing.expect_value(t, string(rs.title_ext), string(raw_sub[:]))
-	testing.expect_value(t, string(rs.body_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(deck.title_ph(rs).unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(deck.body_ph(rs).unknown_ext), string(raw_sub[:]))
 	testing.expect_value(t, string(rs.shapes[0].unknown_ext), string(raw_sub[:]))
 	testing.expect_value(t, string(rs.boxes[0].unknown_ext), string(raw_sub[:]))
 

@@ -675,8 +675,8 @@ chrome_placeholder_overlays :: proc(
 		bounds:  dagda.Rect,
 		visible: bool,
 	}{
-		{headline, s.title.info.id, len(s.title.text) == 0, title_bounds, deck.layer_visible(s, s.title.info.id)},
-		{s.body.info.id, s.body.info.id, len(s.body.text) == 0, body_bounds, deck.layer_visible(s, s.body.info.id)},
+		{headline, deck.title_field(s).info.id, len(deck.title_field(s).text) == 0, title_bounds, deck.layer_visible(s, deck.title_field(s).info.id)},
+		{deck.body_field(s).info.id, deck.body_field(s).info.id, len(deck.body_field(s).text) == 0, body_bounds, deck.layer_visible(s, deck.body_field(s).info.id)},
 	}
 
 	for info, slot in fields {
@@ -834,8 +834,8 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	next_thumb: deck.Slide_Id
 
 	if target != 0 && !w.sorter.active && w.file.prompt == .None {
-		// Thumbnail card hover (hit target is s.title.info.id or masked notes/bg).
-		if s, f := deck.field_by_id(w.doc, target); f != nil && f == &s.title {
+		// Thumbnail card hover (hit target is the title ID or masked notes/bg).
+		if s, f := deck.field_by_id(w.doc, target); f != nil && f == deck.title_field(s) {
 			next_thumb = s.id
 		} else if unmasked := target ~ w.thumbs.mask; unmasked != 0 {
 			if s, f := deck.field_by_id(w.doc, unmasked); f != nil && f == &s.notes {

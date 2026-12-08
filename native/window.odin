@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + len(bridge.GUIDE_EDITS) + (1 + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,
@@ -284,7 +284,7 @@ Window :: struct {
 	lock_single: [1]dagda.Object_Id,
 	box_styles_used: int,
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
-	placeholders: [5+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
+	placeholders: [5+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -330,7 +330,7 @@ Window :: struct {
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+10]dagda.Tooltip,
 	notes_toggle: [14]dagda.Toggle_Button,
-	field_colors: [6+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
+	field_colors: [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -378,8 +378,8 @@ Window :: struct {
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Locally editable fields on the selected slide (plus the symbol search and find/replace fields when open). The host borrows these slots.
-	multiline: [3+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
-	editable:  [6+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
+	multiline: [3+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
+	editable:  [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -418,7 +418,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4)
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -433,6 +433,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	}
 	for id in first {
 		ids[n] = id
+		n += 1
+	}
+	for &id in w.slide_layout.choices[4:] {
+		ids[n] = &id
 		n += 1
 	}
 	for &id in w.toolbar_ids[:int(TOOLBAR_PRESENT)] {
@@ -528,8 +532,8 @@ reserve_document_ids :: proc(ids: ^deck.Ids, occupied: ^map[dagda.Object_Id]bool
 	for &removed in ids.deleted {
 		s := &removed.slide
 		occupied^[dagda.Object_Id(s.id)] = true
-		occupied^[s.title.info.id] = true
-		occupied^[s.body.info.id] = true
+		occupied^[deck.title_field(s).info.id] = true
+		occupied^[deck.body_field(s).info.id] = true
 		occupied^[s.notes.info.id] = true
 	}
 }
@@ -646,8 +650,10 @@ window_sync :: proc(w: ^Window) {
 	for &id in w.editable[3:] { id = body.object.id }
 	if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
 		j := 0
-		for b in s.boxes {
-			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
+		it := 0
+		for t in deck.next_free_text(w.doc, s, &it) {
+			w.editable[3+j], w.multiline[2+j] = t.field.info.id, t.field.info.id
+			j += 1
 		}
 		if w.shape_text.editing != 0 {
 			view := shape_text_view_id(w, w.shape_text.editing)
@@ -1250,8 +1256,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
 	slide_text_px := max(f32(12), 24.0 * slide_bounds.width / 824.89)
-	set_styled(w, 0, headline, s.title.format, slide_bounds.width / 960, slide_text_px, len(s.title.text))
-	set_styled(w, 1, s.body.info.id, s.body.format, slide_bounds.width / 960, slide_text_px, len(s.body.text))
+	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.title_field(s).text))
+	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.body_field(s).text))
 	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
 	box_sync(w, title, body, headline)
 	if w.chrome.rail_shown {

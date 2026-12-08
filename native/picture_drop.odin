@@ -269,7 +269,7 @@ drop_thumbnail_slide :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (deck.S
 	order, count := deck.slide_order(w.doc)
 	_, first, end := outline_page(w)
 	if ev.has_target {
-		if s, f := deck.field_by_id(w.doc, ev.target_id); f != nil && f == &s.title {
+		if s, f := deck.field_by_id(w.doc, ev.target_id); f != nil && f == deck.title_field(s) {
 			return s.id, true
 		}
 		unmasked := ev.target_id ~ w.thumbs.mask

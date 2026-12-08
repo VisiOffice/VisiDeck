@@ -11,7 +11,7 @@ test_paint_format_character_alignment_and_single_undo :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 
 	s := deck.slide_by_id(&d, d.order[0])
-	f := &s.title
+	f := deck.title_field(s)
 	// Pre-style "world" with italic and an explicit colour so painting must replace it.
 	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 6, end = 11, bit = deck.ITALIC, enabled = true}, PERSON).changed)
 	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 6, end = 11, property = .Ink, value = {ink = deck.ink_value({200, 10, 10, 255})}}, PERSON).changed)
@@ -92,13 +92,13 @@ test_paint_format_body_list_and_indent_single_undo :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 
 	s := deck.slide_by_id(&d, d.order[0])
-	body := &s.body
+	body := deck.body_field(s)
 	testing.expect(t, deck.commit(&d, {body.info.id, body.revision}, "First line\nSecond line\nThird line", PERSON).changed)
 	// Style Third line so we verify untouched lines keep shifted runs cleanly.
 	testing.expect(t, deck.edit_format(&d, {body.info.id, body.revision}, {start = 23, end = 28, bit = deck.ITALIC, enabled = true}, PERSON).changed)
 
 	// Reject list paint on a title field.
-	testing.expect_value(t, deck.paint_format(&d, {s.title.info.id, s.title.revision}, {
+	testing.expect_value(t, deck.paint_format(&d, {deck.title_field(s).info.id, deck.title_field(s).revision}, {
 		start = 0, end = 5, apply_list = true, bulleted = true, indent_level = 1,
 	}, PERSON).err, deck.Error.Invalid_Position)
 
@@ -162,7 +162,7 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 
 	s := deck.slide_by_id(&d, d.order[0])
-	testing.expect(t, deck.commit(&d, {s.body.info.id, s.body.revision}, "Item", PERSON).changed)
+	testing.expect(t, deck.commit(&d, {deck.body_field(s).info.id, deck.body_field(s).revision}, "Item", PERSON).changed)
 	sh_id, sh_err := deck.insert_shape(&d, s.id, {
 		kind = .Rectangle, rect = deck.DEFAULT_TITLE_RECT,
 		fill = deck.color_from_rgba({10, 20, 30, 255}), outline = deck.color_from_rgba({40, 50, 60, 255}), outline_width = 12700, corner_radius = 50000,
@@ -177,9 +177,9 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	items := [2]deck.Group_Paint_Item{
 		{id = sh_id, is_shape = true, shape_after = after_sh},
 		{
-			id = s.body.info.id,
+			id = deck.body_field(s).info.id,
 			field_op = {
-				start = 0, end = len(s.body.text),
+				start = 0, end = len(deck.body_field(s).text),
 				apply_char = true, char_style = {bits = deck.BOLD},
 				apply_align = true, align = .Right,
 				apply_list = true, bulleted = true, indent_level = 1,
@@ -197,21 +197,21 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	_, sh, _ = deck.find_shape(&d, sh_id)
 	testing.expect_value(t, sh.fill, deck.color_from_rgba({200, 100, 50, 255}))
 	testing.expect_value(t, sh.outline_width, i32(38100))
-	testing.expect_value(t, string(s.body.text), "  - Item")
-	testing.expect_value(t, deck.character_at(s.body.format, 4).bits, deck.BOLD)
-	testing.expect_value(t, deck.font_name(&d.fonts, deck.character_at(s.body.format, 4).family), "Liberation Mono")
+	testing.expect_value(t, string(deck.body_field(s).text), "  - Item")
+	testing.expect_value(t, deck.character_at(deck.body_field(s).format, 4).bits, deck.BOLD)
+	testing.expect_value(t, deck.font_name(&d.fonts, deck.character_at(deck.body_field(s).format, 4).family), "Liberation Mono")
 
 	// One undo reverts both shape and body.
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 	_, sh, _ = deck.find_shape(&d, sh_id)
 	testing.expect_value(t, sh.fill, deck.color_from_rgba({10, 20, 30, 255}))
 	testing.expect_value(t, sh.outline_width, i32(12700))
-	testing.expect_value(t, string(s.body.text), "Item")
-	testing.expect_value(t, deck.character_at(s.body.format, 0).bits, u8(0))
+	testing.expect_value(t, string(deck.body_field(s).text), "Item")
+	testing.expect_value(t, deck.character_at(deck.body_field(s).format, 0).bits, u8(0))
 
 	// Redo reapplies both.
 	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
 	_, sh, _ = deck.find_shape(&d, sh_id)
 	testing.expect_value(t, sh.fill, deck.color_from_rgba({200, 100, 50, 255}))
-	testing.expect_value(t, string(s.body.text), "  - Item")
+	testing.expect_value(t, string(deck.body_field(s).text), "  - Item")
 }

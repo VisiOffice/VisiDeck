@@ -521,7 +521,7 @@ test_styled_pptx_reimport :: proc(t: ^testing.T) {
 	defer deck.destroy(&d)
 	defer deck.destroy(&imported)
 	s := deck.slide_by_id(&d, d.order[0])
-	for f in ([3]^deck.Field{&s.title, &s.body, &s.notes}) {
+	for f in ([3]^deck.Field{deck.title_field(s), deck.body_field(s), &s.notes}) {
 		testing.expect(t, deck.commit(&d, {f.info.id, f.revision}, "Zoë & co\nNext", {}).changed)
 		for bit in ([3]u8{deck.BOLD, deck.ITALIC, deck.UNDERLINE}) {
 			testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start=0, end=4, bit=bit, enabled=true}, {}).changed)
@@ -533,12 +533,12 @@ test_styled_pptx_reimport :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, exporter.Error.None)
 	if !testing.expect(t, exporter.import_pptx(&imported, pptx)) { return }
 	copy := deck.slide_by_id(&imported, imported.order[0])
-	for f in ([3]^deck.Field{&copy.title, &copy.body, &copy.notes}) {
+	for f in ([3]^deck.Field{deck.title_field(copy), deck.body_field(copy), &copy.notes}) {
 		testing.expect_value(t, string(f.text), "Zoë & co\nNext")
-		testing.expect(t, deck.format_equal(f.format, s.title.format))
+		testing.expect(t, deck.format_equal(f.format, deck.title_field(s).format))
 	}
 	testing.expect(t, !exporter.import_pptx(&imported, pptx[:16]))
-	testing.expect_value(t, string(copy.title.text), "Zoë & co\nNext")
+	testing.expect_value(t, string(deck.title_field(copy).text), "Zoë & co\nNext")
 }
 
 @(test)
@@ -684,7 +684,7 @@ test_export_pdf_embeds_fallback_font_for_symbols :: proc(t: ^testing.T) {
 	}
 	defer deck.destroy(&d)
 	s := deck.slide_by_id(&d, d.order[0])
-	res := deck.commit(&d, {s.body.info.id, s.body.revision}, "Currency ₹ and fraction ⅕", {author = 1, origin = .Human})
+	res := deck.commit(&d, {deck.body_field(s).info.id, deck.body_field(s).revision}, "Currency ₹ and fraction ⅕", {author = 1, origin = .Human})
 	testing.expect_value(t, res.err, deck.Error.None)
 
 	pdf, err := exporter.export_pdf_bytes(&d, {font_path = primary_path})
@@ -785,7 +785,7 @@ locked_objects_round_trip_through_pptx :: proc(t: ^testing.T) {
 	box, be := deck.insert_text_box(&d, s.id, {200_000, 5_000_000, 3_000_000, 600_000}, {})
 	testing.expect_value(t, be, deck.Error.None)
 	testing.expect(t, deck.commit(&d, {box, deck.text_box(s, box).field.revision}, "Footer note", {}).changed)
-	ids := [4]dagda.Object_Id{logo, band, box, s.title.info.id}
+	ids := [4]dagda.Object_Id{logo, band, box, deck.title_field(s).info.id}
 	testing.expect(t, deck.set_locked(&d, s.id, ids[:], true, {}).changed)
 
 	pptx, e := exporter.export_pptx_bytes(&d)
@@ -801,8 +801,8 @@ locked_objects_round_trip_through_pptx :: proc(t: ^testing.T) {
 	r := deck.slide_by_id(&imported, imported.order[0])
 	if !testing.expect_value(t, len(r.shapes), 3) { return }
 	testing.expect(t, r.shapes[0].locked && r.shapes[1].locked && !r.shapes[2].locked)
-	testing.expect(t, r.title_meta.locked)
-	testing.expect(t, !r.body_meta.locked)
+	testing.expect(t, deck.title_ph(r).locked)
+	testing.expect(t, !deck.body_ph(r).locked)
 	locked_boxes := 0
 	for b in r.boxes { if b.live && b.locked { locked_boxes += 1 } }
 	testing.expect_value(t, locked_boxes, 1)

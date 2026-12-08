@@ -322,6 +322,8 @@ painter_sample_from_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, from_
 	if s := deck.slide_by_id(w.doc, w.selected); s != nil {
 		if box := deck.text_box(s, f.info.id); box != nil {
 			sample.default_points = deck.box_points(box)
+		} else if t, ok := deck.free_text(w.doc, s, f.info.id); ok {
+			sample.default_points = max(u16(1), t.default_size / 100)
 		}
 	}
 	return sample

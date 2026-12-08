@@ -46,7 +46,7 @@ test_bridge_replace_all_advertised_preview_and_agent_commit :: proc(t: ^testing.
 	prev, prev_out := bridge.preview(&b, target, bridge.EDIT_REPLACE_ALL, arg)
 	testing.expect_value(t, prev_out.result, dagda.Edit_Result.Applied)
 	dagda.preview_destroy(&prev)
-	testing.expect_value(t, string(s1.title.text), "Alpha one")
+	testing.expect_value(t, string(deck.title_field(s1).text), "Alpha one")
 
 	// Commit with AGENT origin replaces across the deck in one undo step.
 	hist_before := deck.history_len(&d)
@@ -57,13 +57,13 @@ test_bridge_replace_all_advertised_preview_and_agent_commit :: proc(t: ^testing.
 	info, ok := deck.history_at(&d, deck.history_len(&d) - 1)
 	testing.expect(t, ok)
 	testing.expect_value(t, info.actor, AGENT)
-	testing.expect_value(t, string(s1.title.text), "beta one")
+	testing.expect_value(t, string(deck.title_field(s1).text), "beta one")
 	testing.expect_value(t, string(s1.notes.text), "beta notes")
-	testing.expect_value(t, string(s2.title.text), "beta two")
+	testing.expect_value(t, string(deck.title_field(s2).text), "beta two")
 
 	// One undo reverses all three replacements.
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
-	testing.expect_value(t, string(s1.title.text), "Alpha one")
+	testing.expect_value(t, string(deck.title_field(s1).text), "Alpha one")
 	testing.expect_value(t, string(s1.notes.text), "alpha notes")
-	testing.expect_value(t, string(s2.title.text), "Alpha two")
+	testing.expect_value(t, string(deck.title_field(s2).text), "Alpha two")
 }

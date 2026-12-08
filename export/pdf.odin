@@ -1112,7 +1112,7 @@ emit_slide_stream :: proc(
 	// Measure at the stock width so resizing or moving the title does
 	// not move the independently positioned body.
 	clear(title_lines)
-	wrap_text(fonts, title.text, TITLE_FONT_PT, CONTENT_WIDTH, title_lines,&slide.title)
+	wrap_text(fonts, title.text, TITLE_FONT_PT, CONTENT_WIDTH, title_lines,deck.title_field(slide))
 	title_ascent := TITLE_FONT_PT * primary_ascent_ratio
 	body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
 		MARGIN_TOP + title_ascent + f32(len(title_lines)) * TITLE_LINE_PT - 18 + 24)
@@ -1122,10 +1122,10 @@ emit_slide_stream :: proc(
 		{MARGIN_X, body_top, CONTENT_WIDTH, max(BODY_LINE_PT, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
 	if title_box.width != CONTENT_WIDTH {
 		clear(title_lines)
-		wrap_text(fonts, title.text, TITLE_FONT_PT, title_box.width, title_lines,&slide.title)
+		wrap_text(fonts, title.text, TITLE_FONT_PT, title_box.width, title_lines,deck.title_field(slide))
 	}
 	clear(body_lines)
-	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines,&slide.body)
+	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines,deck.body_field(slide))
 
 	// Slide sheet background.
 	write_pdf_color(cb, colors.background)
@@ -1136,7 +1136,7 @@ emit_slide_stream :: proc(
 		id := deck.layer_id(slide, i)
 		if !deck.layer_visible(slide, id) { continue }
 		switch id {
-		case slide.title.info.id:
+		case deck.title_field(slide).info.id:
 
 		// Title text.
 			y := PAGE_HEIGHT - title_box.y - TITLE_FONT_PT * primary_ascent_ratio
@@ -1145,8 +1145,8 @@ emit_slide_stream :: proc(
 				if y < PAGE_HEIGHT - title_box.y - title_box.height {
 					break
 				}
-				emit_field_line(cb, fonts, active_fonts, &slide.title, line, title_box.x, y-(line_points(&slide.title,line,TITLE_FONT_PT)-TITLE_FONT_PT)*primary_ascent_ratio, TITLE_FONT_PT, title_box.width, colors.title)
-				y -= TITLE_LINE_PT * line_points(&slide.title,line,TITLE_FONT_PT)/TITLE_FONT_PT
+				emit_field_line(cb, fonts, active_fonts, deck.title_field(slide), line, title_box.x, y-(line_points(deck.title_field(slide),line,TITLE_FONT_PT)-TITLE_FONT_PT)*primary_ascent_ratio, TITLE_FONT_PT, title_box.width, colors.title)
+				y -= TITLE_LINE_PT * line_points(deck.title_field(slide),line,TITLE_FONT_PT)/TITLE_FONT_PT
 			}
 
 			// Subtle horizontal rule separating title and body.
@@ -1154,7 +1154,7 @@ emit_slide_stream :: proc(
 			fmt.sbprintf(cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
 				title_box.x, rule_y, title_box.x + title_box.width, rule_y)
 
-		case slide.body.info.id:
+		case deck.body_field(slide).info.id:
 			// Body text.
 			body_y := PAGE_HEIGHT - body_box.y - BODY_FONT_PT * primary_ascent_ratio
 			write_pdf_color(cb, colors.body)
@@ -1163,26 +1163,26 @@ emit_slide_stream :: proc(
 					break
 				}
 				if line.is_bullet {
-					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(&slide.body,line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body, prefix = "• ")
+					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body, prefix = "• ")
 				} else if len(line.text) > 0 {
-					emit_field_line(cb, fonts, active_fonts, &slide.body, line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(&slide.body,line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body)
+					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,BODY_FONT_PT)-BODY_FONT_PT)*primary_ascent_ratio, BODY_FONT_PT, body_box.width-(line.x-MARGIN_X), colors.body)
 				}
-				body_y -= BODY_LINE_PT * line_points(&slide.body,line.text,BODY_FONT_PT)/BODY_FONT_PT
+				body_y -= BODY_LINE_PT * line_points(deck.body_field(slide),line.text,BODY_FONT_PT)/BODY_FONT_PT
 			}
 		case:
-			if box := deck.text_box(slide, id); box != nil {
-				r := deck.slide_bounds(box.field.rect, page)
-				size := f32(box.default_size != 0 ? box.default_size : 2200) / 100.0
+			if t, is_text := deck.free_text(d, slide, id); is_text {
+				r := deck.slide_bounds(t.field.rect, page)
+				size := f32(t.default_size) / 100.0
 				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, colors.body)
 				lines: [dynamic]string
-				wrap_text(fonts, string(box.field.text), size, r.width, &lines,&box.field)
+				wrap_text(fonts, string(t.field.text), size, r.width, &lines,t.field)
 				top := PAGE_HEIGHT-r.y
 				for line in lines {
-					height:=line_points(&box.field,line,size)
+					height:=line_points(t.field,line,size)
 					y:=top-height*primary_ascent_ratio
 					if y<PAGE_HEIGHT-r.y-r.height { break }
-					emit_field_line(cb, fonts, active_fonts, &box.field, line, r.x, y, size, r.width, colors.body)
+					emit_field_line(cb, fonts, active_fonts, t.field, line, r.x, y, size, r.width, colors.body)
 					top -= height*1.2
 				}
 				delete(lines)
@@ -1280,10 +1280,11 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 
 	for slide_id in order[:count] {
 		slide := deck.slide_by_id(d, slide_id)
-		collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(slide.title.text), &slide.title)
-		collect_body(fonts[:], per_font_runes[:], &unmapped_runes, &slide.body)
-		for &box in slide.boxes {
-			if box.live { collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(box.field.text), &box.field) }
+		collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(deck.title_field(slide).text), deck.title_field(slide))
+		collect_body(fonts[:], per_font_runes[:], &unmapped_runes, deck.body_field(slide))
+		it := 0
+		for t in deck.next_free_text(d, slide, &it) {
+			collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(t.field.text), t.field)
 		}
 		for &sh in slide.shapes {
 			if sh.has_text && deck.shape_takes_text(sh.kind) {

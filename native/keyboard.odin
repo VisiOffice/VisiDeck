@@ -90,7 +90,7 @@ EXTRA_LABELS := [Extra_Action]string{
 	.Jump                  = "Go to numbered slide",
 }
 
-MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS) + 2
+MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + MAX_LAYOUT_CHOICES + 2
 KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
 
 MENU_ACCESS_KEYS :: [Menu]rune{
@@ -104,8 +104,6 @@ MENU_ACCESS_KEYS :: [Menu]rune{
 	.Arrange = 'a',
 	.Help    = 'h',
 }
-
-LAYOUT_ACCESS_KEYS :: [len(LAYOUT_PRESETS)]rune{'t', 'c', 's', 'b'}
 
 // Toolbar KeyTips stay disjoint from top-level menu mnemonics (F,E,V,S,I,D,O,A,H).
 TOOLBAR_KEY_TIPS :: [len(TOOLBAR_COMMANDS)]string{
@@ -132,7 +130,7 @@ TOOLBAR_KEY_TIPS :: [len(TOOLBAR_COMMANDS)]string{
 
 Palette_Storage :: struct {
 	modes:       [2]sdlhost.Palette_Mode,
-	info:        [len(Command) + len(NAVIGATION) + len(Extra_Action) + len(LAYOUT_PRESETS)]sdlhost.Palette_Action_Info,
+	info:        [len(Command) + len(NAVIGATION) + len(Extra_Action) + MAX_LAYOUT_CHOICES]sdlhost.Palette_Action_Info,
 	rows:        [deck.MAX_SLIDES]sdlhost.Palette_Row,
 	row_labels:  [deck.MAX_SLIDES][96]u8,
 	row_args:    [deck.MAX_SLIDES][8]u8,
@@ -140,14 +138,14 @@ Palette_Storage :: struct {
 	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
-KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+4+2+AUX_CONTROLS
+KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+MAX_LAYOUT_CHOICES+2+4+2+AUX_CONTROLS
 
 Keyboard :: struct {
-	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
+	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+MAX_LAYOUT_CHOICES+len(Aux)]dagda.Named_Action,
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
-	contexts: [10+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [10+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
@@ -340,7 +338,8 @@ keyboard_sync :: proc(w: ^Window) {
 	n += 1
 	k.controls[n] = {id=find_id(w, FIND_ID_NEXT), action=EXTRA_NAMES[.Find_Next]}
 	n += 1
-	for item in w.slide_layout.items {
+	layout_choices_sync(w)
+	for item in w.slide_layout.items[:w.slide_layout.count] {
 		k.actions[idx] = {item.info.role, item.text, !editor || !item.enabled}
 		k.controls[n] = {id=item.info.id, action=item.info.role}
 		idx += 1
@@ -404,26 +403,28 @@ cycle_object :: proc(w: ^Window, step: int) -> bool {
 }
 
 // Move editing focus to the next visible text field on the selected slide:
-// title, body, then any live independent text boxes, wrapping back to the first.
+// title, body, then any live independent text boxes and further
+// placeholders, wrapping back to the first.
 next_text_field :: proc(w: ^Window) -> bool {
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil { return false }
 	Target :: struct { doc_id, focus_id: dagda.Object_Id }
-	targets: [2 + deck.MAX_SLIDE_SHAPES]Target
+	targets: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]Target
 	count := 0
-	if deck.layer_visible(s, s.title.info.id) {
-		if h := headline_id(w, s.title.info.id); h != 0 {
-			targets[count] = {s.title.info.id, h}
+	if deck.layer_visible(s, deck.title_field(s).info.id) {
+		if h := headline_id(w, deck.title_field(s).info.id); h != 0 {
+			targets[count] = {deck.title_field(s).info.id, h}
 			count += 1
 		}
 	}
-	if deck.layer_visible(s, s.body.info.id) {
-		targets[count] = {s.body.info.id, s.body.info.id}
+	if deck.layer_visible(s, deck.body_field(s).info.id) {
+		targets[count] = {deck.body_field(s).info.id, deck.body_field(s).info.id}
 		count += 1
 	}
-	for &b in s.boxes {
-		if b.live && deck.layer_visible(s, b.field.info.id) && count < len(targets) {
-			targets[count] = {b.field.info.id, b.field.info.id}
+	it := 0
+	for t in deck.next_free_text(w.doc, s, &it) {
+		if deck.layer_visible(s, t.field.info.id) && count < len(targets) {
+			targets[count] = {t.field.info.id, t.field.info.id}
 			count += 1
 		}
 	}
@@ -473,7 +474,7 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return command_run(w, cmd, inv.origin)
 		}
 	}
-	for item in w.slide_layout.items {
+	for item in w.slide_layout.items[:w.slide_layout.count] {
 		if inv.name == item.info.role { return layout_action(w, item.info.id, action_actor(inv.origin)) }
 	}
 	for nav in NAVIGATION {
@@ -703,9 +704,8 @@ mnemonics_sync :: proc(w: ^Window) {
 		ak[n] = {target = .Item, item_id = command_id(w, cmd)^, key = command_access_key(w, cmd)}
 		n += 1
 	}
-	layout_keys := LAYOUT_ACCESS_KEYS
-	for item, i in w.slide_layout.items {
-		ak[n] = {target = .Item, item_id = item.info.id, key = layout_keys[i]}
+	for item, i in w.slide_layout.items[:w.slide_layout.count] {
+		ak[n] = {target = .Item, item_id = item.info.id, key = layout_choice_key(w, i)}
 		n += 1
 	}
 	ak[n] = {target = .Item, item_id = w.selection_pane.select_items[0].info.id, key = 'a'}
@@ -849,7 +849,7 @@ palette_sync_info :: proc(w: ^Window) {
 		info[idx] = {name = EXTRA_NAMES[op], category = cat, reason = reason}
 		idx += 1
 	}
-	for item in w.slide_layout.items {
+	for item in w.slide_layout.items[:w.slide_layout.count] {
 		info[idx] = {name = item.info.role, category = "Slide"}
 		idx += 1
 	}
@@ -891,7 +891,7 @@ palette_slide_rows :: proc(data: rawptr, mode: sdlhost.Palette_Mode, query: stri
 	for slide_id, i in order[:count] {
 		s := deck.slide_by_id(w.doc, slide_id)
 		if s == nil { continue }
-		title := string(s.title.text)
+		title := string(deck.title_field(s).text)
 		display := len(title) > 0 ? title : "(Untitled)"
 		arg := fmt.bprintf(p.row_args[n][:], "%d", i + 1)
 		if len(q) > 0 && !strings.has_prefix(arg, q) && !contains_ascii_fold(display, q) {

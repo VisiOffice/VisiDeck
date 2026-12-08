@@ -12,7 +12,7 @@ FORMAT_PRESENT :: u32(1 << 31)
 
 slide_format_size :: proc(s: ^Slide) -> u64 {
 	total: u64
-	for f in ([3]^Field{&s.title, &s.body, &s.notes}) {
+	for f in ([3]^Field{title_field(s), body_field(s), &s.notes}) {
 		total += u64(len(f.format.runs)) * RUN_BYTES + u64(len(f.format.aligns)) * 5
 	}
 	return total == 0 ? 0 : total + 24

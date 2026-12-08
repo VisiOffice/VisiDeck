@@ -78,12 +78,16 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 	dst.layout_id = blank_layout.id
 	dst.show_master_shapes = true
 	dst.background = {kind = .Inherit}
-	dst.title_meta = {present = false, kind = .Title, index = 0, has_rect = true}
-	dst.body_meta = {present = false, kind = .Body, index = 1, has_rect = true}
+	list, list_ok := new_placeholders(context.allocator)
+	if !list_ok { return nil, .Alloc_Failed }
+	dst.placeholders = list
+	defer delete(dst.placeholders)
+	set_placeholder_meta(title_ph(dst), {present = false, kind = .Title, index = 0, has_rect = true})
+	set_placeholder_meta(body_ph(dst), {present = false, kind = .Body, index = 1, has_rect = true})
 	dst.notes = {info = s.notes.info}
 	// Dummy non-colliding IDs for omitted title/body so layer helpers stay consistent.
-	dst.title.info = {id = dagda.Object_Id(next_master_id(&cursor, &used_ids)), role = ROLE_TITLE}
-	dst.body.info = {id = dagda.Object_Id(next_master_id(&cursor, &used_ids)), role = ROLE_BODY}
+	title_field(dst).info = {id = dagda.Object_Id(next_master_id(&cursor, &used_ids)), role = ROLE_TITLE}
+	body_field(dst).info = {id = dagda.Object_Id(next_master_id(&cursor, &used_ids)), role = ROLE_BODY}
 
 	defer delete(dst.layers)
 	defer delete(dst.boxes)
@@ -102,42 +106,8 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 		id := obj.id
 		if !is_selected(ids, id) { continue }
 		switch obj.kind {
-		case .Title:
-			rc := resolve_character(d, s, 0, {}, is_placeholder = true, ph_kind = s.title_meta.kind, ph_index = s.title_meta.index)
-			rect := resolve_placeholder_rect(d, s, s.title_meta.kind, s.title_meta.index, s.title_meta.has_rect, s.title.rect)
-			tn, _ := name_from_string(string(s.title_name))
-			tb := Text_Box{
-				field        = s.title,
-				live         = true,
-				default_size = rc.size != 0 ? rc.size : 3600,
-				body_props   = s.title_meta.body_props,
-				locked       = s.title_meta.locked,
-				name         = tn,
-				hidden       = s.title_meta.hidden,
-				unknown_ext  = s.title_ext,
-			}
-			tb.field.rect = rect
-			tb.field.info.role = ROLE_TEXT_BOX
-			if _, err := append(&dst.boxes, tb); err != nil { return nil, .Alloc_Failed }
-		case .Body:
-			rc := resolve_character(d, s, 0, {}, is_placeholder = true, ph_kind = s.body_meta.kind, ph_index = s.body_meta.index)
-			rect := resolve_placeholder_rect(d, s, s.body_meta.kind, s.body_meta.index, s.body_meta.has_rect, s.body.rect)
-			bn, _ := name_from_string(string(s.body_name))
-			tb := Text_Box{
-				field        = s.body,
-				live         = true,
-				default_size = rc.size != 0 ? rc.size : 2200,
-				body_props   = s.body_meta.body_props,
-				locked       = s.body_meta.locked,
-				name         = bn,
-				hidden       = s.body_meta.hidden,
-				unknown_ext  = s.body_ext,
-			}
-			tb.field.rect = rect
-			tb.field.info.role = ROLE_TEXT_BOX
-			if _, err := append(&dst.boxes, tb); err != nil { return nil, .Alloc_Failed }
-		case .Extra_PH:
-			ph := &s.extra_placeholders[obj.index]
+		case .Title, .Body, .Extra_PH:
+			ph := &s.placeholders[obj.index]
 			rect := resolve_placeholder_rect(d, s, ph.kind, ph.index, ph.has_rect, ph.field.rect)
 			if ph.kind == .Picture && ph.has_image {
 				sh := Shape{
@@ -158,7 +128,7 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 				tb := Text_Box{
 					field        = ph.field,
 					live         = true,
-					default_size = rc.size != 0 ? rc.size : 2200,
+					default_size = rc.size != 0 ? rc.size : (ph.kind == .Title ? 3600 : 2200),
 					body_props   = ph.body_props,
 					locked       = ph.locked,
 					name         = ph.name,
@@ -212,7 +182,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 
 	for i in 0 ..< layer_count(source) {
 		old := layer_id(source, i)
-		if old == source.title.info.id || old == source.body.info.id { continue }
+		if old == title_field(source).info.id || old == body_field(source).info.id { continue }
 		b := text_box(source, old)
 		_, sh, _ := find_shape(src, old)
 		if (b == nil || !b.live) && sh == nil { continue }

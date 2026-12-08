@@ -223,8 +223,8 @@ test_scoped_tab_cycling_and_ctrl_enter_text_fields :: proc(t: ^testing.T) {
 	testing.expect_value(t, f.window.box.selected, deck.layer_id(s, count - 1))
 
 	// Focusing text deactivates canvas Tab cycling so multiline body Tab indents bullets.
-	headline := headline_id(&f.window, s.title.info.id)
-	f.window.format.selection = {active = true, id = s.body.info.id}
+	headline := headline_id(&f.window, deck.title_field(s).info.id)
+	f.window.format.selection = {active = true, id = deck.body_field(s).info.id}
 	window_canvas(&f.window)
 	testing.expect(t, !canvas_tab_active(&f.window))
 	testing.expect(t, !has_action(&f.window, "object.next"))
@@ -233,24 +233,24 @@ test_scoped_tab_cycling_and_ctrl_enter_text_fields :: proc(t: ^testing.T) {
 	f.window.format.selection = {active = true, id = headline}
 	f.window.box.selected = 0
 	testing.expect(t, keyboard_action(&f.window, {name = "slide.next_placeholder", source = .Key, origin = .Local}))
-	testing.expect_value(t, f.window.box.selected, s.body.info.id)
+	testing.expect_value(t, f.window.box.selected, deck.body_field(s).info.id)
 	testing.expect_value(t, f.window.box.ending_edit, dagda.Object_Id(0))
 
-	f.window.format.selection = {active = true, id = s.body.info.id}
+	f.window.format.selection = {active = true, id = deck.body_field(s).info.id}
 	testing.expect(t, keyboard_action(&f.window, {name = "slide.next_placeholder", source = .Key, origin = .Local}))
 	testing.expect_value(t, f.window.box.selected, box_id)
 	testing.expect_value(t, f.window.box.ending_edit, dagda.Object_Id(0))
 
 	f.window.format.selection = {active = true, id = box_id}
 	testing.expect(t, keyboard_action(&f.window, {name = "slide.next_placeholder", source = .Key, origin = .Local}))
-	testing.expect_value(t, f.window.box.selected, s.title.info.id)
+	testing.expect_value(t, f.window.box.selected, deck.title_field(s).info.id)
 	testing.expect_value(t, f.window.box.ending_edit, dagda.Object_Id(0))
 
 	// From a selected shape (no text field focused), Ctrl+Enter starts at title.
 	f.window.format.selection = {}
 	select_frame(&f.window, rect_id)
 	testing.expect(t, keyboard_action(&f.window, {name = "slide.next_placeholder", source = .Key, origin = .Local}))
-	testing.expect_value(t, f.window.box.selected, s.title.info.id)
+	testing.expect_value(t, f.window.box.selected, deck.title_field(s).info.id)
 }
 
 @(test)
@@ -347,7 +347,7 @@ test_context_menu_shortcut_mapping_and_row_target :: proc(t: ^testing.T) {
 	testing.expect_value(t, order_after[1], slide2)
 	copied := deck.slide_by_id(&f.doc, order_after[2])
 	testing.expect(t, copied != nil)
-	testing.expect_value(t, string(copied.title.text), "Next steps")
+	testing.expect_value(t, string(deck.title_field(copied).text), "Next steps")
 }
 
 @(test)
