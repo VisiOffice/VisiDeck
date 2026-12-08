@@ -351,6 +351,14 @@ deck saved by an earlier VisiDeck keeps the four it had. Each item's role is
 or `layout.picture_caption` for the first layout of that kind, and
 `layout.choice_N` (its place in the list) for any other.
 
+The rail's and Slide Sorter's Layout ▸ submenus, the toolbar's New Slide
+layout picker (`toolbar.layout.option`) and its layout dropdown list the same
+layouts with the same labels. A rail item's role is the Layout menu role behind
+`outline.` (`outline.layout.two_content`) and a sorter or slide-number item's
+behind `thumbnail.`; the rail and sorter check the slide's own layout. A slide
+added from the picker gets that layout and an empty placeholder for each of its
+placeholders after the title and body, in one undo step.
+
 Choosing a layout keeps the slide's content, in one undo step. The title goes
 to the layout's title and the body to its first body, subtitle or content
 placeholder; every other placeholder goes to the layout placeholder with the
@@ -376,8 +384,8 @@ character and paragraph formatting edits to it.
 
 Every visible slide thumbnail in the side rail and every tile in the Slide
 Sorter share the same context menu: **Cut**, **Copy**, **Paste**, **New Slide**,
-**Duplicate Slide**, **Delete Slide**, **Layout ▸** (Title Slide, Title and
-Content, Section Header, Blank, with the slide's current preset checked),
+**Duplicate Slide**, **Delete Slide**, **Layout ▸** (the deck's layouts, as
+Slide > Layout lists them, with the slide's own layout checked),
 **Reset Slide**, **Hide Slide** (checked while the slide is hidden), **Move
 Up**, **Move Down**, and **Present from This Slide**
 (roles `outline.cut_slide`, `outline.copy_slide`, `outline.paste_slide`,
@@ -403,7 +411,7 @@ person's selection (unless the selected slide itself is deleted or cut).
 | New Slide | inserts a new slide right after this slide in one undo step; local activation selects it | fewer than 200 slides |
 | Duplicate Slide | inserts a copy right after this slide in one undo step; local activation selects it | fewer than 200 slides |
 | Delete Slide | removes this slide in one undo step | more than one slide |
-| Layout ▸ | applies the chosen layout preset to this slide in one undo step | no modal prompt or file dialog |
+| Layout ▸ | applies the chosen layout to this slide in one undo step, keeping its content | no modal prompt or file dialog |
 | Reset Slide | puts every unlocked placeholder back where the slide's layout has it, clears their text-body overrides and shows the master's graphics again, in one undo step | no modal prompt or file dialog |
 | Hide Slide | hides this slide from Present and PDF export, or shows it again, in one undo step | no modal prompt or file dialog |
 | Move Up | moves this slide one place earlier in one undo step | not the first slide |

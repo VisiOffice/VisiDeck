@@ -94,3 +94,30 @@ test_two_content_adds_an_editable_placeholder :: proc(t: ^testing.T) {
 	n3, _ := canvas_role_count(w, deck.ROLE_PLACEHOLDER)
 	testing.expect_value(t, n3, 0)
 }
+
+// A rail row's Layout submenu lists the same layouts and applies one to
+// its own slide; a driver's choice leaves the selection where it is.
+@(test)
+test_rail_layout_submenu_applies_the_decks_layouts :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	window_canvas(w)
+	order, _ := deck.slide_order(&f.doc)
+	selected := w.selected
+	other := order[1] == selected ? order[0] : order[1]
+	slot := deck.slide_index(&f.doc, other)
+	items := w.menus.objects.row_layout_items[slot][:w.slide_layout.count]
+	testing.expect_value(t, len(items), 7)
+	testing.expect_value(t, items[5].info.role, "outline.layout.two_content")
+	changed, handled := menu_context_action(w, items[5].info.id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, w.selected, selected)
+	s := deck.slide_by_id(&f.doc, other)
+	testing.expect_value(t, s.layout_id, w.slide_layout.layouts[5])
+	testing.expect_value(t, len(deck.extra_placeholders(s)), 1)
+	window_canvas(w)
+	checked, ok := find_menu_check(w, w.menus.objects.row_layout_items[slot][5].info.id)
+	testing.expect(t, ok && checked)
+}

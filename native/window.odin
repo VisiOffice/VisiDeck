@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -253,7 +253,7 @@ Field :: struct {
 	title:          dagda.Object_Id,
 	headline:       dagda.Object_Id,
 	row_ids:        [Slide_Command]dagda.Object_Id,
-	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
+	row_layout_ids: [MAX_LAYOUT_CHOICES]dagda.Object_Id,
 }
 
 WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
@@ -553,6 +553,7 @@ sync_view_ids :: proc(w: ^Window) {
 	// structural frontier, so deleting a neighbour preserves caret identity.
 	next := dagda.Object_Id(highest < 1 << 31 ? 1 << 32 : highest / 2)
 	view, n := view_ids(w)
+	layouts := layout_choice_count(w)
 	keep :: proc(id: ^dagda.Object_Id, used: ^map[dagda.Object_Id]bool) {
 		if used^[id^] {
 			id^ = 0
@@ -576,7 +577,8 @@ sync_view_ids :: proc(w: ^Window) {
 		for &id in field.row_ids {
 			keep(&id, &used)
 		}
-		for &id in field.row_layout_ids {
+		// Only the deck's layouts have row items, so only they hold IDs.
+		for &id in field.row_layout_ids[:layouts] {
 			keep(&id, &used)
 		}
 	}
@@ -588,7 +590,7 @@ sync_view_ids :: proc(w: ^Window) {
 		for &id in field.row_ids {
 			assign(&id, &next, &used)
 		}
-		for &id in field.row_layout_ids {
+		for &id in field.row_layout_ids[:layouts] {
 			assign(&id, &next, &used)
 		}
 	}
@@ -1093,9 +1095,8 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 			if id == opt_id {
 				w.chrome.layout_menu_open = false
 				if !command_available(w, .Add_Slide) { return false }
-				presets := LAYOUT_PRESETS
 				origin := sdlhost.current_action_origin()
-				added, err := deck.add_slide(w.doc, NEW_SLIDE_TITLE, action_actor(origin), presets[i])
+				added, err := add_slide_with_layout_choice(w, i, action_actor(origin))
 				if err != .None { return false }
 				if origin == .Local { w.selected = added.slide }
 				return true

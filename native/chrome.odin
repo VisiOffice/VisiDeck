@@ -45,7 +45,7 @@ ROLE_SPLIT_NOTES :: "split.notes"
 ROLE_TOOLBAR_LAYOUT :: "toolbar.layout"
 ROLE_TOOLBAR_LAYOUT_OPTION :: "toolbar.layout.option"
 
-CHROME_ID_COUNT :: 23 + 3*OUTLINE_PAGE_SIZE + 2 + 4
+CHROME_ID_COUNT :: 23 + 3*OUTLINE_PAGE_SIZE + 2 + MAX_LAYOUT_CHOICES
 
 Split_Drag :: enum {
 	None,
@@ -107,7 +107,7 @@ Chrome_State :: struct {
 	layout_btn_rect:      dagda.Rect,
 	layout_menu_open:     bool,
 	layout_popover_id:    dagda.Object_Id,
-	layout_option_ids:    [4]dagda.Object_Id,
+	layout_option_ids:    [MAX_LAYOUT_CHOICES]dagda.Object_Id,
 	rail_bg_id:           dagda.Object_Id,
 	rail_divider_id:      dagda.Object_Id,
 	rail_divider_line_id: dagda.Object_Id,

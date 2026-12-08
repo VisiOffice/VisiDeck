@@ -216,15 +216,19 @@ test_rail_and_sorter_menu_items_disabled_states_and_submenus :: proc(t: ^testing
 			testing.expect(t, row.items[int(Slide_Command.Present)].enabled)
 
 			// Submenus bound for both thumbnail/tile and slide number alias, with per-slide layout checks.
-			want_checked_all := [3]int{0, 2, 3} // Title Slide, Section Header, Blank
+			// The deck's layouts in master order: Title and Content, Title Slide,
+			// Section Header, Blank, Title Only, Two Content, Comparison.
+			want_checked_all := [3]int{1, 2, 3} // Title Slide, Section Header, Blank
 			want_checked := want_checked_all[slot]
 			for idx in ([2]int{slot, slot + OUTLINE_PAGE_SIZE}) {
 				layout_id := w.menus.rows[idx].items[int(Slide_Command.Layout)].info.id
 				sub_items, has_sub := find_submenu_items(w, layout_id)
 				testing.expect(t, has_sub)
-				testing.expect_value(t, len(sub_items), len(LAYOUT_PRESETS))
+				testing.expect_value(t, len(sub_items), len(f.doc.masters[0].layouts))
 				for it, k in sub_items {
 					testing.expect(t, it.enabled)
+					testing.expect_value(t, it.text, w.slide_layout.items[k].text)
+					testing.expect_value(t, it.info.role, row_layout_role(w.slide_layout.items[k].info.role, idx >= OUTLINE_PAGE_SIZE))
 					checked, found := row_test_check_state(w, it.info.id)
 					testing.expect(t, found)
 					testing.expect_value(t, checked, k == want_checked)

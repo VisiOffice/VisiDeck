@@ -57,7 +57,7 @@ AUX_LABELS := [Aux]string{
 	.Slide_Paste="Paste onto slide",
 }
 
-AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+SLIDE_MENU_ITEMS+TEXT_CONTROLS_MAX+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
+AUX_CONTROLS :: len(Aux)+RECENT_MAX+MAX_LAYOUT_CHOICES+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+SLIDE_MENU_ITEMS+TEXT_CONTROLS_MAX+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
 
 aux_bind :: proc(k: ^Keyboard, op: Aux, id: dagda.Object_Id, enabled: bool, arg := "") {
 	if id == 0 { return }
@@ -102,9 +102,8 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	aux_bind(k,.Open_Tile,w.sorter.open,w.sorter.active)
 	aux_bind(k,.Close_Appearance,w.appearance.ids[6],w.appearance.panel != nil)
 	aux_bind(k,.New_Layout,w.chrome.layout_btn_id,command_available(w,.Add_Slide) && !w.sorter.active)
-	preset_roles := LAYOUT_PRESET_ROLES
-	for id, i in w.chrome.layout_option_ids {
-		aux_bind(k,.Add_Layout,id,command_available(w,.Add_Slide) && !w.sorter.active,preset_roles[i])
+	for id, i in w.chrome.layout_option_ids[:w.slide_layout.count] {
+		aux_bind(k,.Add_Layout,id,command_available(w,.Add_Slide) && !w.sorter.active,w.slide_layout.items[i].info.role)
 	}
 	for i in 0..<w.file.recent_count {
 		path, _ := file_recent(w,i)

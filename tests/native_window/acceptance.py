@@ -4710,6 +4710,39 @@ def check_placeholder_layouts(binary: Path, client: Path, sock: Path, capture: P
             w.settle()
         assert agent.status()[1] == depth
         assert not agent.any("slide.placeholder")
+
+        # The toolbar's New Slide picker lists the same layouts; Comparison
+        # adds a slide with its three further placeholders, in one step.
+        rev, depth = agent.status()
+        w.click(*middle(agent.one("toolbar.layout")))
+        w.settle()
+        options = sorted(agent.elements("toolbar.layout.option"), key=lambda e: e["bounds"]["y"])
+        assert [e["text"] for e in options] == ["Title and Content", "Title Slide", "Section Header", "Blank", "Title Only", "Two Content", "Comparison"], options
+        w.click(*middle(options[6]))
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1)
+        assert len(agent.elements("slide.placeholder")) == 3
+        assert agent.one("layout.comparison")["checked"]
+        w.key("ctrl+z")
+        w.settle()
+        assert not agent.any("slide.placeholder")
+
+        # A rail row's Layout submenu lists them too and applies one there.
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        w.click(*middle(next(e for e in agent.elements("outline.layout_menu") if on_screen(e))))
+        w.settle()
+        sub = sorted([e for e in agent.elements() if e["role"].startswith("outline.layout.") and on_screen(e)],
+                     key=lambda e: e["bounds"]["y"])
+        assert [e["text"] for e in sub] == ["Title and Content", "Title Slide", "Section Header", "Blank", "Title Only", "Two Content", "Comparison"], sub
+        assert sub[0]["checked"]
+        w.click(*middle(sub[5]))
+        w.settle()
+        assert agent.one("layout.two_content")["checked"]
+        assert len(agent.elements("slide.placeholder")) == 1
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.status()[1] == depth
     finally:
         w.close()
 
@@ -9670,12 +9703,8 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
         )
 
     def visible_row_layout_items() -> list[dict]:
-        roles = {
-            "outline.layout.title_slide",
-            "outline.layout.title_content",
-            "outline.layout.section_header",
-            "outline.layout.blank",
-        }
+        roles = {"outline.layout." + name for name in (
+            "title_content", "title_slide", "section_header", "blank", "title_only", "two_content", "comparison")}
         return sorted(
             [e for e in agent.elements() if e["role"] in roles and on_screen(e)],
             key=lambda e: e["bounds"]["y"],
@@ -9788,8 +9817,9 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
         w.click(*middle(layout_row))
         w.settle()
         sub = visible_row_layout_items()
-        assert [e["text"] for e in sub] == ["Title Slide", "Title and Content", "Section Header", "Blank"], sub
-        assert sub[1]["checked"] and not sub[0]["checked"], sub  # slide 2 is Title and Content
+        # The deck's own layouts, as Slide > Layout lists them.
+        assert [e["text"] for e in sub] == ["Title and Content", "Title Slide", "Section Header", "Blank", "Title Only", "Two Content", "Comparison"], sub
+        assert sub[0]["checked"] and not sub[1]["checked"], sub  # slide 2 is Title and Content
         w.click(*middle(sub[3]))  # Blank
         w.settle()
         assert agent.one(HEADLINE_ROLE)["text"] == "Next steps" or not agent.any(HEADLINE_ROLE)
@@ -9852,7 +9882,7 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
         w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.layout_menu")))
         w.settle()
         s_sub = visible_row_layout_items()
-        assert [e["text"] for e in s_sub] == ["Title Slide", "Title and Content", "Section Header", "Blank"]
+        assert [e["text"] for e in s_sub] == ["Title and Content", "Title Slide", "Section Header", "Blank", "Title Only", "Two Content", "Comparison"]
         w.click(*middle(s_sub[2]))  # Section Header
         w.settle()
         assert agent.one("layout.section_header")["checked"]

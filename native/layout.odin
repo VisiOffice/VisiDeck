@@ -18,11 +18,6 @@ Layout_View :: struct {
 	submenus: [1]sdlhost.Submenu,
 }
 
-// The rail menus, the New Slide picker and the toolbar's layout dropdown
-// offer these four built-in layouts.
-LAYOUT_PRESETS :: [?]deck.Slide_Layout{.Title_Slide, .Title_and_Content, .Section_Header, .Blank}
-LAYOUT_PRESET_ROLES :: [len(LAYOUT_PRESETS)]string{"layout.title_slide", "layout.title_content", "layout.section_header", "layout.blank"}
-
 // Driver and palette names for each kind of layout; the first layout of a
 // kind takes it, and any other layout a numbered name.
 layout_kind_role :: proc(kind: deck.Layout_Kind) -> string {
@@ -58,6 +53,50 @@ layout_kind_key :: proc(kind: deck.Layout_Kind) -> rune {
 LAYOUT_CHOICE_ROLES :: [MAX_LAYOUT_CHOICES]string{
 	"layout.choice_1", "layout.choice_2", "layout.choice_3", "layout.choice_4", "layout.choice_5", "layout.choice_6",
 	"layout.choice_7", "layout.choice_8", "layout.choice_9", "layout.choice_10", "layout.choice_11", "layout.choice_12",
+}
+
+// A rail row's or sorter tile's Layout submenu item has the Slide menu
+// item's role behind "outline." and, on its slide-number alias, "thumbnail.".
+row_layout_role :: proc(role: string, thumbnail: bool) -> string {
+	switch role {
+	case "layout.title_content":   return thumbnail ? "thumbnail.layout.title_content" : "outline.layout.title_content"
+	case "layout.title_slide":     return thumbnail ? "thumbnail.layout.title_slide" : "outline.layout.title_slide"
+	case "layout.section_header":  return thumbnail ? "thumbnail.layout.section_header" : "outline.layout.section_header"
+	case "layout.blank":           return thumbnail ? "thumbnail.layout.blank" : "outline.layout.blank"
+	case "layout.two_content":     return thumbnail ? "thumbnail.layout.two_content" : "outline.layout.two_content"
+	case "layout.comparison":      return thumbnail ? "thumbnail.layout.comparison" : "outline.layout.comparison"
+	case "layout.title_only":      return thumbnail ? "thumbnail.layout.title_only" : "outline.layout.title_only"
+	case "layout.picture_caption": return thumbnail ? "thumbnail.layout.picture_caption" : "outline.layout.picture_caption"
+	}
+	outline := [MAX_LAYOUT_CHOICES]string{
+		"outline.layout.choice_1", "outline.layout.choice_2", "outline.layout.choice_3", "outline.layout.choice_4",
+		"outline.layout.choice_5", "outline.layout.choice_6", "outline.layout.choice_7", "outline.layout.choice_8",
+		"outline.layout.choice_9", "outline.layout.choice_10", "outline.layout.choice_11", "outline.layout.choice_12",
+	}
+	thumb := [MAX_LAYOUT_CHOICES]string{
+		"thumbnail.layout.choice_1", "thumbnail.layout.choice_2", "thumbnail.layout.choice_3", "thumbnail.layout.choice_4",
+		"thumbnail.layout.choice_5", "thumbnail.layout.choice_6", "thumbnail.layout.choice_7", "thumbnail.layout.choice_8",
+		"thumbnail.layout.choice_9", "thumbnail.layout.choice_10", "thumbnail.layout.choice_11", "thumbnail.layout.choice_12",
+	}
+	choices := LAYOUT_CHOICE_ROLES
+	for c, i in choices {
+		if c == role { return thumbnail ? thumb[i] : outline[i] }
+	}
+	return ""
+}
+
+// add_slide_with_layout_choice adds a slide with the Layout menu's i'th
+// layout and that layout's empty placeholders.
+add_slide_with_layout_choice :: proc(w: ^Window, i: int, actor: deck.Actor) -> (deck.Title_Snapshot, deck.Error) {
+	if i < 0 || i >= w.slide_layout.count { return {}, .Unknown_Object }
+	return deck.add_slide_layout(w.doc, NEW_SLIDE_TITLE, actor, w.slide_layout.layouts[i])
+}
+
+// layout_choice_count is how many of the deck's layouts the Layout menus list.
+layout_choice_count :: proc(w: ^Window) -> int {
+	n := 0
+	for &m in w.doc.masters { n += len(m.layouts) }
+	return min(n, MAX_LAYOUT_CHOICES)
 }
 
 // layout_choices_sync lists the deck's layouts in the Layout menu.

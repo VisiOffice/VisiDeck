@@ -299,7 +299,7 @@ Object_Menu_Slot :: struct {
 Object_Menus :: struct {
 	rows:              [OBJECT_MENU_ROW_START+OBJECT_MENU_ROW_CAP]sdlhost.Context_Menu,
 	row_items:         [2*OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
-	row_layout_items:  [2*OUTLINE_PAGE_SIZE][len(LAYOUT_PRESETS)]sdlhost.Menu_Item,
+	row_layout_items:  [2*OUTLINE_PAGE_SIZE][MAX_LAYOUT_CHOICES]sdlhost.Menu_Item,
 	// Entry 0 holds Slide > Layout, entry 1 binds the slide context menu's Layout
 	// item to that same items slice, TEXT_SUBMENU_BASE.. hold the text menu's
 	// Font/Size/Text Color submenus, ROW_SUBMENU_BASE.. the per-row

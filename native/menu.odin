@@ -270,20 +270,6 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 	.Present   = "thumbnail.present",
 }
 
-ROW_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
-	"outline.layout.title_slide",
-	"outline.layout.title_content",
-	"outline.layout.section_header",
-	"outline.layout.blank",
-}
-
-THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
-	"thumbnail.layout.title_slide",
-	"thumbnail.layout.title_content",
-	"thumbnail.layout.section_header",
-	"thumbnail.layout.blank",
-}
-
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
 // Check marks: themes, three View toggles, the Layout submenu, Slide > Hide
 // Slide and the slide context menu's Hide Slide, Grid and Guides, Format > Text
@@ -294,7 +280,7 @@ GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 TEXT_CHECKS_START :: VALIGN_CHECKS_START + 3
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
-ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)
+ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*MAX_LAYOUT_CHOICES
 
 // The host borrows these arrays for the run. Only visible rows/tiles have a
 // declared menu. Its item IDs belong to the slide across page changes.
@@ -952,9 +938,9 @@ row_menu_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command, o
 	return slide_command_run(w, slide, command, origin) || sel_changed
 }
 
-// row_layout_run applies a layout preset from a rail or sorter context menu
-// to `slide`, selecting it first on local activation.
-row_layout_run :: proc(w: ^Window, slide: deck.Slide_Id, preset: deck.Slide_Layout, origin: sdlhost.Action_Origin) -> bool {
+// row_layout_run applies one of the deck's layouts from a rail or sorter
+// context menu to `slide`, selecting it first on local activation.
+row_layout_run :: proc(w: ^Window, slide: deck.Slide_Id, layout: deck.Layout_Id, origin: sdlhost.Action_Origin) -> bool {
 	if !slide_command_available(w, slide, .Layout) {
 		return false
 	}
@@ -962,7 +948,7 @@ row_layout_run :: proc(w: ^Window, slide: deck.Slide_Id, preset: deck.Slide_Layo
 	if origin == .Local {
 		sel_changed = select_slide_for_menu(w, slide)
 	}
-	return deck.apply_layout(w.doc, slide, preset, action_actor(origin)).changed || sel_changed
+	return deck.apply_layout_id(w.doc, slide, layout, action_actor(origin)).changed || sel_changed
 }
 
 menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
@@ -978,7 +964,6 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 	if obj_changed, obj_handled := object_menu_action(w, id, origin); obj_handled {
 		return obj_changed, true
 	}
-	presets := LAYOUT_PRESETS
 	for row, slot in w.menus.rows[:2*OUTLINE_PAGE_SIZE] {
 		if row.target_id == 0 { continue }
 		for item, i in row.items {
@@ -988,10 +973,10 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 			}
 		}
 		if w.menus.objects != nil {
-			for item, i in w.menus.objects.row_layout_items[slot] {
+			for item, i in w.menus.objects.row_layout_items[slot][:w.slide_layout.count] {
 				if item.info.id == id {
 					title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
-					return err == .None && row_layout_run(w, title.slide, presets[i], origin), true
+					return err == .None && row_layout_run(w, title.slide, w.slide_layout.layouts[i], origin), true
 				}
 			}
 		}
@@ -1098,10 +1083,8 @@ menus_sync :: proc(w: ^Window) {
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
 	thumb_roles := THUMBNAIL_COMMAND_ROLES
-	layout_labels := [len(LAYOUT_PRESETS)]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
-	row_layout_roles := ROW_LAYOUT_ROLES
-	thumb_layout_roles := THUMBNAIL_LAYOUT_ROLES
-	presets := LAYOUT_PRESETS
+	layout_choices_sync(w)
+	choices := &w.slide_layout
 	_, start, end := outline_page(w)
 	objs := w.menus.objects
 	for &row in w.menus.rows { row = {} }
@@ -1134,29 +1117,36 @@ menus_sync :: proc(w: ^Window) {
 		w.menus.checks[ROW_HIDE_CHECK_BASE + alias] = {id = hide_id ~ w.thumbs.mask, checked = s.hidden}
 
 		layout_ok := slide_command_available(w, slide, .Layout)
-		for preset, i in presets {
+		// The same layouts, labels and check as Slide > Layout.
+		for i in 0 ..< MAX_LAYOUT_CHOICES {
+			w.menus.checks[ROW_CHECK_BASE + slot*MAX_LAYOUT_CHOICES + i] = {}
+			w.menus.checks[ROW_CHECK_BASE + alias*MAX_LAYOUT_CHOICES + i] = {}
+		}
+		for i in 0 ..< choices.count {
 			lid := field.row_layout_ids[i]
+			role := choices.items[i].info.role
+			current := s.layout_id == choices.layouts[i]
 			objs.row_layout_items[slot][i] = {
-				info    = {id = lid, role = row_layout_roles[i]},
-				text    = layout_labels[i],
+				info    = {id = lid, role = row_layout_role(role, false)},
+				text    = choices.items[i].text,
 				enabled = layout_ok,
 			}
-			w.menus.checks[ROW_CHECK_BASE + slot*len(LAYOUT_PRESETS) + i] = {id = lid, checked = s.layout_id == deck.layout_id_for_preset(w.doc, preset)}
+			w.menus.checks[ROW_CHECK_BASE + slot*MAX_LAYOUT_CHOICES + i] = {id = lid, checked = current}
 			alid := lid ~ w.thumbs.mask
 			objs.row_layout_items[alias][i] = {
-				info    = {id = alid, role = thumb_layout_roles[i]},
-				text    = layout_labels[i],
+				info    = {id = alid, role = row_layout_role(role, true)},
+				text    = choices.items[i].text,
 				enabled = layout_ok,
 			}
-			w.menus.checks[ROW_CHECK_BASE + alias*len(LAYOUT_PRESETS) + i] = {id = alid, checked = s.layout_id == deck.layout_id_for_preset(w.doc, preset)}
+			w.menus.checks[ROW_CHECK_BASE + alias*MAX_LAYOUT_CHOICES + i] = {id = alid, checked = current}
 		}
 		objs.submenus[ROW_SUBMENU_BASE + slot] = {
 			item_id = objs.row_items[slot][int(Slide_Command.Layout)].info.id,
-			items   = objs.row_layout_items[slot][:],
+			items   = objs.row_layout_items[slot][:choices.count],
 		}
 		objs.submenus[ROW_SUBMENU_BASE + alias] = {
 			item_id = objs.row_items[alias][int(Slide_Command.Layout)].info.id,
-			items   = objs.row_layout_items[alias][:],
+			items   = objs.row_layout_items[alias][:choices.count],
 		}
 	}
 	object_menu_sync(w)
@@ -1580,26 +1570,28 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 toolbar_layout_popover_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	c := &w.chrome
 	t := c.tokens
-	labels := [4]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
+	// The New Slide picker lists the same layouts as Slide > Layout.
+	layout_choices_sync(w)
+	labels := w.slide_layout.items[:w.slide_layout.count]
 	px := c.control_px
 	item_h := c.button_h
 	pad := f32(4)
 	pop_w := f32(160)
-	for lbl in labels {
-		pop_w = max(pop_w, math.ceil(chrome_measure_text(w, lbl, px)) + 28)
+	for item in labels {
+		pop_w = max(pop_w, math.ceil(chrome_measure_text(w, item.text, px)) + 28)
 	}
-	pop_h := 2 * pad + 4 * item_h
+	pop_h := 2 * pad + f32(len(labels)) * item_h
 	pop_x := clamp(c.layout_btn_rect.x, 4, max(4, w.viewport.width - pop_w - 4))
 	pop_y := c.layout_btn_rect.y + c.layout_btn_rect.height + 4
 	chrome_add_graphic(w, {id = c.layout_popover_id, fill = t.surface_raised, stroke = t.border, stroke_width = 1, corner_radius = 6})
 	out[n] = {info = {id = c.layout_popover_id}, kind = .Rectangle, bounds = {pop_x, pop_y, pop_w, pop_h}}
 	n += 1
-	for lbl, i in labels {
+	for item, i in labels {
 		id := c.layout_option_ids[i]
 		out[n] = {
 			info   = {id = id, role = ROLE_TOOLBAR_LAYOUT_OPTION},
 			kind   = .Button,
-			text   = lbl,
+			text   = item.text,
 			bounds = {pop_x + pad, pop_y + pad + f32(i) * item_h, pop_w - 2 * pad, item_h},
 		}
 		st := chrome_ghost_button_style(w)

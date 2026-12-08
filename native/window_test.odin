@@ -1876,7 +1876,9 @@ expect_reserved_ids_clear :: proc(t: ^testing.T, w: ^Window, loc := #caller_loca
 		for id in field.row_ids {
 			check(t, id, &ids, loc)
 		}
-		for id in field.row_layout_ids {
+		// Only the deck's layouts have row items and IDs.
+		for id, i in field.row_layout_ids {
+			if i >= layout_choice_count(w) { break }
 			check(t, id, &ids, loc)
 		}
 	}

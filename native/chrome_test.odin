@@ -82,7 +82,7 @@ test_toolbar_scopes_layout_dropdown_and_shared_left_edges :: proc(t: ^testing.T)
 	_ = window_canvas(w)
 
 	// Built-in layouts share placeholder left edges.
-	for preset in LAYOUT_PRESETS {
+	for preset in ([?]deck.Slide_Layout{.Title_Slide, .Title_and_Content, .Section_Header, .Blank}) {
 		place := deck.layout_placement(preset)
 		testing.expect_value(t, place.title.x, place.body.x)
 	}
@@ -113,6 +113,26 @@ test_toolbar_scopes_layout_dropdown_and_shared_left_edges :: proc(t: ^testing.T)
 	_ = window_canvas(w)
 	testing.expect_value(t, len(w.chrome.scopes[0].members), 1)
 	testing.expect_value(t, w.chrome.scopes[0].members[0], w.toolbar_ids[0])
+
+	// The popover lists the deck's layouts, as Slide > Layout does, and a
+	// slide added with Two Content has its empty right column.
+	testing.expect(t, window_action(w, w.chrome.layout_btn_id, .Activate))
+	canvas := window_canvas(w)
+	options := 0
+	for el in canvas.elements {
+		if el.info.role != ROLE_TOOLBAR_LAYOUT_OPTION { continue }
+		testing.expect_value(t, el.text, w.slide_layout.items[options].text)
+		options += 1
+	}
+	testing.expect_value(t, options, len(f.doc.masters[0].layouts))
+	testing.expect_value(t, w.slide_layout.items[5].info.role, "layout.two_content")
+	testing.expect(t, window_action(w, w.chrome.layout_option_ids[5], .Activate))
+	order, count = deck.slide_order(&f.doc)
+	two := deck.slide_by_id(&f.doc, order[count - 1])
+	testing.expect_value(t, two.layout_id, w.slide_layout.layouts[5])
+	testing.expect_value(t, len(deck.extra_placeholders(two)), 1)
+	testing.expect_value(t, deck.extra_placeholders(two)[0].index, u32(2))
+	testing.expect_value(t, f.doc.revision, rev + 2)
 }
 
 @(test)

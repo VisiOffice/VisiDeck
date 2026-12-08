@@ -224,22 +224,22 @@ appearance_options :: proc(w: ^Window, k: Appearance, slot: int, current: string
 // Configure slot 3 of w.appearance.dropdowns as the toolbar's Add-Slide layout picker.
 appearance_layout_dropdown_sync :: proc(w: ^Window) {
 	a := &w.appearance
-	labels := [4]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
-	presets := LAYOUT_PRESETS
+	layout_choices_sync(w)
+	count := w.slide_layout.count
 	opts := &a.options[TOOLBAR_LAYOUT_DROPDOWN_SLOT]
 	s := deck.slide_by_id(w.doc, w.selected)
 	selected: Maybe(dagda.Object_Id)
-	for i in 0 ..< 4 {
+	for i in 0 ..< count {
 		id := w.chrome.layout_option_ids[i]
-		opts[i] = {info = {id = id, role = ROLE_TOOLBAR_LAYOUT_OPTION}, text = labels[i]}
-		if s != nil && s.layout == presets[i] {
+		opts[i] = {info = {id = id, role = ROLE_TOOLBAR_LAYOUT_OPTION}, text = w.slide_layout.items[i].text}
+		if s != nil && s.layout_id == w.slide_layout.layouts[i] {
 			selected = id
 		}
 	}
 	a.dropdowns[TOOLBAR_LAYOUT_DROPDOWN_SLOT] = {
 		id       = w.chrome.layout_btn_id,
 		kind     = .List,
-		options  = opts[:4],
+		options  = opts[:count],
 		selected = selected,
 		disabled = !command_available(w, .Add_Slide),
 	}
@@ -345,10 +345,9 @@ appearance_dropdown :: proc(data: rawptr, choice: sdlhost.Dropdown_Choice) -> sd
 		}
 		actor := action_actor(sdlhost.current_action_origin())
 		if slot == TOOLBAR_LAYOUT_DROPDOWN_SLOT {
-			presets := LAYOUT_PRESETS
 			for o, i in dropdown.options {
-				if o.info.id != choice.option_id || i >= len(presets) { continue }
-				added, err := deck.add_slide(w.doc, NEW_SLIDE_TITLE, actor, presets[i])
+				if o.info.id != choice.option_id { continue }
+				added, err := add_slide_with_layout_choice(w, i, actor)
 				if err != .None { return .Refused }
 				if sdlhost.current_action_origin() == .Local {
 					w.selected = added.slide
