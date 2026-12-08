@@ -6331,18 +6331,88 @@ def check_word_editing(binary: Path, client: Path, sock: Path, capture: Path) ->
         w.key("ctrl+z")
         expect(words)
 
+    def exercise_paragraphs(role, multiline):
+        w.click(*middle(agent.one(role)))
+        w.key("ctrl+a")
+        if multiline:
+            src = "First para\nSecond paragraph here\nThird para"
+        else:
+            src = "One line title"
+        w.control("clipboard " + src.replace("\n", r"\n"))
+        w.key("ctrl+v")
+        assert agent.one(role)["text"] == src, (role, agent.one(role)["text"])
+        if multiline:
+            # Caret mid-paragraph in paragraph 2: Ctrl+Shift+Up selects back to paragraph start.
+            w.key("ctrl+home")
+            w.key("ctrl+down")
+            w.key("right", 7)
+            w.key("ctrl+shift+up")
+            w.text("TWO ")
+            assert agent.one(role)["text"] == "First para\nTWO paragraph here\nThird para", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            assert agent.one(role)["text"] == src
+            # Caret mid-paragraph in paragraph 2: Ctrl+Down moves to paragraph 3 start.
+            w.key("ctrl+home")
+            w.key("ctrl+down")
+            w.key("right", 7)
+            w.key("ctrl+down")
+            w.text(">")
+            assert agent.one(role)["text"] == "First para\nSecond paragraph here\n>Third para", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            # From paragraph 3 start, Ctrl+Up moves to paragraph 2 start, and Ctrl+Shift+Down selects to paragraph 3 start.
+            w.key("ctrl+end")
+            w.key("home")
+            w.key("ctrl+up")
+            w.text("<")
+            assert agent.one(role)["text"] == "First para\n<Second paragraph here\nThird para", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            w.key("ctrl+home")
+            w.key("ctrl+down")
+            w.key("ctrl+shift+down")
+            w.text("MID")
+            assert agent.one(role)["text"] == "First para\nMIDThird para", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            assert agent.one(role)["text"] == src
+        else:
+            w.key("home")
+            w.key("right", 4)
+            w.key("ctrl+shift+up")
+            w.text("Two ")
+            assert agent.one(role)["text"] == "Two line title", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            w.key("home")
+            w.key("ctrl+down")
+            w.text("!")
+            assert agent.one(role)["text"] == "One line title!", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            w.key("end")
+            w.key("ctrl+up")
+            w.text("*")
+            assert agent.one(role)["text"] == "*One line title", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            w.key("home")
+            w.key("ctrl+shift+down")
+            w.text("New")
+            assert agent.one(role)["text"] == "New", (role, agent.one(role)["text"])
+            w.key("ctrl+z")
+            assert agent.one(role)["text"] == src
+
     try:
         exercise(HEADLINE_ROLE, "")
+        exercise_paragraphs(HEADLINE_ROLE, False)
         exercise(BODY_ROLE, "First line\n")
+        exercise_paragraphs(BODY_ROLE, True)
         w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
         exercise(NOTES_ROLE, "First line\n")
+        exercise_paragraphs(NOTES_ROLE, True)
         click_command(w, agent, agent.one("insert.text_box"))
         x, y = middle(agent.one(SLIDE_ROLE))
         w.click(x, y)
         exercise("slide.text_box", "First line\n")
+        exercise_paragraphs("slide.text_box", True)
     finally:
         w.close()
-    print("[word editing] word movement, deletion and line Home/End passed in all four fields")
+    print("[word editing] word movement, deletion, line Home/End, and Ctrl+(Shift+)Up/Down paragraph navigation passed in all four fields")
 
 
 def check_picture_drop(binary: Path, normal: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
