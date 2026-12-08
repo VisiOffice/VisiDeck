@@ -615,14 +615,14 @@ to a named action (such as Duplicate Slide on an outline row, or Cut, Copy,
 Paste, Edit Text and Delete on a slide object) show the active binding and
 follow live user keymap edits.
 
-Right-clicking a text box, title or body when not editing its text (or pressing
-Shift+F10 while border-selected) opens its object context menu: Cut, Copy,
-Paste, Edit Text (**F2**), **Bring to Front ▸** (Bring to Front, Bring
-Forward), **Send to Back ▸** (Send to Back, Send Backward), **Align ▸** (Center
-on Slide, Middle on Slide), **Fill ▸** and **Outline ▸** (same palette choices
-as Format > Shape Fill and Shape Outline), and Delete. Commands that do not
-apply to the object (such as Cut, Delete, Fill and Outline on placeholders, or
-Paste when the object clipboard is empty) stay visible in disabled form.
+Right-clicking a text box, title or body's border (or pressing Shift+F10 or
+Menu while border-selected with no text caret) opens its object context menu:
+Cut, Copy, Paste, Edit Text (**F2**), **Bring to Front ▸** (Bring to Front,
+Bring Forward), **Send to Back ▸** (Send to Back, Send Backward), **Align ▸**
+(Center on Slide, Middle on Slide), **Fill ▸** and **Outline ▸** (same palette
+choices as Format > Shape Fill and Shape Outline), and Delete. Commands that do
+not apply to the object (such as Cut, Delete, Fill and Outline on placeholders,
+or Paste when the object clipboard is empty) stay visible in disabled form.
 Rectangles, ellipses and lines share the same menu without Edit Text (with
 Fill and Outline enabled as applicable). Right-clicking a picture opens its
 context menu: Cut, Copy, Paste, **Change Picture…**, **Save as Picture…**,
@@ -633,21 +633,26 @@ Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette
 (`picture.change`, `picture.save_as`).
 
-Right-clicking inside a focused text field (a title, body, independent text box
-or speaker notes), or pressing **Shift+F10** or the **Menu** key with the caret
-in it, opens the text editing context menu without disturbing an existing
-selection: Cut (**Ctrl+X**), Copy (**Ctrl+C**), Paste (**Ctrl+V**), Paste as
+Right-clicking inside any visible text field (a title, body, independent text
+box or speaker notes) focuses it if needed, moves the caret to the click
+(keeping an existing selection if the click lands inside it), and opens the
+text editing context menu; pressing **Shift+F10** or the **Menu** key with the
+caret in a text field opens the same menu below the caret. On a misspelled
+word, Dagda's spelling suggestions (or "No suggestions"), **Ignore** and **Add
+to Dictionary** appear at the top of the same menu, separated above VisiDeck's
+text items: Cut (**Ctrl+X**), Copy (**Ctrl+C**), Paste (**Ctrl+V**), Paste as
 Plain Text (**Ctrl+Shift+V**), Select All (**Ctrl+A**), Bold (**Ctrl+B**),
 Italic (**Ctrl+I**), Underline (**Ctrl+U**), Bullets, Increase Indent and
 Decrease Indent (in the slide body only), and **Font ▸**, **Size ▸** and
 **Text Color ▸** submenus offering the same choices as Format. Bold, Italic,
 Underline, Bullets and the Font/Size/Text Color choices show checked states,
-formatting changes apply to the selection in one undo step, and commands that
-do not currently apply (such as Cut/Copy without a selection, Paste on an empty
-clipboard, Select All on an empty field, or Decrease Indent on unindented lines)
-stay visible in disabled form. Single-line titles, independent text boxes and
-speaker notes omit Bullets and Indent. On a misspelled word, Dagda's spelling
-menu opens instead.
+formatting changes apply at the caret or to the selection in one undo step, and
+commands that do not currently apply (such as Cut/Copy without a selection,
+Paste on an empty clipboard, Select All on an empty field, or Decrease Indent
+on unindented lines) stay visible in disabled form. Single-line titles,
+independent text boxes and speaker notes omit Bullets and Indent. During an
+IME composition, Shift+F10, Menu, and right-clicks on document text fields open
+no menu and leave the composition intact.
 
 Right-clicking empty slide space opens the slide context menu: **Paste**
 (objects or a clipboard picture onto the slide, matching Edit > Paste with
@@ -664,5 +669,7 @@ slide's context menu; in Present and when focus is on the toolbar or speaker
 notes, those keys keep their existing behaviour.
 
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
-Right-click a marked word, or press Shift+F10 with the caret in it, to choose
-a correction. The replacement is one undoable text edit.
+Right-click a marked word (including in an unfocused field), or press Shift+F10
+or Menu with the caret in it, to choose a correction, Ignore, Add to
+Dictionary, or any text formatting command from the combined menu. A spelling
+replacement is one undoable text edit.
