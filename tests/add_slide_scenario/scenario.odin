@@ -77,7 +77,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	defer deck.destroy(&d)
 	b: bridge.Bridge
 	defer bridge.destroy(&b)
-	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 48 {
+	if bridge.init(&b, &d) != .None || len(bridge.advertised_edits(&b)) != 50 {
 		return 0, .Bridge_Failed
 	}
 	// A rename someone has in mind for an original title, not yet sent.
@@ -113,7 +113,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	// the ID discovery gives.
 	advertised := bridge.advertised_edits(&b)
 	// A title and a body are advertised for each slide, the title first.
-	if len(advertised) != 96 || advertised[4].object_id != third.object.id || advertised[6].object_id != fourth.object.id {
+	if len(advertised) != 100 || advertised[4].object_id != third.object.id || advertised[6].object_id != fourth.object.id {
 		return 0, .New_Title_Not_Discovered
 	}
 	discovered, find_err := deck.snapshot(&d, advertised[4].object_id)
