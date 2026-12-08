@@ -259,6 +259,9 @@ COMMAND_MENUS = {
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.toggle_notes": "View",
+    "view.zoom_in": "View",
+    "view.zoom_out": "View",
+    "view.zoom_fit": "View",
     "view.present": "View",
     "view.present_first": "View",
     "view.slide_sorter": "View",
@@ -2075,11 +2078,11 @@ class ButtonWhileComposing(AddButton):
     def keyboard(self, key: str) -> None:
         w, agent = self.window, self.agent
         deck_revision, undo_depth = agent.status()
-        # Traverse backward through status Notes and toolbar Present group to Add Slide group.
+        # Traverse backward through status Notes, status Zoom, and toolbar Present group to Add Slide group.
         assert [(agent.one(role)["kind"], bool(agent.one(role).get("disabled"))) for role in TOOLBAR_ROLES.values()] == [
             ("button", True), ("button", True), ("button", False), ("button", False)
         ]
-        w.key("shift+tab", 3)
+        w.key("shift+tab", 4)
         w.key(key)
         self.wait_rows(3)
         assert self.titles() == [(2, "Quarterly results", 0), (4, "Next steps", 0), (6, UNTITLED, deck_revision + 1)], self.titles()
@@ -2383,7 +2386,7 @@ class CompactMenu(Duplicate):
             (item,) = agent.elements(role)
             assert not on_screen(item), item
         buttons = [el for el in agent.elements() if el["kind"] == "button" and not el.get("disabled") and el["visible_canvas_bounds"] is not None and el["role"] != "thumbnail.number"]
-        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.add_slide", "toolbar.layout", "toolbar.present", "split.rail", STATUS_NOTES_ROLE]), buttons
+        assert sorted(el["role"] for el in buttons) == sorted(["toolbar.add_slide", "toolbar.layout", "toolbar.present", "split.rail", STATUS_NOTES_ROLE, "status.zoom"]), buttons
         image = w.screenshot("compact-closed")
         for el in titles + toolbar:
             assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 4 or el["kind"] == "label" or el.get("disabled"), f"{el['text']!r} is not painted ({image.path})"
@@ -2395,11 +2398,11 @@ class CompactMenu(Duplicate):
         # entering the body, where Tab and Shift+Tab now change indentation.
         deck_revision, depth = agent.status()
         w.click(*middle(agent.elements("thumbnail.number")[0]))
-        w.key("shift+tab", 3)
+        w.key("shift+tab", 4)
         w.key("enter")
         self.wait_rows(7)
         assert agent.status() == (deck_revision + 1, depth + 1) and agent.one(HEADLINE_ROLE)["text"] == UNTITLED
-        print("[compact] keyboard: three Shift+Tabs reached Add Slide's toolbar group and Enter added a slide; the menus and their items are not Tab stops")
+        print("[compact] keyboard: four Shift+Tabs reached Add Slide's toolbar group and Enter added a slide; the menus and their items are not Tab stops")
 
         # The Slide menu by mouse, with Risks selected.
         self.select(12)
@@ -2465,7 +2468,10 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, present, first, sorter = open_items(agent)
+        toggle, notes_item, zoom_in, zoom_out, zoom_fit, present, first, sorter = open_items(agent)
+        assert (zoom_in["role"], zoom_in["text"]) == ("view.zoom_in", "Zoom In"), zoom_in
+        assert (zoom_out["role"], zoom_out["text"]) == ("view.zoom_out", "Zoom Out"), zoom_out
+        assert (zoom_fit["role"], zoom_fit["text"]) == ("view.zoom_fit", "Fit Slide"), zoom_fit
         assert (first["role"], first["text"]) == ("view.present_first", "Present from First Slide")
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
@@ -2484,7 +2490,7 @@ class CompactMenu(Duplicate):
         w.key("f10")
         w.key("left", len(titles) - 2)
         w.settle()
-        toggle, _, _, _, _ = open_items(agent)
+        toggle, *_ = open_items(agent)
         assert toggle["text"] == "Show Toolbar", toggle
         w.key("enter")
         w.settle()
@@ -8967,6 +8973,291 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
     print("[format painter] toolbar toggle, Edit menu, text-to-text, object-to-object, sticky double-click, Escape, Ctrl+Alt+C/V, Ctrl+Shift+V preserved, driver, and single-step undo passed")
 
 
+def check_zoom_and_fit(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #9: Zoom In, Zoom Out, Fit Slide, Ctrl+wheel around pointer,
+    refit on resize/toolbar/notes, scrollbars/panning, click-to-caret and
+    object drag at 200% and 50%, right-click menus, and clean/export invariance."""
+    doc = tmp / "zoom-test.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "zoom-export-choice"
+    pptx_fit = tmp / "zoom-fit.pptx"
+    pptx_200 = tmp / "zoom-200.pptx"
+    pdf_fit = tmp / "zoom-fit.pdf"
+    pdf_200 = tmp / "zoom-200.pdf"
+
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def raw(op: str, **fields):
+        code, reply = agent.call("raw", json.dumps(dict(op=op, **fields)))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def zoom_text() -> str:
+        return agent.one("status.zoom")["text"]
+
+    def zoom_pct() -> int:
+        txt = zoom_text()
+        assert txt.endswith("%"), txt
+        return int(txt[:-1])
+
+    def step_to_pct(target: int) -> None:
+        for _ in range(16):
+            cur = zoom_pct()
+            if cur == target:
+                return
+            w.key("ctrl+equal" if cur < target else "ctrl+minus")
+            w.settle()
+        assert zoom_pct() == target, f"could not reach {target}%, at {zoom_text()}"
+
+    def export_to(role: str, out: Path, done_msg: str) -> bytes:
+        choice.write_text(str(out), encoding="utf-8")
+        command(role)
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != done_msg:
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        return out.read_bytes()
+
+    try:
+        # 1. Verify named actions & shortcuts in driver actions table.
+        actions = {a["name"]: a for a in raw("actions")["actions"]}
+        for name in ("view.zoom_in", "view.zoom_out", "view.zoom_fit"):
+            assert name in actions and actions[name]["enabled"], (name, actions.get(name))
+
+        # 2. Export baseline at Fit while document is clean; record revision/undo baseline.
+        rev0, depth0 = agent.status()
+        assert agent.one("deck.save_status")["text"] == ""
+        base_pptx = export_to("deck.export_pptx", pptx_fit, "Exported PowerPoint")
+        base_pdf = export_to("deck.export_pdf", pdf_fit, "Exported PDF")
+        fit_slide0 = agent.one(SLIDE_ROLE)["bounds"]
+        fit_pct0 = zoom_pct()
+        assert 60 <= fit_pct0 <= 110, fit_pct0
+
+        # 3. Fit refits on window resize, toolbar hide/show, and notes toggle.
+        w.control("resize 1600x900")
+        w.settle()
+        fit_large = agent.one(SLIDE_ROLE)["bounds"]
+        assert fit_large["width"] > fit_slide0["width"] + 100, (fit_large, fit_slide0)
+        assert zoom_pct() > fit_pct0, (zoom_pct(), fit_pct0)
+        w.control("resize 1180x612")
+        w.settle()
+        fit_restored = agent.one(SLIDE_ROLE)["bounds"]
+        assert abs(fit_restored["width"] - fit_slide0["width"]) < 1.0, (fit_restored, fit_slide0)
+        assert zoom_pct() == fit_pct0
+
+        command(TOGGLE_TOOLBAR_ROLE)
+        no_tb_slide = agent.one(SLIDE_ROLE)["bounds"]
+        assert no_tb_slide["width"] > fit_slide0["width"], (no_tb_slide, fit_slide0)
+        command(TOGGLE_TOOLBAR_ROLE)
+
+        command(TOGGLE_NOTES_ROLE)
+        with_notes_slide = agent.one(SLIDE_ROLE)["bounds"]
+        assert with_notes_slide["width"] < fit_slide0["width"], (with_notes_slide, fit_slide0)
+        command(TOGGLE_NOTES_ROLE)
+        assert abs(agent.one(SLIDE_ROLE)["bounds"]["width"] - fit_slide0["width"]) < 1.0
+
+        # 4. Zoom via View menu, shortcuts, Ctrl+wheel, command palette, and status readout
+        #    without dirtying the document or changing export bytes.
+        command("view.zoom_in")
+        assert zoom_pct() > fit_pct0
+        command("view.zoom_out")
+        assert zoom_pct() < 100
+        command("view.zoom_fit")
+        assert zoom_pct() == fit_pct0
+
+        # Ctrl+wheel over slide zooms around pointer; over rail is ignored.
+        rail_pt = middle(agent.elements(TITLE_ROLE)[0])
+        w.control(f"zoom-wheel 3 {rail_pt[0]:.1f} {rail_pt[1]:.1f}")
+        w.settle()
+        assert zoom_pct() == fit_pct0
+        slide_b = agent.one(SLIDE_ROLE)["bounds"]
+        anchor = (slide_b["x"] + slide_b["width"] * 0.65, slide_b["y"] + slide_b["height"] * 0.35)
+        w.control(f"zoom-wheel 4 {anchor[0]:.1f} {anchor[1]:.1f}")
+        w.settle()
+        assert zoom_pct() > fit_pct0
+        w.key("ctrl+0")
+        w.settle()
+        assert zoom_pct() == fit_pct0
+
+        # Command palette runs Zoom In and Fit Slide.
+        w.key("ctrl+shift+p")
+        w.text("Zoom In")
+        w.key("enter")
+        w.settle()
+        assert zoom_pct() > fit_pct0
+        w.click(*middle(agent.one("status.zoom")))
+        w.settle()
+        assert zoom_pct() == fit_pct0
+
+        # Zoom to 200% and verify document is still clean and exports are byte-identical.
+        step_to_pct(200)
+        assert agent.status() == (rev0, depth0), agent.status()
+        assert agent.one("deck.save_status")["text"] != "Unsaved changes"
+        pptx_at_200 = export_to("deck.export_pptx", pptx_200, "Exported PowerPoint")
+        pdf_at_200 = export_to("deck.export_pdf", pdf_200, "Exported PDF")
+        assert pptx_at_200 == base_pptx, "zoom changed PPTX export bytes"
+        assert pdf_at_200 == base_pdf, "zoom changed PDF export bytes"
+
+        # 5. At 200%: slide is ~1920x1080, scrollbars appear and pan the slide.
+        s200 = agent.one(SLIDE_ROLE)["bounds"]
+        assert abs(s200["width"] - 1920.0) < 2.0 and abs(s200["height"] - 1080.0) < 2.0, s200
+        assert agent.any("zoom.vthumb") and agent.any("zoom.hthumb")
+        vthumb = agent.one("zoom.vthumb")["bounds"]
+        vx, vy = vthumb["x"] + vthumb["width"] / 2, vthumb["y"] + vthumb["height"] / 2
+        y_before_pan = s200["y"]
+        w.batch(f"down {vx:.1f} {vy:.1f}", f"move {vx:.1f} {vy + 40:.1f}", f"up {vx:.1f} {vy + 40:.1f}")
+        w.settle()
+        y_after_pan = agent.one(SLIDE_ROLE)["bounds"]["y"]
+        assert y_after_pan < y_before_pan - 20, (y_before_pan, y_after_pan)
+        # Pan back up so headline is clearly visible.
+        vthumb2 = agent.one("zoom.vthumb")["bounds"]
+        vx2, vy2 = vthumb2["x"] + vthumb2["width"] / 2, vthumb2["y"] + vthumb2["height"] / 2
+        w.batch(f"down {vx2:.1f} {vy2:.1f}", f"move {vx2:.1f} {vy2 - 80:.1f}", f"up {vx2:.1f} {vy2 - 80:.1f}")
+        w.settle()
+
+        # Prepare deterministic headline text "WWWWWW" and insert a rectangle for 200% / 50% checks.
+        w.key("ctrl+0")
+        w.settle()
+        hl_fit = agent.one(HEADLINE_ROLE)
+        w.click(*middle(hl_fit))
+        w.key("ctrl+a")
+        w.text("WWWWWW")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "WWWWWW"
+        command("insert.rectangle")
+        rect_id = agent.one("shape.rectangle")["id"]
+
+        def check_caret_and_drag_at(target_pct: int, marker: str, drag_dx: float, drag_dy: float) -> None:
+            step_to_pct(target_pct)
+            s = agent.one(SLIDE_ROLE)["bounds"]
+            want_w = 960.0 * target_pct / 100.0
+            assert abs(s["width"] - want_w) < 2.0, (target_pct, s)
+            if target_pct > fit_pct0:
+                # Pan top-left so headline is inside visible stage clip.
+                if agent.any("zoom.vtrack"):
+                    vt = agent.one("zoom.vtrack")["bounds"]
+                    w.click(vt["x"] + vt["width"] / 2, vt["y"] + 4)
+                if agent.any("zoom.htrack"):
+                    ht = agent.one("zoom.htrack")["bounds"]
+                    w.click(ht["x"] + 4, ht["y"] + ht["height"] / 2)
+                w.settle()
+            else:
+                assert not agent.any("zoom.vthumb") and not agent.any("zoom.hthumb")
+
+            # Click-to-caret and text selection in headline at target_pct.
+            tree_hl = next(e for e in raw("tree")["elements"] if e["role"] == HEADLINE_ROLE)
+            drawn = tree_hl["drawn"]
+            assert drawn is not None and drawn["width"] > 20 and drawn["height"] > 10, tree_hl
+            hl_b = tree_hl["bounds"]
+            # Click past the first character and well before the far right of the box.
+            text_before = tree_hl["text"]
+            char_step = 24.0 * (target_pct / 100.0)
+            click_x = min(drawn["x"] + drawn["width"] - 8, max(drawn["x"] + 8, hl_b["x"] + 16 * (target_pct / 100.0) + char_step * 2.2))
+            click_y = drawn["y"] + drawn["height"] * 0.5
+            w.click(click_x, click_y)
+            w.text(marker)
+            w.settle()
+            text_after = agent.one(HEADLINE_ROLE)["text"]
+            assert marker in text_after and text_after != text_before, (target_pct, text_before, text_after)
+            pos = text_after.index(marker)
+            assert 0 < pos < len(text_before), f"at {target_pct}% caret landed at edge {pos} in {text_after!r}"
+            # Text selection: Shift+Left selects the marker we just typed and replaces it.
+            w.key("shift+left")
+            w.text("Z")
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == text_before[:pos] + "Z" + text_before[pos:], (target_pct, agent.one(HEADLINE_ROLE)["text"])
+            w.key("ctrl+z", 2)
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == text_before
+
+            # Center view for object drag (rectangle starts centered on slide).
+            if target_pct > fit_pct0:
+                if agent.any("zoom.vtrack"):
+                    vt = agent.one("zoom.vtrack")["bounds"]
+                    w.click(vt["x"] + vt["width"] / 2, vt["y"] + vt["height"] / 2)
+                if agent.any("zoom.htrack"):
+                    ht = agent.one("zoom.htrack")["bounds"]
+                    w.click(ht["x"] + ht["width"] / 2, ht["y"] + ht["height"] / 2)
+                w.settle()
+
+            # Object drag at target_pct: drag rectangle and verify both window bounds and canvas_bounds move accurately.
+            rect_before = next(e for e in raw("tree")["elements"] if e["id"] == rect_id)
+            rb = rect_before["drawn"]
+            assert rb is not None and rb["width"] > 10 and rb["height"] > 10, rect_before
+            sx0, sy0 = rb["x"] + rb["width"] * 0.5, rb["y"] + rb["height"] * 0.5
+            cb_before = rect_before["canvas_bounds"]
+            w.batch(
+                f"down {sx0:.1f} {sy0:.1f}",
+                f"move {sx0 + drag_dx:.1f} {sy0 + drag_dy:.1f}",
+                f"up {sx0 + drag_dx:.1f} {sy0 + drag_dy:.1f}",
+            )
+            w.settle()
+            rect_after = next(e for e in raw("tree")["elements"] if e["id"] == rect_id)
+            cb_after = rect_after["canvas_bounds"]
+            z_scale = agent.one(SLIDE_ROLE)["bounds"]["width"] / agent.one(SLIDE_ROLE)["canvas_bounds"]["width"]
+            want_cdx = drag_dx / z_scale
+            want_cdy = drag_dy / z_scale
+            assert abs((cb_after["x"] - cb_before["x"]) - want_cdx) < 2.0, (target_pct, cb_before, cb_after, want_cdx)
+            assert abs((cb_after["y"] - cb_before["y"]) - want_cdy) < 2.0, (target_pct, cb_before, cb_after, want_cdy)
+            assert agent.any("box.handle"), f"selection handles missing at {target_pct}%"
+
+            # Nudging the selected rectangle works at target_pct.
+            w.key("right")
+            w.settle()
+            cb_nudged = next(e for e in raw("tree")["elements"] if e["id"] == rect_id)["canvas_bounds"]
+            assert cb_nudged["x"] > cb_after["x"], (target_pct, cb_after, cb_nudged)
+            w.key("ctrl+z")
+            w.settle()
+
+            # Right-click context menu on the rectangle works at target_pct.
+            rb2 = rect_after["drawn"]
+            w.control(f"right-click {rb2['x'] + rb2['width'] * 0.5:.1f} {rb2['y'] + rb2['height'] * 0.5:.1f}")
+            w.settle()
+            assert any(e["role"].startswith("object.") and on_screen(e) for e in agent.elements()), f"context menu did not open at {target_pct}%"
+            w.key("escape")
+            w.settle()
+
+            # Undo drag so rectangle stays centered for next level.
+            w.key("ctrl+z")
+            w.settle()
+
+            # At 50% and Fit, marquee drag over the full slide selects objects cleanly and empty body keeps its dashed placeholder frame.
+            if target_pct <= fit_pct0:
+                s_box = agent.one(SLIDE_ROLE)["bounds"]
+                w.batch(
+                    f"down {s_box['x'] + 2:.1f} {s_box['y'] + 2:.1f}",
+                    f"move {s_box['x'] + s_box['width'] - 2:.1f} {s_box['y'] + s_box['height'] - 2:.1f}",
+                    f"up {s_box['x'] + s_box['width'] - 2:.1f} {s_box['y'] + s_box['height'] - 2:.1f}",
+                )
+                w.settle()
+                assert len(agent.elements("box.frame")) >= 2, f"marquee selection failed at {target_pct}%"
+                w.key("escape")
+                w.settle()
+            # Dashed placeholder frame for empty body is present on the slide when body is empty and unselected.
+            if agent.one(BODY_ROLE)["text"] == "":
+                frames = [e for e in raw("tree")["elements"] if e["kind"] == "frame" and e["role"] == ""]
+                assert frames and any(f["drawn"] is not None for f in frames), f"dashed placeholder frame missing at {target_pct}%"
+
+        check_caret_and_drag_at(200, "|", 60.0, 40.0)
+        check_caret_and_drag_at(50, "!", 30.0, 15.0)
+
+        # 6. Return to Fit via Ctrl+0 and verify click-to-caret and drag still work cleanly.
+        w.key("ctrl+0")
+        w.settle()
+        assert zoom_pct() == fit_pct0
+        assert not agent.any("zoom.vthumb") and not agent.any("zoom.hthumb")
+        check_caret_and_drag_at(fit_pct0, "*", 40.0, 20.0)
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[zoom] Zoom In/Out/Fit, Ctrl+wheel, refit on resize/toolbar/notes, scrollbars, click-to-caret and drag at 200%/50%/Fit, context menus, and clean/export invariance passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -9194,6 +9485,7 @@ def main() -> int:
         check_text_editing_context_menu(binary, client, sock, capture_dir, tmp)
         check_rail_and_sorter_context_menu(binary, client, sock, capture_dir, tmp)
         check_format_painter(binary, client, sock, capture_dir, tmp)
+        check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
