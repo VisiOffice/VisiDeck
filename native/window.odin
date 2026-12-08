@@ -104,6 +104,7 @@ Export_Error :: enum {
 Export_Kind :: enum {
 	PDF,
 	PPTX,
+	PNG,
 }
 
 // Export_PDF_Proc writes the deck as a 16:9 PDF to path without changing
@@ -139,15 +140,23 @@ export_error_from_pdf :: proc(err: exporter.Error) -> Export_Error {
 export_error_message :: proc(kind: Export_Kind, err: Export_Error) -> string {
 	switch err {
 	case .None:
-		return kind == .PPTX ? EXPORTED_PPTX_MESSAGE : EXPORTED_PDF_MESSAGE
+		switch kind {
+		case .PDF:  return EXPORTED_PDF_MESSAGE
+		case .PPTX: return EXPORTED_PPTX_MESSAGE
+		case .PNG:  return EXPORTED_PNG_MESSAGE
+		}
 	case .Invalid_Picture:
 		return CORRUPT_PICTURE_MESSAGE
 	case .Empty_Deck:
 		return "Not exported: the deck has no slides."
 	case .No_Font, .Invalid_Font, .Font_Subset_Failed:
-		return "Not exported: could not prepare a PDF font."
+		return kind == .PNG ? "Not exported: could not prepare a font for PNG export." : "Not exported: could not prepare a PDF font."
 	case .Alloc_Failed, .Write_Failed:
-		return kind == .PPTX ? "Not exported: could not write the PowerPoint file." : "Not exported: could not write the PDF file."
+		switch kind {
+		case .PDF:  return "Not exported: could not write the PDF file."
+		case .PPTX: return "Not exported: could not write the PowerPoint file."
+		case .PNG:  return "Not exported: could not write the PNG file."
+		}
 	case .Chooser_Failed:
 		return "Not exported: the file chooser could not be opened."
 	case .Path_Too_Long:
@@ -162,6 +171,10 @@ export_pdf_error_message :: proc(err: Export_Error) -> string {
 
 export_pptx_error_message :: proc(err: Export_Error) -> string {
 	return export_error_message(.PPTX, err)
+}
+
+export_png_error_message :: proc(err: Export_Error) -> string {
+	return export_error_message(.PNG, err)
 }
 
 save_error_message :: proc(err: Save_Error) -> string {
@@ -261,6 +274,7 @@ Window :: struct {
 	selection_pane: Selection_Pane,
 	help:   Help_State,
 	symbol: Symbol_State,
+	png_export: PNG_Export_State,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
@@ -302,14 +316,16 @@ Window :: struct {
 	present_id: dagda.Object_Id,
 	present_first_id: dagda.Object_Id,
 	delete_id: dagda.Object_Id,
+	export_menu_id: dagda.Object_Id,
 	export_pdf_id: dagda.Object_Id,
 	export_pptx_id: dagda.Object_Id,
+	export_png_id: dagda.Object_Id,
 	page_up_id, page_down_id: dagda.Object_Id,
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+5]dagda.Tooltip,
-	notes_toggle: [9]dagda.Toggle_Button,
+	notes_toggle: [12]dagda.Toggle_Button,
 	field_colors: [4+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -336,9 +352,10 @@ Window :: struct {
 	// What writes the deck to a path, and what asks for a path.
 	save:       Save_Proc,
 	choose:     Choose_Proc,
-	// What exports the deck to PDF or PowerPoint (uses the same chooser seam).
+	// What exports the deck to PDF, PowerPoint, or PNG (uses the same chooser seam).
 	export_pdf:  Export_PDF_Proc,
 	export_pptx: Export_PPTX_Proc,
+	export_png:  Export_PNG_Proc,
 	// A chooser is open and has not answered.
 	choosing:   Chooser_Mode,
 	chooser_revision: dagda.Revision,
@@ -397,7 +414,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT - 11
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT - 11
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -408,7 +425,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id,
 		&w.zoom.zoom_in_id, &w.zoom.zoom_out_id, &w.zoom.zoom_fit_id,
 		&w.zoom.status_id, &w.zoom.vtrack_id, &w.zoom.vthumb_id, &w.zoom.htrack_id, &w.zoom.hthumb_id,
-		&w.export_pdf_id, &w.export_pptx_id,
+		&w.export_menu_id, &w.export_pdf_id, &w.export_pptx_id, &w.export_png_id,
 	}
 	for id in first {
 		ids[n] = id
@@ -453,6 +470,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.symbol.storage.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.png_export.view_ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -813,11 +834,18 @@ window_set_pdf_exporter :: proc(w: ^Window, export_fn: Export_PDF_Proc) {
 	w.export_pdf = export_fn
 }
 
-// window_set_pptx_exporter wires File > Export PowerPoint with an exporter.
-// It uses the window's file chooser (window_set_chooser) and never
-// modifies the deck or its saved path.
+// window_set_pptx_exporter wires File > Export > Export PowerPoint with an
+// exporter. It uses the window's file chooser and never modifies the deck or
+// its saved path.
 window_set_pptx_exporter :: proc(w: ^Window, export_fn: Export_PPTX_Proc) {
 	w.export_pptx = export_fn
+}
+
+// window_set_png_exporter wires File > Export > Current Slide as PNG… with an
+// exporter. It uses the window's file chooser and never modifies the deck or
+// its saved path.
+window_set_png_exporter :: proc(w: ^Window, export_fn: Export_PNG_Proc) {
+	w.export_png = export_fn
 }
 
 window_can_save :: proc(w: ^Window) -> bool {
@@ -842,6 +870,14 @@ window_can_export_pptx :: proc(w: ^Window) -> bool {
 
 window_export_pptx :: proc(w: ^Window) -> bool {
 	return window_can_export_pptx(w) && window_choose_file(w, .Export_PPTX)
+}
+
+window_can_export_png :: proc(w: ^Window) -> bool {
+	return !w.presenting && w.export_png != nil && w.choose != nil && deck.slide_count(w.doc) > 0 && w.selected != 0
+}
+
+window_export_png :: proc(w: ^Window) -> bool {
+	return png_export_open(w)
 }
 
 // window_export_pdf_chosen finishes File > Export PDF on the window's thread
@@ -888,6 +924,34 @@ window_export_pptx_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Exp
 		err = export_error_from_pdf(w.export_pptx(w.doc, path))
 	}
 	w.export_kind = .PPTX
+	w.export_error = err
+	w.export_tried = true
+	if err == .None {
+		w.exported_revision = w.doc.revision
+	}
+	w.status_is_export = true
+	return err
+}
+
+// window_export_png_chosen finishes File > Export > Current Slide as PNG… on
+// the window's thread after the chooser answers. Cancelling leaves everything
+// untouched; writing a PNG leaves the document path, deck, revisions and undo
+// history unchanged.
+window_export_png_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Export_Error {
+	w.choosing = .None
+	if !chosen || w.export_png == nil {
+		return .None
+	}
+	err: Export_Error
+	if len(path) == 0 {
+		err = .Write_Failed
+	} else if len(path) > len(w.path_buf) {
+		err = .Path_Too_Long
+	} else {
+		size := png_preset_size(w.png_export.preset)
+		err = export_error_from_pdf(w.export_png(w.doc, w.selected, path, size))
+	}
+	w.export_kind = .PNG
 	w.export_error = err
 	w.export_tried = true
 	if err == .None {

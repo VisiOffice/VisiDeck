@@ -244,7 +244,8 @@ keyboard_sync :: proc(w: ^Window) {
 	for cmd in Command {
 		i := int(cmd)
 		name := action_name(cmd)
-		k.actions[i] = {name, command_label(w, cmd), !editor || !command_available(w, cmd)}
+		label := cmd == .Export_PNG ? EXPORT_PNG_PALETTE_LABEL : command_label(w, cmd)
+		k.actions[i] = {name, label, !editor || !command_available(w, cmd)}
 		k.controls[i] = {id=command_id(w,cmd)^, action=name}
 	}
 	idx := len(Command)
@@ -538,8 +539,10 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Open:                  return 'o'
 	case .Save:                  return 's'
 	case .Save_As:               return 'a'
+	case .Export:                return 'e'
 	case .Export_PDF:            return 'p'
 	case .Export_PPTX:           return 'w'
+	case .Export_PNG:            return 'c'
 	// Edit
 	case .Undo:                  return 'u'
 	case .Redo:                  return 'r'

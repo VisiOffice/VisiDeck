@@ -93,6 +93,10 @@ chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
 		if current != "" {
 			return strings.concatenate({stem, ".pptx"}, context.temp_allocator)
 		}
+	case .Export_PNG:
+		if current != "" {
+			return strings.concatenate({stem, ".png"}, context.temp_allocator)
+		}
 	case .Picture, .Change_Picture, .Save_Picture: return ""
 	case .Open, .None:
 	}
@@ -152,6 +156,8 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PDF_EXPORT_FILTERS[:]), len(PDF_EXPORT_FILTERS), start)
 	case .Export_PPTX:
 		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PPTX_EXPORT_FILTERS[:]), len(PPTX_EXPORT_FILTERS), start)
+	case .Export_PNG:
+		sdl.ShowSaveFileDialog(save_as_dialog_answered, nil, parent, raw_data(PNG_SAVE_FILTERS[:]), len(PNG_SAVE_FILTERS), start)
 	case .None:
 		return false
 	}
@@ -245,6 +251,14 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 		_ = window_export_pptx_chosen(w, path, chosen)
 		if failed {
 			w.export_kind = .PPTX
+			w.export_error = .Chooser_Failed
+			w.export_tried = true
+			w.status_is_export = true
+		}
+	case .Export_PNG:
+		_ = window_export_png_chosen(w, path, chosen)
+		if failed {
+			w.export_kind = .PNG
 			w.export_error = .Chooser_Failed
 			w.export_tried = true
 			w.status_is_export = true

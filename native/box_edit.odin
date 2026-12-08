@@ -375,7 +375,9 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		switch w.file.prompt {
 		case .Guard:    return file_guard_choice(w, .Cancel)
 		case .Recovery: return recovery_action(w, file_id(w, FILE_ID_PROMPT_CANCEL))
-		case .None:     return help_key(w, key, mods)
+		case .None:
+			if w.png_export.open { return png_export_key(w, key, mods) }
+			return help_key(w, key, mods)
 		}
 	}
 	if w.presenting {

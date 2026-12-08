@@ -11,6 +11,7 @@ import deck "../deck"
 Aux :: enum {
 	Previous_Page, Next_Page, Open_Tile, Select_Slide, Previous, Next, Exit, Recent,
 	Guard_Save, Guard_Discard, Guard_Cancel, Restore, Discard, Later, Help_Close, Help_Copy,
+	PNG_Size_720, PNG_Size_1080, PNG_Size_2160, PNG_Confirm, PNG_Cancel,
 	Close_Appearance, New_Layout, Add_Layout,
 	Row_Cut, Row_Copy, Row_Paste, Row_New, Row_Duplicate, Row_Delete, Row_Reset, Row_Up, Row_Down, Row_Present,
 	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Change_Picture, Object_Save_As_Picture, Object_Delete,
@@ -23,6 +24,8 @@ AUX_NAMES := [Aux]string{
 	.Guard_Save=ROLE_FILE_PROMPT_SAVE, .Guard_Discard=ROLE_FILE_PROMPT_DISCARD, .Guard_Cancel=ROLE_FILE_PROMPT_CANCEL,
 	.Restore="recovery.restore", .Discard="recovery.discard", .Later="recovery.later",
 	.Help_Close=ROLE_HELP_CLOSE, .Help_Copy=ROLE_HELP_COPY, .Close_Appearance="appearance.close",
+	.PNG_Size_720=ROLE_EXPORT_PNG_720, .PNG_Size_1080=ROLE_EXPORT_PNG_1080, .PNG_Size_2160=ROLE_EXPORT_PNG_2160,
+	.PNG_Confirm=ROLE_EXPORT_PNG_CONFIRM, .PNG_Cancel=ROLE_EXPORT_PNG_CANCEL,
 	.New_Layout="slide.new_layout_menu", .Add_Layout="slide.add_layout",
 	.Row_Cut="outline.cut_slide", .Row_Copy="outline.copy_slide", .Row_Paste="outline.paste_slide",
 	.Row_New="outline.new_slide", .Row_Duplicate="outline.duplicate_slide", .Row_Delete="outline.delete_slide",
@@ -40,6 +43,8 @@ AUX_LABELS := [Aux]string{
 	.Guard_Save="Save", .Guard_Discard="Discard changes", .Guard_Cancel="Cancel",
 	.Restore="Restore recovery copy", .Discard="Discard recovery copy", .Later="Decide later",
 	.Help_Close="Close", .Help_Copy="Copy build ID", .Close_Appearance="Close formatting options",
+	.PNG_Size_720="Export PNG at 1280×720", .PNG_Size_1080="Export PNG at 1920×1080", .PNG_Size_2160="Export PNG at 3840×2160",
+	.PNG_Confirm="Export PNG…", .PNG_Cancel="Cancel PNG export",
 	.New_Layout="Choose layout for new slide", .Add_Layout="Add slide with layout",
 	.Row_Cut="Cut slide", .Row_Copy="Copy slide", .Row_Paste="Paste slide",
 	.Row_New="New slide", .Row_Duplicate="Duplicate slide", .Row_Delete="Delete slide",
@@ -74,6 +79,13 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	if w.help.dialog != .None {
 		aux_bind(k,.Help_Close,help_id(w, HELP_ID_CLOSE),true)
 		aux_bind(k,.Help_Copy,help_id(w, HELP_ID_COPY),w.help.dialog == .About)
+	}
+	if w.png_export.open {
+		aux_bind(k, .PNG_Size_720, png_export_id(w, PNG_EXPORT_ID_720), true)
+		aux_bind(k, .PNG_Size_1080, png_export_id(w, PNG_EXPORT_ID_1080), true)
+		aux_bind(k, .PNG_Size_2160, png_export_id(w, PNG_EXPORT_ID_2160), true)
+		aux_bind(k, .PNG_Confirm, png_export_id(w, PNG_EXPORT_ID_CONFIRM), true)
+		aux_bind(k, .PNG_Cancel, png_export_id(w, PNG_EXPORT_ID_CANCEL), true)
 	}
 	if w.file.prompt != .None {
 		recovery := w.file.prompt == .Recovery
@@ -210,6 +222,7 @@ aux_perform :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
 	for c in w.keyboard.controls[:w.keyboard.used] {
 		if c.action != inv.name || c.arg != inv.arg || (inv.source == .Control && c.id != inv.control) { continue }
 		if changed, handled := help_action(w,c.id); handled { return changed }
+		if changed, handled := png_export_action(w, c.id); handled { return changed }
 		if changed, handled := file_action(w,c.id); handled { return changed }
 		return window_action(w,c.id,.Activate)
 	}

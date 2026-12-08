@@ -193,7 +193,8 @@ TEXT_MENU_ROW_CAP :: deck.MAX_LAYERS + 1
 OBJECT_MENU_ROW_START :: TEXT_MENU_ROW_START + TEXT_MENU_ROW_CAP
 OBJECT_MENU_ROW_CAP :: 4 * deck.MAX_LAYERS
 SELECT_SUBMENU_INDEX :: 2
-TEXT_SUBMENU_BASE :: 3
+EXPORT_SUBMENU_INDEX :: 3
+TEXT_SUBMENU_BASE :: 4
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
@@ -873,6 +874,10 @@ object_menu_sync :: proc(w: ^Window) {
 	objs.submenus[0] = w.slide_layout.submenus[0]
 	objs.submenus[1] = {}
 	objs.submenus[SELECT_SUBMENU_INDEX] = {}
+	objs.submenus[EXPORT_SUBMENU_INDEX] = {
+		item_id = w.export_menu_id,
+		items   = w.menus.bar_items[int(Command.Export_PDF):int(Command.Export_PNG) + 1],
+	}
 	for &sub in objs.submenus[TEXT_SUBMENU_BASE:ROW_SUBMENU_BASE] { sub = {} }
 	for &sub in objs.submenus[OBJECT_SUBMENU_BASE:] { sub = {} }
 	if w.sorter.active || w.presenting {

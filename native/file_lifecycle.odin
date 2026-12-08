@@ -64,6 +64,7 @@ Chooser_Mode :: enum {
 	Guard_Save,
 	Export_PDF,
 	Export_PPTX,
+	Export_PNG,
 }
 
 Guard_Choice :: enum {
@@ -497,6 +498,7 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		} else {
 			n += help_elements(w, w.file.combined[n:])
 		}
+		n += png_export_elements(w, w.file.combined[n:])
 	}
 	zoom_append_chrome_ids(w, w.file.combined[len(base.elements):n])
 	return {size = base.size, elements = w.file.combined[:n]}
@@ -509,6 +511,9 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 			return changed
 		}
 		if changed, handled := help_action(w, id); handled {
+			return changed
+		}
+		if changed, handled := png_export_action(w, id); handled {
 			return changed
 		}
 		if changed, handled := file_action(w, id); handled {

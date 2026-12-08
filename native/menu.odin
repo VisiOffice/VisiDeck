@@ -36,8 +36,10 @@ Command :: enum {
 	Open,
 	Save,
 	Save_As,
+	Export,
 	Export_PDF,
 	Export_PPTX,
+	Export_PNG,
 	Undo,
 	Redo, Cut, Copy, Paste, Paste_Plain, Format_Painter,
 	Shape_Delete, Duplicate_Box, Select,
@@ -98,8 +100,10 @@ COMMAND_MENU :: [Command]Menu {
 	.Open           = .File,
 	.Save           = .File,
 	.Save_As        = .File,
+	.Export         = .File,
 	.Export_PDF     = .File,
 	.Export_PPTX    = .File,
+	.Export_PNG     = .File,
 	.Undo           = .Edit,
 	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit, .Paste_Plain=.Edit, .Format_Painter=.Edit,
 	.Redo           = .Edit,
@@ -146,8 +150,10 @@ COMMAND_ROLES :: [Command]string {
 	.Open           = ROLE_OPEN,
 	.Save           = ROLE_SAVE,
 	.Save_As        = ROLE_SAVE_AS,
+	.Export         = ROLE_EXPORT_MENU,
 	.Export_PDF     = ROLE_EXPORT_PDF,
 	.Export_PPTX    = ROLE_EXPORT_PPTX,
+	.Export_PNG     = ROLE_EXPORT_PNG,
 	.Undo           = ROLE_UNDO,
 	.Redo           = ROLE_REDO,
 	.Toggle_Toolbar        = ROLE_TOGGLE_TOOLBAR,
@@ -268,7 +274,7 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 	"thumbnail.layout.blank",
 }
 
-FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
+FILE_COMMAND_COUNT :: int(Command.Export) + 1
 TEXT_CHECKS_START :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 
@@ -307,10 +313,14 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.save_id
 	case .Save_As:
 		return &w.save_as_id
+	case .Export:
+		return &w.export_menu_id
 	case .Export_PDF:
 		return &w.export_pdf_id
 	case .Export_PPTX:
 		return &w.export_pptx_id
+	case .Export_PNG:
+		return &w.export_png_id
 	case .Undo:
 		return &w.undo_id
 	case .Select:
@@ -415,10 +425,14 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return window_can_save(w) || recovery_needs_save_as(w)
 	case .Save_As:
 		return window_can_save_as(w)
+	case .Export:
+		return w.file.prompt == .None && w.choosing == .None && (window_can_export_pdf(w) || window_can_export_pptx(w) || window_can_export_png(w))
 	case .Export_PDF:
 		return window_can_export_pdf(w)
 	case .Export_PPTX:
 		return window_can_export_pptx(w)
+	case .Export_PNG:
+		return window_can_export_png(w)
 	case .Undo:
 		return deck.history_len(w.doc) > 0
 	case .Select:
@@ -572,10 +586,14 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return SAVE_LABEL
 	case .Save_As:
 		return SAVE_AS_LABEL
+	case .Export:
+		return EXPORT_MENU_LABEL
 	case .Export_PDF:
 		return EXPORT_PDF_LABEL
 	case .Export_PPTX:
 		return EXPORT_PPTX_LABEL
+	case .Export_PNG:
+		return EXPORT_PNG_LABEL
 	case .Undo:
 		return UNDO_LABEL
 	case .Toggle_Toolbar:
@@ -689,10 +707,14 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return true
 	case .Save_As:
 		return window_save_as(w)
+	case .Export:
+		return false
 	case .Export_PDF:
 		return window_export_pdf(w)
 	case .Export_PPTX:
 		return window_export_pptx(w)
+	case .Export_PNG:
+		return window_export_png(w)
 	case .Undo:
 		return undo_for_author(w, action_actor(origin))
 	case .Redo:
