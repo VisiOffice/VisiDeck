@@ -65,12 +65,14 @@ until it has checked and written its recovery copy.
   `deck.export_png`) opens a size dialog offering 1920×1080 by default, as well
   as 1280×720 and 3840×2160 (keeping the deck’s 16:9 aspect ratio), and then
   asks for a destination file through the same save dialog flow as PDF and
-  PowerPoint export. The slide is rendered offscreen through Dagda’s software
-  renderer using the Present layout (theme, fonts, formatted text, bullets,
-  alignment, shapes, pictures, and layer order) with no editor chrome and
-  nothing drawn for empty placeholders. Output is written through `atomic_write`
-  so an existing file is never left half-written, corrupt pictures are refused
-  before replacing a file, and errors report on the status bar like other exports.
+  PowerPoint export. The slide is rendered offscreen via `sdlhost.render_png`
+  through Present’s slide-drawing path (theme, fonts, formatted text, bullets,
+  alignment, shapes, pictures, and layer order) with no editor chrome, Present
+  controls, or blank screens and nothing drawn for empty placeholders. Output is
+  written through `atomic_write` so an existing file is never left half-written,
+  corrupt pictures are refused before replacing a file, errors report on the
+  status bar like other exports, and the editor keeps its focus, caret and
+  selection through both successful and failed exports.
 - The bottom status bar shows the selected slide’s position, the file state, the
   zoom percentage readout (click to fit the slide), and a Notes toggle button.
   Clicking a status label, zoom readout, or the empty bar keeps the active

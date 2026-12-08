@@ -11,6 +11,7 @@ import "core:testing"
 import deck "../deck"
 import exporter "../export"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 
 @(private = "file")
 png_test_pixel :: proc(img: ^image.Image, x, y: int) -> [4]u8 {
@@ -290,6 +291,7 @@ test_export_png_from_file_menu :: proc(t: ^testing.T) {
 	}
 	defer deck.destroy(&f.doc)
 	w := &f.window
+	defer bullet_layout_destroy(&w.present.bullets)
 
 	// Disabled without exporter and chooser.
 	testing.expect(t, !window_can_export_png(w))
@@ -389,4 +391,132 @@ test_export_png_from_file_menu :: proc(t: ^testing.T) {
 	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
 	window_file_chosen(w, dir, true, false)
 	testing.expect_value(t, save_status(w), export_png_error_message(.Write_Failed))
+}
+
+@(test)
+test_export_png_shares_present_layout_and_preserves_editor_state :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	defer bullet_layout_destroy(&w.present.bullets)
+
+	order, _ := deck.slide_order(&f.doc)
+	slide := order[0]
+	testing.expect_value(t, deck.set_theme(&f.doc, .Ocean, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.apply_layout(&f.doc, slide, .Title_and_Content, PERSON).err, deck.Error.None)
+	body, _ := deck.find_body(&f.doc, slide)
+	testing.expect_value(t, deck.commit(&f.doc, {id = body.object.id, base_revision = body.revision}, "- First item\n- Second item", PERSON).err, deck.Error.None)
+	_, rect_err := deck.insert_shape(&f.doc, slide, {
+		kind = .Rectangle,
+		rect = {6_096_000, 2_286_000, 2_438_400, 1_714_500},
+		fill = {210, 48, 60, 255},
+	}, PERSON)
+	testing.expect_value(t, rect_err, deck.Error.None)
+	box_id, box_err := deck.insert_text_box(&f.doc, slide, {914_400, 4_572_000, 3_810_000, 914_400}, PERSON)
+	testing.expect_value(t, box_err, deck.Error.None)
+	_, bf := deck.field_by_id(&f.doc, box_id)
+	testing.expect_value(t, deck.commit(&f.doc, {id = bf.info.id, base_revision = bf.revision}, "Caption note", PERSON).err, deck.Error.None)
+
+	// Enter Present and compare the slide elements emitted by present_canvas
+	// (excluding Present corner controls) against present_slide_elements.
+	testing.expect(t, present_enter(w, slide))
+	w.present.blank = .Black
+	blank_canvas := window_canvas(w)
+	testing.expect_value(t, len(blank_canvas.elements), 1)
+	testing.expect_value(t, blank_canvas.elements[0].info.role, "present.blank")
+
+	// Export must still render the real slide, never Present's black screen or controls.
+	w.present.blank = .None
+	present_cv := window_canvas(w)
+	present_slide_count := 0
+	for el in present_cv.elements {
+		if el.info.role == ROLE_PRESENT_PREVIOUS || el.info.role == ROLE_PRESENT_POSITION ||
+		   el.info.role == ROLE_PRESENT_NEXT || el.info.role == ROLE_PRESENT_EXIT {
+			continue
+		}
+		present_slide_count += 1
+	}
+
+	s := deck.slide_by_id(&f.doc, slide)
+	elements: [deck.MAX_LAYERS + 4]dagda.Canvas_Element
+	graphics: [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic
+	images: [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source
+	label_styles: [2 + deck.MAX_SLIDE_SHAPES]dagda.Label_Style_Entry
+	styled_texts: [2 + deck.MAX_SLIDE_SHAPES]dagda.Styled_Text_Entry
+	text_families: [2 + deck.MAX_SLIDE_SHAPES]dagda.Text_Family_Entry
+	spans: [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Style_Span
+	defer for &sp in spans { delete(sp) }
+	bullets: Bullet_Layout
+	defer bullet_layout_destroy(&bullets)
+	views: Picture_Views
+	defer release_picture_views(&views)
+
+	target := Present_Slide_Target{
+		doc             = &f.doc,
+		slide           = slide,
+		sheet_id        = w.present.sheet_id,
+		title_id        = w.present.title_id,
+		body_id         = w.present.body_id,
+		box_mask        = w.thumbs.mask,
+		picture_scale   = 1,
+		box_style_start = 2,
+		elements        = elements[:],
+		graphics        = graphics[:],
+		images          = images[:],
+		label_styles    = label_styles[:],
+		styled_texts    = styled_texts[:],
+		text_families   = text_families[:],
+		span_storage    = spans[:],
+		bullets         = &bullets,
+		picture_views   = &views,
+	}
+	n, corrupt := present_slide_elements(&target)
+	testing.expect(t, !corrupt)
+	testing.expect_value(t, n, present_slide_count)
+	for i in 0 ..< n {
+		testing.expect_value(t, elements[i].info.role, present_cv.elements[i].info.role)
+		testing.expect_value(t, elements[i].kind, present_cv.elements[i].kind)
+		testing.expect_value(t, elements[i].bounds, present_cv.elements[i].bounds)
+		testing.expect_value(t, elements[i].text, present_cv.elements[i].text)
+	}
+	testing.expect(t, present_exit(w))
+
+	// Simulate an active editor text selection and verify both a successful
+	// and a failed PNG export leave editor selection and box state intact.
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	out_path := fmt.aprintf("%s/shared.png", dir)
+	defer delete(out_path)
+
+	noop_choose :: proc(_: ^Window, _: string) -> bool { return true }
+	window_set_chooser(w, noop_choose)
+	window_set_png_exporter(w, export_slide_png_file)
+	window_canvas(w)
+
+	title_snap, _ := deck.find_title(&f.doc, slide, deck.ROLE_TITLE)
+	hl_id := headline_id(w, title_snap.object.id)
+	w.format.selection = {active = true, id = hl_id, anchor = 1, caret = 5}
+	saved_sel := w.format.selection
+
+	// Successful export via the window flow.
+	_, _ = menu_action(w, w.export_png_id, .Local)
+	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_720))
+	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
+	window_file_chosen(w, out_path, true, false)
+	testing.expect_value(t, save_status(w), EXPORTED_PNG_MESSAGE)
+	testing.expect_value(t, w.format.selection, saved_sel)
+
+	// Failed export (directory destination) also leaves selection intact.
+	_, _ = menu_action(w, w.export_png_id, .Local)
+	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
+	window_file_chosen(w, dir, true, false)
+	testing.expect_value(t, save_status(w), export_png_error_message(.Write_Failed))
+	testing.expect_value(t, w.format.selection, saved_sel)
+	_ = s
 }

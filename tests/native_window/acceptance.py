@@ -6060,10 +6060,20 @@ def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, 
         assert has_non_bg(img_1080, 90, 70, 860, 260, bg_export) > 200, "title glyphs missing in PNG"
         assert has_non_bg(img_1080, 90, 300, 860, 620, bg_export) > 200, "body bullet glyphs missing in PNG"
 
-        # No editor chrome (selection handles outside the picture's top-left corner).
+        # No editor chrome (selection handles outside the picture's top-left corner)
+        # and no Present corner control bar in the bottom-right margin.
         pic_edge_x = int(img_1080.width * ((present_pic["x"] - present_slide["x"]) / present_slide["width"])) - 6
         pic_edge_y = int(img_1080.height * ((present_pic["y"] - present_slide["y"]) / present_slide["height"])) - 6
         assert close(rgb_at(img_1080, pic_edge_x, pic_edge_y), bg_export, 3), "editor chrome leaked into PNG"
+        assert has_non_bg(
+            img_1080,
+            int(img_1080.width * 0.58),
+            int(img_1080.height * 0.93),
+            int(img_1080.width * 0.98),
+            int(img_1080.height * 0.985),
+            bg_export,
+            tol=3,
+        ) == 0, "Present corner controls leaked into PNG"
 
         # Export at 1280x720 and 3840x2160.
         for role, path, want_dim in (
@@ -6085,13 +6095,59 @@ def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, 
             assert (exported.width, exported.height) == want_dim, (exported.width, exported.height, want_dim)
             assert close(sample_export(exported, rect_fx, rect_fy), (212, 48, 60), 3)
 
-        # Cancelled chooser and failed destination (directory) report like PDF/PPTX.
+        # Editor keeps its text focus, caret, and selection across a cancelled
+        # dialog, a successful PNG export, and a failed PNG export.
+        def raw_query(op: str) -> dict:
+            code, reply = agent.call("raw", json.dumps({"op": op}))
+            assert code == 0 and isinstance(reply, dict) and reply.get("ok"), (op, code, reply)
+            return reply
+
+        hl_el = agent.one(HEADLINE_ROLE)
+        w.click(*middle(hl_el))
+        w.key("home")
+        for _ in range(6):
+            w.key("shift+right")
+        w.settle()
+        sel_before = raw_query("text-selection")
+        assert sel_before["active"] and sel_before["id"] == hl_el["id"], sel_before
+        assert (sel_before["anchor"], sel_before["caret"]) == (0, 6), sel_before
+
+        # Escape from the size dialog keeps focus, caret, and selection.
+        click_command(w, agent, agent.one("deck.export_png"))
+        assert agent.any("export_png.panel")
+        w.key("escape")
+        w.settle()
+        assert not agent.any("export_png.panel")
+        sel_esc = raw_query("text-selection")
+        assert (sel_esc["active"], sel_esc["id"], sel_esc["anchor"], sel_esc["caret"]) == (True, hl_el["id"], 0, 6), sel_esc
+
+        # Successful export via File > Export > Current Slide as PNG… keeps focus, caret, and selection.
+        out_focus_ok = tmp / "slide-focus-ok.png"
+        choice.write_text(str(out_focus_ok), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_png"))
+        w.click(*middle(agent.one("export_png.size_720")))
+        w.settle()
+        w.click(*middle(agent.one("export_png.confirm")))
+        w.settle()
+        deadline = time.monotonic() + 10
+        while not out_focus_ok.exists() or agent.one("deck.save_status")["text"] != "Exported PNG":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        sel_ok = raw_query("text-selection")
+        assert (sel_ok["active"], sel_ok["id"], sel_ok["anchor"], sel_ok["caret"]) == (True, hl_el["id"], 0, 6), sel_ok
+        focus_ok = raw_query("focus").get("path") or []
+        assert focus_ok and focus_ok[0]["role"] == HEADLINE_ROLE, focus_ok
+
+        # Cancelled chooser keeps focus, caret, and selection.
         choice.unlink(missing_ok=True)
         click_command(w, agent, agent.one("deck.export_png"))
         w.click(*middle(agent.one("export_png.confirm")))
         w.settle()
         assert agent.one("deck.save_status")["text"] == "Exported PNG"
+        sel_cancel = raw_query("text-selection")
+        assert (sel_cancel["active"], sel_cancel["id"], sel_cancel["anchor"], sel_cancel["caret"]) == (True, hl_el["id"], 0, 6), sel_cancel
 
+        # Failed destination (directory) reports like PDF/PPTX and still keeps focus, caret, and selection.
         choice.write_text(str(tmp), encoding="utf-8")
         click_command(w, agent, agent.one("deck.export_png"))
         w.click(*middle(agent.one("export_png.confirm")))
@@ -6100,6 +6156,19 @@ def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, 
         while agent.one("deck.save_status")["text"] != "Not exported: could not write the PNG file.":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
+        sel_fail = raw_query("text-selection")
+        assert (sel_fail["active"], sel_fail["id"], sel_fail["anchor"], sel_fail["caret"]) == (True, hl_el["id"], 0, 6), sel_fail
+        focus_fail = raw_query("focus").get("path") or []
+        assert focus_fail and focus_fail[0]["role"] == HEADLINE_ROLE, focus_fail
+        # Typing immediately replaces the preserved "Launch" selection.
+        w.text("Q4")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Q4 Review", agent.one(HEADLINE_ROLE)
+        sel_typed = raw_query("text-selection")
+        assert (sel_typed["active"], sel_typed["id"], sel_typed["anchor"], sel_typed["caret"]) == (True, hl_el["id"], 2, 2), sel_typed
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Launch Review", agent.one(HEADLINE_ROLE)
 
         # Empty slide: empty placeholders draw nothing (pure theme background).
         click_command(w, agent, agent.one(ADD_ROLE))
