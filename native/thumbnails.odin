@@ -29,9 +29,10 @@ Canvas_Storage :: struct {
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
 	families:      [LAYER_STYLES]sdlhost.Text_Family_Entry,
-	elements:      [ELEMENT_COUNT]dagda.Canvas_Element,
-	combined:      [ELEMENT_COUNT + 32]dagda.Canvas_Element,
-	graphics:      [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
+	elements:        [ELEMENT_COUNT]dagda.Canvas_Element,
+	combined:        [ELEMENT_COUNT + 32]dagda.Canvas_Element,
+	zoom_chrome_ids: [ELEMENT_COUNT + 32]dagda.Object_Id,
+	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
 	images:        [THUMB_GRAPHIC_START + THUMB_GRAPHICS]sdlhost.Image_Source,
 }
 

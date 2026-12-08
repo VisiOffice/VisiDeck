@@ -120,7 +120,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		if view == .Editor {
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			if w.painter.mode == .Off {
-				w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = 3, handle_size = BOX_HANDLE_SIZE}
+				w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 			}
 			w.field_colors[3+j] = {id = id, text = sdl.Color{colors.body.r, colors.body.g, colors.body.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
 			chrome_add_a11y(w, {id = id, role = .Text_Field, name = "Text box"})

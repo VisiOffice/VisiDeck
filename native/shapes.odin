@@ -134,7 +134,7 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 		}
 		w.shapes.graphics[at] = g
 		if editor && w.painter.mode == .Off {
-			w.shapes.zones[i+2] = {id = sh.id, band = 3, handle_size = BOX_HANDLE_SIZE}
+			w.shapes.zones[i+2] = {id = sh.id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 		}
 	}
 	return len(s.shapes)

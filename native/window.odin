@@ -250,6 +250,7 @@ Window :: struct {
 	palette:  ^Palette_Storage,
 	viewport:   dagda.Size,
 	chrome:     Chrome_State,
+	zoom:       Zoom_State,
 	format: Format_View,
 	painter: Format_Painter,
 	rebuild_handle: sdlhost.Rebuild_Handle,
@@ -305,7 +306,7 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+1]dagda.Tooltip,
+	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+2]dagda.Tooltip,
 	notes_toggle: [9]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
@@ -394,7 +395,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -402,7 +403,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
 		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.placement.id, &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2], &w.menus.clipboard_ids[3], &w.painter.menu_id,
 		&w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
-		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
+		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id,
+		&w.zoom.zoom_in_id, &w.zoom.zoom_out_id, &w.zoom.zoom_fit_id,
+		&w.zoom.status_id, &w.zoom.vtrack_id, &w.zoom.vthumb_id, &w.zoom.htrack_id, &w.zoom.hthumb_id,
+		&w.export_pdf_id, &w.export_pptx_id,
 	}
 	for id in first {
 		ids[n] = id
@@ -624,6 +628,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.doc = doc
 	w.elements = storage.elements[:]
 	w.file.combined = storage.combined[:]
+	w.zoom.chrome_ids = storage.zoom_chrome_ids[:]
 	w.menus.rows = storage.objects.rows[:]
 	w.menus.objects = &storage.objects
 	w.keyboard.controls = storage.controls[:]
@@ -1087,6 +1092,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
 	w.help.scroll = {}
+	w.zoom.canvas_zoom = {}
+	w.zoom.chrome_used = 0
 	window_sync(w)
 	if w.presenting {
 		w.box.selected, w.box.drag = 0, {}
@@ -1130,6 +1137,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		n += page_elements(w, start, end, count, w.elements[n:])
 	}
+	slide_start := n
 	n += chrome_slide_border_element(w, slide_bounds, w.elements[n:])
 	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
 	n += 1
@@ -1165,7 +1173,6 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
 	n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
-	n += notes_pane_elements(w, w.elements[n:])
 	for id, i in selected_objects(w) {
 		field, _ := box_snapshot(w, id)
 		n += box_decorations(w, box_bounds(w, field), w.elements[n:], i)
@@ -1174,8 +1181,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}
 		n += 1
 	}
+	slide_end := n
+	n += notes_pane_elements(w, w.elements[n:])
+	n += zoom_scrollbar_elements(w, w.elements[n:])
 	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
+	zoom_sync_canvas_zoom(w, w.elements[:n], slide_start, slide_end)
 	return {size = w.viewport, elements = w.elements[:n]}
 }
 
@@ -1258,6 +1269,7 @@ window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 		}
 	}
 	if !w.presenting && w.file.prompt == .None && chrome_split_pointer(w, ev) { return true }
+	if !w.presenting && w.file.prompt == .None && zoom_pointer(w, ev) { return true }
 	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
 	if w.placement.active && !w.presenting && w.file.prompt == .None { return place_pointer(w, ev) }
 	if !w.presenting && w.file.prompt == .None {
@@ -1341,6 +1353,8 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		height                = i32(DEFAULT_WINDOW_SIZE.height),
 		user_data             = w,
 		canvas                = window_canvas,
+		canvas_zoom           = &w.zoom.canvas_zoom,
+		on_zoom               = window_zoom,
 		handle                = window_action,
 		on_pointer            = window_pointer,
 		claim_modified_press  = box_claim_modified_press,

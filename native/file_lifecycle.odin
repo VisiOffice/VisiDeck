@@ -490,6 +490,7 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n := copy(w.file.combined, base.elements)
 	n += file_prompt_elements(w, w.file.combined[n:])
 	if w.file.prompt == .None { n += help_elements(w, w.file.combined[n:]) }
+	zoom_append_chrome_ids(w, w.file.combined[len(base.elements):n])
 	return {size = base.size, elements = w.file.combined[:n]}
 }
 

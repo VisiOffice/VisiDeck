@@ -514,8 +514,10 @@ chrome_backdrop_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n:
 chrome_slide_border_element :: proc(w: ^Window, slide: dagda.Rect, out: []dagda.Canvas_Element) -> int {
 	c := &w.chrome
 	t := c.tokens
-	outer := dagda.Rect{slide.x - 1, slide.y - 1, slide.width + 2, slide.height + 2}
-	chrome_add_graphic(w, {id = c.slide_border_id, fill = dagda.Color{}, stroke = t.border_strong, stroke_width = 1})
+	z := zoom_canvas_scale(w)
+	pad := 1.0 / z
+	outer := dagda.Rect{slide.x - pad, slide.y - pad, slide.width + 2 * pad, slide.height + 2 * pad}
+	chrome_add_graphic(w, {id = c.slide_border_id, fill = dagda.Color{}, stroke = t.border_strong, stroke_width = pad})
 	out[0] = {info = {id = c.slide_border_id}, kind = .Rectangle, bounds = outer}
 	return 1
 }
@@ -603,7 +605,11 @@ chrome_placeholder_overlays :: proc(
 		}
 	}
 	sx, sy := chrome_device_scale(w)
-	dash_stroke := chrome_snap_stroke_width(1, (sx + sy) * 0.5)
+	z := zoom_canvas_scale(w)
+	eff_sx, eff_sy := sx * z, sy * z
+	dash_stroke := chrome_snap_stroke_width(1, (eff_sx + eff_sy) * 0.5) / z
+	dash_len := PLACEHOLDER_DASH_LEN / z
+	dash_gap := PLACEHOLDER_DASH_GAP / z
 
 	fields := [2]struct {
 		view_id: dagda.Object_Id,
@@ -630,14 +636,14 @@ chrome_placeholder_overlays :: proc(
 		if r.width < 4 || r.height < 4 || n >= len(out) {
 			continue
 		}
-		r = chrome_snap_rect_device(r, sx, sy)
+		r = chrome_snap_rect_device(r, eff_sx, eff_sy)
 		fid := c.placeholder_frame_ids[slot]
 		chrome_add_graphic(w, {
 			id           = fid,
 			stroke       = dash_col,
 			stroke_width = dash_stroke,
-			dash_length  = PLACEHOLDER_DASH_LEN,
-			dash_gap     = PLACEHOLDER_DASH_GAP,
+			dash_length  = dash_len,
+			dash_gap     = dash_gap,
 		})
 		out[n] = {info = {id = fid}, kind = .Frame, bounds = r}
 		n += 1

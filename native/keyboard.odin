@@ -87,7 +87,7 @@ Palette_Storage :: struct {
 	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
-KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+1+AUX_CONTROLS
+KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+AUX_CONTROLS
 
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
@@ -216,6 +216,8 @@ keyboard_sync :: proc(w: ^Window) {
 		n += 1
 	}
 	k.controls[n] = {id=w.status_notes_id, action=action_name(.Toggle_Notes)}
+	n += 1
+	k.controls[n] = {id=w.zoom.status_id, action=action_name(.Zoom_Fit)}
 	n += 1
 	for item in w.slide_layout.items {
 		k.actions[idx] = {item.info.role, item.text, !editor || !item.enabled}
@@ -429,6 +431,9 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	// View
 	case .Toggle_Toolbar:        return 't'
 	case .Toggle_Notes:          return 'n'
+	case .Zoom_In:               return 'z'
+	case .Zoom_Out:              return 'o'
+	case .Zoom_Fit:              return 'i'
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
 	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
@@ -568,6 +573,12 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Focus the slide body"
 	case .Shape_Fill, .Shape_Outline:
 		return "Select a shape first"
+	case .Zoom_In:
+		return w.sorter.active ? "Available in Normal View" : "Already at maximum zoom"
+	case .Zoom_Out:
+		return w.sorter.active ? "Available in Normal View" : "Already at minimum zoom"
+	case .Zoom_Fit:
+		return "Available in Normal View"
 	}
 	return ""
 }

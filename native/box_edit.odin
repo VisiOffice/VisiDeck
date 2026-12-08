@@ -96,11 +96,22 @@ box_snapshot :: proc(w: ^Window, id: dagda.Object_Id) -> (deck.Field_Snapshot, b
 	return field_snapshot(w, id)
 }
 
+editor_handle_size :: proc(w: ^Window) -> f32 {
+	z := zoom_canvas_scale(w)
+	return clamp(f32(BOX_HANDLE_SIZE) / z, 2.5, 24.0)
+}
+
+editor_edge_band :: proc(w: ^Window) -> f32 {
+	z := zoom_canvas_scale(w)
+	return clamp(f32(3) / z, 1.5, 12.0)
+}
+
 box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.Object_Id) {
 	b := &w.box
 	if w.painter.mode == .Off {
-		w.shapes.zones[0] = {id=headline, band=3, handle_size=BOX_HANDLE_SIZE}
-		w.shapes.zones[1] = {id=body.object.id, band=3, handle_size=BOX_HANDLE_SIZE}
+		band, hsize := editor_edge_band(w), editor_handle_size(w)
+		w.shapes.zones[0] = {id=headline, band=band, handle_size=hsize}
+		w.shapes.zones[1] = {id=body.object.id, band=band, handle_size=hsize}
 	}
 	ids := selected_objects(w)
 	n := 0
@@ -145,15 +156,17 @@ box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, 
 	if index == 0 { for color, i in w.box.decorations[: BOX_DECORATIONS] { ids[i] = color.id } }
 	else { copy(ids[:], w.box.extra_ids[(index - 1) * BOX_DECORATIONS: index * BOX_DECORATIONS]) }
 	sx, sy := chrome_device_scale(w)
+	z := zoom_canvas_scale(w)
+	hsize := editor_handle_size(w)
 	chrome_add_graphic(w, {
 		id = ids[0],
 		stroke       = w.chrome.tokens.accent,
-		stroke_width = chrome_snap_stroke_width(2, (sx + sy) * 0.5),
+		stroke_width = chrome_snap_stroke_width(2, (sx + sy) * 0.5 * z) / z,
 	})
 	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = r}
 	for edge, i in BOX_HANDLES {
 		out[i + 1] = {info = {id = ids[i + 1], role = "box.handle"}, kind = .Handle,
-		            bounds = sdlhost.edge_handle_bounds(r, BOX_HANDLE_SIZE, edge)}
+		            bounds = sdlhost.edge_handle_bounds(r, hsize, edge)}
 	}
 	return BOX_DECORATIONS
 }

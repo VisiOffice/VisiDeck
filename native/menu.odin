@@ -43,6 +43,9 @@ Command :: enum {
 	Shape_Delete, Duplicate_Box,
 	Toggle_Toolbar,
 	Toggle_Notes,
+	Zoom_In,
+	Zoom_Out,
+	Zoom_Fit,
 	Present,
 	Present_First,
 	Slide_Sorter,
@@ -101,6 +104,9 @@ COMMAND_MENU :: [Command]Menu {
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
 	.Toggle_Notes   = .View,
+	.Zoom_In        = .View,
+	.Zoom_Out       = .View,
+	.Zoom_Fit       = .View,
 	.Present        = .View,
 	.Present_First  = .View,
 	.Add_Slide      = .Slide,
@@ -144,6 +150,9 @@ COMMAND_ROLES :: [Command]string {
 	.Redo           = ROLE_REDO,
 	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
 	.Toggle_Notes   = ROLE_TOGGLE_NOTES,
+	.Zoom_In        = ROLE_ZOOM_IN,
+	.Zoom_Out       = ROLE_ZOOM_OUT,
+	.Zoom_Fit       = ROLE_ZOOM_FIT,
 	.Present        = ROLE_PRESENT,
 	.Present_First  = "view.present_first",
 	.Add_Slide      = ROLE_ADD_SLIDE,
@@ -305,6 +314,12 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.toggle_toolbar_id
 	case .Toggle_Notes:
 		return &w.toggle_notes_id
+	case .Zoom_In:
+		return &w.zoom.zoom_in_id
+	case .Zoom_Out:
+		return &w.zoom.zoom_out_id
+	case .Zoom_Fit:
+		return &w.zoom.zoom_fit_id
 	case .Present:
 		return &w.present_id
 	case .Present_First:
@@ -396,6 +411,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Undo:
 		return deck.history_len(w.doc) > 0
 	case .Toggle_Notes: return !w.sorter.active
+	case .Zoom_In: return !w.sorter.active && zoom_can_in(w)
+	case .Zoom_Out: return !w.sorter.active && zoom_can_out(w)
+	case .Zoom_Fit: return !w.sorter.active
 	case .Toggle_Toolbar: return true
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
@@ -549,6 +567,12 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return w.toolbar_hidden ? SHOW_TOOLBAR_LABEL : HIDE_TOOLBAR_LABEL
 	case .Toggle_Notes:
 		return NOTES_LABEL
+	case .Zoom_In:
+		return ZOOM_IN_LABEL
+	case .Zoom_Out:
+		return ZOOM_OUT_LABEL
+	case .Zoom_Fit:
+		return ZOOM_FIT_LABEL
 	case .Present:
 		return PRESENT_LABEL
 	case .Present_First:
@@ -666,6 +690,21 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		}
 		w.notes_shown = !w.notes_shown
 		return true
+	case .Zoom_In:
+		if origin == .Driver {
+			return false
+		}
+		return zoom_in(w)
+	case .Zoom_Out:
+		if origin == .Driver {
+			return false
+		}
+		return zoom_out(w)
+	case .Zoom_Fit:
+		if origin == .Driver {
+			return false
+		}
+		return zoom_fit(w)
 	case .Present, .Present_First:
 		// Like the toolbar, the presentation is the person's view.
 		if origin == .Driver {
@@ -860,6 +899,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	}
 	if id == w.status_notes_id {
 		return command_run(w, .Toggle_Notes, origin), true
+	}
+	if id == w.zoom.status_id {
+		return command_run(w, .Zoom_Fit, origin), true
 	}
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
