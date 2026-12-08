@@ -72,7 +72,7 @@ lock_decorations :: proc(w: ^Window, r: dagda.Rect, ids: []dagda.Object_Id, out:
 	accent := w.chrome.tokens.accent
 	hsize := editor_handle_size(w)
 	chrome_add_graphic(w, {id = ids[0], stroke = accent, stroke_width = stroke, dash_length = 3 * hsize / 4, dash_gap = hsize / 2})
-	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = r}
+	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = chrome_snap_rect_device(r, sx * z, sy * z)}
 	body_w, body_h := 2 * hsize, 1.6 * hsize
 	shackle_w := 1.3 * hsize
 	bx := r.x + r.width - body_w

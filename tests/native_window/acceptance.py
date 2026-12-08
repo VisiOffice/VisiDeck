@@ -330,6 +330,16 @@ HOST_MENU_BAR = 32
 DISABLED_TEXT = (116, 120, 129)
 
 
+def same_box(a: dict, b: dict, tol: float = 1.0) -> bool:
+    """Selection and lock frames snap to whole device pixels, so a frame's
+    bounds match its object's to within one device pixel."""
+    return all(abs(float(a[k]) - float(b[k])) <= tol for k in ("x", "y", "width", "height"))
+
+
+def box_in(b: dict, boxes: list) -> bool:
+    return any(same_box(b, x) for x in boxes)
+
+
 def on_screen(el: dict) -> bool:
     """Whether an element is drawn: a canvas element always is; a menu
     item only while its menu is open. The host lists a closed menu's
@@ -5919,8 +5929,8 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         w.batch(f"down {upper[0]} {upper[1]}", f"move {lower[0]} {partial_y}", f"up {lower[0]} {partial_y}")
         await_state(lambda: 0 < frames() < 3, "partial containment excluded the body")
         selected_bounds = [el["canvas_bounds"] for el in agent.elements("box.frame")]
-        assert agent.one(BODY_ROLE)["canvas_bounds"] not in selected_bounds
-        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in selected_bounds
+        assert not box_in(agent.one(BODY_ROLE)["canvas_bounds"], selected_bounds)
+        assert box_in(agent.one(HEADLINE_ROLE)["canvas_bounds"], selected_bounds)
         w.control(f"down {upper[0]} {upper[1]}")
         w.control(f"move {lower[0]} {lower[1]}")
         await_state(lambda: agent.any("selection.marquee"), "visible marquee")
@@ -6050,7 +6060,7 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         await_state(lambda: frames() == 1, "Ctrl+click selected title box")
         f2 = focus_info()
         assert not (f2 and f2.get("text_field")), f2
-        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in frame_bounds()
+        assert box_in(agent.one(HEADLINE_ROLE)["canvas_bounds"], frame_bounds())
 
         # Shift+click body, Ctrl+click rectangle, Shift+click text box build a 4-object selection.
         w.control(f"shift+click {bd_pt[0]} {bd_pt[1]}")
@@ -6173,8 +6183,7 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
         w.click(*point(30, 20))
         title = agent.one(HEADLINE_ROLE)["bounds"]
         w.click(title["x"] + 1, title["y"] + title["height"] / 3)
-        await_state(lambda: agent.one("box.frame")["canvas_bounds"] ==
-                    agent.one(HEADLINE_ROLE)["canvas_bounds"], "title frame selected")
+        await_state(lambda: same_box(agent.one("box.frame")["canvas_bounds"], agent.one(HEADLINE_ROLE)["canvas_bounds"]), "title frame selected")
         w.text("X")
         w.settle()
         assert body()["text"] == "abcd", "selecting the title frame left the body editing"
@@ -6327,7 +6336,7 @@ def check_object_lock(binary: Path, client: Path, sock: Path, capture: Path, tmp
         sheet = agent.one("canvas.slide")["bounds"]
         w.click(sheet["x"] + 10, sheet["y"] + 15)
         pointer("click", point(1, 25))
-        await_state(lambda: agent.any("box.frame") and agent.one("box.frame")["canvas_bounds"] == body()["canvas_bounds"],
+        await_state(lambda: agent.any("box.frame") and same_box(agent.one("box.frame")["canvas_bounds"], body()["canvas_bounds"]),
                     "body selected by its border")
 
     def lock_item() -> dict:
@@ -6351,7 +6360,7 @@ def check_object_lock(binary: Path, client: Path, sock: Path, capture: Path, tmp
         await_state(lambda: agent.status() == (revision + 1, depth + 1), "Lock is one undo step")
         assert agent.one("arrange.lock")["text"] == "Unlock"
         assert agent.any("box.lock") and not agent.any("box.handle"), "a locked object shows a lock, not handles"
-        assert agent.one("box.frame")["canvas_bounds"] == body()["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], body()["canvas_bounds"])
         w.screenshot("lock-indicator")
         for role in ("shape.delete", "arrange.bring_to_front", "arrange.send_to_back", "arrange.center_on_slide"):
             assert agent.one(role)["kind"] == "label", f"{role} is available on a locked object"
@@ -8616,7 +8625,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
         w.settle()
         assert focused_role() == ""
-        assert agent.one("box.frame")["canvas_bounds"] == box2["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], box2["canvas_bounds"])
 
         # 1. Right-click box2's border: verify exact order, disabled states, submenus, and shortcuts.
         w.right_click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
@@ -8668,7 +8677,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         assert b1_centered["bounds"]["x"] != b1_before["bounds"]["x"]
         assert abs((b1_centered["bounds"]["x"] + b1_centered["bounds"]["width"] / 2) - (slide["x"] + slide["width"] / 2)) < 2
         # Box1 became selected, and Ctrl+Z undoes Center on Slide in one step.
-        assert agent.one("box.frame")["canvas_bounds"] == b1_centered["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], b1_centered["canvas_bounds"])
         w.key("ctrl+z")
         w.settle()
         b1_undone = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
@@ -8683,7 +8692,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.click(*middle(edit_row))
         w.settle()
         assert focused_role() == "slide.text_box"
-        assert agent.one("box.frame")["canvas_bounds"] == b1_undone["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], b1_undone["canvas_bounds"])
         w.text(" world")
         w.settle()
         assert next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])["text"] == "Hello world"
@@ -8851,7 +8860,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
         # Select rect so the picture is NOT selected (picture is at top layer).
         w.click(*middle(rect))
         w.settle()
-        assert agent.one("box.frame")["canvas_bounds"] == rect["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], rect["canvas_bounds"])
         acts = actions_map()
         assert not acts["picture.change"]["enabled"]
         assert not acts["picture.save_as"]["enabled"]
@@ -8915,7 +8924,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
         w.settle()
         pic_centered = agent.one("shape.picture")
         assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
-        assert agent.one("box.frame")["canvas_bounds"] == pic_centered["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], pic_centered["canvas_bounds"])
         assert abs((pic_centered["bounds"]["x"] + pic_centered["bounds"]["width"] / 2) - (slide["x"] + slide["width"] / 2)) < 2
         w.key("ctrl+z")
         w.settle()
@@ -9262,7 +9271,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         pic_now = agent.one("shape.picture")
         w.click(*middle(pic_now))
         w.settle()
-        assert agent.one("box.frame")["canvas_bounds"] == pic_now["canvas_bounds"]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], pic_now["canvas_bounds"])
         w.key("shift+f10")
         w.settle()
         assert [e["role"] for e in visible_object_items()] == [
@@ -11049,7 +11058,7 @@ def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, captu
         w.key("escape")
         await_state(lambda: focused_role() == "" and len(frames()) == 1, "first Esc blurred title and selected box")
         assert len(agent.any("box.handle")) == 8, "expected 8 resize handles"
-        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] == frames()[0]["canvas_bounds"]
+        assert same_box(agent.one(HEADLINE_ROLE)["canvas_bounds"], frames()[0]["canvas_bounds"])
         assert agent.status() == status_before, f"Esc must not change revision/undo: {agent.status()} vs {status_before}"
 
         w.key("right")
@@ -11070,7 +11079,7 @@ def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, captu
         bd_before = agent.one(BODY_ROLE)["canvas_bounds"]
         w.key("escape")
         await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc selected body placeholder")
-        assert agent.one(BODY_ROLE)["canvas_bounds"] == frames()[0]["canvas_bounds"]
+        assert same_box(agent.one(BODY_ROLE)["canvas_bounds"], frames()[0]["canvas_bounds"])
         w.key("right")
         await_state(lambda: agent.one(BODY_ROLE)["canvas_bounds"]["x"] > bd_before["x"], "arrow nudged body")
         w.key("escape")
@@ -11092,7 +11101,7 @@ def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, captu
         await_state(lambda: agent.one("slide.text_box")["text"] == "Note", "typed in text box")
         w.key("escape")
         await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc selected text box")
-        assert agent.one("slide.text_box")["canvas_bounds"] == frames()[0]["canvas_bounds"]
+        assert same_box(agent.one("slide.text_box")["canvas_bounds"], frames()[0]["canvas_bounds"])
 
         # Ctrl+click title and Shift+click body still multi-select after Esc.
         hl_now = agent.one(HEADLINE_ROLE)

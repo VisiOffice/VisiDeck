@@ -164,7 +164,9 @@ box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, 
 		stroke       = w.chrome.tokens.accent,
 		stroke_width = chrome_snap_stroke_width(2, (sx + sy) * 0.5 * z) / z,
 	})
-	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = r}
+	// Whole device pixels keep the 2 px frame crisp: Dagda anti-aliases
+	// stroked rectangles, so a frame on fractional pixels would blur.
+	out[0] = {info = {id = ids[0], role = "box.frame"}, kind = .Frame, bounds = chrome_snap_rect_device(r, sx * z, sy * z)}
 	for edge, i in BOX_HANDLES {
 		out[i + 1] = {info = {id = ids[i + 1], role = "box.handle"}, kind = .Handle,
 		            bounds = sdlhost.edge_handle_bounds(r, hsize, edge)}
