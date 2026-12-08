@@ -361,7 +361,14 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 	found_paste_plain := false
 	found_copy_format := false
 	found_paste_format := false
+	found_text_escape := false
 	for b in km.bindings {
+		if b.action == "navigate.cancel" && b.key_context == "text" {
+			found_text_escape = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "escape")
+			testing.expect(t, b.keys.strokes[0].mods == {})
+		}
 		if b.action == "edit.paste_plain" {
 			found_paste_plain = true
 			testing.expect_value(t, b.keys.count, 1)
@@ -400,4 +407,5 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 	testing.expect(t, found_paste_plain)
 	testing.expect(t, found_copy_format)
 	testing.expect(t, found_paste_format)
+	testing.expect(t, found_text_escape)
 }

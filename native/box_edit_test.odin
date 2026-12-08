@@ -250,3 +250,127 @@ test_modifier_click_claims_and_toggles_multi_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.box.drag.edge, sdlhost.Edge_Region.SE)
 	_ = box_pointer(w, {phase = .Cancel})
 }
+
+@(test)
+test_escape_ends_text_editing_and_selects_box :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	_ = window_canvas(w)
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	headline := headline_id(w, s.title.info.id)
+	body_id := s.body.info.id
+	notes_id := s.notes.info.id
+	box_id, berr := deck.insert_text_box(&f.doc, s.id, {4_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	w.notes_shown = true
+	_ = window_canvas(w)
+
+	rev_before := w.doc.revision
+	history_before := deck.history_len(&f.doc)
+	redo_before := deck.redo_len(&f.doc)
+
+	// 1. Title placeholder: first Escape ends text editing and frame-selects title;
+	//    undo history and revision stay unchanged; second Escape clears selection.
+	w.format.selection = {active = true, id = headline, anchor = 3, caret = 3}
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.format.selection.active)
+	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect(t, w.keyboard.canvas_active)
+	testing.expect_value(t, w.doc.revision, rev_before)
+	testing.expect_value(t, deck.history_len(&f.doc), history_before)
+	testing.expect_value(t, deck.redo_len(&f.doc), redo_before)
+	canvas := window_canvas(w)
+	frame_count, handle_count := 0, 0
+	for el in canvas.elements {
+		if el.info.role == "box.frame" { frame_count += 1 }
+		if el.info.role == "box.handle" { handle_count += 1 }
+	}
+	testing.expect_value(t, frame_count, 1)
+	testing.expect_value(t, handle_count, len(BOX_HANDLES))
+
+	// Repeated Escape does not clear selection.
+	testing.expect(t, !navigation_key(w, .Escape, {}, true, .Local))
+	testing.expect_value(t, w.box.selected, s.title.info.id)
+
+	// Second Escape clears selection without touching undo history.
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+	testing.expect(t, !w.keyboard.canvas_active)
+	testing.expect_value(t, w.doc.revision, rev_before)
+	testing.expect_value(t, deck.history_len(&f.doc), history_before)
+	testing.expect_value(t, deck.redo_len(&f.doc), redo_before)
+
+	// 2. Empty body placeholder (even when w.box.selected already matches from F2/Ctrl+Enter):
+	//    first Escape ends text editing and keeps body frame-selected; arrow nudges it;
+	//    second Escape clears selection.
+	w.box.selected = body_id
+	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 0}
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.format.selection.active)
+	testing.expect_value(t, w.box.selected, body_id)
+	testing.expect(t, w.keyboard.canvas_active)
+	body_before := s.body.rect
+	testing.expect(t, navigation_key(w, .Right, {}, false, .Local))
+	testing.expect_value(t, s.body.rect.x, body_before.x + BOX_NUDGE_EMU)
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+
+	// 3. Independent text box: Escape frame-selects it, Ctrl+click adds another object,
+	//    and Delete removes a frame-selected text box.
+	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.format.selection.active)
+	testing.expect_value(t, w.box.selected, box_id)
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Interior, modifiers = {.Ctrl}}))
+	testing.expect_value(t, len(selected_objects(w)), 2)
+	testing.expect(t, object_selected(w, box_id) && object_selected(w, s.title.info.id))
+	// Re-enter box edit, Escape to frame-select only box_id, then Delete removes it.
+	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect_value(t, len(selected_objects(w)), 1)
+	testing.expect_value(t, w.box.selected, box_id)
+	testing.expect(t, navigation_key(w, .Delete, {}, false, .Local))
+	testing.expect(t, !deck.text_box(s, box_id).live && deck.layer_index(s, box_id) < 0)
+
+	// 4. Speaker notes: Escape leaves notes and returns keyboard focus to the canvas with nothing selected.
+	rev_notes := w.doc.revision
+	w.format.selection = {active = true, id = notes_id, anchor = 0, caret = 0}
+	w.keyboard.canvas_active = false
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.format.selection.active)
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+	testing.expect(t, w.keyboard.canvas_active)
+	testing.expect_value(t, current_editor_region(w), Editor_Region.Canvas)
+	testing.expect_value(t, w.doc.revision, rev_notes)
+
+	// 5. Higher-priority Escape consumers still win while text is active.
+	w.format.selection = {active = true, id = headline, anchor = 0, caret = 0}
+	w.help.dialog = .About
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect_value(t, w.help.dialog, Help_Dialog.None)
+	testing.expect(t, w.format.selection.active)
+
+	testing.expect(t, symbol_open(w))
+	testing.expect(t, w.symbol.open)
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.symbol.open)
+	testing.expect(t, w.format.selection.active)
+
+	w.painter.mode = .Sticky
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect_value(t, w.painter.mode, Painter_Mode.Off)
+	testing.expect(t, w.format.selection.active)
+
+	w.placement.active = true
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.placement.active)
+	testing.expect(t, w.format.selection.active)
+
+	w.chrome.layout_menu_open = true
+	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
+	testing.expect(t, !w.chrome.layout_menu_open)
+	testing.expect(t, w.format.selection.active)
+}

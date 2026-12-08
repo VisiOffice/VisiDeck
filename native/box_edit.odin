@@ -398,7 +398,30 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.file.prompt == .None && selection_pane_key(w, key, mods) { return true }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
-	if key == .Escape && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
+	if key == .Escape && mods == {} && w.format.selection.active && origin == .Local {
+		if repeat || sdlhost.current_composition().active {
+			return false
+		}
+		field, ok := field_snapshot(w, w.format.selection.id)
+		if !ok || field.slide != w.selected {
+			return false
+		}
+		w.box.multi.count, w.box.multi.moving = 0, false
+		w.box.drag = {}
+		w.box.ending_edit = 0
+		w.thumbs.navigating = false
+		w.selection_pane.focused = false
+		w.keyboard.canvas_active = true
+		w.box.selected = field.object.role == deck.ROLE_NOTES ? 0 : field.object.id
+		if !sdlhost.blur_text_focus() {
+			// Headless tests have no SDL host to invoke editor_text_selection.
+			w.format.selection = {}
+			w.format.typing = nil
+			w.appearance.pending_family = nil
+		}
+		return true
+	}
+	if key == .Escape && mods == {} && !repeat && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
 		select_frame(w, 0)
 		w.keyboard.canvas_active = false
 		return true
