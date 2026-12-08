@@ -60,11 +60,20 @@ until it has checked and written its recovery copy.
   picker returns to the prompt. A failed save shows its reason there and
   leaves the requested action pending. Save or Discard finishes a deferred
   close with `request_close`.
-- The bottom status bar shows the selected slide’s position, the file state and
-  a Present button. Clicking a status label or the empty bar keeps the active
+- The bottom status bar shows the selected slide’s position, the file state, the
+  zoom percentage readout (click to fit the slide), and a Notes toggle button.
+  Clicking a status label, zoom readout, or the empty bar keeps the active
   text field, selection and IME composition. A restored deck reads “Recovered, not saved yet” until saved.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
+- View > Zoom In (**Ctrl+=** or **Ctrl++**), View > Zoom Out (**Ctrl+-**), and
+  View > Fit Slide (**Ctrl+0**) zoom the slide between 25% and 400% relative to
+  its 960×540 logical point size without changing the document, undo history,
+  Present mode, or exported files. **Ctrl+scroll wheel** over the slide stage
+  (or a trackpad pinch) zooms around the pointer. Fit automatically refits the
+  slide on window resize and when the rail, toolbar, or speaker-notes pane
+  changes size. When zoomed past Fit, scrollbars appear on the slide stage to
+  pan across the slide. All three commands are also in the command palette.
 - Present, on the toolbar and in the View menu, presents the deck in the
   window, starting on the selected slide; see Present mode.
 - A bar in the margin marks the row of the slide that is on the canvas.
@@ -186,6 +195,10 @@ anything to undo.
 | Edit | Format Painter | `edit.format_painter` | a text field or non-picture slide object is selected, or Format Painter is active |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
+| View | Notes | `view.toggle_notes` | in Normal View |
+| View | Zoom In | `view.zoom_in` | in Normal View, below 400% |
+| View | Zoom Out | `view.zoom_out` | in Normal View, above 25% |
+| View | Fit Slide | `view.zoom_fit` | in Normal View |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
 | Slide | Delete Slide | `deck.delete_slide` | more than one slide |
