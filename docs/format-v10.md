@@ -202,7 +202,7 @@ Every major record (`Master`, `Layout`, `Master_Placeholder`, `Layout_Placeholde
 
 - **Always write v10**: `save`, `save_into`, `save_snapshot`, and `stage_save` always serialize format v10, including synthesized masters/layouts and migrated IDs.
 - **Older desktop readers (v1–v9)**: Check `version` at offset 8 before parsing records and fail cleanly with `Codec_Error.Unsupported_Version`, leaving any open deck untouched.
-- **Hosted / Web reader (#15, #42)**: The repository compiles `deck/` to `js_wasm32` (`tests/codec_wasm`), with no separate JS decoder in-tree. The hosted deployment must be updated to read v10 and render resolved backgrounds, master/layout art, multiple placeholders, headers/footers, and shape text **before** any desktop build writing v10 is released.
+- **Hosted / Web reader (#15, #42)**: The repository compiles `deck/` to `js_wasm32` (`tests/codec_wasm`), with no separate JS decoder in-tree. The hosted deployment already lags the desktop format (#15); updating it to read v10 follows #15's decision and does not gate desktop v10 builds.
 
 ---
 
@@ -226,13 +226,13 @@ Every slice is scoped for one agent and leaves `main` compiling, tested, and shi
 
 | Slice | Title | Issues | Depends On | Parallel With | Deliverable (Main Shippable) |
 | --- | --- | --- | --- | --- | --- |
-| **1** | Format v10 model, codec, migration & resolution APIs | Foundation for all 13 (#35–#42, #22, #48–#50, #63) | — | *(Sequential first)* | Full v10 types, codec, v1–v9 migration, `resolve_*` APIs, updated clone/clipboard/GC/`codec_wasm` tests; compatibility shims keep existing UI/exporters green. |
-| **2** | Hosted / web reader v10 support *(release gate)* | #15, #42 | Slice 1 | 3, 4, 5, 6, 7 | Hosted viewer reads v10 via WASM and renders resolved backgrounds, master/layout art, multi-placeholders, headers/footers, and shape text. Must deploy before releasing a v10-writing desktop build. |
+| **1** | Format v10 model, codec, migration & resolution APIs | Foundation for all 13 (#35–#42, #22, #48–#50, #63) | — | *(Sequential first)* | Full v10 wire format, v1–v9 migration, new deck/master/layout/slide/object fields, `resolve_*` APIs, updated clone/clipboard/GC/`codec_wasm` tests. **The editor keeps `Slide.title` and `Slide.body` as they are**: the codec writes them as placeholders `Title (0)` and `Body`/`Subtitle (1)` and reads them back into those fields. Any further slide placeholders are kept in a separate list that round-trips and is copied with the slide but is not drawn or edited yet. Existing UI and exporters change only as far as the new types force them to. |
+| **2** | Hosted / web reader v10 support | #15, #42 | Slice 1 | 3, 4, 5, 6, 7 | Hosted viewer reads v10 via WASM and renders resolved backgrounds, master/layout art, multi-placeholders, headers/footers, and shape text. Timing follows #15's decision on desktop-to-hosted interchange; it does not gate v10. |
 | **3** | Hide slides | #22 | Slice 1 | 2, 4, 5, 6, 7 | Undoable `set_slide_hidden`, Slide/context menu, thumbnail/sorter badge, Present skip, PDF omit-by-default, PPTX `show="0"` export/import. |
 | **4** | Grid and movable guides | #48 | Slice 1 | 2, 3, 5, 6, 7 | Undoable deck guide & grid-spacing APIs, View & empty-slide menus, crisp 1×/1.5×/2× rendering behind selection, drag-move with position readout & drag-off delete. |
 | **5** | Object locking | #50 | Slice 1 | 2, 3, 4, 6, 7 | Undoable `set_locked`, `.Object_Locked` guards on move/resize/nudge/reorder/align/distribute/fill/delete (skip locked in multi-select), Arrange & context menus, lock indicator, PPTX locks export/import. |
 | **6** | Text inside rectangles and ellipses | #63 | Slice 1 | 2, 3, 4, 5, 7 | Shape text editing/formatting/valign/undo (`F2`/Enter/double-click/type/Esc), inset & inscribed-ellipse wrap, spell check & text menu, Present/thumbnails/PDF/PPTX support. |
-| **7** | Resolved rendering, multiple content placeholders & layout switching | #35, #36 | Slice 1 | 2, 3, 4, 5, 6 | Editor, Present, thumbnails, PDF, and `edit_bridge` read `resolve_*` and support N placeholders per slide; dynamic Layout menu, content-preserving layout switch, Reset Slide. |
+| **7** | Resolved rendering, multiple content placeholders & layout switching | #35, #36 | Slice 1 | 2, 3, 4, 5, 6 | Replaces `Slide.title`/`Slide.body` with the slide placeholder list across the editor; editor, Present, thumbnails, PDF, and `edit_bridge` read `resolve_*` and support N placeholders per slide; dynamic Layout menu, content-preserving layout switch, Reset Slide. |
 | **8** | Backgrounds & master/layout art + Format Background UI | #38, #49 | Slice 7 | 9 (and 2–6) | Draw master/layout/slide solid & picture backgrounds (fill/fit) and master/layout art behind slide content across editor/Present/thumbnails/PDF; Format Background UI, Reset Background, Apply to All, Hide Background Graphics, PPTX `p:bg`. |
 | **9** | Headers and footers | #39 | Slice 7 | 8, 10, 11, 12 | Undoable per-slide & Apply-to-All header/footer APIs, Insert > Header & Footer dialog, rendering in resolved `Date`/`Footer`/`Slide_Number` placeholders across editor/Present/thumbnails/PDF/PPTX. |
 | **10** | Slide Master editor view | #40 | Slice 8 | 9, 11, 12 | Master/layout edit APIs (add/duplicate/rename/delete layout with slide reassignment, insert/edit placeholders & art, apply theme to master — undoable + driver); View > Slide Master UI. |
@@ -254,19 +254,19 @@ flowchart LR
     S8 --> S12["Slice 12: PPTX Export (#41)"]
 ```
 
-**Release gate**: Per #15 and #42, deploy Slice 2 (hosted v10 reader) before releasing any desktop build that writes v10, and ship Slice 11 (#37) alongside the Slide Masters feature (#35/#38).
+**Release notes**: The hosted reader already lags the desktop format (it reads v6 while the desktop writes v9), so a v10 hosted reader is scheduled by #15's decision on interchange rather than gating v10. Ship Slice 11 (#37) alongside the Slide Masters feature (#35/#38).
 
 ---
 
-## 6. Open Questions
+## 6. Decisions
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 | --- | --- | --- |
-| 1 | **Should adjacent v10-tagged issues (#23 slide size, #52 extended text formatting, #55 object name & hide/show) reserve wire space in Slice 1?** (#42 mentions #23; #52 and `native/selection_pane.odin` explicitly cite v10.) | **Yes.** `Paragraph_Style` and `Character` already carry #52's strikethrough/justify/line-spacing/space-before-after/numbering fields; add `highlight: u32` and `char_spacing: i16` to `Character` (+6 B/run), an optional `SLSZ` section (`width_emu, height_emu: i32`, default 16:9) for #23, and non-critical `Ext_Block` sub-tags for #55's object name & visibility (0 B when unused) so no v11 bump is needed. |
-| 2 | **Do hidden slides (#22) still count in slide numbers (#39)?** | **Yes** — number slides by 1-based position in `deck.order` so rail numbers, Present, PDF, and PPTX `slidenum` fields stay consistent. |
-| 3 | **Cross-deck `paste_slide`: adopt destination master/layout or import the source master?** | **Adopt destination layout** by matching `layout_id` → `(kind, name)` → `kind` → Blank (keeping slide overrides) so pasting doesn't silently duplicate masters. |
-| 4 | **Does `Reset Slide` (#35) also clear an explicit `slide.background` (#38/#49)?** | **No** — `Reset Slide` resets unlocked placeholder geometry/body overrides and `show_master_shapes = true`; `Reset Background` clears `slide.background = .Inherit`. |
-| 5 | **Should `show_grid` and `show_guides` toggles (#48) be stored in the deck or kept as local view state?** | **Keep visibility toggles as session/app state** (defaulting `show_guides = true` when a deck has guides) while storing `guides` and `grid_spacing` in `gude`, so toggling the grid does not dirty a clean file. |
-| 6 | **Should a populated `Picture` placeholder (#36) store `image` on the placeholder or convert to a `Shape.Picture`?** | **Store optional `image: Image_Hash` on `Slide_Placeholder`** (0 B when empty) so the picture keeps placeholder identity, geometry inheritance, and Reset Slide behaviour. |
-| 7 | **Default text colour inside filled shapes (#63) when run `ink` is inherited?** | **Follow `master.other_style`** (`Tx1`), or pick `Lt1` when the shape fill is a dark/accent colour and `Tx1` when light/transparent, with explicit `ink` always overriding. |
-| 8 | **What happens when starting Present if every slide in the deck is hidden (#22)?** | **Jump straight to "End of slide show"** (or disable Present with a tooltip), while still allowing `<number> + Enter` during a show to jump directly to a hidden backup slide. |
+| 1 | Reserve wire space in Slice 1 for #23 slide size, #52 extended text formatting, #55 object name and visibility? | **Yes.** `Paragraph_Style` and `Character` carry #52's strikethrough, justify, line spacing, space before/after and numbering; add `highlight: u32` and `char_spacing: i16` to `Character`; add an optional `SLSZ` section (`width_emu, height_emu: i32`, default 16:9) for #23; add non-critical `Ext_Block` sub-tags for #55's object name and visibility. No v11 bump needed for these. |
+| 2 | Do hidden slides (#22) still count in slide numbers (#39)? | **Yes.** Slides are numbered by 1-based position in `deck.order` everywhere: rail, Present, PDF and PPTX `slidenum`. |
+| 3 | Cross-deck `paste_slide`: destination layout or import the source master? | **Destination layout**, matched by `layout_id` → `(kind, name)` → `kind` → Blank, keeping slide overrides. |
+| 4 | Does Reset Slide (#35) clear `slide.background`? | **No.** Reset Slide resets unlocked placeholder geometry/body overrides and `show_master_shapes = true`; Reset Background sets `slide.background = .Inherit`. |
+| 5 | Grid and guide visibility (#48): stored or view state? | **View state.** `show_grid`/`show_guides` are session/app state (`show_guides` defaults on when a deck has guides); `guides` and `grid_spacing` are stored in `gude`. Toggling visibility never dirties the file. |
+| 6 | Populated `Picture` placeholder (#36): placeholder image or `Shape.Picture`? | **Placeholder.** Optional `image: Image_Hash` on `Slide_Placeholder`, keeping placeholder identity, inherited geometry and Reset Slide behaviour. |
+| 7 | Default text colour inside filled shapes (#63) when `ink` is inherited? | **Contrast with the fill.** `Lt1` on dark or accent fills, `Tx1` on light or transparent fills; explicit `ink` always wins. |
+| 8 | Present when every slide is hidden (#22)? | **Go straight to "End of slide show".** `<number> + Enter` during a show can still jump to a hidden slide. |
