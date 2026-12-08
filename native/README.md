@@ -216,6 +216,32 @@ start-x, start-y, end-x, end-y order. All edits support preview and stale-target
 checks. The native editor and Present draw the stored graphics through Dagda.
 Press **Delete** or choose **Edit > Delete** to remove a selected shape.
 
+Rectangles and ellipses hold text; lines and pictures do not. Double-click a
+rectangle or ellipse, press **Enter** or **F2** while it is selected, or choose
+**Edit Text** from its right-click menu to type in it. **Esc** ends editing and
+leaves the shape selected. While the text is not being edited, a click on it
+selects and drags the shape, and its right-click menu is the shape's. The text
+wraps inside the shape less a small inset; in an ellipse it wraps inside the
+largest rectangle the ellipse contains. It is centred by default, 18 pt, and its
+colour contrasts with the fill (light text on dark or accent fills, dark text on
+light or transparent ones) unless a run sets a colour. Bold, italic, underline,
+alignment, font, size, colour, Larger/Smaller Text, Find and
+Replace and spell check work on it as on a text box. **Format > Text at Top**,
+**Text in Middle** and **Text at Bottom** place it vertically in the shape.
+Every change is one undo step, and the text moves, copies, groups, restacks and
+deletes with its shape. Thumbnails, Present, PNG, PDF and PPTX export draw it,
+and PPTX import reads it back.
+
+Drivers edit a shape's text through the shape's ID: rectangles and ellipses
+advertise `replace_text`, `set_character_style`, `set_paragraph_alignment`,
+`set_font_family`, `set_character_size`, `set_font_size` (the default size), `set_text_color` and `set_text_valign`
+(`top`, `middle` or `bottom`), with preview and stale-target checks like every
+other edit. The text is drawn as a label with the role `shape.text` under an
+element ID of its own, so the shape keeps its ID for selection and handles.
+
+Typing while a shape is merely selected does not yet start editing its text:
+the host passes typed text only to a focused field.
+
 The headline shows the same title under an element ID of its own, with the role
 `canvas.headline`. It is a second place to type, not a second object. Asking for
 its edits answers `Unknown_Object`.
