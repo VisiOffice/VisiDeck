@@ -6,12 +6,12 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape},
 	rect, expected_rect: Box_Rect,
 	format: Formatting,
 	text: []u8,
 	hash: u64,
-	shape: Shape,
+	shape, expected_shape: Shape,
 	box: Text_Box,
 	is_box, insert: bool,
 	position, shape_position: int,
@@ -125,8 +125,13 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 		switch item.kind {
 		case .Geometry:
 			if (f != nil ? f.rect : sh.rect) != item.expected_rect { return .Stale_Revision }
-		case .Format, .Clear:
+		case .Format, .Clear, .Paint:
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
+		case .Shape:
+			if sh == nil { return .Unknown_Object }
+			expected := item.expected_shape
+			expected.revision = sh.revision
+			if expected != sh^ { return .Stale_Revision }
 		case .Presence:
 			if item.is_box {
 				b := text_box(s, item.id)
@@ -169,10 +174,16 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 		case .Geometry:
 			rect^, item.rect = item.rect, rect^
 			item.expected_rect = rect^
-		case .Format, .Clear:
+		case .Format, .Clear, .Paint:
 			f.format, item.format = item.format, f.format
-			if item.kind == .Clear { f.text, item.text = item.text, f.text }
+			if item.kind == .Clear || item.kind == .Paint { f.text, item.text = item.text, f.text }
 			item.hash = field_hash(f)
+		case .Shape:
+			next_sh := item.shape
+			next_sh.revision = sh.revision
+			item.shape = sh^
+			sh^ = next_sh
+			item.expected_shape = sh^
 		case .Presence:
 			if item.insert {
 				at := layer_index(s, item.previous)
