@@ -44,7 +44,8 @@ until it has checked and written its recovery copy.
 - Slide > Delete Slide removes the selection. The next slide is selected,
   or the previous slide at the end. Ctrl+Z restores and selects the deleted
   slide. Delete Slide (and slide Cut) are disabled on the last remaining slide.
-- File holds New, Open, Save and Save As, and Edit holds Undo and Redo.
+- File holds New, Open, Save, Save As and Export ▸ (Export PDF, Export
+  PowerPoint, and Current Slide as PNG…), and Edit holds Undo and Redo.
   New starts a fresh untitled deck. Open shows the platform file picker
   filtered to VisiDeck documents. The File menu also lists recent paths.
   All three actions ask about unsaved changes first. Ctrl+S (Save),
@@ -60,6 +61,16 @@ until it has checked and written its recovery copy.
   picker returns to the prompt. A failed save shows its reason there and
   leaves the requested action pending. Save or Discard finishes a deferred
   close with `request_close`.
+- **File > Export > Current Slide as PNG…** (also in the command palette as
+  `deck.export_png`) opens a size dialog offering 1920×1080 by default, as well
+  as 1280×720 and 3840×2160 (keeping the deck’s 16:9 aspect ratio), and then
+  asks for a destination file through the same save dialog flow as PDF and
+  PowerPoint export. The slide is rendered offscreen through Dagda’s software
+  renderer using the Present layout (theme, fonts, formatted text, bullets,
+  alignment, shapes, pictures, and layer order) with no editor chrome and
+  nothing drawn for empty placeholders. Output is written through `atomic_write`
+  so an existing file is never left half-written, corrupt pictures are refused
+  before replacing a file, and errors report on the status bar like other exports.
 - The bottom status bar shows the selected slide’s position, the file state, the
   zoom percentage readout (click to fit the slide), and a Notes toggle button.
   Clicking a status label, zoom readout, or the empty bar keeps the active
@@ -212,6 +223,9 @@ anything to undo.
 | File | Open | `file.open` | always (asks about unsaved changes) |
 | File | Save | `deck.save` | the deck has a file |
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
+| File | Export ▸ Export PDF | `deck.export_pdf` | editing, with an exporter and file chooser |
+| File | Export ▸ Export PowerPoint | `deck.export_pptx` | editing, with an exporter and file chooser |
+| File | Export ▸ Current Slide as PNG… | `deck.export_png` | editing, with an exporter and file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
 | Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text, a slide object is selected, or a slide is targeted in the rail or Slide Sorter |
 | Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or the clipboard holds VisiDeck slides, objects, or a picture |
