@@ -25,7 +25,7 @@ Fixture :: struct {
 
 test_canvas_storage :: proc(t: ^testing.T) -> ^Canvas_Storage {
 	storage := new(Canvas_Storage)
-	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; delete(s.paste_runs); strings.builder_destroy(&s.paste_buf); free(s)}, storage)
+	testing.cleanup(t, proc(data: rawptr) {s := (^Canvas_Storage)(data); release_picture_views(&s.picture_views); for spans in s.box_spans { delete(spans) }; delete(s.find.matches); delete(s.paste_runs); strings.builder_destroy(&s.paste_buf); free(s)}, storage)
 	return storage
 }
 
@@ -134,7 +134,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		if edit.object_id == 0 {
 			continue
 		}
-		if edit.edit == "insert_text_box" || edit.edit == "set_default_font" {
+		if edit.edit == "insert_text_box" || edit.edit == "set_default_font" || edit.edit == bridge.EDIT_REPLACE_ALL {
 			testing.expect_value(t, edit.object_id, dagda.Object_Id(f.window.selected))
 			testing.expect_value(t, edit.object_id, f.window.slide_id)
 			continue
@@ -1506,7 +1506,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 9)
-	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Format_Painter, .Shape_Delete, .Duplicate_Box, .Select}, {.Toggle_Toolbar, .Toggle_Notes, .Toggle_Selection_Pane, .Zoom_In, .Zoom_Out, .Zoom_Fit, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box, .Symbol}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
+	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Format_Painter, .Shape_Delete, .Duplicate_Box, .Select, .Find, .Replace}, {.Toggle_Toolbar, .Toggle_Notes, .Toggle_Selection_Pane, .Zoom_In, .Zoom_Out, .Zoom_Fit, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box, .Symbol}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
 	titles := [9]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {

@@ -24,6 +24,7 @@ Sorter_Drag :: struct {
 sorter_toggle :: proc(w: ^Window) -> bool {
 	w.sorter.active = !w.sorter.active
 	painter_cancel(w)
+	if w.sorter.active { find_reset(w) }
 	w.sorter.drag = {}
 	w.box.selected, w.box.drag = 0, {}
 	w.thumbs.navigating = false

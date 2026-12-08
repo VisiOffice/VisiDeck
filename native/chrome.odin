@@ -35,7 +35,7 @@ STAGE_MARGIN :: f32(24)
 CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS
 CHROME_LABELS_CAP :: 200
 CHROME_BUTTONS_CAP :: 72 + deck.MAX_LAYERS
-CHROME_A11Y_CAP :: 96
+CHROME_A11Y_CAP :: 112
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -76,6 +76,7 @@ Chrome_State :: struct {
 
 	// Computed region rectangles (from dagda.layout_column / layout_row).
 	toolbar_rect:            dagda.Rect,
+	find_rect:               dagda.Rect,
 	rail_rect:               dagda.Rect,
 	rail_div_rect:           dagda.Rect,
 	stage_rect:              dagda.Rect,
@@ -119,11 +120,11 @@ Chrome_State :: struct {
 	thumb_frame_ids:       [OUTLINE_PAGE_SIZE]dagda.Object_Id,
 	placeholder_frame_ids: [2]dagda.Object_Id,
 
-	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog, Selection Pane, and Symbol categories.
+	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog, Selection Pane, Symbol categories, and Find bar.
 	scope_ids:         [4]dagda.Object_Id,
 	scope_members:     [4][20]dagda.Object_Id,
 	dialog_members:    []dagda.Object_Id,
-	scopes:            [7]dagda.Focus_Scope,
+	scopes:            [8]dagda.Focus_Scope,
 	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
@@ -413,11 +414,12 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	// Region indices in the scratch layout canvas:
 	// 0: menu bar spacer, 1: toolbar, 2: rail, 3: rail divider,
 	// 4: slide stage, 5: notes divider, 6: notes pane, 7: status bar,
-	// 8: selection pane divider, 9: selection pane.
-	region_els: [10]dagda.Canvas_Element
+	// 8: selection pane divider, 9: selection pane, 10: find bar.
+	region_els: [11]dagda.Canvas_Element
 	scratch := dagda.Canvas{size = vp, elements = region_els[:]}
 
-	body_h_est := max(1, vp.height - MENU_BAR_HEIGHT - toolbar_height - status_height)
+	find_h := find_bar_height(w)
+	body_h_est := max(1, vp.height - MENU_BAR_HEIGHT - toolbar_height - status_height - find_h)
 	notes_h: f32
 	if w.notes_shown && !w.sorter.active {
 		min_nh := max(NOTES_MIN_HEIGHT, math.ceil(c.small_px) + 52)
@@ -425,8 +427,12 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 		notes_h = clamp(c.notes_height, min_nh, max_nh)
 	}
 
-	right_children: [3]dagda.Layout_Node
+	right_children: [4]dagda.Layout_Node
 	right_n := 0
+	if find_h > 0 {
+		right_children[right_n] = dagda.layout_element(10, height = dagda.layout_fixed(find_h))
+		right_n += 1
+	}
 	right_children[right_n] = dagda.layout_element(4, grow = 1)
 	right_n += 1
 	if w.notes_shown && !w.sorter.active {
@@ -472,6 +478,7 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	_ = dagda.layout_compute(&scratch, root, allocator = context.temp_allocator)
 
 	c.toolbar_rect = toolbar_height > 0 ? region_els[1].bounds : dagda.Rect{0, MENU_BAR_HEIGHT, vp.width, 0}
+	c.find_rect = find_h > 0 ? region_els[10].bounds : dagda.Rect{}
 	c.rail_rect = c.rail_shown ? region_els[2].bounds : dagda.Rect{}
 	c.rail_div_rect = c.rail_shown ? region_els[3].bounds : dagda.Rect{}
 	c.stage_rect = region_els[4].bounds

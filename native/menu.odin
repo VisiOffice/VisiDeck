@@ -42,7 +42,7 @@ Command :: enum {
 	Export_PNG,
 	Undo,
 	Redo, Cut, Copy, Paste, Paste_Plain, Format_Painter,
-	Shape_Delete, Duplicate_Box, Select,
+	Shape_Delete, Duplicate_Box, Select, Find, Replace,
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Toggle_Selection_Pane,
@@ -95,7 +95,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert,
-	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
+	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -144,7 +144,7 @@ COMMAND_ROLES :: [Command]string {
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU,
-	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
+	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
@@ -325,6 +325,10 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.undo_id
 	case .Select:
 		return &w.selection_pane.select_menu_id
+	case .Find:
+		return &w.find.storage.view_ids[FIND_ID_MENU_FIND]
+	case .Replace:
+		return &w.find.storage.view_ids[FIND_ID_MENU_REPLACE]
 	case .Toggle_Toolbar:
 		return &w.toggle_toolbar_id
 	case .Toggle_Notes:
@@ -437,6 +441,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return deck.history_len(w.doc) > 0
 	case .Select:
 		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && w.selected != 0
+	case .Find, .Replace:
+		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && deck.slide_count(w.doc) > 0
 	case .Toggle_Notes, .Toggle_Selection_Pane: return !w.sorter.active
 	case .Zoom_In: return !w.sorter.active && zoom_can_in(w)
 	case .Zoom_Out: return !w.sorter.active && zoom_can_out(w)
@@ -570,6 +576,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Symbol: return "Symbol…"
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Select: return "Select"
+	case .Find: return "Find…"
+	case .Replace: return "Replace…"
 	case .Front: return "Bring to Front"
 	case .Fill_Slide: return "Fill Slide"
 	case .Back: return "Send to Back"
@@ -689,6 +697,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Select:
 		return false // The host opens the submenu.
+	case .Find:
+		return find_open(w, false, origin)
+	case .Replace:
+		return find_open(w, true, origin)
 	case .Layout:
 		return false // The host opens the submenu.
 	case .Reset:

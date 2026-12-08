@@ -234,6 +234,9 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 		for id in w.chrome.toolbar_div_ids {
 			if hit.target_id == id { return true }
 		}
+		if find_keep_focus_target(w, hit.target_id) {
+			return true
+		}
 		return hit.target_id == w.status_id || hit.target_id == w.save_status_id ||
 		       hit.target_id == w.zoom.status_id ||
 		       hit.target_id == w.zoom.vtrack_id || hit.target_id == w.zoom.vthumb_id ||

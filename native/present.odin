@@ -202,6 +202,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	}
 	w.present.blank, w.present.number = .None, 0
 	painter_cancel(w)
+	find_reset(w)
 	w.presenting = true
 	w.keyboard.canvas_active = false
 	w.present.slide = slide

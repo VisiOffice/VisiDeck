@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 80 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 12 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,
@@ -275,12 +275,13 @@ Window :: struct {
 	help:   Help_State,
 	symbol: Symbol_State,
 	png_export: PNG_Export_State,
+	find:   Find_State,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
 	box_styles_used: int,
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
-	placeholders: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
+	placeholders: [5+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -324,9 +325,9 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+5]dagda.Tooltip,
-	notes_toggle: [12]dagda.Toggle_Button,
-	field_colors: [4+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
+	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+10]dagda.Tooltip,
+	notes_toggle: [14]dagda.Toggle_Button,
+	field_colors: [6+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -373,9 +374,9 @@ Window :: struct {
 	// see file_lifecycle.odin.
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
-	// Locally editable fields on the selected slide (plus the symbol search field when open). The host borrows these slots.
+	// Locally editable fields on the selected slide (plus the symbol search and find/replace fields when open). The host borrows these slots.
 	multiline: [3+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
-	editable:  [4+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
+	editable:  [6+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -414,7 +415,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT - 11
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT - 13
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -474,6 +475,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.png_export.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.find.storage.view_ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -638,11 +643,18 @@ window_sync :: proc(w: ^Window) {
 	}
 	if w.symbol.open {
 		sid := symbol_id(w, SYMBOL_ID_SEARCH)
-		w.editable[len(w.editable) - 1] = sid
+		w.editable[len(w.editable) - 3] = sid
 		w.multiline[len(w.multiline) - 1] = sid
 	} else {
-		w.editable[len(w.editable) - 1] = body.object.id
+		w.editable[len(w.editable) - 3] = body.object.id
 		w.multiline[len(w.multiline) - 1] = body.object.id
+	}
+	if w.find.open && !w.presenting && !w.sorter.active {
+		w.editable[len(w.editable) - 2] = find_id(w, FIND_ID_QUERY)
+		w.editable[len(w.editable) - 1] = w.find.replace_mode ? find_id(w, FIND_ID_REPLACE_INPUT) : body.object.id
+	} else {
+		w.editable[len(w.editable) - 2] = body.object.id
+		w.editable[len(w.editable) - 1] = body.object.id
 	}
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
@@ -675,6 +687,8 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.palette = &storage.palette
 	w.selection_pane.storage = &storage.selection_pane
 	w.symbol.storage = &storage.symbol
+	w.find.storage = &storage.find
+	w.find.current = -1
 	palette_init(w)
 	w.span_storage = &storage.box_spans
 	w.label_styles = storage.labels[:]
@@ -1076,6 +1090,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		if changed, handled := selection_pane_action(w, id, sdlhost.current_action_origin()); handled {
 			return changed
 		}
+		if changed, handled := find_action(w, id, sdlhost.current_action_origin()); handled {
+			return changed
+		}
 	}
 	if w.appearance.panel!=nil && id==w.appearance.ids[6] { w.appearance.panel=nil; return true }
 	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
@@ -1190,6 +1207,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.label_styles[0] = {}
 	w.label_styles[1] = {}
 	if w.sorter.active { return sorter_canvas(w) }
+	if w.find.open { find_ensure_matches(w) }
 	// This first editor frame covers Escape, the Exit button and the end
 	// of the show. Only the original slide may receive its saved session.
 	if w.present_focus_id != 0 {
@@ -1235,16 +1253,45 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if w.symbol.open {
 		tok := w.chrome.tokens
 		sid := symbol_id(w, SYMBOL_ID_SEARCH)
-		w.placeholders[len(w.placeholders) - 1] = {
+		w.placeholders[len(w.placeholders) - 3] = {
 			id    = sid,
 			text  = "Search symbols…",
 			color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
 		}
-		w.field_colors[len(w.field_colors) - 1] = {
+		w.field_colors[len(w.field_colors) - 3] = {
 			id         = sid,
 			text       = {tok.text.r, tok.text.g, tok.text.b, tok.text.a},
 			background = {tok.control.r, tok.control.g, tok.control.b, tok.control.a},
 			border     = {tok.border.r, tok.border.g, tok.border.b, tok.border.a},
+		}
+	}
+	if w.find.open {
+		tok := w.chrome.tokens
+		qid := find_id(w, FIND_ID_QUERY)
+		w.placeholders[len(w.placeholders) - 2] = {
+			id    = qid,
+			text  = "Find…",
+			color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+		}
+		w.field_colors[len(w.field_colors) - 2] = {
+			id         = qid,
+			text       = {tok.text.r, tok.text.g, tok.text.b, tok.text.a},
+			background = {tok.control.r, tok.control.g, tok.control.b, tok.control.a},
+			border     = {tok.border.r, tok.border.g, tok.border.b, tok.border.a},
+		}
+		if w.find.replace_mode {
+			rid := find_id(w, FIND_ID_REPLACE_INPUT)
+			w.placeholders[len(w.placeholders) - 1] = {
+				id    = rid,
+				text  = "Replace with…",
+				color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+			}
+			w.field_colors[len(w.field_colors) - 1] = {
+				id         = rid,
+				text       = {tok.text.r, tok.text.g, tok.text.b, tok.text.a},
+				background = {tok.control.r, tok.control.g, tok.control.b, tok.control.a},
+				border     = {tok.border.r, tok.border.g, tok.border.b, tok.border.a},
+			}
 		}
 	}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
@@ -1288,6 +1335,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += notes_pane_elements(w, w.elements[n:])
 	n += selection_pane_elements(w, w.elements[n:])
 	n += zoom_scrollbar_elements(w, w.elements[n:])
+	n += find_bar_elements(w, w.elements[n:])
 	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
 	zoom_sync_canvas_zoom(w, w.elements[:n], slide_start, slide_end)
@@ -1306,6 +1354,12 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 		}
 		symbol_set_query(w, new_text)
 		return true
+	}
+	if w.find.open && field == find_id(w, FIND_ID_QUERY) {
+		return find_set_query(w, new_text)
+	}
+	if w.find.open && w.find.replace_mode && field == find_id(w, FIND_ID_REPLACE_INPUT) {
+		return find_set_replace(w, new_text)
 	}
 	if w.file.prompt == .Recovery {
 		return false
@@ -1436,8 +1490,13 @@ window_agent_edit :: proc(
 	}
 	comp := sdlhost.current_composition()
 	if comp.active {
-		if title, ok := field_snapshot(w, comp.field_id); ok && title.object.id == target.id {
-			return .Busy_Composing
+		if title, ok := field_snapshot(w, comp.field_id); ok {
+			if title.object.id == target.id {
+				return .Busy_Composing
+			}
+			if edit == bridge.EDIT_REPLACE_ALL && bridge.replace_all_affects_field(w.doc, arg.text, title.object.id) {
+				return .Busy_Composing
+			}
 		}
 	}
 	return bridge.commit_declared(w.doc, w.advertised[:w.edit_count], target, edit, arg, AGENT).result
@@ -1446,6 +1505,7 @@ window_agent_edit :: proc(
 window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {
 	w := (^Window)(user_data)
 	if edit == "insert_text_box" { return bridge.map_deck_error(bridge.insert_box_edit(w.doc, target, arg.rect, {}, false).err) }
+	if edit == bridge.EDIT_REPLACE_ALL { return bridge.map_deck_error(bridge.replace_all_edit(w.doc, target, arg.text, {}, false).err) }
 	if edit == bridge.EDIT_SET_RECT {
 		return bridge.map_deck_error(deck.check_box_rect(w.doc, target, bridge.box_rect(arg.rect)).err)
 	}
@@ -1464,6 +1524,14 @@ window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Rev
 	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil { return sh.revision, true }
 	title, err := deck.snapshot(w.doc, id)
 	return title.revision, err == .None
+}
+
+window_text_version_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (u64, bool) {
+	w := (^Window)(user_data)
+	if snap, ok := field_snapshot(w, id); ok {
+		return u64(snap.revision), true
+	}
+	return 0, false
 }
 
 // window_app is the whole of VisiDeck's contract with the host. w must
@@ -1501,7 +1569,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		},
 		key_tips              = w.palette != nil ? w.palette.key_tips[:] : nil,
 		menu_access_keys      = w.palette != nil ? w.palette.access_keys[:] : nil,
-		spell_check           = {targets=w.editable[:len(w.editable)-1], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
+		spell_check           = {targets=w.editable[:len(w.editable)-3], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
 		on_undo               = window_undo,
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,
@@ -1540,6 +1608,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 			revision_of = window_revision_of,
 		},
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
+		text_version_of       = window_text_version_of,
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.multiline[:1],

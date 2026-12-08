@@ -42,6 +42,9 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 			append(spans,dagda.Text_Style_Span{preview.start,preview.end,{color=preview.color}})
 		}
 	}
+	if w.find.open {
+		find_append_highlights(w, id, spans)
+	}
 	w.format.families[slot] = {id=id, family=deck.font_name(&w.doc.fonts, w.doc.fonts.default_family)}
 	w.format.styled[slot] = {id=id,spans=spans[:],paragraph_aligns=f.aligns[:]}
 }
@@ -118,6 +121,9 @@ format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdl
 	w := (^Window)(data)
 	if w.symbol.open && p.field_id == symbol_id(w, SYMBOL_ID_SEARCH) {
 		w.symbol.submit_on_commit = p.source == .Return
+		return {kind = .Accept}
+	}
+	if w.find.open && (p.field_id == find_id(w, FIND_ID_QUERY) || p.field_id == find_id(w, FIND_ID_REPLACE_INPUT)) {
 		return {kind = .Accept}
 	}
 	w.format.pending_id = p.field_id

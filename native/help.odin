@@ -314,6 +314,8 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 			append_line(&b, "Alt", "Menu mnemonics & KeyTips")
 		}
 	}
+	append_line(&b, primary + "F / " + primary + "H", "Find / Replace")
+	append_line(&b, "F3 / Shift+F3", "Find Next / Previous")
 	append_line(&b, primary + "M / " + primary + "D", "Add Slide / Duplicate Slide")
 	append_line(&b, primary + "L / E / R; " + primary + "Shift+, / .", "Align / Text Size")
 

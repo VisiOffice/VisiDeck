@@ -22,6 +22,7 @@ Canvas_Storage :: struct {
 	palette:        Palette_Storage,
 	selection_pane: Selection_Pane_Storage,
 	symbol:         Symbol_Storage,
+	find:           Find_Storage,
 	dialog_members: [SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	picture_views:  Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,

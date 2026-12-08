@@ -34,10 +34,14 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Copy_Format, Paste_Format, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump }
+Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump }
 EXTRA_NAMES := [Extra_Action]string{
 	.Copy_Format           = "edit.copy_format",
 	.Paste_Format          = "edit.paste_format",
+	.Find_Next             = "edit.find_next",
+	.Find_Previous         = "edit.find_previous",
+	.Find_Close            = "edit.find_close",
+	.Find_Replace_Current  = "edit.find_replace_current",
 	.Next_Object           = "object.next",
 	.Previous_Object       = "object.previous",
 	.Next_Placeholder      = "slide.next_placeholder",
@@ -61,6 +65,10 @@ EXTRA_NAMES := [Extra_Action]string{
 EXTRA_LABELS := [Extra_Action]string{
 	.Copy_Format           = "Copy Formatting",
 	.Paste_Format          = "Paste Formatting",
+	.Find_Next             = "Find Next",
+	.Find_Previous         = "Find Previous",
+	.Find_Close            = "Close Find",
+	.Find_Replace_Current  = "Replace Current Match",
 	.Next_Object           = "Next object",
 	.Previous_Object       = "Previous object",
 	.Next_Placeholder      = "Next placeholder",
@@ -132,14 +140,14 @@ Palette_Storage :: struct {
 	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
-KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+4+AUX_CONTROLS
+KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+4+2+AUX_CONTROLS
 
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
-	contexts: [5+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [10+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
@@ -181,6 +189,7 @@ is_chrome_control :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	for aid in w.appearance.ids {
 		if id == aid { return true }
 	}
+	if find_is_bar_control(w, id) { return true }
 	return false
 }
 
@@ -269,6 +278,12 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor && painter_can_copy(w)
 		} else if op == .Paste_Format {
 			active = editor && painter_can_paste(w)
+		} else if op == .Find_Next || op == .Find_Previous {
+			active = editor && !w.sorter.active && (w.find.open || w.find.query_len > 0)
+		} else if op == .Find_Close {
+			active = editor && !w.sorter.active && w.find.open
+		} else if op == .Find_Replace_Current {
+			active = editor && !w.sorter.active && w.find.open && w.find.replace_mode
 		} else if op == .Go_To_Slide {
 			active = editor
 		} else if op == .Edit_Text {
@@ -321,6 +336,10 @@ keyboard_sync :: proc(w: ^Window) {
 	n += 1
 	k.controls[n] = {id=w.selection_pane.down_btn_id, action=EXTRA_NAMES[.Selection_Pane_Down]}
 	n += 1
+	k.controls[n] = {id=find_id(w, FIND_ID_PREV), action=EXTRA_NAMES[.Find_Previous]}
+	n += 1
+	k.controls[n] = {id=find_id(w, FIND_ID_NEXT), action=EXTRA_NAMES[.Find_Next]}
+	n += 1
 	for item in w.slide_layout.items {
 		k.actions[idx] = {item.info.role, item.text, !editor || !item.enabled}
 		k.controls[n] = {id=item.info.id, action=item.info.role}
@@ -330,8 +349,26 @@ keyboard_sync :: proc(w: ^Window) {
 	aux_sync(w,n,editor)
 	palette_sync_info(w)
 	mnemonics_sync(w)
-	sym_search := w.symbol.open ? symbol_id(w, SYMBOL_ID_SEARCH) : 0
-	for id, i in w.editable { k.contexts[i] = {id, (sym_search != 0 && id == sym_search) ? "symbol_search" : "text"} }
+	for &kc in k.contexts { kc = {} }
+	ci := 0
+	doc_ctx := w.find.open ? "find_doc" : "text"
+	for id in w.editable[:len(w.editable)-3] {
+		k.contexts[ci] = {id, doc_ctx}
+		ci += 1
+	}
+	// While Insert Symbol is open this slot holds its search field.
+	k.contexts[ci] = {w.editable[len(w.editable)-3], w.symbol.open ? "symbol_search" : "text"}
+	ci += 1
+	if w.find.open {
+		k.contexts[ci] = {find_id(w, FIND_ID_QUERY), "find_query"}
+		ci += 1
+		if w.find.replace_mode {
+			k.contexts[ci] = {find_id(w, FIND_ID_REPLACE_INPUT), "find_replace"}
+			ci += 1
+		}
+		k.contexts[ci] = {find_id(w, FIND_ID_SCOPE), "find"}
+		ci += 1
+	}
 	_, start, end := outline_page(w)
 	for i in 0..<OUTLINE_PAGE_SIZE {
 		id: dagda.Object_Id
@@ -339,9 +376,10 @@ keyboard_sync :: proc(w: ^Window) {
 			s := deck.slide_by_id(w.doc,w.doc.order[start+i])
 			id = s.notes.info.id ~ w.thumbs.mask
 		}
-		k.contexts[len(w.editable)+i] = {id,"thumbnails"}
+		k.contexts[ci] = {id,"thumbnails"}
+		ci += 1
 	}
-	k.contexts[len(w.editable)+OUTLINE_PAGE_SIZE] = {w.selection_pane.list_scope_id, "selection_pane"}
+	k.contexts[ci] = {w.selection_pane.list_scope_id, "selection_pane"}
 }
 
 // Cycle the visible object stack in layer order.
@@ -450,6 +488,14 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return painter_copy(w)
 		case .Paste_Format:
 			return painter_paste(w, action_actor(inv.origin))
+		case .Find_Next:
+			return find_step(w, +1)
+		case .Find_Previous:
+			return find_step(w, -1)
+		case .Find_Close:
+			return find_close(w)
+		case .Find_Replace_Current:
+			return find_replace_current(w, inv.origin)
 		case .Select_All:
 			text_state := sdlhost.current_text_command_state()
 			if text_state.has_field {
@@ -555,10 +601,12 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Copy:                  return 'c'
 	case .Paste:                 return 'p'
 	case .Paste_Plain:           return 'l'
-	case .Format_Painter:        return 'f'
+	case .Format_Painter:        return 'm'
 	case .Shape_Delete:          return 'd'
 	case .Duplicate_Box:         return 'b'
 	case .Select:                return 's'
+	case .Find:                  return 'f'
+	case .Replace:               return 'e'
 	// View
 	case .Toggle_Toolbar:        return 't'
 	case .Toggle_Notes:          return 'n'
@@ -688,6 +736,8 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Select a text box first"
 	case .Select:
 		return "Exit Slide Sorter first"
+	case .Find, .Replace:
+		return w.sorter.active ? "Available in Normal View" : ""
 	case .Toggle_Selection_Pane:
 		return "Exit Slide Sorter first"
 	case .Add_Slide, .Duplicate:
@@ -753,6 +803,15 @@ palette_sync_info :: proc(w: ^Window) {
 		} else if op == .Paste_Format {
 			cat = "Edit"
 			reason = !w.painter.sample.valid ? "Copy formatting first" : "Select a target text or object first"
+		} else if op == .Find_Next || op == .Find_Previous {
+			cat = "Edit"
+			reason = w.sorter.active ? "Available in Normal View" : "Open Find and enter search text"
+		} else if op == .Find_Close {
+			cat = "Edit"
+			reason = "Find bar is not open"
+		} else if op == .Find_Replace_Current {
+			cat = "Edit"
+			reason = "Open Replace first"
 		} else if op == .Next_Placeholder || op == .Go_To_Slide {
 			cat = "Slide"
 		} else if op == .Select_All || op == .Select_Objects {
