@@ -286,11 +286,13 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
 // Check marks: themes, three View toggles, the Layout submenu, Slide > Hide
-// Slide and the slide context menu's Hide Slide, Grid and Guides, the text context menu, then
+// Slide and the slide context menu's Hide Slide, Grid and Guides, Format > Text
+// at Top / in Middle / at Bottom, the text context menu, then
 // each visible row's and thumbnail's Layout submenu and Hide Slide.
 HIDE_CHECK :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
-TEXT_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
+VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
+TEXT_CHECKS_START :: VALIGN_CHECKS_START + 3
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)
 
@@ -1077,7 +1079,10 @@ menus_sync :: proc(w: ^Window) {
 	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+3:HIDE_CHECK])
 	w.menus.checks[HIDE_CHECK] = {id=w.slide_layout.hide_id, checked=slide_is_hidden(w, w.selected)}
 	w.menus.checks[HIDE_CHECK + 1] = {} // set by slide_menu_sync when the slide context menu is live
-	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:TEXT_CHECKS_START])
+	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:VALIGN_CHECKS_START])
+	for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
+		w.menus.checks[VALIGN_CHECKS_START + i] = {id = command_id(w, command)^, checked = shape_text_valign_state(w, command) == .On}
+	}
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])

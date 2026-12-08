@@ -165,6 +165,16 @@ test_shape_text_draws_in_thumbnails_and_present :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(w.doc), before + 1)
 	testing.expect_value(t, shape_text_valign_state(w, .Text_Bottom), dagda.Toggle_State.On)
 	testing.expect(t, !shape_text_valign_command(w, .Text_Bottom, PERSON))
+	// The Format menu checks the shape's vertical position.
+	window_sync(w)
+	app := window_app(w)
+	checked: [3]bool
+	for chk in app.menu_checks {
+		for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
+			if chk.id != 0 && chk.id == command_id(w, command)^ { checked[i] = chk.checked.? or_else false }
+		}
+	}
+	testing.expect_value(t, checked, [3]bool{false, false, true})
 	canvas := window_canvas(w)
 	thumb := 0
 	for el in canvas.elements {

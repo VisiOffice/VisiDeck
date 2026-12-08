@@ -227,7 +227,7 @@ colour contrasts with the fill (light text on dark or accent fills, dark text on
 light or transparent ones) unless a run sets a colour. Bold, italic, underline,
 alignment, font, size, colour, Larger/Smaller Text, Find and
 Replace and spell check work on it as on a text box. **Format > Text at Top**,
-**Text in Middle** and **Text at Bottom** place it vertically in the shape.
+**Text in Middle** and **Text at Bottom** place it vertically in the shape, and the menu checks the current one.
 Every change is one undo step, and the text moves, copies, groups, restacks and
 deletes with its shape. Thumbnails, Present, PNG, PDF and PPTX export draw it,
 and PPTX import reads it back.
