@@ -48,7 +48,6 @@ HELP_VIEW_ID_COUNT :: 13
 Help_State :: struct {
 	view_ids:      [HELP_VIEW_ID_COUNT]dagda.Object_Id,
 	dialog:        Help_Dialog,
-	scroll:        [1]dagda.Scroll_Container,
 	scroll_labels: [2]dagda.Object_Id,
 	copied:        bool,
 	open_url:      proc(url: string) -> bool,
@@ -323,6 +322,8 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		append_line(&b, bind.name, bind.desc)
 	}
 	append_line(&b, "Tab / Shift+Tab", "Cycle slide objects (canvas)")
+	append_line(&b, "F6 / Shift+F6", "Cycle editor regions (canvas, notes, selection pane, rail)")
+	append_line(&b, "Alt+Up / Alt+Down", "Reorder focused object in Selection Pane")
 	append_line(&b, primary + "Enter", "Next text field on slide")
 	if app.context_menu_target != nil {
 		append_line(&b, "Shift+F10 / Menu", "Context menu (text, object or slide)")
@@ -428,7 +429,7 @@ help_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			dialog_element(out, &n, w.help.scroll_labels[i], roles[i], .Label, part, r)
 			dialog_label(w, out[n-1], px, false, .Top)
 		}
-		w.help.scroll[0] = {id=help_id(w, HELP_ID_SHORTCUTS_SCROLL), role="help.shortcut_scroll",
+		w.chrome.scroll_containers[0] = {id=help_id(w, HELP_ID_SHORTCUTS_SCROLL), role="help.shortcut_scroll",
 			viewport=viewport, content_size={cw, total_height}, child_ids=w.help.scroll_labels[:]}
 	} else {
 		dialog_element(out, &n, body, ROLE_HELP_DIALOG_BODY, .Label,

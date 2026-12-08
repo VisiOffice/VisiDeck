@@ -74,6 +74,25 @@ until it has checked and written its recovery copy.
   slide on window resize and when the rail, toolbar, or speaker-notes pane
   changes size. When zoomed past Fit, scrollbars appear on the slide stage to
   pan across the slide. All three commands are also in the command palette.
+- View > Selection Pane opens a resizable right-hand panel listing every visible
+  object on the current slide in layer order (top of the list = front), taking
+  room from the slide area so the slide refits without overlap. Clicking a row
+  selects that object on the canvas, Ctrl/Shift-click (or Ctrl+Space /
+  Shift+Space / Shift+Up/Down) multi-selects, and canvas selection and text
+  editing are reflected in the pane. Dragging a row to the insertion marker,
+  clicking Move Up/Down, or pressing Alt+Up/Down reorders the object in one undo
+  step. The pane follows slide changes, undo/redo, and collaborator edits, and
+  its open/closed state persists for the window session only. Object rename and
+  hide/show wait for format v10.
+- Edit > Select ▸ All selects every object on the slide (or all text while a
+  text field is focused, matching Ctrl+A); Edit > Select ▸ Objects leaves any
+  active text edit and selects every visible object on the slide. Both are also
+  named actions (`object.select_all`, `object.select_objects`) in the command
+  palette.
+- Press **F6** / **Shift+F6** to cycle keyboard focus between open editor
+  regions (slide canvas, speaker notes, Selection Pane, and slide rail). The
+  Selection Pane is also reachable by **Tab** as one vertical list stop: Up/Down
+  and Home/End move through rows, Enter/Space selects, and Alt+Up/Down reorders.
 - Present, on the toolbar and in the View menu, presents the deck in the
   window, starting on the selected slide; see Present mode.
 - A bar in the margin marks the row of the slide that is on the canvas.

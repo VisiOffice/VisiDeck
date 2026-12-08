@@ -19,8 +19,9 @@ CHROME_LABELS_START :: LAYER_STYLES
 Canvas_Storage :: struct {
 	objects:       Object_Menus,
 	controls:      [KEYBOARD_CONTROLS_CAP]sdlhost.Action_Control,
-	palette:       Palette_Storage,
-	picture_views: Picture_Views,
+	palette:        Palette_Storage,
+	selection_pane: Selection_Pane_Storage,
+	picture_views:  Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	paste_runs:    [dynamic]deck.Run,
 	paste_buf:     strings.Builder,

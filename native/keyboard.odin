@@ -30,14 +30,59 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.page_up", "Page up", .PageUp, {}},
 	{"navigate.page_down", "Page down", .PageDown, {}},
 	{"navigate.advance", "Advance", .Space, {}},
+	{"navigate.confirm", "Confirm", .Enter, {}},
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Copy_Format, Paste_Format, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Go_To_Slide, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Copy_Format = "edit.copy_format", .Paste_Format = "edit.paste_format", .Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Change_Picture = "picture.change", .Save_As_Picture = "picture.save_as", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Copy_Format = "Copy Formatting", .Paste_Format = "Paste Formatting", .Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Change_Picture = "Change Picture…", .Save_As_Picture = "Save as Picture…", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+Extra_Action :: enum { Copy_Format, Paste_Format, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{
+	.Copy_Format           = "edit.copy_format",
+	.Paste_Format          = "edit.paste_format",
+	.Next_Object           = "object.next",
+	.Previous_Object       = "object.previous",
+	.Next_Placeholder      = "slide.next_placeholder",
+	.Edit_Text             = "object.edit_text",
+	.Change_Picture        = "picture.change",
+	.Save_As_Picture       = "picture.save_as",
+	.Select_All            = "object.select_all",
+	.Select_Objects        = "object.select_objects",
+	.Next_Region           = "region.next",
+	.Previous_Region       = "region.previous",
+	.Selection_Pane_Up     = "selection_pane.move_up",
+	.Selection_Pane_Down   = "selection_pane.move_down",
+	.Selection_Pane_Toggle = "selection_pane.toggle_select",
+	.Selection_Pane_Range  = "selection_pane.range_select",
+	.Go_To_Slide           = "slide.go",
+	.Black                 = "present.black",
+	.White                 = "present.white",
+	.Digit                 = "present.digit",
+	.Jump                  = "present.jump",
+}
+EXTRA_LABELS := [Extra_Action]string{
+	.Copy_Format           = "Copy Formatting",
+	.Paste_Format          = "Paste Formatting",
+	.Next_Object           = "Next object",
+	.Previous_Object       = "Previous object",
+	.Next_Placeholder      = "Next placeholder",
+	.Edit_Text             = "Edit Text",
+	.Change_Picture        = "Change Picture…",
+	.Save_As_Picture       = "Save as Picture…",
+	.Select_All            = "Select All",
+	.Select_Objects        = "Select Objects",
+	.Next_Region           = "Next Region",
+	.Previous_Region       = "Previous Region",
+	.Selection_Pane_Up     = "Selection Pane: Move Up",
+	.Selection_Pane_Down   = "Selection Pane: Move Down",
+	.Selection_Pane_Toggle = "Selection Pane: Toggle Selection",
+	.Selection_Pane_Range  = "Selection Pane: Extend Selection",
+	.Go_To_Slide           = "Go to Slide",
+	.Black                 = "Black screen",
+	.White                 = "White screen",
+	.Digit                 = "Enter slide number",
+	.Jump                  = "Go to numbered slide",
+}
 
-MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS)
+MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS) + 2
 KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
 
 MENU_ACCESS_KEYS :: [Menu]rune{
@@ -87,17 +132,18 @@ Palette_Storage :: struct {
 	key_tips:    [KEY_TIP_COUNT]sdlhost.Key_Tip,
 }
 
-KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+AUX_CONTROLS
+KEYBOARD_CONTROLS_CAP :: len(Command)+len(TOOLBAR_COMMANDS)+len(LAYOUT_PRESETS)+2+4+AUX_CONTROLS
 
 Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+len(LAYOUT_PRESETS)+len(Aux)]dagda.Named_Action,
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
-	contexts: [3+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [4+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
+	sel_pane_claimed:   bool,
 }
 
 user_keymap_file :: proc() -> string {
@@ -148,7 +194,7 @@ canvas_tab_active :: proc(w: ^Window) -> bool {
 	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
 		return false
 	}
-	if w.format.selection.active || w.thumbs.navigating {
+	if w.format.selection.active || w.thumbs.navigating || w.selection_pane.focused {
 		return false
 	}
 	if _, focused := sdlhost.current_focus_path(); focused {
@@ -159,11 +205,33 @@ canvas_tab_active :: proc(w: ^Window) -> bool {
 
 window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool {
 	w := (^Window)(data)
+	rebuild := false
 	if change.entered {
 		w.keyboard.canvas_active = false
+		w.selection_pane.focused = false
+		if !change.is_scope {
+			if selection_pane_is_control_id(w, change.id) {
+				w.selection_pane.host_focused_id = change.id
+				if obj, ok := selection_pane_object_of_row(w, change.id); ok {
+					w.selection_pane.cursor = obj
+					rebuild = true
+				}
+			} else {
+				w.selection_pane.host_focused_id = 0
+			}
+		}
+	} else if !change.is_scope {
+		if w.selection_pane.host_focused_id == change.id {
+			w.selection_pane.host_focused_id = 0
+		}
+		if w.selection_pane.blur_id != 0 && w.selection_pane.blur_id == change.id {
+			w.selection_pane.blur_id = 0
+			rebuild = true
+		}
 	}
 	_, slide_clip := slide_clipboard_context(w)
-	return canvas_tab_active(w) != w.keyboard.tab_claimed || slide_clip != w.keyboard.slide_clip_claimed
+	sel_pane_focus := selection_pane_has_host_focus(w)
+	return rebuild || canvas_tab_active(w) != w.keyboard.tab_claimed || slide_clip != w.keyboard.slide_clip_claimed || sel_pane_focus != w.keyboard.sel_pane_claimed
 }
 
 keyboard_sync :: proc(w: ^Window) {
@@ -172,6 +240,7 @@ keyboard_sync :: proc(w: ^Window) {
 	tab_active := canvas_tab_active(w)
 	k.tab_claimed = tab_active
 	_, k.slide_clip_claimed = slide_clipboard_context(w)
+	k.sel_pane_claimed = selection_pane_has_host_focus(w)
 	for cmd in Command {
 		i := int(cmd)
 		name := action_name(cmd)
@@ -202,6 +271,25 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor && !w.sorter.active && object_can_change_picture(w, active_box(w))
 		} else if op == .Save_As_Picture {
 			active = editor && !w.sorter.active && object_can_save_picture(w, active_box(w))
+		} else if op == .Select_All {
+			s := deck.slide_by_id(w.doc, w.selected)
+			text_state := sdlhost.current_text_command_state()
+			if editor && !w.sorter.active && text_state.has_field {
+				active = !text_state.composing && text_state.has_text
+			} else {
+				active = editor && !w.sorter.active && slide_has_visible_objects(s)
+			}
+		} else if op == .Select_Objects {
+			s := deck.slide_by_id(w.doc, w.selected)
+			active = editor && !w.sorter.active && slide_has_visible_objects(s)
+		} else if op == .Next_Region || op == .Previous_Region {
+			active = editor && !w.sorter.active
+		} else if op == .Selection_Pane_Up {
+			active = editor && selection_pane_can_reorder(w, -1)
+		} else if op == .Selection_Pane_Down {
+			active = editor && selection_pane_can_reorder(w, +1)
+		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range {
+			active = editor && selection_pane_has_focus(w) && selection_pane_active_object(w) != 0
 		} else if op < .Black {
 			active = editor && !w.sorter.active
 		} else {
@@ -218,6 +306,14 @@ keyboard_sync :: proc(w: ^Window) {
 	k.controls[n] = {id=w.status_notes_id, action=action_name(.Toggle_Notes)}
 	n += 1
 	k.controls[n] = {id=w.zoom.status_id, action=action_name(.Zoom_Fit)}
+	n += 1
+	k.controls[n] = {id=w.selection_pane.select_items[0].info.id, action=EXTRA_NAMES[.Select_All]}
+	n += 1
+	k.controls[n] = {id=w.selection_pane.select_items[1].info.id, action=EXTRA_NAMES[.Select_Objects]}
+	n += 1
+	k.controls[n] = {id=w.selection_pane.up_btn_id, action=EXTRA_NAMES[.Selection_Pane_Up]}
+	n += 1
+	k.controls[n] = {id=w.selection_pane.down_btn_id, action=EXTRA_NAMES[.Selection_Pane_Down]}
 	n += 1
 	for item in w.slide_layout.items {
 		k.actions[idx] = {item.info.role, item.text, !editor || !item.enabled}
@@ -238,6 +334,7 @@ keyboard_sync :: proc(w: ^Window) {
 		}
 		k.contexts[len(w.editable)+i] = {id,"thumbnails"}
 	}
+	k.contexts[len(w.editable)+OUTLINE_PAGE_SIZE] = {w.selection_pane.list_scope_id, "selection_pane"}
 }
 
 // Cycle the visible object stack in layer order.
@@ -347,9 +444,33 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 		case .Paste_Format:
 			return painter_paste(w, action_actor(inv.origin))
 		case .Select_All:
-			if inv.origin != .Local || w.format.selection.active { return false }
+			text_state := sdlhost.current_text_command_state()
+			if text_state.has_field {
+				return sdlhost.invoke_text_command(.Select_All)
+			}
+			s := deck.slide_by_id(w.doc, w.selected)
+			if !slide_has_visible_objects(s) { return false }
 			select_objects(w, nil)
+			if w.box.selected != 0 { w.keyboard.canvas_active = true }
 			return true
+		case .Select_Objects:
+			s := deck.slide_by_id(w.doc, w.selected)
+			if !slide_has_visible_objects(s) { return false }
+			select_objects(w, nil)
+			if w.box.selected != 0 { w.keyboard.canvas_active = true }
+			return true
+		case .Next_Region:
+			return cycle_editor_region(w, +1)
+		case .Previous_Region:
+			return cycle_editor_region(w, -1)
+		case .Selection_Pane_Up:
+			return selection_pane_reorder_step(w, -1, action_actor(inv.origin))
+		case .Selection_Pane_Down:
+			return selection_pane_reorder_step(w, +1, action_actor(inv.origin))
+		case .Selection_Pane_Toggle:
+			return selection_pane_multi_select_key(w, false)
+		case .Selection_Pane_Range:
+			return selection_pane_multi_select_key(w, true)
 		case .Next_Object, .Previous_Object:
 			return cycle_object(w, op == .Previous_Object ? -1 : 1)
 		case .Next_Placeholder:
@@ -428,12 +549,14 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Format_Painter:        return 'f'
 	case .Shape_Delete:          return 'd'
 	case .Duplicate_Box:         return 'b'
+	case .Select:                return 's'
 	// View
 	case .Toggle_Toolbar:        return 't'
 	case .Toggle_Notes:          return 'n'
 	case .Zoom_In:               return 'z'
 	case .Zoom_Out:              return 'o'
 	case .Zoom_Fit:              return 'i'
+	case .Toggle_Selection_Pane: return 'e'
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
 	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
@@ -516,6 +639,10 @@ mnemonics_sync :: proc(w: ^Window) {
 		ak[n] = {target = .Item, item_id = item.info.id, key = layout_keys[i]}
 		n += 1
 	}
+	ak[n] = {target = .Item, item_id = w.selection_pane.select_items[0].info.id, key = 'a'}
+	n += 1
+	ak[n] = {target = .Item, item_id = w.selection_pane.select_items[1].info.id, key = 'o'}
+	n += 1
 
 	kt := &w.palette.key_tips
 	tips := TOOLBAR_KEY_TIPS
@@ -549,6 +676,10 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Select a shape or text box first"
 	case .Duplicate_Box:
 		return "Select a text box first"
+	case .Select:
+		return "Exit Slide Sorter first"
+	case .Toggle_Selection_Pane:
+		return "Exit Slide Sorter first"
 	case .Add_Slide, .Duplicate:
 		return "Deck is full (200 slides)"
 	case .Move_Up:
@@ -612,6 +743,17 @@ palette_sync_info :: proc(w: ^Window) {
 			reason = !w.painter.sample.valid ? "Copy formatting first" : "Select a target text or object first"
 		} else if op == .Next_Placeholder || op == .Go_To_Slide {
 			cat = "Slide"
+		} else if op == .Select_All || op == .Select_Objects {
+			cat = "Edit"
+			reason = "No objects on slide"
+		} else if op == .Next_Region || op == .Previous_Region {
+			cat = "Navigation"
+		} else if op == .Selection_Pane_Up || op == .Selection_Pane_Down {
+			cat = "Arrange"
+			reason = "Open Selection Pane and select a movable object"
+		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range {
+			cat = "Object"
+			reason = "Focus a row in the Selection Pane"
 		} else if op == .Edit_Text {
 			reason = "Select a text box or placeholder first"
 		} else if op == .Change_Picture || op == .Save_As_Picture {

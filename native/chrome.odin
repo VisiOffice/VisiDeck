@@ -32,10 +32,11 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: 64 + deck.MAX_LAYERS
-CHROME_LABELS_CAP :: 64
-CHROME_BUTTONS_CAP :: 64
-CHROME_A11Y_CAP :: 32
+CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS
+CHROME_LABELS_CAP :: 80
+CHROME_BUTTONS_CAP :: 72 + deck.MAX_LAYERS
+CHROME_A11Y_CAP :: 64
+SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
 
@@ -50,6 +51,7 @@ Split_Drag :: enum {
 	None,
 	Rail,
 	Notes,
+	Selection_Pane,
 }
 
 Chrome_State :: struct {
@@ -65,24 +67,28 @@ Chrome_State :: struct {
 	status_row_h:  f32,
 
 	// Resizable split state (kept for the session).
-	rail_width:   f32,
-	notes_height: f32,
-	split_drag:   Split_Drag,
-	split_press:  dagda.Point,
-	split_origin: f32,
+	rail_width:           f32,
+	notes_height:         f32,
+	selection_pane_width: f32,
+	split_drag:           Split_Drag,
+	split_press:          dagda.Point,
+	split_origin:         f32,
 
 	// Computed region rectangles (from dagda.layout_column / layout_row).
-	toolbar_rect:   dagda.Rect,
-	rail_rect:      dagda.Rect,
-	rail_div_rect:  dagda.Rect,
-	stage_rect:     dagda.Rect,
-	slide_rect:     dagda.Rect,
-	notes_div_rect: dagda.Rect,
-	notes_rect:     dagda.Rect,
-	status_rect:    dagda.Rect,
-	rail_shown:     bool,
-	toolbar_rows:   int,
-	status_rows:    int,
+	toolbar_rect:            dagda.Rect,
+	rail_rect:               dagda.Rect,
+	rail_div_rect:           dagda.Rect,
+	stage_rect:              dagda.Rect,
+	slide_rect:              dagda.Rect,
+	notes_div_rect:          dagda.Rect,
+	notes_rect:              dagda.Rect,
+	selection_pane_div_rect: dagda.Rect,
+	selection_pane_rect:     dagda.Rect,
+	status_rect:             dagda.Rect,
+	rail_shown:              bool,
+	selection_pane_shown:    bool,
+	toolbar_rows:            int,
+	status_rows:             int,
 
 	// Hover feedback for thumbnail cards.
 	hovered_id:    dagda.Object_Id,
@@ -113,11 +119,12 @@ Chrome_State :: struct {
 	thumb_frame_ids:       [OUTLINE_PAGE_SIZE]dagda.Object_Id,
 	placeholder_frame_ids: [2]dagda.Object_Id,
 
-	// Toolbar focus scopes: History, Slide, Context, Present.
-	scope_ids:     [4]dagda.Object_Id,
-	scope_members: [4][20]dagda.Object_Id,
-	dialog_members: [8]dagda.Object_Id,
-	scopes:        [5]dagda.Focus_Scope, // four toolbar groups and the active modal
+	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog and Selection Pane.
+	scope_ids:         [4]dagda.Object_Id,
+	scope_members:     [4][20]dagda.Object_Id,
+	dialog_members:    [8]dagda.Object_Id,
+	scopes:            [6]dagda.Focus_Scope,
+	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
 	button_styles:      []dagda.Button_Style_Entry,
@@ -133,6 +140,7 @@ chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
 	c := &w.chrome
 	c.rail_width = RAIL_DEFAULT_WIDTH
 	c.notes_height = NOTES_DEFAULT_HEIGHT
+	c.selection_pane_width = SELECTION_PANE_DEFAULT_WIDTH
 	c.button_styles = storage.button_styles[:]
 	c.a11y_nodes = storage.a11y_nodes[:]
 	w.viewport = DEFAULT_WINDOW_SIZE
@@ -213,6 +221,7 @@ chrome_frame_reset :: proc(w: ^Window) {
 	for &b in c.button_styles { b = {} }
 	for &a in c.a11y_nodes { a = {} }
 	for &s in c.scopes { s = {} }
+	c.scroll_containers = {}
 	for i in CHROME_GRAPHICS_START ..< len(w.shapes.graphics) {
 		w.shapes.graphics[i] = {}
 	}
@@ -395,11 +404,16 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	// where rail + stage cannot both remain usable.
 	c.rail_shown = !w.sorter.active && vp.width >= RAIL_MIN_WIDTH + 240
 	rail_w := clamp(c.rail_width, RAIL_MIN_WIDTH, min(RAIL_MAX_WIDTH, max(RAIL_MIN_WIDTH, vp.width - 240)))
+	c.selection_pane_shown = w.selection_pane.open && !w.sorter.active && !w.presenting && vp.width >= SELECTION_PANE_MIN_WIDTH + 160
+	rail_used := c.rail_shown ? (rail_w + SPLIT_DIVIDER_HIT) : f32(0)
+	max_sel_w := min(SELECTION_PANE_MAX_WIDTH, max(SELECTION_PANE_MIN_WIDTH, vp.width - rail_used - 200))
+	sel_w := clamp(c.selection_pane_width, SELECTION_PANE_MIN_WIDTH, max_sel_w)
 
 	// Region indices in the scratch layout canvas:
 	// 0: menu bar spacer, 1: toolbar, 2: rail, 3: rail divider,
-	// 4: slide stage, 5: notes divider, 6: notes pane, 7: status bar.
-	region_els: [8]dagda.Canvas_Element
+	// 4: slide stage, 5: notes divider, 6: notes pane, 7: status bar,
+	// 8: selection pane divider, 9: selection pane.
+	region_els: [10]dagda.Canvas_Element
 	scratch := dagda.Canvas{size = vp, elements = region_els[:]}
 
 	body_h_est := max(1, vp.height - MENU_BAR_HEIGHT - toolbar_height - status_height)
@@ -422,7 +436,7 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	}
 	right_col := dagda.layout_column(right_children[:right_n], align = .Stretch, grow = 1)
 
-	body_children: [3]dagda.Layout_Node
+	body_children: [5]dagda.Layout_Node
 	body_n := 0
 	if c.rail_shown {
 		body_children[body_n] = dagda.layout_element(2, width = dagda.layout_fixed(rail_w))
@@ -432,6 +446,12 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	}
 	body_children[body_n] = right_col
 	body_n += 1
+	if c.selection_pane_shown {
+		body_children[body_n] = dagda.layout_element(8, width = dagda.layout_fixed(SPLIT_DIVIDER_HIT))
+		body_n += 1
+		body_children[body_n] = dagda.layout_element(9, width = dagda.layout_fixed(sel_w))
+		body_n += 1
+	}
 	body_row := dagda.layout_row(body_children[:body_n], align = .Stretch, grow = 1)
 
 	top_children: [4]dagda.Layout_Node
@@ -456,6 +476,8 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	c.stage_rect = region_els[4].bounds
 	c.notes_div_rect = (w.notes_shown && !w.sorter.active) ? region_els[5].bounds : dagda.Rect{}
 	c.notes_rect = (w.notes_shown && !w.sorter.active) ? region_els[6].bounds : dagda.Rect{}
+	c.selection_pane_div_rect = c.selection_pane_shown ? region_els[8].bounds : dagda.Rect{}
+	c.selection_pane_rect = c.selection_pane_shown ? region_els[9].bounds : dagda.Rect{}
 	c.status_rect = region_els[7].bounds
 	c.slide_rect = chrome_fit_slide(c.stage_rect)
 }
@@ -504,6 +526,28 @@ chrome_backdrop_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n:
 			corner_radius = 0,
 		})
 		chrome_add_a11y(w, {id = c.notes_divider_id, role = .Button, name = "Resize speaker notes"})
+		n += 1
+	}
+	if c.selection_pane_shown && !w.sorter.active && !w.presenting {
+		sp := &w.selection_pane
+		chrome_add_graphic(w, {id = sp.bg_id, fill = t.surface})
+		out[n] = {info = {id = sp.bg_id}, kind = .Rectangle, bounds = c.selection_pane_rect}
+		n += 1
+
+		line_x := c.selection_pane_div_rect.x + math.floor(c.selection_pane_div_rect.width * 0.5)
+		chrome_add_graphic(w, {id = sp.divider_line_id, fill = t.border})
+		out[n] = {info = {id = sp.divider_line_id}, kind = .Rectangle, bounds = {line_x, c.selection_pane_div_rect.y, 1, c.selection_pane_div_rect.height}}
+		n += 1
+
+		out[n] = {info = {id = sp.divider_id, role = ROLE_SPLIT_SELECTION_PANE}, kind = .Button, text = "", bounds = c.selection_pane_div_rect}
+		chrome_add_button_style(w, sp.divider_id, {
+			fill          = dagda.Color{},
+			hover         = t.hover,
+			pressed       = t.control_pressed,
+			border        = dagda.Color{},
+			corner_radius = 0,
+		})
+		chrome_add_a11y(w, {id = sp.divider_id, role = .Button, name = "Resize selection pane"})
 		n += 1
 	}
 	return n
@@ -669,6 +713,12 @@ chrome_split_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			c.split_origin = c.notes_height
 			return true
 		}
+		if ev.target_id == w.selection_pane.divider_id {
+			c.split_drag = .Selection_Pane
+			c.split_press = ev.point
+			c.split_origin = c.selection_pane_width
+			return true
+		}
 		return false
 	case .Move, .Release:
 		if c.split_drag == .None { return false }
@@ -681,6 +731,10 @@ chrome_split_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			min_nh := max(NOTES_MIN_HEIGHT, math.ceil(c.small_px) + 52)
 			max_nh := max(min_nh, body_h * 0.5)
 			c.notes_height = clamp(c.split_origin - (ev.point.y - c.split_press.y), min_nh, max_nh)
+		case .Selection_Pane:
+			rail_used := c.rail_shown ? (c.rail_rect.width + SPLIT_DIVIDER_HIT) : f32(0)
+			max_w := min(SELECTION_PANE_MAX_WIDTH, max(SELECTION_PANE_MIN_WIDTH, w.viewport.width - rail_used - 200))
+			c.selection_pane_width = clamp(c.split_origin - (ev.point.x - c.split_press.x), SELECTION_PANE_MIN_WIDTH, max_w)
 		case .None:
 		}
 		if ev.phase == .Release {
@@ -690,8 +744,9 @@ chrome_split_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	case .Cancel:
 		if c.split_drag == .None { return false }
 		switch c.split_drag {
-		case .Rail:  c.rail_width = c.split_origin
-		case .Notes: c.notes_height = c.split_origin
+		case .Rail:           c.rail_width = c.split_origin
+		case .Notes:          c.notes_height = c.split_origin
+		case .Selection_Pane: c.selection_pane_width = c.split_origin
 		case .None:
 		}
 		c.split_drag = .None
@@ -729,6 +784,18 @@ chrome_split_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -
 		}
 		if key == .Down {
 			c.notes_height = clamp(c.notes_height - step, min_nh, max_nh)
+			return true
+		}
+	}
+	if fid == w.selection_pane.divider_id {
+		rail_used := c.rail_shown ? (c.rail_rect.width + SPLIT_DIVIDER_HIT) : f32(0)
+		max_w := min(SELECTION_PANE_MAX_WIDTH, max(SELECTION_PANE_MIN_WIDTH, w.viewport.width - rail_used - 200))
+		if key == .Left {
+			c.selection_pane_width = clamp(c.selection_pane_width + step, SELECTION_PANE_MIN_WIDTH, max_w)
+			return true
+		}
+		if key == .Right {
+			c.selection_pane_width = clamp(c.selection_pane_width - step, SELECTION_PANE_MIN_WIDTH, max_w)
 			return true
 		}
 	}

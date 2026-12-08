@@ -1,0 +1,1157 @@
+// Selection pane in the editor: an optional collapsible, resizable right-hand
+// panel listing every visible object on the current slide in layer order (top
+// of list = front). Clicking selects on the canvas, Ctrl/Shift-click
+// multi-selects, dragging or Move Up/Down / Alt+Up/Down reorders in one undo
+// step via deck.change_layer, and canvas/undo/collaborator changes stay in sync.
+//
+// Format stays v9: rename and hide/show are deferred to v10. Object naming is
+// centralized in object_display_name so v10 stored names plug in at one site.
+package main
+
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import "core:unicode/utf8"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
+import sdl "vendor:sdl3"
+import deck "../deck"
+
+SELECTION_PANE_LABEL :: "Selection Pane"
+SELECTION_PANE_TITLE :: "Selection"
+
+SELECTION_PANE_DEFAULT_WIDTH :: f32(240)
+SELECTION_PANE_MIN_WIDTH :: f32(180)
+SELECTION_PANE_MAX_WIDTH :: f32(360)
+SELECTION_PANE_ROW_GAP :: f32(2)
+SELECTION_PANE_PAD :: f32(8)
+
+ROLE_TOGGLE_SELECTION_PANE :: "view.toggle_selection_pane"
+ROLE_SPLIT_SELECTION_PANE :: "split.selection_pane"
+ROLE_SELECTION_PANE_TITLE :: "selection_pane.title"
+ROLE_SELECTION_PANE_UP :: "selection_pane.move_up"
+ROLE_SELECTION_PANE_DOWN :: "selection_pane.move_down"
+ROLE_SELECTION_PANE_CLOSE :: "selection_pane.close"
+ROLE_SELECTION_PANE_ROW :: "selection_pane.row"
+ROLE_SELECTION_PANE_EMPTY :: "selection_pane.empty"
+ROLE_SELECTION_PANE_INSERTION :: "selection_pane.insertion"
+ROLE_SELECTION_PANE_LIST :: "selection_pane.list"
+ROLE_SELECTION_PANE_SCROLL :: "selection_pane.scroll"
+
+ROLE_SELECT_MENU :: "edit.select"
+ROLE_SELECT_ALL :: "edit.select_all"
+ROLE_SELECT_OBJECTS :: "edit.select_objects"
+
+SELECTION_PANE_ID_COUNT :: 16
+
+Editor_Region :: enum {
+	Canvas,
+	Notes,
+	Selection_Pane,
+	Rail,
+}
+
+Selection_Pane_Drag :: struct {
+	object:   dagda.Object_Id,
+	slide:    deck.Slide_Id,
+	revision: dagda.Revision,
+	press:    dagda.Point,
+	moving:   bool,
+	gap:      int, // insertion index in display order (0..row_count), -1 outside
+	marker:   dagda.Rect,
+	mods:     sdlhost.Key_Mods,
+}
+
+Selection_Pane_Storage :: struct {
+	row_objects: [deck.MAX_LAYERS]dagda.Object_Id,
+	row_ids:     [deck.MAX_LAYERS]dagda.Object_Id,
+	row_labels:  [deck.MAX_LAYERS][64]u8,
+}
+
+Selection_Pane :: struct {
+	open:             bool, // session-only open/closed state
+	focused:          bool, // true when reached via F6 region cycling
+	cursor:           dagda.Object_Id,
+	anchor:           dagda.Object_Id,
+	mask:             dagda.Object_Id, // XOR namespace for stable row button IDs
+	blur_id:          dagda.Object_Id, // one-frame blur when leaving pane to canvas/rail
+	host_focused_id:  dagda.Object_Id, // tracked via window_focus_change (safe inside builders)
+	skip_activate_id: dagda.Object_Id, // avoid double-handling after pointer release
+	drag:             Selection_Pane_Drag,
+	test_mods:        Maybe(sdlhost.Key_Mods), // optional modifier override for headless unit tests
+
+	// Allocated view IDs (assigned in sync_view_ids).
+	toggle_id:       dagda.Object_Id,
+	select_menu_id:  dagda.Object_Id,
+	select_items:    [2]sdlhost.Menu_Item, // Edit > Select > All, Objects
+	bg_id:           dagda.Object_Id,
+	divider_id:      dagda.Object_Id,
+	divider_line_id: dagda.Object_Id,
+	header_line_id:  dagda.Object_Id,
+	title_id:        dagda.Object_Id,
+	up_btn_id:       dagda.Object_Id,
+	down_btn_id:     dagda.Object_Id,
+	close_btn_id:    dagda.Object_Id,
+	empty_id:        dagda.Object_Id,
+	insertion_id:    dagda.Object_Id,
+	list_scope_id:   dagda.Object_Id,
+	scroll_id:       dagda.Object_Id,
+
+	// Per-frame row state (backed by Canvas_Storage so Window stays compact).
+	storage:   ^Selection_Pane_Storage,
+	row_count: int,
+	list_rect: dagda.Rect,
+	row_step:  f32,
+}
+
+selection_pane_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
+	sp := &w.selection_pane
+	add :: proc(out: []^dagda.Object_Id, n: ^int, id: ^dagda.Object_Id) {
+		out[n^] = id
+		n^ += 1
+	}
+	add(out, &n, &sp.toggle_id)
+	add(out, &n, &sp.select_menu_id)
+	add(out, &n, &sp.select_items[0].info.id)
+	add(out, &n, &sp.select_items[1].info.id)
+	add(out, &n, &sp.bg_id)
+	add(out, &n, &sp.divider_id)
+	add(out, &n, &sp.divider_line_id)
+	add(out, &n, &sp.header_line_id)
+	add(out, &n, &sp.title_id)
+	add(out, &n, &sp.up_btn_id)
+	add(out, &n, &sp.down_btn_id)
+	add(out, &n, &sp.close_btn_id)
+	add(out, &n, &sp.empty_id)
+	add(out, &n, &sp.insertion_id)
+	add(out, &n, &sp.list_scope_id)
+	add(out, &n, &sp.scroll_id)
+	return
+}
+
+// Choose an XOR mask disjoint from every live/reserved/view ID and from every
+// thumbnail XOR ID, so each object keeps a stable Selection Pane row button ID
+// across reordering, typing, undo/redo, and collaborator edits.
+selection_pane_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
+	mask := w.selection_pane.mask
+	for {
+		if mask != 0 && mask != w.thumbs.mask {
+			free := true
+			cross := mask ~ w.thumbs.mask
+			for id in occupied {
+				if occupied[id ~ mask] || occupied[id ~ cross] {
+					free = false
+					break
+				}
+			}
+			if free { break }
+		}
+		mask += 0x517c_c1b7_2722_0a95
+	}
+	w.selection_pane.mask = mask
+}
+
+// Extract a short, single-line preview of the first few words of a text box.
+object_text_preview :: proc(text: string, buf: []u8) -> string {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) == 0 || len(buf) < 4 {
+		return ""
+	}
+	max_plain := len(buf) - 3 // room for UTF-8 ellipsis "…" (3 bytes)
+	n := 0
+	words := 0
+	in_space := false
+	truncated := false
+	for r in trimmed {
+		if r == '\n' || r == '\r' || r == '\t' || r == ' ' {
+			if n > 0 && !in_space {
+				words += 1
+				if words >= 3 {
+					truncated = true
+					break
+				}
+				in_space = true
+			}
+			continue
+		}
+		if in_space {
+			if n + 1 > max_plain {
+				truncated = true
+				break
+			}
+			buf[n] = ' '
+			n += 1
+			in_space = false
+		}
+		encoded, w := utf8.encode_rune(r)
+		if n + w > max_plain {
+			// Prefer breaking on a word boundary when at least one word fits.
+			last_sp := n
+			for last_sp > 0 && buf[last_sp - 1] != ' ' {
+				last_sp -= 1
+			}
+			if last_sp > 0 {
+				n = last_sp - 1
+			}
+			truncated = true
+			break
+		}
+		copy(buf[n:], encoded[:w])
+		n += w
+	}
+	for n > 0 && buf[n - 1] == ' ' {
+		n -= 1
+	}
+	if n == 0 {
+		return ""
+	}
+	if truncated {
+		copy(buf[n:], "…")
+		n += 3
+	}
+	return string(buf[:n])
+}
+
+// object_display_name returns the user-facing and accessible name of object id
+// on slide s. This is the single naming seam where v10 stored object names
+// will plug in ahead of the derived fallback name.
+//
+// Shape and text-box ordinals follow storage order (s.shapes / s.boxes), which
+// does not change when layers are reordered, so names stay stable across drags.
+object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8) -> string {
+	if s == nil || id == 0 {
+		return ""
+	}
+	if id == s.title.info.id {
+		return "Title"
+	}
+	if id == s.body.info.id {
+		return "Body"
+	}
+	box_ord := 0
+	for &b in s.boxes {
+		if !b.live { continue }
+		box_ord += 1
+		if b.field.info.id == id {
+			preview_buf: [24]u8
+			preview := object_text_preview(string(b.field.text), preview_buf[:])
+			if len(preview) > 0 {
+				return fmt.bprintf(buf, "Text Box %d: %s", box_ord, preview)
+			}
+			return fmt.bprintf(buf, "Text Box %d", box_ord)
+		}
+	}
+	shape_ord: [deck.Shape_Kind]int
+	for sh in s.shapes {
+		shape_ord[sh.kind] += 1
+		if sh.id == id {
+			kind_names := [deck.Shape_Kind]string{
+				.Rectangle = "Rectangle",
+				.Ellipse   = "Ellipse",
+				.Line      = "Line",
+				.Picture   = "Picture",
+			}
+			return fmt.bprintf(buf, "%s %d", kind_names[sh.kind], shape_ord[sh.kind])
+		}
+	}
+	return ""
+}
+
+// Collect visible objects on slide s in Selection Pane display order (index 0 =
+// front-most layer, index count-1 = back-most layer).
+selection_pane_visible_objects :: proc(s: ^deck.Slide, out: []dagda.Object_Id) -> (n: int) {
+	if s == nil {
+		return 0
+	}
+	total := deck.layer_count(s)
+	for i := total - 1; i >= 0; i -= 1 {
+		id := deck.layer_id(s, i)
+		if !deck.layer_visible(s, id) { continue }
+		if n < len(out) {
+			out[n] = id
+			n += 1
+		}
+	}
+	return n
+}
+
+selection_pane_row_index :: proc(ids: []dagda.Object_Id, target: dagda.Object_Id) -> int {
+	if target == 0 { return -1 }
+	for id, i in ids {
+		if id == target { return i }
+	}
+	return -1
+}
+
+// Map a Selection Pane row button ID back to its slide object ID.
+selection_pane_object_of_row :: proc(w: ^Window, row_id: dagda.Object_Id) -> (dagda.Object_Id, bool) {
+	sp := &w.selection_pane
+	if row_id == 0 || sp.mask == 0 || !sp.open {
+		return 0, false
+	}
+	obj_id := row_id ~ sp.mask
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || deck.layer_index(s, obj_id) < 0 || !deck.layer_visible(s, obj_id) {
+		return 0, false
+	}
+	return obj_id, true
+}
+
+selection_pane_focused_row_object :: proc(w: ^Window) -> (dagda.Object_Id, bool) {
+	if path, focused := sdlhost.current_focus_path(); focused && path.count > 0 {
+		return selection_pane_object_of_row(w, path.entries[0].id)
+	}
+	return selection_pane_object_of_row(w, w.selection_pane.host_focused_id)
+}
+
+selection_pane_is_control_id :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if id == 0 || !w.selection_pane.open {
+		return false
+	}
+	sp := &w.selection_pane
+	if id == sp.up_btn_id || id == sp.down_btn_id || id == sp.close_btn_id {
+		return true
+	}
+	_, is_row := selection_pane_object_of_row(w, id)
+	return is_row
+}
+
+selection_pane_has_host_focus :: proc(w: ^Window) -> bool {
+	if !w.selection_pane.open {
+		return false
+	}
+	if path, focused := sdlhost.current_focus_path(); focused && path.count > 0 {
+		fid := path.entries[0].id
+		if selection_pane_is_control_id(w, fid) {
+			return true
+		}
+		for e in path.entries[:path.count] {
+			if e.is_scope && e.id == w.selection_pane.list_scope_id {
+				return true
+			}
+		}
+		return false
+	}
+	return selection_pane_is_control_id(w, w.selection_pane.host_focused_id)
+}
+
+selection_pane_has_focus :: proc(w: ^Window) -> bool {
+	if !w.selection_pane.open || w.presenting || w.sorter.active {
+		return false
+	}
+	return w.selection_pane.focused || selection_pane_has_host_focus(w)
+}
+
+// Clear host focus if it currently sits on a Selection Pane control so arrow
+// keys and canvas Tab cycling work cleanly after leaving the pane.
+selection_pane_blur_host_focus :: proc(w: ^Window) {
+	w.selection_pane.focused = false
+	if !selection_pane_has_host_focus(w) {
+		return
+	}
+	if path, focused := sdlhost.current_focus_path(); focused && path.count > 0 {
+		w.selection_pane.blur_id = path.entries[0].id
+	} else if w.selection_pane.host_focused_id != 0 {
+		w.selection_pane.blur_id = w.selection_pane.host_focused_id
+	}
+}
+
+// Return the object the Selection Pane's Move Up / Move Down buttons and
+// Alt+Up / Alt+Down keys act on.
+selection_pane_active_object :: proc(w: ^Window) -> dagda.Object_Id {
+	if !w.selection_pane.open || w.presenting || w.sorter.active {
+		return 0
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil {
+		return 0
+	}
+	if obj, ok := selection_pane_focused_row_object(w); ok {
+		return obj
+	}
+	if w.selection_pane.focused && w.selection_pane.cursor != 0 &&
+	   deck.layer_index(s, w.selection_pane.cursor) >= 0 && deck.layer_visible(s, w.selection_pane.cursor) {
+		return w.selection_pane.cursor
+	}
+	if id := active_box(w); id != 0 && deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) {
+		return id
+	}
+	return 0
+}
+
+selection_pane_can_reorder :: proc(w: ^Window, step: int) -> bool {
+	if !w.selection_pane.open || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
+		return false
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil {
+		return false
+	}
+	obj := selection_pane_active_object(w)
+	if obj == 0 {
+		return false
+	}
+	vis: [deck.MAX_LAYERS]dagda.Object_Id
+	n := selection_pane_visible_objects(s, vis[:])
+	idx := selection_pane_row_index(vis[:n], obj)
+	if idx < 0 {
+		return false
+	}
+	target := idx + step
+	return target >= 0 && target < n
+}
+
+// Reorder obj by step (-1 = move up toward front, +1 = move down toward back)
+// in display order. One undo step via deck.change_layer.
+selection_pane_reorder_step :: proc(w: ^Window, step: int, actor: deck.Actor) -> bool {
+	if !selection_pane_can_reorder(w, step) {
+		return false
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	obj := selection_pane_active_object(w)
+	vis: [deck.MAX_LAYERS]dagda.Object_Id
+	n := selection_pane_visible_objects(s, vis[:])
+	idx := selection_pane_row_index(vis[:n], obj)
+	to_row := idx + step
+	if idx < 0 || to_row < 0 || to_row >= n {
+		return false
+	}
+	to_layer := deck.layer_index(s, vis[to_row])
+	_, rev := deck.object_revision(w.doc, obj)
+	res := deck.change_layer(w.doc, {id = obj, base_revision = rev}, to_layer, actor)
+	if !res.changed {
+		return false
+	}
+	w.selection_pane.cursor = obj
+	if actor == PERSON && !object_selected(w, obj) {
+		selection_pane_select_object(w, obj, {})
+	}
+	selection_pane_scroll_to_row(w, to_row)
+	return true
+}
+
+selection_pane_scroll_to_row :: proc(w: ^Window, row_idx: int) {
+	sp := &w.selection_pane
+	if row_idx < 0 || sp.scroll_id == 0 || sp.row_step <= 0 {
+		return
+	}
+	y := f32(row_idx) * sp.row_step
+	_ = sdlhost.scroll_into_view(sp.scroll_id, {0, y, max(1, sp.list_rect.width), sp.row_step})
+}
+
+selection_pane_click_mods :: proc(w: ^Window) -> sdlhost.Key_Mods {
+	if override, ok := w.selection_pane.test_mods.?; ok {
+		return override
+	}
+	mods: sdlhost.Key_Mods
+	if sdl.WasInit({.VIDEO}) != {} {
+		m := sdl.GetModState()
+		if (m & sdl.KMOD_SHIFT) != {} { mods += {.Shift} }
+		if (m & sdl.KMOD_CTRL)  != {} { mods += {.Ctrl} }
+		if (m & sdl.KMOD_ALT)   != {} { mods += {.Alt} }
+		if (m & sdl.KMOD_GUI)   != {} { mods += {.GUI} }
+	}
+	return mods
+}
+
+// Select obj from the Selection Pane, honouring plain click, Ctrl/Cmd-click
+// (toggle in multi-selection), and Shift-click (contiguous range from anchor).
+selection_pane_select_object :: proc(w: ^Window, obj: dagda.Object_Id, mods: sdlhost.Key_Mods) -> bool {
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || obj == 0 || deck.layer_index(s, obj) < 0 || !deck.layer_visible(s, obj) {
+		return false
+	}
+	sp := &w.selection_pane
+	m := &w.box.multi
+	w.thumbs.navigating = false
+
+	when ODIN_OS == .Darwin {
+		ctrl := .GUI in mods || .Ctrl in mods
+	} else {
+		ctrl := .Ctrl in mods
+	}
+	shift := .Shift in mods
+
+	// Leave any active text-editing session on the slide so the canvas selection
+	// frame reflects the chosen object(s).
+	if w.format.selection.active {
+		if active := active_box(w); active != 0 && w.box.selected == 0 && (ctrl || shift) {
+			w.box.selected = active
+			m.ids[0] = active
+			m.count = 1
+		}
+		w.box.ending_edit = w.format.selection.id
+	}
+
+	if shift {
+		vis: [deck.MAX_LAYERS]dagda.Object_Id
+		n := selection_pane_visible_objects(s, vis[:])
+		target_idx := selection_pane_row_index(vis[:n], obj)
+		if target_idx < 0 { return false }
+		anchor := sp.anchor
+		anchor_idx := selection_pane_row_index(vis[:n], anchor)
+		if anchor_idx < 0 {
+			anchor = active_box(w)
+			anchor_idx = selection_pane_row_index(vis[:n], anchor)
+		}
+		if anchor_idx < 0 {
+			anchor = obj
+			anchor_idx = target_idx
+		}
+		lo, hi := min(anchor_idx, target_idx), max(anchor_idx, target_idx)
+		m.count = 0
+		m.moving = false
+		w.box.drag = {}
+		for i in lo ..= hi {
+			m.ids[m.count] = vis[i]
+			m.count += 1
+		}
+		w.box.selected = m.count > 0 ? m.ids[0] : 0
+		sp.anchor = anchor
+		sp.cursor = obj
+		return true
+	}
+
+	if ctrl {
+		existing := selected_objects(w)
+		found_at := -1
+		for id, i in existing {
+			if id == obj {
+				found_at = i
+				break
+			}
+		}
+		m.moving = false
+		w.box.drag = {}
+		if found_at >= 0 {
+			for i := found_at; i + 1 < m.count; i += 1 {
+				m.ids[i] = m.ids[i + 1]
+			}
+			m.count -= 1
+			w.box.selected = m.count > 0 ? m.ids[0] : 0
+		} else if m.count < len(m.ids) {
+			if w.box.selected == 0 {
+				m.ids[0] = obj
+				m.count = 1
+				w.box.selected = obj
+			} else {
+				m.ids[m.count] = obj
+				m.count += 1
+			}
+		}
+		sp.anchor = obj
+		sp.cursor = obj
+		return true
+	}
+
+	// Plain single selection.
+	select_frame(w, obj, true)
+	w.keyboard.canvas_active = false
+	sp.anchor = obj
+	sp.cursor = obj
+	return true
+}
+
+selection_pane_drop :: proc(w: ^Window, p: dagda.Point) -> (gap: int, marker: dagda.Rect) {
+	sp := &w.selection_pane
+	vp := sp.list_rect
+	if sp.row_count == 0 || vp.width <= 0 || vp.height <= 0 || sp.row_step <= 0 {
+		return -1, {}
+	}
+	if p.x < vp.x - 16 || p.x > vp.x + vp.width + 16 || p.y < vp.y - 16 || p.y > vp.y + vp.height + 16 {
+		return -1, {}
+	}
+	off, _ := sdlhost.scroll_offset_of(sp.scroll_id)
+	content_y := p.y - vp.y + off.y
+	gap = clamp(int(math.floor(content_y / sp.row_step + 0.5)), 0, sp.row_count)
+	marker_y := vp.y + f32(gap) * sp.row_step - off.y - 1
+	marker_y = clamp(marker_y, vp.y, vp.y + vp.height - 2)
+	pad := SELECTION_PANE_PAD
+	return gap, {vp.x + pad, marker_y, max(16, vp.width - 2 * pad), 2}
+}
+
+selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
+	sp := &w.selection_pane
+	d := &sp.drag
+	if !sp.open || w.presenting || w.sorter.active {
+		if d.object != 0 { d^ = {} }
+		return false
+	}
+	switch ev.phase {
+	case .Press:
+		sp.skip_activate_id = 0
+		if !ev.has_target {
+			return false
+		}
+		if obj, ok := selection_pane_object_of_row(w, ev.target_id); ok {
+			sp.focused = false
+			sp.cursor = obj
+			d^ = {
+				object   = obj,
+				slide    = w.selected,
+				revision = w.doc.revision,
+				press    = ev.point,
+				gap      = -1,
+				mods     = selection_pane_click_mods(w),
+			}
+			return true
+		}
+		return false
+	case .Cancel:
+		if d.object == 0 { return false }
+		d^ = {}
+		return true
+	case .Move, .Release:
+		if d.object == 0 { return false }
+		prev := d^
+		dx, dy := ev.point.x - d.press.x, ev.point.y - d.press.y
+		d.moving = d.moving || dx * dx + dy * dy >= 16
+		if d.moving {
+			d.gap, d.marker = selection_pane_drop(w, ev.point)
+		}
+		if ev.phase == .Move {
+			return d.moving != prev.moving || d.gap != prev.gap || d.marker != prev.marker
+		}
+		drag := d^
+		d^ = {}
+		if drag.slide != w.selected || drag.revision != w.doc.revision {
+			return prev.moving
+		}
+		if drag.moving {
+			if drag.gap < 0 { return true }
+			s := deck.slide_by_id(w.doc, w.selected)
+			if s == nil { return true }
+			vis: [deck.MAX_LAYERS]dagda.Object_Id
+			n := selection_pane_visible_objects(s, vis[:])
+			from_row := selection_pane_row_index(vis[:n], drag.object)
+			if from_row < 0 || drag.gap == from_row || drag.gap == from_row + 1 {
+				return true
+			}
+			to_row := drag.gap - int(from_row < drag.gap)
+			if to_row < 0 || to_row >= n {
+				return true
+			}
+			to_layer := deck.layer_index(s, vis[to_row])
+			_, rev := deck.object_revision(w.doc, drag.object)
+			if deck.change_layer(w.doc, {id = drag.object, base_revision = rev}, to_layer, PERSON).changed {
+				selection_pane_select_object(w, drag.object, {})
+				selection_pane_scroll_to_row(w, to_row)
+			}
+			return true
+		}
+		// Click without drag: select with captured modifiers (plain, Ctrl, or Shift).
+		if ev.point == drag.press {
+			sp.skip_activate_id = drag.object ~ sp.mask
+		}
+		return selection_pane_select_object(w, drag.object, drag.mods)
+	}
+	return false
+}
+
+selection_pane_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	sp := &w.selection_pane
+	if !sp.open || w.presenting || w.sorter.active || id == 0 {
+		return false, false
+	}
+	if id == sp.close_btn_id {
+		if origin == .Driver { return false, true }
+		selection_pane_blur_host_focus(w)
+		sp.open = false
+		sp.drag = {}
+		return true, true
+	}
+	if id == sp.up_btn_id {
+		return selection_pane_reorder_step(w, -1, action_actor(origin)), true
+	}
+	if id == sp.down_btn_id {
+		return selection_pane_reorder_step(w, +1, action_actor(origin)), true
+	}
+	if obj, ok := selection_pane_object_of_row(w, id); ok {
+		if sp.skip_activate_id == id {
+			sp.skip_activate_id = 0
+			return false, true
+		}
+		mods := origin == .Local ? selection_pane_click_mods(w) : sdlhost.Key_Mods{}
+		return selection_pane_select_object(w, obj, mods), true
+	}
+	return false, false
+}
+
+// Keyboard handling inside the Selection Pane when reached via F6 (and Shift+Up/Down
+// multi-select extension even when a row button has host focus).
+selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -> bool {
+	sp := &w.selection_pane
+	if !selection_pane_has_focus(w) {
+		return false
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil {
+		return false
+	}
+	vis: [deck.MAX_LAYERS]dagda.Object_Id
+	n := selection_pane_visible_objects(s, vis[:])
+
+	if key == .Escape && mods == {} {
+		selection_pane_blur_host_focus(w)
+		w.keyboard.canvas_active = true
+		return true
+	}
+	if n == 0 {
+		return false
+	}
+
+	cur_obj := selection_pane_active_object(w)
+	cur_idx := selection_pane_row_index(vis[:n], cur_obj)
+	if cur_idx < 0 {
+		cur_idx = 0
+		cur_obj = vis[0]
+	}
+
+	if mods == {.Shift} && (key == .Up || key == .Down) {
+		next_idx := clamp(cur_idx + (key == .Up ? -1 : 1), 0, n - 1)
+		if sp.anchor == 0 || selection_pane_row_index(vis[:n], sp.anchor) < 0 {
+			sp.anchor = cur_obj
+		}
+		selection_pane_select_object(w, vis[next_idx], {.Shift})
+		selection_pane_scroll_to_row(w, next_idx)
+		return true
+	}
+
+	if !sp.focused {
+		// When Dagda host focus is on a row button inside the .Toolbar scope,
+		// Dagda handles plain Up/Down/Home/End/Enter/Space natively.
+		return false
+	}
+
+	if mods != {} {
+		return false
+	}
+	#partial switch key {
+	case .Up:
+		next_idx := (cur_idx - 1 + n) % n
+		sp.cursor = vis[next_idx]
+		selection_pane_scroll_to_row(w, next_idx)
+		return true
+	case .Down:
+		next_idx := (cur_idx + 1) % n
+		sp.cursor = vis[next_idx]
+		selection_pane_scroll_to_row(w, next_idx)
+		return true
+	case .Home:
+		sp.cursor = vis[0]
+		selection_pane_scroll_to_row(w, 0)
+		return true
+	case .End:
+		sp.cursor = vis[n - 1]
+		selection_pane_scroll_to_row(w, n - 1)
+		return true
+	case .Enter, .Space:
+		return selection_pane_select_object(w, cur_obj, {})
+	}
+	return false
+}
+
+// Keyboard Ctrl+Space (toggle) and Shift+Space (range) in the Selection Pane.
+selection_pane_multi_select_key :: proc(w: ^Window, range_select: bool) -> bool {
+	if !selection_pane_has_focus(w) {
+		return false
+	}
+	obj := selection_pane_active_object(w)
+	if obj == 0 {
+		return false
+	}
+	mods := range_select ? sdlhost.Key_Mods{.Shift} : sdlhost.Key_Mods{.Ctrl}
+	return selection_pane_select_object(w, obj, mods)
+}
+
+// Report which top-level editor region currently holds keyboard focus.
+current_editor_region :: proc(w: ^Window) -> Editor_Region {
+	if selection_pane_has_focus(w) {
+		return .Selection_Pane
+	}
+	if w.format.selection.active {
+		if snap, ok := field_snapshot(w, w.format.selection.id); ok && snap.object.role == deck.ROLE_NOTES {
+			return .Notes
+		}
+	}
+	if w.thumbs.navigating {
+		return .Rail
+	}
+	if _, ok := focused_thumbnail_slide(w); ok {
+		return .Rail
+	}
+	return .Canvas
+}
+
+// F6 / Shift+F6: cycle keyboard focus between open editor regions
+// (Slide Canvas -> Speaker Notes -> Selection Pane -> Slide Rail).
+cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
+	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
+		return false
+	}
+	regions: [4]Editor_Region
+	count := 0
+	regions[count] = .Canvas
+	count += 1
+	if w.notes_shown {
+		regions[count] = .Notes
+		count += 1
+	}
+	if w.selection_pane.open && w.chrome.selection_pane_shown {
+		regions[count] = .Selection_Pane
+		count += 1
+	}
+	if w.chrome.rail_shown {
+		regions[count] = .Rail
+		count += 1
+	}
+	if count <= 1 {
+		return false
+	}
+	cur := current_editor_region(w)
+	idx := 0
+	for r, i in regions[:count] {
+		if r == cur {
+			idx = i
+			break
+		}
+	}
+	next := regions[(idx + step + count) % count]
+
+	// Leave current region cleanly.
+	selection_pane_blur_host_focus(w)
+	w.thumbs.navigating = false
+	w.keyboard.canvas_active = false
+	if next != .Notes && w.format.selection.active {
+		w.box.ending_edit = w.format.selection.id
+	}
+
+	switch next {
+	case .Canvas:
+		w.keyboard.canvas_active = true
+		return true
+	case .Notes:
+		if notes, err := deck.find_notes(w.doc, w.selected); err == .None {
+			w.box.ending_edit = 0
+			_ = sdlhost.request_text_focus(notes.object.id)
+		}
+		return true
+	case .Selection_Pane:
+		sp := &w.selection_pane
+		sp.focused = true
+		s := deck.slide_by_id(w.doc, w.selected)
+		vis: [deck.MAX_LAYERS]dagda.Object_Id
+		n := selection_pane_visible_objects(s, vis[:])
+		if n > 0 {
+			cur_sel := active_box(w)
+			if cur_sel != 0 && selection_pane_row_index(vis[:n], cur_sel) >= 0 {
+				sp.cursor = cur_sel
+			} else if sp.cursor == 0 || selection_pane_row_index(vis[:n], sp.cursor) < 0 {
+				sp.cursor = vis[0]
+			}
+			selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:n], sp.cursor))
+		} else {
+			sp.cursor = 0
+		}
+		return true
+	case .Rail:
+		w.thumbs.navigating = true
+		return true
+	}
+	return false
+}
+
+// Shorten text with an ellipsis when it would overflow max_w logical pixels.
+selection_pane_fit_text :: proc(w: ^Window, text: string, px, max_w: f32, buf: []u8) -> string {
+	if len(text) == 0 || max_w <= 8 {
+		return text
+	}
+	// Fast path: skip font measurement when the conservative estimate already fits.
+	if f32(len(text)) * px * 0.65 <= max_w {
+		return text
+	}
+	if chrome_measure_text(w, text, px) <= max_w {
+		return text
+	}
+	// Trim runes until text + "…" fits.
+	end := len(text)
+	for end > 0 {
+		_, size := utf8.decode_last_rune(text[:end])
+		if size <= 0 { break }
+		end -= size
+		if end + 3 > len(buf) { continue }
+		copy(buf[:end], text[:end])
+		copy(buf[end:end + 3], "…")
+		candidate := string(buf[:end + 3])
+		if chrome_measure_text(w, candidate, px) <= max_w {
+			return candidate
+		}
+	}
+	return "…"
+}
+
+// Sync Edit > Select ▸ All and Select ▸ Objects submenu items.
+select_menu_sync :: proc(w: ^Window) {
+	sp := &w.selection_pane
+	s := deck.slide_by_id(w.doc, w.selected)
+	can_select_objects := !w.presenting && !w.sorter.active && w.file.prompt == .None && w.choosing == .None && slide_has_visible_objects(s)
+	text_state := sdlhost.current_text_command_state()
+	can_select_all := can_select_objects
+	if text_state.has_field && !w.presenting && !w.sorter.active && w.file.prompt == .None && w.choosing == .None {
+		can_select_all = !text_state.composing && text_state.has_text
+	}
+	object_menu_set_item(&sp.select_items[0], ROLE_SELECT_ALL, "All", can_select_all)
+	object_menu_set_item(&sp.select_items[1], ROLE_SELECT_OBJECTS, "Objects", can_select_objects)
+	if w.menus.objects != nil {
+		w.menus.objects.submenus[SELECT_SUBMENU_INDEX] = {
+			item_id = sp.select_menu_id,
+			items   = sp.select_items[:],
+		}
+	}
+}
+
+// Emit Selection Pane header, Move Up/Down/Close buttons, scrollable object
+// rows in layer order (front first), vertical focus scope, and drag marker.
+selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
+	sp := &w.selection_pane
+	sp.row_count = 0
+	sp.list_rect = {}
+	tip_base := len(TOOLBAR_COMMANDS) + len(Appearance) + 1
+	w.tooltips[tip_base + 0] = {}
+	w.tooltips[tip_base + 1] = {}
+	w.tooltips[tip_base + 2] = {}
+	if !sp.open || !w.chrome.selection_pane_shown || w.presenting || w.sorter.active || sp.storage == nil {
+		sp.drag = {}
+		sp.focused = false
+		sp.blur_id = 0
+		return 0
+	}
+	pane := w.chrome.selection_pane_rect
+	if pane.width <= 32 || pane.height <= 48 {
+		return 0
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil {
+		return 0
+	}
+	if sp.drag.object != 0 && (sp.drag.slide != w.selected || sp.drag.revision != w.doc.revision || dialog_open(w)) {
+		sp.drag = {}
+	}
+
+	c := &w.chrome
+	t := c.tokens
+	pad := SELECTION_PANE_PAD
+	px := c.small_px
+	btn_h := max(f32(24), math.ceil(px) + 10)
+	// Header bar: single row at normal scale, or 2-row stack when large text
+	// scale leaves too little horizontal room for title + 3 action buttons.
+	icon_w := max(btn_h, math.ceil(px) + 14)
+	btn_gap := f32(2)
+	buttons_total_w := 3 * icon_w + 2 * btn_gap
+	title_px := c.control_px
+	title_need := math.ceil(chrome_measure_text(w, SELECTION_PANE_TITLE, title_px)) + 36
+	stacked_header := pane.width - 2 * pad < title_need + buttons_total_w + 4
+
+	title_rect: dagda.Rect
+	up_x, down_x, close_x, btn_y, header_h: f32
+	if stacked_header {
+		row_h := max(f32(28), math.ceil(title_px) + 8)
+		header_h = row_h + btn_h + 10
+		avail_w := max(f32(24), pane.width - 2 * pad)
+		title_px = dialog_font_size(w, SELECTION_PANE_TITLE, avail_w, title_px)
+		title_rect = {pane.x + pad, pane.y + 2, avail_w, row_h}
+		btn_y = pane.y + row_h + 4
+		icon_w = min(icon_w, max(f32(20), (avail_w - 2 * btn_gap) / 3))
+		up_x = pane.x + pad
+		down_x = up_x + icon_w + btn_gap
+		close_x = pane.x + pane.width - pad - icon_w
+	} else {
+		header_h = max(f32(34), btn_h + 10)
+		btn_y = pane.y + (header_h - btn_h) * 0.5
+		close_x = pane.x + pane.width - pad - icon_w
+		down_x = close_x - btn_gap - icon_w
+		up_x = down_x - btn_gap - icon_w
+		title_w := max(f32(24), up_x - (pane.x + pad) - 4)
+		title_rect = {pane.x + pad, pane.y, title_w, header_h}
+	}
+
+	out[n] = {
+		info   = {id = sp.title_id, role = ROLE_SELECTION_PANE_TITLE},
+		kind   = .Label,
+		text   = SELECTION_PANE_TITLE,
+		bounds = title_rect,
+	}
+	chrome_add_label_style(w, sp.title_id, {
+		box       = .None,
+		color     = t.text,
+		font_size = title_px,
+		align     = .Left,
+		valign    = .Middle,
+	})
+	n += 1
+
+	can_up := selection_pane_can_reorder(w, -1)
+	can_down := selection_pane_can_reorder(w, +1)
+
+	emit_header_btn :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, id: dagda.Object_Id, role, glyph, a11y_name: string, r: dagda.Rect, enabled: bool, blur_id: dagda.Object_Id, px: f32) {
+		blurring := blur_id != 0 && blur_id == id
+		out[n^] = {
+			info     = {id = id, role = role},
+			kind     = blurring ? .Label : .Button,
+			text     = glyph,
+			bounds   = r,
+			disabled = !blurring && !enabled,
+		}
+		if blurring {
+			chrome_add_label_style(w, id, chrome_disabled_label_style(w, px))
+		} else {
+			chrome_add_button_style(w, id, chrome_ghost_button_style(w, false, px))
+		}
+		chrome_add_a11y(w, {id = id, role = .Button, name = a11y_name})
+		n^ += 1
+	}
+
+	emit_header_btn(w, out, &n, sp.up_btn_id, ROLE_SELECTION_PANE_UP, "↑", "Move Up", {up_x, btn_y, icon_w, btn_h}, can_up, sp.blur_id, px)
+	emit_header_btn(w, out, &n, sp.down_btn_id, ROLE_SELECTION_PANE_DOWN, "↓", "Move Down", {down_x, btn_y, icon_w, btn_h}, can_down, sp.blur_id, px)
+	emit_header_btn(w, out, &n, sp.close_btn_id, ROLE_SELECTION_PANE_CLOSE, "×", "Close Selection Pane", {close_x, btn_y, icon_w, btn_h}, !dialog_open(w), sp.blur_id, px)
+	w.tooltips[tip_base + 0] = {id = sp.up_btn_id, text = "Move Up"}
+	w.tooltips[tip_base + 1] = {id = sp.down_btn_id, text = "Move Down"}
+	w.tooltips[tip_base + 2] = {id = sp.close_btn_id, text = "Close Selection Pane"}
+
+	// Header bottom border.
+	chrome_add_graphic(w, {id = sp.header_line_id, fill = t.border})
+	out[n] = {info = {id = sp.header_line_id}, kind = .Rectangle, bounds = {pane.x, pane.y + header_h - 1, pane.width, 1}}
+	n += 1
+
+	list_rect := dagda.Rect{
+		x      = pane.x,
+		y      = pane.y + header_h + 2,
+		width  = pane.width,
+		height = max(f32(16), pane.height - header_h - 4),
+	}
+	sp.list_rect = list_rect
+
+	st_rows := sp.storage
+	count := selection_pane_visible_objects(s, st_rows.row_objects[:])
+	sp.row_count = count
+
+	// Keep cursor and anchor valid across slide changes, deletions, and undo.
+	if sp.cursor != 0 && selection_pane_row_index(st_rows.row_objects[:count], sp.cursor) < 0 {
+		sp.cursor = count > 0 ? st_rows.row_objects[0] : 0
+	}
+	if sp.anchor != 0 && selection_pane_row_index(st_rows.row_objects[:count], sp.anchor) < 0 {
+		sp.anchor = 0
+	}
+
+	if count == 0 {
+		out[n] = {
+			info   = {id = sp.empty_id, role = ROLE_SELECTION_PANE_EMPTY},
+			kind   = .Label,
+			text   = "No objects",
+			bounds = {list_rect.x + pad, list_rect.y + pad, max(16, list_rect.width - 2 * pad), btn_h},
+		}
+		chrome_add_label_style(w, sp.empty_id, chrome_disabled_label_style(w, px, .Left))
+		n += 1
+		return n
+	}
+
+	row_h := max(f32(26), math.ceil(px) + 10)
+	row_step := row_h + SELECTION_PANE_ROW_GAP
+	sp.row_step = row_step
+	content_h := f32(count) * row_step
+	needs_vbar := content_h > list_rect.height
+	row_w := max(f32(32), list_rect.width - 2 * pad - (needs_vbar ? 14 : 0))
+	text_max_w := max(f32(16), row_w - 20)
+
+	editing_box := w.box.selected == 0 ? active_box(w) : 0
+	initial_row_id := dagda.Object_Id(0)
+
+	for i in 0 ..< count {
+		obj_id := st_rows.row_objects[i]
+		row_id := obj_id ~ sp.mask
+		st_rows.row_ids[i] = row_id
+
+		raw_name := object_display_name(s, obj_id, st_rows.row_labels[i][:])
+		fit_buf: [64]u8
+		shown_name := selection_pane_fit_text(w, raw_name, px, text_max_w, fit_buf[:])
+		if shown_name != raw_name {
+			copied := copy(st_rows.row_labels[i][:], shown_name)
+			shown_name = string(st_rows.row_labels[i][:copied])
+		}
+
+		is_selected := object_selected(w, obj_id) || (editing_box != 0 && editing_box == obj_id)
+		is_cursor := sp.focused && sp.cursor == obj_id
+		if initial_row_id == 0 && (is_selected || sp.cursor == obj_id) {
+			initial_row_id = row_id
+		}
+
+		blurring := sp.blur_id != 0 && sp.blur_id == row_id
+		out[n] = {
+			info   = {id = row_id, role = ROLE_SELECTION_PANE_ROW},
+			kind   = blurring ? .Label : .Button,
+			text   = shown_name,
+			bounds = {pad, f32(i) * row_step, row_w, row_h},
+		}
+		if blurring {
+			chrome_add_label_style(w, row_id, {
+				box       = .None,
+				color     = is_selected ? t.selection_text : t.text,
+				font_size = px,
+				align     = .Left,
+				valign    = .Middle,
+			})
+		} else {
+			st := chrome_ghost_button_style(w, is_selected, px)
+			st.align = .Left
+			st.inset = 10
+			st.corner_radius = 4
+			if sp.drag.moving && sp.drag.object == obj_id {
+				st.fill = t.control_pressed
+				st.border = t.border_strong
+			} else if is_cursor {
+				st.border = t.accent
+			}
+			chrome_add_button_style(w, row_id, st)
+		}
+		n += 1
+	}
+
+	if initial_row_id == 0 {
+		initial_row_id = st_rows.row_ids[0]
+	}
+
+	// Register scrollable list container (slot 1; slot 0 belongs to Help Shortcuts).
+	c.scroll_containers[1] = {
+		id           = sp.scroll_id,
+		role         = ROLE_SELECTION_PANE_SCROLL,
+		viewport     = list_rect,
+		content_size = {list_rect.width, content_h},
+		child_ids    = st_rows.row_ids[:count],
+	}
+
+	// Register vertical .Toolbar focus scope so Tab lands on the list as one
+	// stop and Up/Down/Home/End move keyboard focus through its rows natively.
+	if !dialog_open(w) {
+		c.scopes[SELECTION_PANE_SCOPE_INDEX] = {
+			id          = sp.list_scope_id,
+			role        = ROLE_SELECTION_PANE_LIST,
+			kind        = .Toolbar,
+			axis        = .Vertical,
+			members     = st_rows.row_ids[:count],
+			initial     = initial_row_id,
+			has_initial = true,
+		}
+	}
+
+	// Drag-reorder insertion bar (drawn in canvas coordinates over the list).
+	if sp.drag.moving && sp.drag.gap >= 0 {
+		chrome_add_graphic(w, {id = sp.insertion_id, fill = t.accent})
+		out[n] = {
+			info   = {id = sp.insertion_id, role = ROLE_SELECTION_PANE_INSERTION},
+			kind   = .Rectangle,
+			bounds = sp.drag.marker,
+		}
+		n += 1
+	}
+	return n
+}

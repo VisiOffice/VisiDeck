@@ -183,6 +183,7 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		if w.box.multi.count > 1 && ev.region != .Interior {
 			if f, ok := box_snapshot(w, ev.target_id); ok && object_selected(w, f.object.id) { return .Move }
 		}
+		if ev.target_id == w.selection_pane.divider_id { return .Resize_EW }
 	}
 	if w.painter.mode != .Off { return .Auto }
 	switch ev.region {
@@ -332,6 +333,7 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	}
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
+	w.selection_pane.focused = false
 	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)
 	if ok && (field.object.id != w.box.selected || w.box.multi.count > 1) {
@@ -357,6 +359,15 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		}
 	}
 	if w.presenting {
+		if key == .Enter && mods == {} {
+			number := w.present.number
+			w.present.number = 0
+			if number > 0 && number <= w.doc.count {
+				w.present.slide = w.doc.order[number - 1]
+				w.present.at_end, w.present.blank = false, .None
+			}
+			return number != 0
+		}
 		return present_key(data, key, mods, repeat)
 	}
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
@@ -365,6 +376,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.painter.mode != .Off && key == .Escape && mods == {} { painter_cancel(w); return true }
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
+	if w.file.prompt == .None && selection_pane_key(w, key, mods) { return true }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }
 	if key == .Escape && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
 		select_frame(w, 0)

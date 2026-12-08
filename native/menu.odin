@@ -40,9 +40,10 @@ Command :: enum {
 	Export_PPTX,
 	Undo,
 	Redo, Cut, Copy, Paste, Paste_Plain, Format_Painter,
-	Shape_Delete, Duplicate_Box,
+	Shape_Delete, Duplicate_Box, Select,
 	Toggle_Toolbar,
 	Toggle_Notes,
+	Toggle_Selection_Pane,
 	Zoom_In,
 	Zoom_Out,
 	Zoom_Fit,
@@ -92,7 +93,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
-	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
+	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -102,12 +103,13 @@ COMMAND_MENU :: [Command]Menu {
 	.Undo           = .Edit,
 	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit, .Paste_Plain=.Edit, .Format_Painter=.Edit,
 	.Redo           = .Edit,
-	.Toggle_Toolbar = .View,
-	.Toggle_Notes   = .View,
-	.Zoom_In        = .View,
-	.Zoom_Out       = .View,
-	.Zoom_Fit       = .View,
-	.Present        = .View,
+	.Toggle_Toolbar        = .View,
+	.Toggle_Notes          = .View,
+	.Toggle_Selection_Pane = .View,
+	.Zoom_In               = .View,
+	.Zoom_Out              = .View,
+	.Zoom_Fit              = .View,
+	.Present               = .View,
 	.Present_First  = .View,
 	.Add_Slide      = .Slide,
 	.Duplicate      = .Slide,
@@ -138,7 +140,7 @@ COMMAND_ROLES :: [Command]string {
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
-	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
+	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
@@ -148,12 +150,13 @@ COMMAND_ROLES :: [Command]string {
 	.Export_PPTX    = ROLE_EXPORT_PPTX,
 	.Undo           = ROLE_UNDO,
 	.Redo           = ROLE_REDO,
-	.Toggle_Toolbar = ROLE_TOGGLE_TOOLBAR,
-	.Toggle_Notes   = ROLE_TOGGLE_NOTES,
-	.Zoom_In        = ROLE_ZOOM_IN,
-	.Zoom_Out       = ROLE_ZOOM_OUT,
-	.Zoom_Fit       = ROLE_ZOOM_FIT,
-	.Present        = ROLE_PRESENT,
+	.Toggle_Toolbar        = ROLE_TOGGLE_TOOLBAR,
+	.Toggle_Notes          = ROLE_TOGGLE_NOTES,
+	.Toggle_Selection_Pane = ROLE_TOGGLE_SELECTION_PANE,
+	.Zoom_In               = ROLE_ZOOM_IN,
+	.Zoom_Out              = ROLE_ZOOM_OUT,
+	.Zoom_Fit              = ROLE_ZOOM_FIT,
+	.Present               = ROLE_PRESENT,
 	.Present_First  = "view.present_first",
 	.Add_Slide      = ROLE_ADD_SLIDE,
 	.Duplicate      = ROLE_DUPLICATE,
@@ -266,7 +269,7 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
-TEXT_CHECKS_START :: len(deck.Theme) + 2 + len(LAYOUT_PRESETS)
+TEXT_CHECKS_START :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 
 // The host borrows these arrays for the run. Only visible rows/tiles have a
@@ -310,10 +313,14 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.export_pptx_id
 	case .Undo:
 		return &w.undo_id
+	case .Select:
+		return &w.selection_pane.select_menu_id
 	case .Toggle_Toolbar:
 		return &w.toggle_toolbar_id
 	case .Toggle_Notes:
 		return &w.toggle_notes_id
+	case .Toggle_Selection_Pane:
+		return &w.selection_pane.toggle_id
 	case .Zoom_In:
 		return &w.zoom.zoom_in_id
 	case .Zoom_Out:
@@ -410,7 +417,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return window_can_export_pptx(w)
 	case .Undo:
 		return deck.history_len(w.doc) > 0
-	case .Toggle_Notes: return !w.sorter.active
+	case .Select:
+		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && w.selected != 0
+	case .Toggle_Notes, .Toggle_Selection_Pane: return !w.sorter.active
 	case .Zoom_In: return !w.sorter.active && zoom_can_in(w)
 	case .Zoom_Out: return !w.sorter.active && zoom_can_out(w)
 	case .Zoom_Fit: return !w.sorter.active
@@ -541,6 +550,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Picture: return "Picture…"
 	case .Text_Box: return "Text Box"
 	case .Duplicate_Box: return "Duplicate Text Box"
+	case .Select: return "Select"
 	case .Front: return "Bring to Front"
 	case .Fill_Slide: return "Fill Slide"
 	case .Back: return "Send to Back"
@@ -567,6 +577,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return w.toolbar_hidden ? SHOW_TOOLBAR_LABEL : HIDE_TOOLBAR_LABEL
 	case .Toggle_Notes:
 		return NOTES_LABEL
+	case .Toggle_Selection_Pane:
+		return SELECTION_PANE_LABEL
 	case .Zoom_In:
 		return ZOOM_IN_LABEL
 	case .Zoom_Out:
@@ -650,6 +662,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
+	case .Select:
+		return false // The host opens the submenu.
 	case .Layout:
 		return false // The host opens the submenu.
 	case .Reset:
@@ -689,6 +703,19 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 			return false
 		}
 		w.notes_shown = !w.notes_shown
+		return true
+	case .Toggle_Selection_Pane:
+		// Showing or hiding the selection pane belongs to the person's session.
+		if origin == .Driver {
+			return false
+		}
+		if w.selection_pane.open {
+			selection_pane_blur_host_focus(w)
+			w.selection_pane.open = false
+			w.selection_pane.drag = {}
+		} else {
+			w.selection_pane.open = true
+		}
 		return true
 	case .Zoom_In:
 		if origin == .Driver {
@@ -903,6 +930,12 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if id == w.zoom.status_id {
 		return command_run(w, .Zoom_Fit, origin), true
 	}
+	if id == w.selection_pane.select_items[0].info.id {
+		return keyboard_action(w, {name = EXTRA_NAMES[.Select_All], source = .Control, control = id, origin = origin}), true
+	}
+	if id == w.selection_pane.select_items[1].info.id {
+		return keyboard_action(w, {name = EXTRA_NAMES[.Select_Objects], source = .Control, control = id, origin = origin}), true
+	}
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
@@ -945,7 +978,8 @@ menus_sync :: proc(w: ^Window) {
 	}
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
 	w.menus.checks[len(deck.Theme)+1] = {id=w.painter.menu_id, checked=w.painter.mode != .Off}
-	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+2:TEXT_CHECKS_START])
+	w.menus.checks[len(deck.Theme)+2] = {id=w.selection_pane.toggle_id, checked=w.selection_pane.open}
+	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+3:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
@@ -1020,6 +1054,7 @@ menus_sync :: proc(w: ^Window) {
 		}
 	}
 	object_menu_sync(w)
+	select_menu_sync(w)
 	file_sync(w)
 }
 

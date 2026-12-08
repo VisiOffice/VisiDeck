@@ -159,7 +159,8 @@ TEXT_MENU_CHECKS_CAP :: 4 + TEXT_FONT_CHOICES + TEXT_SIZE_CHOICES + TEXT_COLOR_C
 SLIDE_MENU_ROW :: 2*OUTLINE_PAGE_SIZE
 TEXT_MENU_ROW :: 2*OUTLINE_PAGE_SIZE + 1
 OBJECT_MENU_ROW_START :: 2*OUTLINE_PAGE_SIZE + 2
-TEXT_SUBMENU_BASE :: 2
+SELECT_SUBMENU_INDEX :: 2
+TEXT_SUBMENU_BASE :: 3
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
@@ -713,6 +714,7 @@ object_menu_sync :: proc(w: ^Window) {
 	objs := w.menus.objects
 	objs.submenus[0] = w.slide_layout.submenus[0]
 	objs.submenus[1] = {}
+	objs.submenus[SELECT_SUBMENU_INDEX] = {}
 	for &sub in objs.submenus[TEXT_SUBMENU_BASE:ROW_SUBMENU_BASE] { sub = {} }
 	for &sub in objs.submenus[OBJECT_SUBMENU_BASE:] { sub = {} }
 	if w.sorter.active || w.presenting {
