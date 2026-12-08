@@ -57,7 +57,7 @@ CONTEXT_OUTLINE = (47, 107, 224)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, config_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -78,7 +78,11 @@ class Window:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             bufsize=0,
-            env={**os.environ, "XDG_STATE_HOME": str(state_home or tempfile.mkdtemp(dir=sock.parent))},
+            env={
+                **os.environ,
+                "XDG_STATE_HOME": str(state_home or tempfile.mkdtemp(dir=sock.parent)),
+                **({"XDG_CONFIG_HOME": str(config_home)} if config_home is not None else {}),
+            },
             # The window's own umask, when a test wants one.
             preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
         )
@@ -242,7 +246,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
-    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
+    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
@@ -9646,6 +9650,129 @@ def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.close()
 
 
+def check_insert_symbol(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #59: Insert > Symbol… picker by keyboard, search, recents, undo, and persistence."""
+    config_home = tmp / "symbol-config"
+    config_home.mkdir(parents=True, exist_ok=True)
+    w = Window(binary, sock, capture_dir, config_home=config_home)
+    try:
+        agent = Agent(client, sock)
+
+        def raw(op: str, **fields):
+            code, reply = agent.call("raw", json.dumps({"op": op, **fields}))
+            assert code == 0 and reply.get("ok"), reply
+            return reply
+
+        def focused_role() -> str:
+            res = raw("focus")
+            return res["path"][0]["role"] if res.get("focused") and res.get("path") else ""
+
+        def await_state(pred, label: str, timeout: float = 3.0) -> None:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if pred():
+                    return
+                time.sleep(0.02)
+            assert pred(), f"timed out waiting for: {label}"
+
+        # 1. With no caret focused, insert.symbol is disabled.
+        actions_map = {a["name"]: a for a in raw("actions")["actions"]}
+        assert "insert.symbol" in actions_map and not actions_map["insert.symbol"]["enabled"], actions_map.get("insert.symbol")
+
+        # 2. Focus slide title via Ctrl+Enter -> insert.symbol becomes enabled.
+        w.key("ctrl+enter")
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "title focused")
+        actions_map = {a["name"]: a for a in raw("actions")["actions"]}
+        assert actions_map["insert.symbol"]["enabled"], actions_map["insert.symbol"]
+
+        # 3. Open Insert > Symbol… from the command palette, search "arrow",
+        # Tab -> Categories -> Grid, move Right to RIGHTWARDS ARROW (U+2192), Enter to insert.
+        _, depth_before = agent.status()
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text("Symbol")
+        w.settle()
+        w.key("enter")
+        await_state(lambda: agent.any("symbol.panel"), "symbol picker opened from palette")
+        assert focused_role() == "symbol.search", raw("focus")
+
+        w.text("arrow")
+        await_state(lambda: agent.one("symbol.preview_code")["text"] == "U+2190", "search filtered to arrows")
+        assert "ARROW" in agent.one("symbol.preview_name")["text"]
+
+        # Tab to Categories toolbar, Tab to Grid, Right to U+2192, Enter inserts.
+        w.key("tab")
+        await_state(lambda: focused_role() == "symbol.category", "Tab moved to categories")
+        w.key("tab")
+        await_state(lambda: focused_role() == "symbol.grid", "Tab moved to grid")
+        w.key("right")
+        await_state(lambda: agent.one("symbol.preview_code")["text"] == "U+2192", "Right arrow selected U+2192")
+        assert agent.one("symbol.preview_name")["text"] == "RIGHTWARDS ARROW"
+        w.key("enter")
+        await_state(lambda: not agent.any("symbol.panel"), "Enter closed picker")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→", "arrow inserted at title caret")
+        assert agent.status()[1] == depth_before + 1, "insertion must be one undo step"
+
+        # 4. Single Ctrl+Z undoes the insertion; Ctrl+Shift+Z redoes it.
+        w.key("ctrl+z")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results", "undo removed inserted symbol")
+        w.key("ctrl+shift+z")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→", "redo restored inserted symbol")
+
+        # 5. Reopen via Insert > Symbol… menu: Recently used appears first, Escape closes cleanly.
+        open_menu(w, agent, "Insert")
+        sym_item = next(el for el in open_items(agent) if el["role"] == "insert.symbol")
+        assert sym_item["text"] == "Symbol…"
+        w.click(*middle(sym_item))
+        await_state(lambda: agent.any("symbol.panel"), "symbol picker opened from Insert menu")
+        assert agent.any("symbol.recent_label"), "expected Recently used row"
+        assert agent.one("symbol.preview_code")["text"] == "U+2192", "recent symbol selected first"
+        w.key("tab")
+        await_state(lambda: focused_role() == "symbol.category", "Tab moved off search field")
+        w.key("escape")
+        await_state(lambda: not agent.any("symbol.panel"), "Escape closed picker")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→"
+
+        # 6. Insert a symbol outside Liberation Sans (∀) into the slide body directly from Search + Enter.
+        w.key("ctrl+enter")
+        await_state(lambda: focused_role() == BODY_ROLE, "body focused")
+        open_menu(w, agent, "Insert")
+        sym_item = next(el for el in open_items(agent) if el["role"] == "insert.symbol")
+        w.click(*middle(sym_item))
+        await_state(lambda: agent.any("symbol.panel"), "symbol picker reopened for body")
+        w.text("for all")
+        await_state(lambda: agent.one("symbol.preview_code")["text"] == "U+2200", "search found FOR ALL")
+        w.key("enter")
+        await_state(lambda: not agent.any("symbol.panel"), "Enter from Search inserted symbol")
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "∀", "body received ∀")
+    finally:
+        w.close()
+
+    # 7. Restart with the same config dir and verify persisted recent symbols appear first.
+    w2 = Window(binary, sock, capture_dir, config_home=config_home)
+    try:
+        agent2 = Agent(client, sock)
+        deadline = time.monotonic() + 3.0
+        w2.key("ctrl+enter")
+        while time.monotonic() < deadline:
+            code, res = agent2.call("raw", '{"op":"focus"}')
+            if code == 0 and res.get("focused") and res.get("path") and res["path"][0]["role"] == HEADLINE_ROLE:
+                break
+            time.sleep(0.02)
+        open_menu(w2, agent2, "Insert")
+        sym_item = next(el for el in open_items(agent2) if el["role"] == "insert.symbol")
+        w2.click(*middle(sym_item))
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not agent2.any("symbol.panel"):
+            time.sleep(0.02)
+        assert agent2.any("symbol.panel"), "picker opened after restart"
+        assert agent2.any("symbol.recent_label"), "persisted Recently used row shown"
+        assert agent2.one("symbol.preview_code")["text"] == "U+2200", "most recent persisted symbol is ∀"
+        print("[insert symbol] keyboard search, categories, grid arrows, Enter insert, 1-step undo/redo, Esc close, and persisted recents passed")
+    finally:
+        w2.close()
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -9875,6 +10002,7 @@ def main() -> int:
         check_format_painter(binary, client, sock, capture_dir, tmp)
         check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
         check_selection_pane(binary, client, sock, capture_dir, tmp)
+        check_insert_symbol(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
