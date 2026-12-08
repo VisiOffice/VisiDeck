@@ -301,7 +301,8 @@ anything to undo.
 | View | Fit Slide | `view.zoom_fit` | in Normal View |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
-| View | Use Presenter View | `view.use_presenter_view` | editing (checked by default with two displays) |
+| View | Use Presenter View | `view.use_presenter_view` | always (checked by default with two displays) |
+| View | Audience Display ▸ Automatic, or a display | `view.audience_display.*` | always |
 | View | Grid and Guides ▸ Show Grid | `view.show_grid` | in Normal View |
 | View | Grid and Guides ▸ Show Guides | `view.show_guides` | in Normal View |
 | View | Grid and Guides ▸ Grid Spacing ▸ | `view.grid_spacing.*` | in Normal View |
@@ -559,45 +560,68 @@ presentation carries on in the window (`App.on_fullscreen`).
 
 ### Presenter view
 
+VisiDeck runs on Dagda's multi-window host, `sdlhost.run_multi`, for every
+session: desktop, `--control-stdin`, `--socket`, `--script`, `--trace` and the
+headless `--snap` / `--tree` / `--final-frame` runs that `dagda verify` uses.
+The editor is window 1; headless captures are taken from it.
+
 When two or more displays are connected and **View > Use Presenter View**
 (`view.use_presenter_view`, checked by default with two displays) is enabled,
-starting Present opens two windows alongside the editor using Dagda's
-`sdlhost.run_multi` / `sdlhost.open_window` (`presenter.odin`):
+starting Present opens two windows alongside the editor (`presenter.odin`):
 
-- **Audience window** (`VisiDeck — Slide Show`): requests borderless fullscreen
-  and renders only the slide (black/white screens, "End of slide show", and the
-  auto-hiding corner bar), sharing `build_audience_canvas` with single-display
-  Present. It never shows speaker notes or presenter controls.
-- **Presenter window** (`VisiDeck — Presenter View`): shows the current slide
-  (large), the next slide (or "End of presentation"), scrollable speaker notes
-  with **A-** / **A+** text size buttons, slide position ("N of M"), elapsed
-  time since Present started (using Dagda's `sdlhost.set_interval`, redrawing
-  at most once a second and only while presenting) with **Pause**/**Resume**
-  and **Reset**, the local clock time, and **Previous**, **Next**,
+- **Audience window** (`VisiDeck — Slide Show`): opens on the audience
+  display and asks for borderless full screen there. It renders only the slide
+  (black/white screens, "End of slide show", and the auto-hiding corner bar)
+  through the same `build_audience_canvas` and `present_slide_elements` as
+  Present in one window and PNG export. It never shows speaker notes or
+  presenter controls.
+- **Presenter window** (`VisiDeck — Presenter View`): opens on the editor's
+  display and shows the current slide (large), the next slide Next would show
+  (or "End of presentation"), both drawn by `present_slide_elements` with
+  their pictures, text boxes and shape text, scrollable speaker notes with
+  **A-** / **A+** text size buttons, the slide position ("N of M", counting
+  every slide, hidden ones too, as Present does), elapsed time since Present
+  started (using Dagda's `sdlhost.set_interval`, redrawing at most once a
+  second and only while presenting) with **Pause**/**Resume** and **Reset**,
+  the local clock time, where the audience window is ("Audience: Projector",
+  as Dagda observed it, not as asked), and **Previous**, **Next**,
   **Black Screen**, and **End Show** buttons.
+
+**View > Audience Display** (`view.audience_display`) lists **Automatic** and
+every display Dagda reports (`sdlhost.displays`), the primary one marked. The
+audience window opens on the checked one: Automatic picks the first display
+other than the presenter's, preferring one that is not primary. If the chosen
+display is the editor's, the presenter window opens on another display. The
+choice lasts for the session; while the chosen display is unplugged,
+Automatic applies. Choosing a display during a show moves the audience window
+there. A compositor may refuse placement or full screen; VisiDeck reports
+where the window actually is (`sdlhost.window_display`) rather than where it
+asked.
 
 Advancing, going back, number+Enter jumps, **B**/**W** blank screens, and
 **Escape** work from either window and update both once. Ending the show closes
 both show windows and returns focus to the editor on the slide the show ended
-on. If the audience display disconnects (or the audience window closes) during
-a show, the show continues in the remaining presenter window as a single-display
-show without losing slide position, elapsed time or blank state.
+on. Display changes arrive as Dagda's display events
+(`Multi_App.on_display_changed`):
+
+- If the audience display is unplugged and fewer than two displays remain,
+  the audience window closes and the show continues in the presenter window
+  without losing slide position, elapsed time or blank state. With two or
+  more left, the audience window moves to the next automatic display.
+- If a display is plugged in while the show is down to the presenter window,
+  the audience window opens on it again, on the current slide.
+- Closing the audience window by hand also leaves the show in the presenter
+  window.
 
 On a single display, **Use Presenter View** defaults off and Present runs in
 the existing window as before; press **P** (`present.swap_view`, also in the
 command palette) or click **Audience View** in Presenter View to swap that
 window between audience and presenter views.
 
-**Known Dagda v0.14.0 host gaps:** Dagda v0.14.0 has no supported API to list
-displays with bounds/names, open or fullscreen a window on a chosen display, or
-deliver display added/removed notifications, so VisiDeck opens the audience
-window with `sdlhost.open_window` + `sdlhost.request_fullscreen` and checks for
-display removal on the presenter tick and `on_window_closed`. Dagda v0.14.0's
-`run_multi` also omits headless `--snap`/`--final-frame`/`--script`/`--trace`
-modes, omits the `palette`/`palette-set` driver ops, and trims whitespace from
-`--control-stdin` `text` lines; VisiDeck uses `sdlhost.run_multi` for normal
-desktop sessions and multi-display test runs while falling back to `sdlhost.run`
-for headless/scripted runs and single-display `--control-stdin` runs.
+The acceptance suite tests all of this on `run_multi` with Dagda's driver
+display simulation (`{"op":"display-sim"}` to add and unplug displays and
+`{"op":"displays"}` to read where each window is and whether it is full
+screen), so no real display setting is touched.
 
 ### Bulleted body text
 
