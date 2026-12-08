@@ -250,7 +250,7 @@ COMMAND_MENUS = {
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
-                                                    "align_bottom", "distribute_horizontal", "distribute_vertical")},
+                                                    "align_bottom", "distribute_horizontal", "distribute_vertical", "lock")},
     "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
@@ -1237,7 +1237,9 @@ def _v10_sections(raw: bytes) -> dict[bytes, bytes]:
     return sections
 
 
-def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
+def _v10_first_slide_objects(raw: bytes) -> list[tuple[int, int, int, tuple[int, int, int, int] | None]]:
+    """(object tag, kind, flags, explicit rect or None) for each object on
+    the first slide, back to front."""
     slds = _v10_sections(raw)[b"SLDS"]
     _slide, _layout_id, sflags = struct.unpack_from("<QQB", slds, 0)
     p = _v10_skip_bg(slds, 17)
@@ -1249,6 +1251,7 @@ def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
         p = _v10_skip_formatting(slds, p)
     obj_count, = struct.unpack_from("<H", slds, p)
     p += 2
+    objects = []
     for _ in range(obj_count):
         tag = slds[p]
         p += 1
@@ -1268,10 +1271,10 @@ def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
                 p = _v10_skip_formatting(slds, p)
             if pflags & 16:
                 p = _v10_skip_ext(slds, p)
-            if pkind in (1, 2) and rect is not None:
-                return rect
+            objects.append((tag, pkind, pflags, rect))
         elif tag == 1:
             _oid, skind, shflags, _le = struct.unpack_from("<QBBB", slds, p)
+            rect = struct.unpack_from("<4i", slds, p + 11)
             p += 51 + (32 if skind == 3 else 0)
             if shflags & 2:
                 p = _v10_skip_body_props(slds, p + 2)
@@ -1281,8 +1284,10 @@ def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
                     p = _v10_skip_formatting(slds, p)
             if shflags & 8:
                 p = _v10_skip_ext(slds, p)
+            objects.append((tag, skind, shflags, rect))
         elif tag == 2:
             _oid, tbflags = struct.unpack_from("<QB", slds, p)
+            rect = struct.unpack_from("<4i", slds, p + 9)
             p = _v10_skip_body_props(slds, p + 27)
             tlen, = struct.unpack_from("<I", slds, p)
             p += 4 + tlen
@@ -1290,6 +1295,14 @@ def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
                 p = _v10_skip_formatting(slds, p)
             if tbflags & 4:
                 p = _v10_skip_ext(slds, p)
+            objects.append((tag, 0, tbflags, rect))
+    return objects
+
+
+def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
+    for tag, kind, _flags, rect in _v10_first_slide_objects(raw):
+        if tag == 0 and kind in (1, 2) and rect is not None:
+            return rect
     raise AssertionError("no explicit body rect found in v10 slide 0")
 
 
@@ -5902,6 +5915,134 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
     print("[box drag] cursor shapes, selection, drag history, resize, cancel, nudge, caret, IME, reopen, Present and exports passed")
 
 
+def check_object_lock(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Arrange > Lock and the object menu's Unlock: a locked body refuses a
+    drag, a resize, a nudge and Delete, keeps its text editable, shows a
+    lock instead of handles, and stays locked after save and reopen."""
+    doc = tmp / "lock.vdeck"
+    write_document(doc, [(1, 2, "Locked")])
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+
+    def body():
+        return agent.one(BODY_ROLE)
+
+    def rect():
+        w.settle()
+        return body()["canvas_bounds"]
+
+    def point(x, y):
+        el = body()
+        b, logical = el["bounds"], el["canvas_bounds"]
+        scale = b["width"] / logical["width"]
+        return b["x"] + x * scale, b["y"] + y * scale
+
+    def pointer(event, p):
+        w.control(f"{event} {p[0]:.3f} {p[1]:.3f}")
+
+    def drag(start, dx, dy):
+        a = point(*start)
+        b = point(start[0] + dx, start[1] + dy)
+        pointer("down", a)
+        pointer("move", b)
+        pointer("up", b)
+        w.settle()
+
+    def select_body():
+        sheet = agent.one("canvas.slide")["bounds"]
+        w.click(sheet["x"] + 10, sheet["y"] + 15)
+        pointer("click", point(1, 25))
+        await_state(lambda: agent.any("box.frame") and agent.one("box.frame")["canvas_bounds"] == body()["canvas_bounds"],
+                    "body selected by its border")
+
+    def lock_item() -> dict:
+        shown = [el for el in agent.elements("object.lock") if on_screen(el)]
+        assert len(shown) == 1, shown
+        return shown[0]
+
+    def body_flags() -> int:
+        flags = [f for tag, kind, f, _r in _v10_first_slide_objects(doc.read_bytes()) if tag == 0 and kind in (1, 2)]
+        assert len(flags) == 1, flags
+        return flags[0]
+
+    try:
+        code, _ = agent.rename("commit", body()["id"], agent.revision(body()["id"]), "Locked body")
+        assert code == 0
+        select_body()
+        lock = agent.one("arrange.lock")
+        assert lock["text"] == "Lock" and lock["kind"] == "button", lock
+        revision, depth = agent.status()
+        click_command(w, agent, lock)
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Lock is one undo step")
+        assert agent.one("arrange.lock")["text"] == "Unlock"
+        assert agent.any("box.lock") and not agent.any("box.handle"), "a locked object shows a lock, not handles"
+        assert agent.one("box.frame")["canvas_bounds"] == body()["canvas_bounds"]
+        w.screenshot("lock-indicator")
+        for role in ("shape.delete", "arrange.bring_to_front", "arrange.send_to_back", "arrange.center_on_slide"):
+            assert agent.one(role)["kind"] == "label", f"{role} is available on a locked object"
+        pointer("move", point(1, 25))
+        wait_for_cursor(w, "Default")
+
+        # Drag, resize, nudge and Delete leave the locked body where it is.
+        original = rect()
+        drag((1, 25), 20, 10)
+        drag((2, 2), 30, 15)
+        w.key("right")
+        w.key("shift+down")
+        w.key("delete")
+        w.settle()
+        assert rect() == original, (rect(), original)
+        assert body()["text"] == "Locked body"
+        assert agent.status() == (revision + 1, depth + 1), "a refused edit was recorded"
+
+        # Its text is still editable.
+        w.click(*point(30, 20))
+        w.key("end")
+        w.text("!")
+        w.settle()
+        assert body()["text"] == "Locked body!"
+        assert rect() == original
+
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert body_flags() & 1, "the saved body placeholder is not locked"
+        assert w.quit() == 0
+
+        # Reopened, the body is still locked; the object menu unlocks it.
+        w = Window(binary, sock, capture, doc)
+        agent = Agent(client, sock)
+        assert rect() == original and body()["text"] == "Locked body!"
+        select_body()
+        assert agent.one("arrange.lock")["text"] == "Unlock"
+        drag((1, 25), 20, 10)
+        assert rect() == original, "a reopened locked body moved"
+        revision, depth = agent.status()
+        w.right_click(*point(1, 25))
+        w.settle()
+        item = lock_item()
+        assert item["text"] == "Unlock" and item["kind"] == "button", item
+        delete = [el for el in agent.elements("object.delete") if on_screen(el)]
+        assert len(delete) == 1 and delete[0]["kind"] == "label", delete
+        w.click(*middle(item))
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Unlock is one undo step")
+        assert agent.one("arrange.lock")["text"] == "Lock"
+        assert agent.any("box.handle") and not agent.any("box.lock")
+        drag((1, 25), 20, 10)
+        assert rect() != original, "an unlocked body did not move"
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        await_state(lambda: agent.one("arrange.lock")["text"] == "Unlock", "undo relocked the body")
+        assert rect() == original
+        w.key("ctrl+s")
+        w.settle()
+        assert body_flags() & 1
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[object lock] Arrange > Lock, lock indicator, refused drag/resize/nudge/delete, text editing, object menu Unlock, undo, save and reopen passed")
+
+
 def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "layout-choice"
     w = Window(binary, sock, capture, save_as_file=choice)
@@ -8109,7 +8250,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         assert [e["role"] for e in items] == [
             "object.cut", "object.copy", "object.paste", "object.edit_text",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_menu", "object.outline_menu", "object.delete",
+            "object.align_menu", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -8348,7 +8489,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_slide", "object.delete",
+            "object.align_menu", "object.fill_slide", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -8752,7 +8893,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_slide", "object.delete",
+            "object.align_menu", "object.fill_slide", "object.lock", "object.delete",
         ]
         assert not visible_slide_items()
         w.key("escape")
@@ -11033,6 +11174,7 @@ def main() -> int:
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_multi_selection(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
+        check_object_lock(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)
