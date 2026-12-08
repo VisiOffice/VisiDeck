@@ -429,6 +429,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		w.thumbs.navigating = false
 		w.keyboard.canvas_active = true
 		w.box.selected = field.object.role == deck.ROLE_NOTES ? 0 : field.object.id
+		if field.object.id == w.shape_text.editing { w.shape_text.editing, w.shape_text.pending = 0, false }
 		if !sdlhost.blur_text_focus() {
 			// Headless tests have no SDL host to invoke editor_text_selection.
 			w.format.selection = {}
