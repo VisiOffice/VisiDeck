@@ -990,15 +990,17 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
 	testing.expect_value(t, w.box.multi.count, 0)
 
-	// 4. Opt out when focus is on toolbar, notes, outline, or dialog.
+	// 4. Rail thumbnail navigation targets the selected thumbnail's menu (when rail is shown);
+	// toolbar, notes, and dialogs opt out.
 	_, ok = app.context_menu_target(w, w.toolbar_ids[0], true)
 	testing.expect(t, !ok)
 	_, ok = app.context_menu_target(w, s.notes.info.id, true)
 	testing.expect(t, !ok)
 
 	w.thumbs.navigating = true
-	_, ok = app.context_menu_target(w, 0, false)
-	testing.expect(t, !ok)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, s.title.info.id)
 	w.thumbs.navigating = false
 
 	w.format.selection = {active = true, id = s.notes.info.id}
@@ -1011,11 +1013,12 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	w.help.dialog = .None
 
-	// 5. Opt out in Slide Sorter and Present.
+	// 5. Slide Sorter targets the selected tile's menu; Present opts out.
 	testing.expect(t, sorter_toggle(w))
 	window_canvas(w)
-	_, ok = app.context_menu_target(w, 0, false)
-	testing.expect(t, !ok)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, s.title.info.id)
 	testing.expect(t, sorter_toggle(w))
 
 	testing.expect(t, command_run(w, .Present, .Local))

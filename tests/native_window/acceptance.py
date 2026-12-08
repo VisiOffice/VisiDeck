@@ -278,9 +278,33 @@ COMMAND_MENUS = {
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
 PRESENT_ROLE = "view.present"
-# An outline row's menu, in its order. Every row's menu has these.
-ROW_ROLES = ("outline.duplicate_slide", "outline.move_up", "outline.move_down", "outline.delete_slide")
-ROW_TEXTS = ("Duplicate Slide", "Move Up", "Move Down", "Delete Slide")
+# An outline row's and sorter tile's menu, in its order. Every visible row/tile has these.
+ROW_ROLES = (
+    "outline.cut_slide",
+    "outline.copy_slide",
+    "outline.paste_slide",
+    "outline.new_slide",
+    "outline.duplicate_slide",
+    "outline.delete_slide",
+    "outline.layout_menu",
+    "outline.reset_slide",
+    "outline.move_up",
+    "outline.move_down",
+    "outline.present",
+)
+ROW_TEXTS = (
+    "Cut",
+    "Copy",
+    "Paste",
+    "New Slide",
+    "Duplicate Slide",
+    "Delete Slide",
+    "Layout",
+    "Reset Slide",
+    "Move Up",
+    "Move Down",
+    "Present from This Slide",
+)
 WINDOW_W, WINDOW_H = 1180, 612
 HOST_MENU_BAR = 32
 # The host draws an unavailable menu item's text in this colour (Dark tokens #238).
@@ -2398,7 +2422,10 @@ class CompactMenu(Duplicate):
         assert any(r["bounds"]["y"] < below for r in agent.elements(TITLE_ROLE)), "the menu does not reach over the outline"
         image = w.screenshot("compact-slide-menu")
         for el in items:
-            assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8, f"{el['text']!r} is not painted ({image.path})"
+            if el["kind"] == "label":
+                assert image.count(el["bounds"], DISABLED_TEXT) > 10, f"{el['text']!r} is not painted unavailable ({image.path})"
+            else:
+                assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8, f"{el['text']!r} is not painted ({image.path})"
         shutil.copyfile(image.path, capture_dir / "slide-menu-open.png")
         assert agent.status() == (deck_revision, depth)
         w.click(*middle(items[1]))
@@ -2472,11 +2499,14 @@ class CompactMenu(Duplicate):
         before_b = agent.title(b_title)
         deck_revision, depth = agent.status()
         row = self.right_click_row(b_title)
-        items = self.expect_popup(row, ("button", "button", "button", "button"))
+        items = self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "button", "button"))
         assert self.on_slide()[:2] == (a_headline, a_body_id) and agent.one(HEADLINE_ROLE)["text"] == "Progress", "the right click changed the slide on the canvas"
         image = w.screenshot("compact-row-menu")
         for el in items:
-            assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8, f"{el['text']!r} is not painted ({image.path})"
+            if el["kind"] == "label":
+                assert image.count(el["bounds"], DISABLED_TEXT) > 10, f"{el['text']!r} is not painted unavailable ({image.path})"
+            else:
+                assert image.ink_right_edge(el["bounds"]) > el["bounds"]["x"] + 8, f"{el['text']!r} is not painted ({image.path})"
         shutil.copyfile(image.path, capture_dir / "row-menu-open.png")
         w.key("escape")
         w.settle()
@@ -2516,26 +2546,27 @@ class CompactMenu(Duplicate):
         assert agent.status() == (deck_revision + 3, depth + 3), agent.status()
         print("[compact] input method: a preedit in Progress's body survived a right click on Schedule and Escape, and its final text committed once to the body; a second preedit's final text, arriving while Schedule's menu was open, committed once to the body and left the menu open; after Escape the caret was after it ('abXYZéü|cd'). One revision per commit")
 
-        # Move B with its own menu, from the keyboard: Down to Duplicate
-        # Slide, Move Up, Move Down, Enter.
+        # Move B with its own menu, from the keyboard: Down through the
+        # enabled items (skipping disabled Paste) to Move Down, then Enter.
+        # Local activation selects B first and moves it one place down.
         order = self.order()
         deck_revision, depth = agent.status()
         self.right_click_row(b_title)
-        w.key("down", 3)
+        w.key("down", 9)
         w.key("enter")
         w.settle()
         i = order.index(b_title)
         want = order[:i] + [order[i + 1], b_title] + order[i + 2:]
         assert self.order() == want, (self.order(), want)
         assert self.closed() and agent.status() == (deck_revision + 1, depth + 1)
-        assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and self.on_slide()[1] == a_body_id
-        w.text("!")
-        w.settle()
-        assert self.body() == "abXYZéü|!cd", self.body()
-        print("[compact] row menu by keyboard: Down three times and Enter moved Schedule one place down; Progress stayed selected and on the canvas, one deck revision; ! then went into Progress's body")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Schedule"
+        # Return selection to Progress and verify typing still lands in its body.
+        self.select(a_title)
+        self.caret_in_body("abXYZéü|!cd", 9)
+        print("[compact] row menu by keyboard: Down nine times and Enter selected Schedule and moved it one place down, one deck revision")
 
         # Someone else reorders the deck while B's menu is open: Move Up
-        # still acts on B, where it is when chosen.
+        # still acts on B, where it is when chosen, selecting B first.
         deck_revision, depth = agent.status()
         self.right_click_row(b_title)
         assert self.row_popup()
@@ -2550,8 +2581,10 @@ class CompactMenu(Duplicate):
         i = order.index(b_title)
         want = order[: i - 1] + [b_title, order[i - 1]] + order[i + 1 :]
         assert self.order() == want, (self.order(), want)
-        assert agent.status() == (deck_revision + 2, depth + 2) and agent.one(HEADLINE_ROLE)["text"] == "Progress"
-        print("[compact] a driver moved Progress up while Schedule's menu was open; the menu stayed open, and its Move Up then moved Schedule from where it was by then")
+        assert agent.status() == (deck_revision + 2, depth + 2) and agent.one(HEADLINE_ROLE)["text"] == "Schedule"
+        self.select(a_title)
+        a_headline, a_body_id, _ = self.on_slide()
+        print("[compact] a driver moved Progress up while Schedule's menu was open; the menu stayed open, and its Move Up then selected and moved Schedule from where it was by then")
 
         # A driver duplicates A while B's menu is open: one copy of A,
         # right after A; A stays selected; B's menu stays B's.
@@ -2574,7 +2607,8 @@ class CompactMenu(Duplicate):
         assert agent.one(HEADLINE_ROLE)["text"] == "Progress" and self.on_slide()[1] == a_body_id
         assert self.row_popup() == popup, "a driver's activation moved or closed the person's menu"
         # The menu is still Schedule's: its Duplicate Slide copies Schedule.
-        w.click(*middle(popup[0]))
+        dup_item = next(el for el in popup if el["role"] == "outline.duplicate_slide")
+        w.click(*middle(dup_item))
         w.settle()
         self.wait_rows(count + 2)
         order = self.order()
@@ -2598,7 +2632,10 @@ class CompactMenu(Duplicate):
         w.settle()
         items = open_items(agent)
         assert [el["text"] for el in items] == list(ROW_TEXTS), items
-        assert [el["kind"] for el in items] == ["button", "label", "button", "button"]
+        assert [el["kind"] for el in items] == [
+            "button", "button", "label", "button", "button", "button",
+            "button", "button", "label", "button", "button",
+        ], [el["kind"] for el in items]
         deck_revision, depth = agent.status()
         w.key("down")
         w.key("up")
@@ -2608,7 +2645,7 @@ class CompactMenu(Duplicate):
         w.text("!")
         w.settle()
         assert agent.title(first)["text"] == text, "typing on a focused thumbnail edited the slide"
-        print("[compact] Shift+F10 on the focused first row opened its menu beside it, Move Up unavailable; Down and Up moved between the two available items; Escape closed it and typing left the title alone")
+        print("[compact] Shift+F10 on the focused first row opened its menu beside it, Paste and Move Up unavailable; Escape closed it and typing left the title alone")
 
         # The last row: Move Down is unavailable, and the menu opens inside
         # the window however near the bottom it is.
@@ -2616,7 +2653,7 @@ class CompactMenu(Duplicate):
         row = agent.title(last)
         w.right_click(row["bounds"]["x"] + 40, row["bounds"]["y"] + row["bounds"]["height"] - 2)
         w.settle()
-        self.expect_popup(row, ("button", "button", "label", "button"))
+        self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "label", "button"))
         w.key("escape")
 
     def check_capacity(self, path: Path) -> None:
@@ -2631,17 +2668,21 @@ class CompactMenu(Duplicate):
         self.check_full_duplicate(path)
         assert agent.one(TOOLBAR_ROLES[ADD_ROLE])["text"] == "Deck is full"
         row = self.right_click_row(self.order()[3])
-        items = self.expect_popup(row, ("label", "button", "button", "button"))
+        items = self.expect_popup(
+            row,
+            ("button", "button", "label", "label", "label", "button", "button", "button", "button", "button", "button"),
+        )
+        dup = next(el for el in items if el["role"] == "outline.duplicate_slide")
         before = (self.order(), agent.status(), agent.one(HEADLINE_ROLE))
-        w.click(*middle(items[0]))
+        w.click(*middle(dup))
         w.key("enter")
         w.settle()
-        code, reply = agent.call("invoke", str(items[0]["id"]), "activate")
+        code, reply = agent.call("invoke", str(dup["id"]), "activate")
         assert code == 1 and reply == {"ok": False, "error": "Unsupported_Action"}, reply
         assert (self.order(), agent.status(), agent.one(HEADLINE_ROLE)) == before, "an unavailable Duplicate Slide changed something"
         assert self.row_popup(), "a click on an unavailable item closed the menu"
         image = w.screenshot("compact-row-menu-full")
-        assert image.count(items[0]["bounds"], DISABLED_TEXT) > 10, f"Duplicate Slide is not drawn unavailable ({image.path})"
+        assert image.count(dup["bounds"], DISABLED_TEXT) > 10, f"Duplicate Slide is not drawn unavailable ({image.path})"
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -8218,6 +8259,237 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
     print("[text menu] text editing right-click menu (Cut/Paste, Select All, Bold checked+undo, Bullets/Indent, Font submenu, Shift+F10/Menu, title/notes, misspelled word) passed")
 
 
+def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Issue #47: full slide context menu on rail thumbnails and Slide Sorter tiles,
+    whole-slide Cut/Copy/Paste, per-slide Layout submenu, disabled states, shortcuts, and Shift+F10."""
+    choice = tmp / "rail-sorter-choice"
+    w = Window(binary, sock, capture, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def actions_map() -> dict[str, dict]:
+        return {a["name"]: a for a in raw("actions")["actions"]}
+
+    def visible_row_items() -> list[dict]:
+        return sorted(
+            [e for e in agent.elements() if e["role"] in ROW_ROLES and on_screen(e)],
+            key=lambda e: e["bounds"]["y"],
+        )
+
+    def visible_row_layout_items() -> list[dict]:
+        roles = {
+            "outline.layout.title_slide",
+            "outline.layout.title_content",
+            "outline.layout.section_header",
+            "outline.layout.blank",
+        }
+        return sorted(
+            [e for e in agent.elements() if e["role"] in roles and on_screen(e)],
+            key=lambda e: e["bounds"]["y"],
+        )
+
+    try:
+        # Prepare slide 1 with a rectangle and a PNG picture so slide Copy/Paste checks objects and pictures.
+        command("insert.rectangle")
+        assert agent.any("shape.rectangle")
+        choice.write_text(str(Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"))
+        command("insert.picture")
+        assert agent.any("shape.picture")
+
+        # 1. Rail thumbnail menu: full 11 items, shortcuts shown when rail is focused, and Shift+F10 opens it.
+        slide1_row, slide2_row = agent.elements(TITLE_ROLE)
+        w.click(*middle(slide1_row))
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        items = visible_row_items()
+        assert [(e["role"], e["text"]) for e in items] == list(zip(ROW_ROLES, ROW_TEXTS)), items
+        by_role = {e["role"]: e for e in items}
+        assert by_role["outline.cut_slide"]["kind"] == "button"
+        assert by_role["outline.copy_slide"]["kind"] == "button"
+        assert by_role["outline.paste_slide"]["kind"] == "label"  # empty slide clipboard
+        assert by_role["outline.new_slide"]["kind"] == "button"
+        assert by_role["outline.duplicate_slide"]["kind"] == "button"
+        assert by_role["outline.delete_slide"]["kind"] == "button"
+        assert by_role["outline.layout_menu"]["kind"] == "button" and by_role["outline.layout_menu"].get("submenu")
+        assert by_role["outline.reset_slide"]["kind"] == "button"
+        assert by_role["outline.move_up"]["kind"] == "label"  # first slide
+        assert by_role["outline.move_down"]["kind"] == "button"
+        assert by_role["outline.present"]["kind"] == "button"
+        acts = actions_map()
+        for act_name, role, expected_key in (
+            ("edit.cut", "outline.cut_slide", "Ctrl+X"),
+            ("edit.copy", "outline.copy_slide", "Ctrl+C"),
+            ("edit.paste", "outline.paste_slide", "Ctrl+V"),
+            ("deck.add_slide", "outline.new_slide", "Ctrl+M"),
+            ("deck.duplicate_slide", "outline.duplicate_slide", "Ctrl+D"),
+            ("view.present", "outline.present", "Shift+F5"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+        w.key("escape")
+        w.settle()
+        assert not visible_row_items()
+
+        # 2. Whole-slide Copy on slide 1 (while slide 2 is selected) selects slide 1; Paste on slide 2 inserts at index 2 with rectangle + picture in 1 undo step.
+        w.click(*middle(slide2_row))
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Next steps"
+        w.right_click(*middle(slide1_row))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.copy_slide")))
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+
+        status_before = agent.status()
+        slide2_row = agent.elements(TITLE_ROLE)[1]
+        w.right_click(*middle(slide2_row))
+        w.settle()
+        paste_item = next(e for e in visible_row_items() if e["role"] == "outline.paste_slide")
+        assert paste_item["kind"] == "button"
+        w.click(*middle(paste_item))
+        w.settle()
+        rows_after = agent.elements(TITLE_ROLE)
+        assert len(rows_after) == 3
+        assert [r["text"] for r in rows_after] == ["Quarterly results", "Next steps", "Quarterly results"]
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+        assert agent.any("shape.rectangle") and agent.any("shape.picture")
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements(TITLE_ROLE)) == 2
+
+        # 3. Cut Slide on slide 2 copies and removes it in 1 undo step, leaving a 1-slide deck where Cut, Delete Slide, Move Up and Move Down are disabled.
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        status_before = agent.status()
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.cut_slide")))
+        w.settle()
+        assert len(agent.elements(TITLE_ROLE)) == 1
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        sole = {e["role"]: e for e in visible_row_items()}
+        assert sole["outline.cut_slide"]["kind"] == "label"
+        assert sole["outline.delete_slide"]["kind"] == "label"
+        assert sole["outline.move_up"]["kind"] == "label"
+        assert sole["outline.move_down"]["kind"] == "label"
+        assert sole["outline.copy_slide"]["kind"] == "button"
+        assert sole["outline.paste_slide"]["kind"] == "button"
+        w.click(*middle(sole["outline.paste_slide"]))
+        w.settle()
+        assert [r["text"] for r in agent.elements(TITLE_ROLE)] == ["Quarterly results", "Next steps"]
+
+        # 4. Layout submenu on non-selected slide 2 checks slide 2's layout, selects slide 2, and changes slide 2 in 1 undo step.
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+        status_before = agent.status()
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        layout_row = next(e for e in visible_row_items() if e["role"] == "outline.layout_menu")
+        w.click(*middle(layout_row))
+        w.settle()
+        sub = visible_row_layout_items()
+        assert [e["text"] for e in sub] == ["Title Slide", "Title and Content", "Section Header", "Blank"], sub
+        assert sub[1]["checked"] and not sub[0]["checked"], sub  # slide 2 is Title and Content
+        w.click(*middle(sub[3]))  # Blank
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Next steps" or not agent.any(HEADLINE_ROLE)
+        assert agent.one("layout.blank")["checked"]
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("layout.title_content")["checked"]
+
+        # 5. Slide Sorter: same 11-item menu on right-click and Shift+F10, Copy/Paste, Layout, and Present from This Slide.
+        command("view.slide_sorter")
+        assert agent.any("sorter.open")
+        tiles = agent.elements(TITLE_ROLE)
+        assert len(tiles) == 2
+
+        # Shift+F10 on selected sorter tile opens the full menu with shortcuts.
+        w.click(*middle(tiles[0]))
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        s_items = visible_row_items()
+        assert [(e["role"], e["text"]) for e in s_items] == list(zip(ROW_ROLES, ROW_TEXTS)), s_items
+        s_by_role = {e["role"]: e for e in s_items}
+        assert s_by_role["outline.move_up"]["kind"] == "label"
+        assert s_by_role["outline.move_down"]["kind"] == "button"
+        acts = actions_map()
+        for act_name, role, expected_key in (
+            ("edit.cut", "outline.cut_slide", "Ctrl+X"),
+            ("edit.copy", "outline.copy_slide", "Ctrl+C"),
+            ("edit.paste", "outline.paste_slide", "Ctrl+V"),
+            ("deck.add_slide", "outline.new_slide", "Ctrl+M"),
+            ("deck.duplicate_slide", "outline.duplicate_slide", "Ctrl+D"),
+            ("view.present", "outline.present", "Shift+F5"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == s_by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+        w.key("escape")
+        w.settle()
+
+        # Right-click tile 1 -> Copy, then right-click tile 2 -> Paste inserts after tile 2 in 1 undo step.
+        w.right_click(*middle(tiles[0]))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.copy_slide")))
+        w.settle()
+        status_before = agent.status()
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.paste_slide")))
+        w.settle()
+        assert [t["text"] for t in agent.elements(TITLE_ROLE)] == ["Quarterly results", "Next steps", "Quarterly results"]
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements(TITLE_ROLE)) == 2
+
+        # Layout submenu on sorter tile 2 applies Section Header in 1 undo step.
+        status_before = agent.status()
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.layout_menu")))
+        w.settle()
+        s_sub = visible_row_layout_items()
+        assert [e["text"] for e in s_sub] == ["Title Slide", "Title and Content", "Section Header", "Blank"]
+        w.click(*middle(s_sub[2]))  # Section Header
+        w.settle()
+        assert agent.one("layout.section_header")["checked"]
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+
+        # Present from This Slide on sorter tile 2 starts Present on slide 2.
+        w.right_click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        w.click(*middle(next(e for e in visible_row_items() if e["role"] == "outline.present")))
+        w.settle()
+        assert agent.any("present.slide")
+        assert agent.one("present.title")["text"] == "Next steps"
+        w.key("escape")
+        w.settle()
+        assert not agent.any("present.slide")
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[rail & sorter menu] rail + sorter 11-item context menus, shortcuts, Shift+F10, Cut/Copy/Paste, Layout, Present, and disabled states passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -8443,6 +8715,7 @@ def main() -> int:
         check_picture_context_menu(binary, client, sock, capture_dir, tmp)
         check_slide_context_menu(binary, client, sock, capture_dir, tmp)
         check_text_editing_context_menu(binary, client, sock, capture_dir, tmp)
+        check_rail_and_sorter_context_menu(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

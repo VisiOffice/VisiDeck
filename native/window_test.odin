@@ -1471,7 +1471,7 @@ row_slot :: proc(t: ^testing.T, w: ^Window, slide: deck.Slide_Id, loc := #caller
 }
 
 row_item :: proc(w: ^Window, slot: int, command: Slide_Command) -> sdlhost.Menu_Item {
-	return w.menus.row_items[slot][int(command)]
+	return w.menus.objects.row_items[slot][int(command)]
 }
 
 @(test)
@@ -1854,6 +1854,9 @@ expect_reserved_ids_clear :: proc(t: ^testing.T, w: ^Window, loc := #caller_loca
 	for field in w.fields[:w.count] {
 		check(t, field.headline, &ids, loc)
 		for id in field.row_ids {
+			check(t, id, &ids, loc)
+		}
+		for id in field.row_layout_ids {
 			check(t, id, &ids, loc)
 		}
 	}
