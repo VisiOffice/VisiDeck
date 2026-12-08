@@ -176,6 +176,26 @@ one pixel at 96 dpi. Hold Shift for ten pixels. Undo reverses one nudge.
 Clicking into another field clears the selection frame. The title, body and
 speaker notes follow the slide theme as soon as it changes.
 
+**Arrange > Lock** (**Ctrl+Shift+L**, `arrange.lock`) locks the selected
+objects so a finished logo, background picture or caption cannot be moved by
+accident; with every selected object already locked the same item reads
+**Unlock**. Each object's context menu has the same Lock or Unlock item for
+that object. Locking or unlocking is one undo step, from the person or a
+driver. A selected locked object shows a dashed frame with a small padlock
+above its top-right corner instead of the eight resize handles, and the pointer
+over its border stays the default arrow. Drags, handles, arrow-key nudges,
+Bring/Send, Align, Distribute, Fill Slide, Delete and Cut leave a locked object
+unchanged, and those commands are unavailable while it is the selection; in a
+multi-selection they act on the unlocked objects only (a locked member still
+anchors Align, and stays selected after Delete). A locked object can still be
+selected, copied, its text edited and its formatting changed. Reset Slide and
+layout changes keep a locked title or body where it is. An undo or redo that
+would move or remove a locked object is refused until it is unlocked. Locks are
+saved with the deck (older files open with nothing locked); duplicating a slide
+keeps them, while pasted objects and Duplicate Text Box copies start unlocked.
+PowerPoint export writes the no-move and no-resize locks, and import locks any
+object that has either. Present, thumbnails, PDF and PNG never show the lock.
+
 The Insert menu adds graphics above the text boxes. Each shape has its own
 stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
 `bring_forward`, and `send_backward`. Filled shapes accept `set_fill`; outlines

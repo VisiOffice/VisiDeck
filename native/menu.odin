@@ -399,7 +399,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 				       slide_command_available(w, w.selected, .Paste) ||
 				       clipboard_picture_type(w) != ""
 			}
-			if w.box.selected != 0 { return command == .Copy || layer_command_available(w, w.box.selected, .Shape_Delete) || selection_has_unlocked(w) }
+			if w.box.selected != 0 { return command == .Copy || layer_command_available(w, w.box.selected, .Shape_Delete) || (len(selected_objects(w)) > 1 && selection_has_unlocked(w)) }
 		}
 		return state.has_field && !state.composing && (command == .Paste || command == .Paste_Plain ? state.has_clipboard : state.has_selection)
 	case .Format_Painter:
