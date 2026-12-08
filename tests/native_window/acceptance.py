@@ -4955,7 +4955,10 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         key("end")
         w.text("!")
         assert agent.elements("slide.text_box")[0]["text"] == "Mountains at sunset!"
-        # Put the caption in front of the credit through its own context menu.
+        # Leave text editing and put the caption in front of the credit through
+        # its object context menu.
+        w.click(credit["bounds"]["x"] + 2, credit["bounds"]["y"] + 1)
+        w.settle()
         w.right_click(*middle(caption))
         w.settle()
         front_menu = next(e for e in agent.elements("object.bring_to_front_menu") if on_screen(e))
@@ -7371,11 +7374,11 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.settle()
         assert next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])["text"] == "Hello world"
 
-        # 4. Shift+F10 while focused in a placeholder opens its menu; Cut and Delete are disabled on placeholders.
+        # 4. Shift+F10 while border-selected on a placeholder opens its object menu; Cut and Delete are disabled.
         hl = agent.one(HEADLINE_ROLE)["bounds"]
-        w.click(hl["x"] + 24, hl["y"] + hl["height"] * 0.5)
+        w.click(hl["x"] + 24, hl["y"] + 1)
         w.settle()
-        assert focused_role() == HEADLINE_ROLE
+        assert focused_role() == ""
         w.key("shift+f10")
         w.settle()
         ph_items = {e["role"]: e for e in visible_menu_items()}
@@ -7399,7 +7402,10 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.key("escape")
         w.settle()
 
-        # 6. Copy -> Paste via context menu creates a duplicate text box in 1 undo step; Delete removes it in 1 undo step.
+        # 6. Leave text editing so right-clicking box1 opens its object menu: Copy -> Paste -> Delete (1 undo step each).
+        w.click(b2["x"] + b2["width"] * 0.5, b2["y"] + 1)
+        w.settle()
+        assert focused_role() == ""
         w.right_click(b1["x"] + 2, b1["y"] + 1)
         w.settle()
         copy_row = next(e for e in visible_menu_items() if e["role"] == "object.copy")
@@ -7959,6 +7965,259 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
     print("[slide menu] empty-slide right-click menu (items, shortcuts, Paste, New Slide, Layout, Present, Shift+F10 canvas & picture) passed")
 
 
+def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #46: text editing right-click menu (Cut/Copy/Paste/Paste Plain, Select All,
+    Bold/Italic/Underline, Bullets/Indent, Font/Size/Text Color submenus, checked states,
+    Shift+F10 / Menu key, title/notes item sets, and misspelled-word spelling menu)."""
+    w = Window(binary, sock, capture_dir)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def actions_map() -> dict[str, dict]:
+        return {a["name"]: a for a in raw("actions")["actions"]}
+
+    def visible_text_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"].startswith("text.") and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    def visible_spelling_items() -> list[dict]:
+        return [e for e in agent.elements() if e["role"].startswith("spelling.") and on_screen(e)]
+
+    BODY_ROLES = [
+        "text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
+        "text.bold", "text.italic", "text.underline",
+        "text.bullets", "text.increase_indent", "text.decrease_indent",
+        "text.font_menu", "text.size_menu", "text.color_menu",
+    ]
+    PLAIN_FIELD_ROLES = [
+        "text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
+        "text.bold", "text.italic", "text.underline",
+        "text.font_menu", "text.size_menu", "text.color_menu",
+    ]
+
+    try:
+        # 1. Focus slide body, type "Hello world", right-click inside body (no selection yet).
+        body = agent.one(BODY_ROLE)
+        body_pt = (body["bounds"]["x"] + 28, body["bounds"]["y"] + 18)
+        w.click(*body_pt)
+        w.text("Hello world")
+        w.settle()
+
+        w.right_click(*body_pt)
+        w.settle()
+        items = visible_text_items()
+        assert [e["role"] for e in items] == BODY_ROLES, [e["role"] for e in items]
+        assert [e["text"] for e in items] == [
+            "Cut", "Copy", "Paste", "Paste as Plain Text", "Select All",
+            "Bold", "Italic", "Underline",
+            "Bullets", "Increase Indent", "Decrease Indent",
+            "Font", "Size", "Text Color",
+        ], [e["text"] for e in items]
+        by_role = {e["role"]: e for e in items}
+        assert by_role["text.cut"]["kind"] == "label"
+        assert by_role["text.copy"]["kind"] == "label"
+        assert by_role["text.paste"]["kind"] == "label"
+        assert by_role["text.paste_plain"]["kind"] == "label"
+        assert by_role["text.select_all"]["kind"] == "button"
+        assert by_role["text.bold"]["kind"] == "button" and by_role["text.bold"].get("checked") is False
+        assert by_role["text.italic"]["kind"] == "button" and by_role["text.italic"].get("checked") is False
+        assert by_role["text.underline"]["kind"] == "button" and by_role["text.underline"].get("checked") is False
+        assert by_role["text.bullets"]["kind"] == "button" and by_role["text.bullets"].get("checked") is False
+        assert by_role["text.increase_indent"]["kind"] == "button"
+        assert by_role["text.decrease_indent"]["kind"] == "label"
+        assert by_role["text.font_menu"]["kind"] == "button" and by_role["text.font_menu"].get("submenu")
+        assert by_role["text.size_menu"]["kind"] == "button" and by_role["text.size_menu"].get("submenu")
+        assert by_role["text.color_menu"]["kind"] == "button" and by_role["text.color_menu"].get("submenu")
+
+        # Verify shortcuts shown on mapped items.
+        acts = actions_map()
+        for act_name, role, expected_key in (
+            ("edit.cut", "text.cut", "Ctrl+X"),
+            ("edit.copy", "text.copy", "Ctrl+C"),
+            ("edit.paste", "text.paste", "Ctrl+V"),
+            ("edit.paste_plain", "text.paste_plain", "Ctrl+Shift+V"),
+            ("object.select_all", "text.select_all", "Ctrl+A"),
+            ("dagda.bold", "text.bold", "Ctrl+B"),
+            ("dagda.italic", "text.italic", "Ctrl+I"),
+            ("dagda.underline", "text.underline", "Ctrl+U"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+
+        # 2. Select All from context menu, then right-click inside selection: selection stays intact.
+        w.click(*middle(by_role["text.select_all"]))
+        w.settle()
+        w.right_click(*body_pt)
+        w.settle()
+        by_role = {e["role"]: e for e in visible_text_items()}
+        assert by_role["text.cut"]["kind"] == "button"
+        assert by_role["text.copy"]["kind"] == "button"
+
+        # 3. Bold via context menu: 1 undo step, checked state becomes True, Ctrl+Z reverts.
+        status_before = agent.status()
+        w.click(*middle(by_role["text.bold"]))
+        w.settle()
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        assert agent.one("toolbar.bold")["toggle"] == "on"
+        # Shift+F10 with caret/selection in field opens text menu with Bold checked.
+        w.key("shift+f10")
+        w.settle()
+        by_role = {e["role"]: e for e in visible_text_items()}
+        assert by_role["text.bold"].get("checked") is True
+        assert by_role["text.italic"].get("checked") is False
+        w.key("escape")
+        w.settle()
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("toolbar.bold")["toggle"] == "off"
+        w.key("shift+f10")
+        w.settle()
+        assert next(e for e in visible_text_items() if e["role"] == "text.bold").get("checked") is False
+        w.key("escape")
+        w.settle()
+
+        # 4. Cut & Paste via context menu (1 undo step each).
+        w.key("ctrl+a")
+        w.settle()
+        status_before = agent.status()
+        w.right_click(*body_pt)
+        w.settle()
+        w.click(*middle(next(e for e in visible_text_items() if e["role"] == "text.cut")))
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == ""
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+
+        # Empty body: Select All disabled, Paste & Paste as Plain Text enabled.
+        w.right_click(*body_pt)
+        w.settle()
+        by_role = {e["role"]: e for e in visible_text_items()}
+        assert by_role["text.select_all"]["kind"] == "label"
+        assert by_role["text.paste"]["kind"] == "button"
+        assert by_role["text.paste_plain"]["kind"] == "button"
+        status_before = agent.status()
+        w.click(*middle(by_role["text.paste"]))
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "Hello world"
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+
+        # 5. Bullets, Increase Indent, Decrease Indent via context menu (1 undo step each + checked state).
+        status_before = agent.status()
+        w.right_click(*body_pt)
+        w.settle()
+        w.click(*middle(next(e for e in visible_text_items() if e["role"] == "text.bullets")))
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "- Hello world"
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+
+        w.right_click(*body_pt)
+        w.settle()
+        by_role = {e["role"]: e for e in visible_text_items()}
+        assert by_role["text.bullets"].get("checked") is True
+        w.click(*middle(by_role["text.increase_indent"]))
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "  - Hello world"
+
+        w.right_click(*body_pt)
+        w.settle()
+        by_role = {e["role"]: e for e in visible_text_items()}
+        assert by_role["text.decrease_indent"]["kind"] == "button"
+        w.click(*middle(by_role["text.decrease_indent"]))
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "- Hello world"
+
+        # 6. Font ▸ submenu applies to selection in 1 undo step and shows checked mark.
+        w.key("ctrl+a")
+        w.settle()
+        status_before = agent.status()
+        w.right_click(*body_pt)
+        w.settle()
+        font_row = next(e for e in visible_text_items() if e["role"] == "text.font_menu")
+        w.click(*middle(font_row))
+        w.settle()
+        serif_item = next(e for e in visible_text_items() if e["role"] == "text.font" and e["text"] == "Liberation Serif")
+        w.click(*middle(serif_item))
+        w.settle()
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        assert agent.one("toolbar.font_family")["text"] == "Liberation Serif"
+        w.key("ctrl+z")
+        w.settle()
+
+        # 7. Single-line title: omits Bullets and Indent (11 items); Shift+F10 and Menu key open it.
+        hl = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(hl["x"] + 24, hl["y"] + hl["height"] * 0.5)
+        w.settle()
+        for open_key in ("shift+f10", "menu"):
+            w.key(open_key)
+            w.settle()
+            title_roles = [e["role"] for e in visible_text_items()]
+            assert title_roles == PLAIN_FIELD_ROLES, (open_key, title_roles)
+            w.key("escape")
+            w.settle()
+
+        # 8. Speaker notes: omits Bullets and Indent (11 items), supports formatting in 1 undo step.
+        click_command(w, agent, agent.one(STATUS_NOTES_ROLE))
+        notes = agent.one(NOTES_ROLE)
+        w.click(*middle(notes))
+        w.text("Speaker note")
+        w.key("ctrl+a")
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        notes_items = visible_text_items()
+        assert [e["role"] for e in notes_items] == PLAIN_FIELD_ROLES, [e["role"] for e in notes_items]
+        status_before = agent.status()
+        w.click(*middle(next(e for e in notes_items if e["role"] == "text.bold")))
+        w.settle()
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("shift+f10")
+        w.settle()
+        assert next(e for e in visible_text_items() if e["role"] == "text.bold").get("checked") is True
+        w.key("escape")
+        w.settle()
+
+        # 9. Misspelled word: Dagda's spelling menu opens on right-click and Shift+F10;
+        # after fixing, the text editing context menu opens on the corrected word.
+        body = agent.one(BODY_ROLE)
+        body_pt = (body["bounds"]["x"] + 28, body["bounds"]["y"] + 18)
+        w.click(*body_pt)
+        w.key("ctrl+a")
+        w.key("backspace")
+        w.text("Recieve ")
+        w.key("home")
+        w.key("right")
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        assert any(e["role"] == "spelling.suggestion" and e["text"] == "Receive" for e in visible_spelling_items())
+        assert not visible_text_items()
+        w.key("escape")
+        w.settle()
+
+        w.right_click(*body_pt)
+        w.settle()
+        fix = next(e for e in visible_spelling_items() if e["role"] == "spelling.suggestion" and e["text"] == "Receive")
+        assert not visible_text_items()
+        w.click(*middle(fix))
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Receive ", "misspelled word corrected")
+        w.right_click(*body_pt)
+        w.settle()
+        assert [e["role"] for e in visible_text_items()] == BODY_ROLES
+        assert not visible_spelling_items()
+        w.key("escape")
+        w.settle()
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[text menu] text editing right-click menu (Cut/Paste, Select All, Bold checked+undo, Bullets/Indent, Font submenu, Shift+F10/Menu, title/notes, misspelled word) passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -8183,6 +8442,7 @@ def main() -> int:
         check_text_box_context_menu(binary, client, sock, capture_dir, tmp)
         check_picture_context_menu(binary, client, sock, capture_dir, tmp)
         check_slide_context_menu(binary, client, sock, capture_dir, tmp)
+        check_text_editing_context_menu(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

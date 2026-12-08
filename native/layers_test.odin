@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
@@ -1021,4 +1022,333 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	window_canvas(w)
 	_, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, !ok)
+}
+
+find_menu_check :: proc(w: ^Window, id: dagda.Object_Id) -> (checked: bool, ok: bool) {
+	return dagda.menu_check_lookup(w.menus.checks[:], id)
+}
+
+@(test)
+test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	hl := headline_id(w, s.title.info.id)
+	body_id := s.body.info.id
+	notes_id := s.notes.info.id
+	box_id, berr := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_000_000, 3_000_000, 900_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	window_canvas(w)
+
+	// Record body and text box object-menu IDs before focusing them.
+	body_obj_before, has_bo := find_object_menu(w, body_id)
+	testing.expect(t, has_bo && body_obj_before.items[0].info.role == "object.cut")
+	body_obj_cut_id := body_obj_before.items[0].info.id
+	box_obj_before, has_bxo := find_object_menu(w, box_id)
+	testing.expect(t, has_bxo && box_obj_before.items[0].info.role == "object.cut")
+	box_obj_cut_id := box_obj_before.items[0].info.id
+
+	control_action :: proc(w: ^Window, id: dagda.Object_Id) -> string {
+		for c in w.keyboard.controls[:w.keyboard.used] {
+			if c.id == id { return c.action }
+		}
+		return ""
+	}
+
+	// 1. Body focused: exact 14-item menu including Bullets/Increase/Decrease Indent, submenus, and shortcuts.
+	testing.expect(t, window_commit(w, body_id, "Alpha"))
+	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
+	window_canvas(w)
+
+	bm, has_bm := find_object_menu(w, body_id)
+	testing.expect(t, has_bm)
+	want_body_roles := [?]string{
+		"text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
+		"text.bold", "text.italic", "text.underline",
+		"text.bullets", "text.increase_indent", "text.decrease_indent",
+		"text.font_menu", "text.size_menu", "text.color_menu",
+	}
+	want_body_labels := [?]string{
+		"Cut", "Copy", "Paste", "Paste as Plain Text", "Select All",
+		"Bold", "Italic", "Underline",
+		"Bullets", "Increase Indent", "Decrease Indent",
+		"Font", "Size", "Text Color",
+	}
+	testing.expect_value(t, len(bm.items), len(want_body_roles))
+	for role, i in want_body_roles {
+		testing.expect_value(t, bm.items[i].info.role, role)
+		testing.expect_value(t, bm.items[i].text, want_body_labels[i])
+	}
+	// Disabled-not-hidden within body: Decrease Indent is disabled on unindented text.
+	testing.expect(t, bm.items[5].enabled && bm.items[6].enabled && bm.items[7].enabled) // B, I, U
+	testing.expect(t, bm.items[8].enabled && bm.items[9].enabled && !bm.items[10].enabled) // Bullets, +Indent, -Indent
+	testing.expect(t, bm.items[11].enabled && bm.items[12].enabled && bm.items[13].enabled) // Font, Size, Text Color
+
+	// Action-control bindings for shortcut display.
+	testing.expect_value(t, control_action(w, bm.items[0].info.id), "edit.cut")
+	testing.expect_value(t, control_action(w, bm.items[1].info.id), "edit.copy")
+	testing.expect_value(t, control_action(w, bm.items[2].info.id), "edit.paste")
+	testing.expect_value(t, control_action(w, bm.items[3].info.id), "edit.paste_plain")
+	testing.expect_value(t, control_action(w, bm.items[4].info.id), "object.select_all")
+	testing.expect_value(t, control_action(w, bm.items[5].info.id), "dagda.bold")
+	testing.expect_value(t, control_action(w, bm.items[6].info.id), "dagda.italic")
+	testing.expect_value(t, control_action(w, bm.items[7].info.id), "dagda.underline")
+	testing.expect_value(t, control_action(w, bm.items[8].info.id), "format.bullets")
+	testing.expect_value(t, control_action(w, bm.items[9].info.id), "format.increase_indent")
+	testing.expect_value(t, control_action(w, bm.items[10].info.id), "format.decrease_indent")
+
+	// Submenus match Format's Font, Size, and Text Color choices.
+	font_sub, has_font := find_submenu_items(w, bm.items[11].info.id)
+	testing.expect(t, has_font && len(font_sub) == 1 + len(FAMILIES))
+	testing.expect_value(t, font_sub[0].text, "Default")
+	testing.expect_value(t, font_sub[1].text, FAMILIES[0])
+	size_sub, has_size := find_submenu_items(w, bm.items[12].info.id)
+	testing.expect(t, has_size && len(size_sub) == 1 + len(SIZES))
+	testing.expect_value(t, size_sub[0].text, "Default")
+	testing.expect_value(t, size_sub[1].text, SIZES[0])
+	color_sub, has_color := find_submenu_items(w, bm.items[13].info.id)
+	_, swatch_names, swatch_count := appearance_swatch_palette(w.doc.theme, .Text)
+	testing.expect(t, has_color && len(color_sub) == swatch_count)
+	for i in 0 ..< swatch_count {
+		testing.expect_value(t, color_sub[i].text, swatch_names[i])
+	}
+
+	// Global ID uniqueness across all menus, context menus, and submenus while text menu is active.
+	seen := make(map[dagda.Object_Id]bool)
+	defer delete(seen)
+	app := window_app(w)
+	for m in app.menus {
+		for it in m.items {
+			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
+			seen[it.info.id] = true
+		}
+	}
+	for row in app.context_menus {
+		for it in row.items {
+			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
+			seen[it.info.id] = true
+		}
+	}
+	for sub in app.submenus {
+		if sub.item_id == w.menus.objects.slide_items[int(Slide_Menu_Action.Layout_Menu)].info.id { continue }
+		for it in sub.items {
+			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
+			seen[it.info.id] = true
+		}
+	}
+
+	bold_id := bm.items[5].info.id
+	font_menu_id := bm.items[11].info.id
+
+	// 2. Single-line title focused: omits Bullets/Indent (11 items) and keeps stable item IDs.
+	w.format.selection = {active = true, id = hl, anchor = 0, caret = 4}
+	window_canvas(w)
+	tm, has_tm := find_object_menu(w, hl)
+	testing.expect(t, has_tm)
+	want_plain_field_roles := [?]string{
+		"text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
+		"text.bold", "text.italic", "text.underline",
+		"text.font_menu", "text.size_menu", "text.color_menu",
+	}
+	testing.expect_value(t, len(tm.items), len(want_plain_field_roles))
+	for role, i in want_plain_field_roles {
+		testing.expect_value(t, tm.items[i].info.role, role)
+	}
+	testing.expect_value(t, tm.items[5].info.id, bold_id)
+	testing.expect_value(t, tm.items[8].info.id, font_menu_id)
+	_, has_tb := find_menu_item(tm.items, "text.bullets")
+	testing.expect(t, !has_tb)
+	// Body regained its object menu with the exact same item IDs once focus moved to title.
+	body_obj_after, has_boa := find_object_menu(w, body_id)
+	testing.expect(t, has_boa && body_obj_after.items[0].info.role == "object.cut")
+	testing.expect_value(t, body_obj_after.items[0].info.id, body_obj_cut_id)
+
+	// 3. Independent text box focused: omits Bullets/Indent (11 items), restores object menu on blur.
+	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
+	window_canvas(w)
+	bxm, has_bxm := find_object_menu(w, box_id)
+	testing.expect(t, has_bxm && len(bxm.items) == len(want_plain_field_roles))
+	testing.expect_value(t, bxm.items[5].info.id, bold_id)
+
+	// 4. Speaker notes focused: omits Bullets/Indent (11 items), hidden when notes pane is closed.
+	w.notes_shown = false
+	w.format.selection = {active = true, id = notes_id, anchor = 0, caret = 0}
+	window_canvas(w)
+	_, has_nm_hidden := find_object_menu(w, notes_id)
+	testing.expect(t, !has_nm_hidden)
+
+	w.notes_shown = true
+	window_canvas(w)
+	nm, has_nm := find_object_menu(w, notes_id)
+	testing.expect(t, has_nm && len(nm.items) == len(want_plain_field_roles))
+	for role, i in want_plain_field_roles {
+		testing.expect_value(t, nm.items[i].info.role, role)
+	}
+	testing.expect_value(t, nm.items[5].info.id, bold_id)
+	// Text box regained its object menu with stable item IDs.
+	box_obj_after, has_bxoa := find_object_menu(w, box_id)
+	testing.expect(t, has_bxoa && box_obj_after.items[0].info.role == "object.cut")
+	testing.expect_value(t, box_obj_after.items[0].info.id, box_obj_cut_id)
+
+	// 5. Absent in Slide Sorter and Present mode.
+	testing.expect(t, sorter_toggle(w))
+	window_canvas(w)
+	_, in_sorter := find_object_menu(w, notes_id)
+	testing.expect(t, !in_sorter)
+	testing.expect(t, sorter_toggle(w))
+	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 0}
+	testing.expect(t, command_run(w, .Present, .Local))
+	window_canvas(w)
+	_, in_present := find_object_menu(w, body_id)
+	testing.expect(t, !in_present)
+}
+
+@(test)
+test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	defer strings.builder_destroy(&w.bullet_edit_text)
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	body_id := s.body.info.id
+	notes_id := s.notes.info.id
+	testing.expect(t, window_commit(w, body_id, "Hello world"))
+	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
+	window_canvas(w)
+
+	bm, ok := find_object_menu(w, body_id)
+	testing.expect(t, ok)
+	bold_id := bm.items[5].info.id
+	italic_id := bm.items[6].info.id
+	underline_id := bm.items[7].info.id
+	bullets_id := bm.items[8].info.id
+	inc_id := bm.items[9].info.id
+	dec_id := bm.items[10].info.id
+	font_menu_id := bm.items[11].info.id
+	size_menu_id := bm.items[12].info.id
+	color_menu_id := bm.items[13].info.id
+
+	// Initial checked states: B/I/U/Bullets off; Default font/size and Theme body checked.
+	c, has := find_menu_check(w, bold_id);      testing.expect(t, has && !c)
+	c, has = find_menu_check(w, italic_id);     testing.expect(t, has && !c)
+	c, has = find_menu_check(w, underline_id);  testing.expect(t, has && !c)
+	c, has = find_menu_check(w, bullets_id);    testing.expect(t, has && !c)
+	font_sub, _ := find_submenu_items(w, font_menu_id)
+	size_sub, _ := find_submenu_items(w, size_menu_id)
+	color_sub, _ := find_submenu_items(w, color_menu_id)
+	c, has = find_menu_check(w, font_sub[0].info.id);  testing.expect(t, has && c) // Default
+	c, has = find_menu_check(w, size_sub[0].info.id);  testing.expect(t, has && c) // Default
+	c, has = find_menu_check(w, color_sub[1].info.id); testing.expect(t, has && c) // Theme body
+
+	// 1. Bold, Italic, Underline: each applies to selection in 1 undo step and updates checked state.
+	hist_before := deck.history_len(&f.doc)
+	changed, handled := menu_context_action(w, bold_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, bold_id);   testing.expect(t, has && c)
+	c, has = find_menu_check(w, italic_id); testing.expect(t, has && !c)
+	testing.expect_value(t, deck.range_state(deck.slide_by_id(&f.doc, w.selected).body.format, 0, 5, deck.BOLD), dagda.Toggle_State.On)
+	testing.expect(t, undo_for_author(w, PERSON))
+	window_canvas(w)
+	c, has = find_menu_check(w, bold_id);   testing.expect(t, has && !c)
+
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, italic_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, italic_id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, underline_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, underline_id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+	window_canvas(w)
+
+	// 2. Bullets, Increase Indent, Decrease Indent: 1 undo step each + checked & disabled states.
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, bullets_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "- Hello world")
+	window_canvas(w)
+	c, has = find_menu_check(w, bullets_id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+	window_canvas(w)
+	c, has = find_menu_check(w, bullets_id); testing.expect(t, has && !c)
+
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, inc_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "  Hello world")
+	window_canvas(w)
+	bm, _ = find_object_menu(w, body_id)
+	testing.expect(t, bm.items[10].enabled) // Decrease Indent now enabled
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, dec_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "Hello world")
+	window_canvas(w)
+	bm, _ = find_object_menu(w, body_id)
+	testing.expect(t, !bm.items[10].enabled)
+
+	// 3. Font ▸, Size ▸, Text Color ▸ submenus apply in 1 undo step and update checked marks.
+	font_sub, _ = find_submenu_items(w, font_menu_id)
+	serif_item := font_sub[2] // Liberation Serif
+	testing.expect_value(t, serif_item.text, "Liberation Serif")
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, serif_item.info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, serif_item.info.id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+
+	size_sub, _ = find_submenu_items(w, size_menu_id)
+	size_28 := size_sub[12] // "28"
+	testing.expect_value(t, size_28.text, "28")
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, size_28.info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, size_28.info.id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+
+	color_sub, _ = find_submenu_items(w, color_menu_id)
+	accent_item := color_sub[2] // "Accent"
+	testing.expect_value(t, accent_item.text, "Accent")
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, accent_item.info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, accent_item.info.id); testing.expect(t, has && c)
+	testing.expect(t, undo_for_author(w, PERSON))
+
+	// 4. Formatting in speaker notes works in 1 undo step and updates checked state.
+	w.notes_shown = true
+	testing.expect(t, window_commit(w, notes_id, "Speaker note"))
+	w.format.selection = {active = true, id = notes_id, anchor = 0, caret = 7}
+	window_canvas(w)
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, bold_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	window_canvas(w)
+	c, has = find_menu_check(w, bold_id); testing.expect(t, has && c)
+	testing.expect_value(t, deck.range_state(deck.slide_by_id(&f.doc, w.selected).notes.format, 0, 7, deck.BOLD), dagda.Toggle_State.On)
+	testing.expect(t, undo_for_author(w, PERSON))
 }

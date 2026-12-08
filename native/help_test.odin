@@ -77,6 +77,7 @@ test_help_keyboard_shortcuts_generated_from_live_bindings :: proc(t: ^testing.T)
 	testing.expect(t, strings.contains(generated, "Tab / Shift+Tab"))
 	testing.expect(t, strings.contains(generated, "Next text field on slide"))
 	testing.expect(t, strings.contains(generated, "Shift+F10 / Menu"))
+	testing.expect(t, strings.contains(generated, "Context menu (text, object or slide)"))
 	// Generated from BOX_KEY_BINDINGS, PRESENT_KEY_BINDINGS, SORTER_KEY_BINDINGS
 	testing.expect(t, strings.contains(generated, "Nudge selected box left"))
 	testing.expect(t, strings.contains(generated, "Next slide"))
