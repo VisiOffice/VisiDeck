@@ -1099,7 +1099,6 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.shapes.zones = {}
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
-	w.help.scroll = {}
 	w.zoom.canvas_zoom = {}
 	w.zoom.chrome_used = 0
 	window_sync(w)
