@@ -578,7 +578,7 @@ starting Present opens two windows alongside the editor (`presenter.odin`):
 - **Presenter window** (`VisiDeck — Presenter View`): opens on the editor's
   display and shows the current slide (large), the next slide Next would show
   (or "End of presentation"), both drawn by `present_slide_elements` with
-  their pictures, text boxes and shape text, scrollable speaker notes with
+  their pictures, text boxes, further placeholders and shape text, scrollable speaker notes with
   **A-** / **A+** text size buttons, the slide position ("N of M", counting
   every slide, hidden ones too, as Present does), elapsed time since Present
   started (using Dagda's `sdlhost.set_interval`, redrawing at most once a

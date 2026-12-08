@@ -1215,3 +1215,48 @@ test_present_display_events :: proc(t: ^testing.T) {
 	testing.expect(t, present_exit(w))
 	testing.expect_value(t, w.selected, order[1])
 }
+
+// Further placeholders (Two Content's right column) show in Presenter
+// View's current and next slides, inside their sheets, as Present draws them.
+@(test)
+test_presenter_view_draws_extra_placeholders :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+	order := six_slides(t, &f)
+	w.selected = order[1]
+	_ = window_canvas(w)
+	id, ok := layout_choice(w, "layout.two_content")
+	testing.expect(t, ok)
+	testing.expect(t, layout_action(w, id, PERSON))
+	s := deck.slide_by_id(&f.doc, order[1])
+	testing.expect_value(t, len(deck.extra_placeholders(s)), 1)
+	if len(deck.extra_placeholders(s)) != 1 { return }
+	ph := deck.extra_placeholders(s)[0].field
+	testing.expect(t, deck.commit(&f.doc, {ph.info.id, ph.revision}, "Right column", PERSON).changed)
+
+	presenter_test_set_displays(w, 1)
+	w.present.use_presenter_pref = true
+	testing.expect(t, present_enter(w, order[0]))
+	c := window_canvas(w)
+	next_ph, has_next := presenter_find_role(c, ROLE_PRESENTER_NEXT_PLACEHOLDER)
+	testing.expect(t, has_next && next_ph.text == "Right column")
+	next_sheet, _ := presenter_find_role(c, ROLE_PRESENTER_NEXT_SLIDE)
+	testing.expect(t, next_ph.bounds.x >= next_sheet.bounds.x && next_ph.bounds.x + next_ph.bounds.width <= next_sheet.bounds.x + next_sheet.bounds.width + 0.01)
+	res, resolved := dagda.resolve_canvas(c, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, resolved, "presenter canvas IDs must be unique")
+	dagda.frame_destroy(&res)
+
+	testing.expect(t, present_step(w, 1))
+	c = window_canvas(w)
+	cur_ph, has_cur := presenter_find_role(c, ROLE_PRESENTER_CURRENT_PLACEHOLDER)
+	testing.expect(t, has_cur && cur_ph.text == "Right column")
+	// The audience view draws it under Present's own role.
+	testing.expect(t, present_swap_view(w))
+	c = window_canvas(w)
+	aud_ph, has_aud := presenter_find_role(c, "present.placeholder")
+	testing.expect(t, has_aud && aud_ph.text == "Right column")
+	testing.expect(t, present_exit(w))
+}
