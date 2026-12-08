@@ -2749,7 +2749,8 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, sorter = open_items(agent)
+        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, sorter, grid = open_items(agent)
+        assert (grid["role"], grid["text"], bool(grid.get("submenu"))) == ("view.grid_guides", "Grid and Guides", True), grid
         assert (zoom_in["role"], zoom_in["text"]) == ("view.zoom_in", "Zoom In"), zoom_in
         assert (zoom_out["role"], zoom_out["text"]) == ("view.zoom_out", "Zoom Out"), zoom_out
         assert (zoom_fit["role"], zoom_fit["text"]) == ("view.zoom_fit", "Fit Slide"), zoom_fit
