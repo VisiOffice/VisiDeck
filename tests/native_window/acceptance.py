@@ -243,7 +243,7 @@ COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box")},
-    "shape.delete": "Edit", "object.duplicate": "Edit",
+    "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
                                                     "align_bottom", "distribute_horizontal", "distribute_vertical")},
@@ -259,6 +259,7 @@ COMMAND_MENUS = {
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.toggle_notes": "View",
+    "view.toggle_selection_pane": "View",
     "view.zoom_in": "View",
     "view.zoom_out": "View",
     "view.zoom_fit": "View",
@@ -2456,7 +2457,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -2468,13 +2469,14 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, zoom_in, zoom_out, zoom_fit, present, first, sorter = open_items(agent)
+        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, sorter = open_items(agent)
         assert (zoom_in["role"], zoom_in["text"]) == ("view.zoom_in", "Zoom In"), zoom_in
         assert (zoom_out["role"], zoom_out["text"]) == ("view.zoom_out", "Zoom Out"), zoom_out
         assert (zoom_fit["role"], zoom_fit["text"]) == ("view.zoom_fit", "Fit Slide"), zoom_fit
         assert (first["role"], first["text"]) == ("view.present_first", "Present from First Slide")
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
+        assert (sel_pane_item["role"], sel_pane_item["text"], sel_pane_item["kind"]) == ("view.toggle_selection_pane", "Selection Pane", "button"), sel_pane_item
         assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
         w.settle()
@@ -9258,6 +9260,223 @@ def check_zoom_and_fit(binary: Path, client: Path, sock: Path, capture_dir: Path
     print("[zoom] Zoom In/Out/Fit, Ctrl+wheel, refit on resize/toolbar/notes, scrollbars, click-to-caret and drag at 200%/50%/Fit, context menus, and clean/export invariance passed")
 
 
+def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    w = Window(binary, sock, capture_dir)
+    agent = Agent(client, sock)
+
+    def raw(op: str, **fields) -> dict:
+        code, reply = agent.call("raw", json.dumps({"op": op, **fields}))
+        assert code == 0, (op, code, reply)
+        assert isinstance(reply, dict) and reply.get("ok"), (op, reply)
+        return reply
+
+    def focused_path() -> list[dict]:
+        return raw("focus").get("path") or []
+
+    def focused_role() -> str:
+        path = focused_path()
+        return path[0]["role"] if path else ""
+
+    def pane_rows() -> list[dict]:
+        rows = agent.elements("selection_pane.row")
+        rows.sort(key=lambda el: el["bounds"]["y"])
+        return rows
+
+    try:
+        # 1. Closed by default; View > Selection Pane opens it and refits the slide without overlap.
+        assert not agent.any("selection_pane.row")
+        assert not agent.one("view.toggle_selection_pane").get("checked")
+        closed_slide = agent.one(SLIDE_ROLE)["bounds"]
+
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+        await_state(lambda: len(agent.elements("selection_pane.row")) == 2, "selection pane opened")
+        assert agent.one("view.toggle_selection_pane").get("checked")
+        open_slide = agent.one(SLIDE_ROLE)["bounds"]
+        pane_div = agent.one("split.selection_pane")["bounds"]
+        assert open_slide["width"] < closed_slide["width"], (open_slide, closed_slide)
+        assert open_slide["x"] + open_slide["width"] <= pane_div["x"] + 1, (open_slide, pane_div)
+        assert [r["text"] for r in pane_rows()] == ["Body", "Title"], pane_rows()
+
+        # 2. Insert Rectangle, Ellipse, and a Text Box; verify front-to-back order & names.
+        click_command(w, agent, agent.one("insert.rectangle"))
+        await_state(lambda: len(pane_rows()) == 3, "rectangle in selection pane")
+        click_command(w, agent, agent.one("insert.ellipse"))
+        await_state(lambda: len(pane_rows()) == 4, "ellipse in selection pane")
+        click_command(w, agent, agent.one("insert.text_box"))
+        await_state(lambda: agent.any("insert.placement"), "placement active")
+        slide_box = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(slide_box["x"] + slide_box["width"] * 0.25, slide_box["y"] + slide_box["height"] * 0.65)
+        await_state(lambda: len(pane_rows()) == 5, "text box in selection pane")
+        w.click(*middle(agent.one("slide.text_box")))
+        await_state(lambda: focused_role() == "slide.text_box", "text box focused")
+        w.text("Caption note")
+        await_state(lambda: pane_rows()[0]["text"] == "Text Box 1: Caption note", "text box preview name")
+        assert [r["text"] for r in pane_rows()] == [
+            "Text Box 1: Caption note",
+            "Ellipse 1",
+            "Rectangle 1",
+            "Body",
+            "Title",
+        ], [r["text"] for r in pane_rows()]
+
+        # 3. Two-way selection sync: clicking in pane selects on canvas, and clicking on canvas syncs back.
+        rect_row = next(r for r in pane_rows() if r["text"] == "Rectangle 1")
+        w.click(*middle(rect_row))
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "rectangle selected from pane")
+        rect_bounds = agent.one("shape.rectangle")["bounds"]
+        frame_bounds = agent.one("box.frame")["bounds"]
+        assert abs(frame_bounds["x"] - rect_bounds["x"]) < 3 and abs(frame_bounds["y"] - rect_bounds["y"]) < 3, (frame_bounds, rect_bounds)
+
+        # Click Ellipse on canvas: frame moves to Ellipse.
+        ell_bounds = agent.one("shape.ellipse")["bounds"]
+        w.click(ell_bounds["x"] + ell_bounds["width"] * 0.5, ell_bounds["y"] + ell_bounds["height"] * 0.5)
+        await_state(
+            lambda: len(agent.elements("box.frame")) == 1
+            and abs(agent.one("box.frame")["bounds"]["x"] - ell_bounds["x"]) < 3,
+            "ellipse selected on canvas",
+        )
+
+        # 4. Tab reachability, arrow navigation, Enter selection, and keyboard multi-select.
+        # Reverse Tab from the first thumbnail number avoids slide.body (where Tab indents bullets)
+        # and reaches the Selection Pane list scope as one Tab stop.
+        w.click(*middle(agent.elements("thumbnail.number")[0]))
+        found_pane_focus = False
+        for _ in range(15):
+            w.key("shift+tab")
+            w.settle()
+            path = focused_path()
+            if path and path[0]["role"] == "selection_pane.row":
+                assert any(e.get("scope") and e.get("role") == "selection_pane.list" for e in path), path
+                found_pane_focus = True
+                break
+        assert found_pane_focus, f"Shift+Tab never reached selection_pane.row: {focused_path()}"
+        # One forward Tab leaves the entire list scope (proving it is a single Tab stop),
+        # and Shift+Tab returns to it.
+        w.key("tab")
+        w.settle()
+        assert focused_role() != "selection_pane.row", focused_path()
+        w.key("shift+tab")
+        w.settle()
+        assert focused_role() == "selection_pane.row", focused_path()
+
+        # Arrow keys move focus through rows inside the vertical .Toolbar scope; Enter selects.
+        first_focus_id = focused_path()[0]["id"]
+        w.key("down")
+        w.settle()
+        second_focus_id = focused_path()[0]["id"]
+        assert second_focus_id != first_focus_id and focused_role() == "selection_pane.row"
+        w.key("enter")
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "Enter selected row")
+
+        # Shift+Down extends selection to a second object (multi-select).
+        w.key("shift+down")
+        await_state(lambda: len(agent.elements("box.frame")) >= 2, "Shift+Down multi-selected")
+
+        # 5. Drag reorder in Selection Pane + 1-step Undo / Redo.
+        _, depth_before = agent.status()
+        rows_before = pane_rows()
+        title_row = rows_before[-1]
+        top_row = rows_before[0]
+        assert title_row["text"] == "Title"
+        tx, ty = middle(title_row)
+        dx, dy = top_row["bounds"]["x"] + 20, top_row["bounds"]["y"] + 2
+        w.control(f"down {tx:.2f} {ty:.2f}")
+        w.control(f"move {dx:.2f} {dy:.2f}")
+        await_state(lambda: agent.any("selection_pane.insertion"), "drag insertion marker")
+        w.control(f"up {dx:.2f} {dy:.2f}")
+        await_state(lambda: pane_rows()[0]["text"] == "Title", "drag reordered Title to front")
+        _, depth_after = agent.status()
+        assert depth_after == depth_before + 1, (depth_before, depth_after)
+
+        w.key("ctrl+z")
+        await_state(lambda: pane_rows()[-1]["text"] == "Title", "undo restored Title to back")
+        w.key("ctrl+shift+z")
+        await_state(lambda: pane_rows()[0]["text"] == "Title", "redo moved Title back to front")
+
+        # 6. Move Down button & Alt+Up keyboard reorder with 1-step Undo.
+        assert agent.one("selection_pane.move_up").get("disabled")
+        assert not agent.one("selection_pane.move_down").get("disabled")
+        _, depth_before = agent.status()
+        w.click(*middle(agent.one("selection_pane.move_down")))
+        await_state(lambda: pane_rows()[1]["text"] == "Title", "Move Down button moved Title to row 1")
+        assert agent.status()[1] == depth_before + 1
+
+        w.key("alt+up")
+        await_state(lambda: pane_rows()[0]["text"] == "Title", "Alt+Up moved Title back to row 0")
+        assert agent.status()[1] == depth_before + 2
+        w.key("ctrl+z")
+        await_state(lambda: pane_rows()[1]["text"] == "Title", "Undo reversed Alt+Up")
+
+        # 7. Slide changes and driver/collaborator edits update the Selection Pane.
+        thumbs = agent.elements("thumbnail.number")
+        w.click(*middle(thumbs[1]))
+        await_state(lambda: [r["text"] for r in pane_rows()] == ["Body", "Title"], "pane followed slide 2")
+        w.click(*middle(thumbs[0]))
+        await_state(lambda: len(pane_rows()) == 5, "pane followed back to slide 1")
+        raw("perform", action="insert.line")
+        await_state(lambda: pane_rows()[0]["text"] == "Line 1" and len(pane_rows()) == 6, "pane followed driver insert")
+
+        # 8. Edit > Select > All and Select > Objects (also named actions in Command Palette).
+        actions_map = {a["name"]: a for a in raw("actions")["actions"]}
+        assert "object.select_all" in actions_map and actions_map["object.select_all"]["enabled"]
+        assert "object.select_objects" in actions_map and actions_map["object.select_objects"]["enabled"]
+
+        # Focus headline text field, then run Select > Objects via Edit > Select submenu -> leaves text edit & selects all 6 objects.
+        hl = agent.one(HEADLINE_ROLE)["bounds"]
+        w.click(hl["x"] + 16, hl["y"] + hl["height"] * 0.5)
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "headline text focused")
+        open_menu(w, agent, "Edit")
+        select_trigger = next(el for el in open_items(agent) if el["role"] == "edit.select")
+        sx, sy = middle(select_trigger)
+        w.control(f"hover {sx:.2f} {sy:.2f}")
+        await_state(lambda: any(el["role"] == "edit.select_objects" and on_screen(el) for el in agent.elements()), "Select submenu opened")
+        sel_all_item = agent.one("edit.select_all")
+        sel_objs_item = agent.one("edit.select_objects")
+        assert sel_all_item["text"] == "All" and sel_objs_item["text"] == "Objects"
+        w.click(*middle(sel_objs_item))
+        await_state(lambda: len(agent.elements("box.frame")) == 6 and focused_role() == "", "Select Objects left text and selected all 6")
+
+        # Clear selection on slide background, then run Edit > Select > All -> selects all 6 objects.
+        sb = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(sb["x"] + 6, sb["y"] + sb["height"] - 6)
+        await_state(lambda: not agent.any("box.frame"), "selection cleared")
+        open_menu(w, agent, "Edit")
+        select_trigger = next(el for el in open_items(agent) if el["role"] == "edit.select")
+        sx, sy = middle(select_trigger)
+        w.control(f"hover {sx:.2f} {sy:.2f}")
+        await_state(lambda: on_screen(agent.one("edit.select_all")), "Select submenu reopened")
+        w.click(*middle(agent.one("edit.select_all")))
+        await_state(lambda: len(agent.elements("box.frame")) == 6, "Select All selected all 6 objects")
+
+        # 9. F6 cycles Canvas -> Notes -> Selection Pane -> Rail -> Canvas.
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        await_state(lambda: agent.any(NOTES_ROLE), "notes opened")
+        sb = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(sb["x"] + 6, sb["y"] + sb["height"] - 6)
+        await_state(lambda: focused_role() == "", "canvas active")
+        w.key("f6")
+        await_state(lambda: focused_role() == NOTES_ROLE, "F6 reached Notes")
+        w.key("f6")
+        await_state(lambda: focused_role() == "", "F6 moved to Selection Pane")
+        w.key("down")
+        w.key("enter")
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "F6 Selection Pane Down+Enter selected row")
+        w.key("f6")
+        w.key("down")
+        await_state(lambda: [r["text"] for r in pane_rows()] == ["Body", "Title"], "F6 reached Rail and Down switched to slide 2")
+
+        # Closing Selection Pane and Notes restores original slide width.
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+        await_state(lambda: not agent.any("selection_pane.row"), "selection pane closed")
+        assert not agent.one("view.toggle_selection_pane").get("checked")
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        await_state(lambda: not agent.any(NOTES_ROLE), "notes closed")
+        assert abs(agent.one(SLIDE_ROLE)["bounds"]["width"] - closed_slide["width"]) < 2
+        print("[selection pane] View toggle, slide refit, layer listing, two-way selection, Tab/F6/arrow/multi-select, drag & Alt+Up/Down reorder with undo, slide/driver sync, and Edit > Select > All/Objects passed")
+    finally:
+        w.close()
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -9486,6 +9705,7 @@ def main() -> int:
         check_rail_and_sorter_context_menu(binary, client, sock, capture_dir, tmp)
         check_format_painter(binary, client, sock, capture_dir, tmp)
         check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
+        check_selection_pane(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
