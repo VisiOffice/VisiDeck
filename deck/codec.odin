@@ -768,6 +768,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 		free_masters(&deck.masters, alloc)
 		free_header_footer(deck.footer, alloc)
 		delete(deck.guides)
+		free_unknown_sections(&deck.unknown_sections, alloc)
 		delete(deck.shape_ids)
 		delete(deck.retired_ids)
 		deck.retired_ids = nil
@@ -784,6 +785,9 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 			delete(slide.notes.text, alloc)
 			delete(slide.title_name, alloc)
 			delete(slide.body_name, alloc)
+			delete(slide.unknown_ext, alloc)
+			delete(slide.title_ext, alloc)
+			delete(slide.body_ext, alloc)
 		}
 		clear_history(deck)
 		clear_all_redo(deck)

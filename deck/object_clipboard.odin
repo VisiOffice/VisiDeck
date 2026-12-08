@@ -114,6 +114,7 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 				locked       = s.title_meta.locked,
 				name         = tn,
 				hidden       = s.title_meta.hidden,
+				unknown_ext  = s.title_ext,
 			}
 			tb.field.rect = rect
 			tb.field.info.role = ROLE_TEXT_BOX
@@ -130,6 +131,7 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 				locked       = s.body_meta.locked,
 				name         = bn,
 				hidden       = s.body_meta.hidden,
+				unknown_ext  = s.body_ext,
 			}
 			tb.field.rect = rect
 			tb.field.info.role = ROLE_TEXT_BOX
@@ -146,8 +148,9 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 					outline = color_transparent(),
 					image   = ph.image,
 					locked  = ph.locked,
-					name    = ph.name,
-					hidden  = ph.hidden,
+					name        = ph.name,
+					hidden      = ph.hidden,
+					unknown_ext = ph.unknown_ext,
 				}
 				if _, err := append(&dst.shapes, sh); err != nil { return nil, .Alloc_Failed }
 			} else {
@@ -160,6 +163,7 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 					locked       = ph.locked,
 					name         = ph.name,
 					hidden       = ph.hidden,
+					unknown_ext  = ph.unknown_ext,
 				}
 				tb.field.rect = rect
 				tb.field.info.role = ROLE_TEXT_BOX
@@ -225,8 +229,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 			copy_box.locked = false
 			copy_box.field.info = {id = item.id, role = ROLE_TEXT_BOX}
 			if !remap_object_fonts(&src.fonts, &table, &copy_box.field.format) {
-				free_format(copy_box.field.format)
-				delete(copy_box.field.text, d.allocator)
+				free_text_box(copy_box, d.allocator)
 				return 0, .Invalid_Text
 			}
 			item.box, item.is_box = copy_box, true

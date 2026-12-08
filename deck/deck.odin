@@ -141,6 +141,9 @@ Slide :: struct {
 	body_meta:           Placeholder_Meta,
 	title_name:          []u8,
 	body_name:           []u8,
+	unknown_ext:         []u8,
+	title_ext:           []u8,
+	body_ext:            []u8,
 	extra_placeholders:  [dynamic]Slide_Placeholder,
 	shapes:              [dynamic]Shape,
 	id:                  Slide_Id,
@@ -299,10 +302,11 @@ Deck :: struct {
 	theme:        Theme,
 	masters:      [dynamic]Master,
 	footer:       Header_Footer,
-	guides:       [dynamic]Guide,
-	grid_spacing: i32,
-	slide_width:  i32,
-	slide_height: i32,
+	guides:           [dynamic]Guide,
+	grid_spacing:     i32,
+	slide_width:      i32,
+	slide_height:     i32,
+	unknown_sections: [dynamic]Unknown_Section,
 	fonts:        Font_Table,
 	pictures:     [dynamic]Picture,
 	shape_cursor: u64,
@@ -452,6 +456,7 @@ destroy :: proc(deck: ^Deck) {
 	free_masters(&deck.masters, deck.allocator)
 	free_header_footer(deck.footer, deck.allocator)
 	delete(deck.guides)
+	free_unknown_sections(&deck.unknown_sections, deck.allocator)
 	delete(deck.shape_ids)
 	delete(deck.retired_ids)
 	for &slide in deck.slides {
@@ -467,6 +472,9 @@ destroy :: proc(deck: ^Deck) {
 		delete(slide.notes.text, deck.allocator)
 		delete(slide.title_name, deck.allocator)
 		delete(slide.body_name, deck.allocator)
+		delete(slide.unknown_ext, deck.allocator)
+		delete(slide.title_ext, deck.allocator)
+		delete(slide.body_ext, deck.allocator)
 	}
 	clear_history(deck)
 	delete(deck.deleted)
@@ -1029,6 +1037,24 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		}
 		body_name = bn
 	}
+	slide_ext, slide_ext_err := clone_bytes(from.unknown_ext, deck.allocator)
+	title_ext, title_ext_err := clone_bytes(from.title_ext, deck.allocator)
+	body_ext, body_ext_err := clone_bytes(from.body_ext, deck.allocator)
+	if slide_ext_err != .None || title_ext_err != .None || body_ext_err != .None {
+		delete(slide_ext, deck.allocator)
+		delete(title_ext, deck.allocator)
+		delete(body_ext, deck.allocator)
+		delete(title_name, deck.allocator)
+		delete(body_name, deck.allocator)
+		free_text_boxes(&extras, deck.allocator)
+		for prior in extra_phs { free_slide_placeholder(prior, deck.allocator) }
+		delete(extra_phs)
+		free_header_footer(cloned_footer, deck.allocator)
+		for f in formats { free_format(f) }
+		for prior in shapes { free_shape(prior, deck.allocator) }
+		delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+		return {}, .Alloc_Failed
+	}
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
@@ -1047,6 +1073,9 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		body_meta           = from.body_meta,
 		title_name          = title_name,
 		body_name           = body_name,
+		unknown_ext         = slide_ext,
+		title_ext           = title_ext,
+		body_ext            = body_ext,
 		extra_placeholders  = extra_phs,
 		title               = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, format = formats[0], text = title, rect = from.title.rect},
 		body                = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, format = formats[1], text = body, rect = from.body.rect},
@@ -1441,8 +1470,7 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 			// Keep its ID reserved; recycle the inventory slot on the next insert.
 			if entry := deck.redo[i]; entry.kind == .Layer_Edit && entry.layer.from<0 {
 				if b := text_box(slide_by_id(deck, entry.layer.slide), entry.object); b != nil && !b.live {
-					free_format(b.field.format)
-					delete(b.field.text, deck.allocator)
+					free_text_box(b^, deck.allocator)
 					b^={}
 				}
 			}

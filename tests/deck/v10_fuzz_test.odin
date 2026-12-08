@@ -123,7 +123,7 @@ test_v10_section_tags_critical_ancillary_duplicates_missing :: proc(t: ^testing.
 	open_deck(t, &f)
 	defer deck.destroy(&f.d)
 
-	// 1. Unknown ancillary section (lowercase first byte) is skipped cleanly!
+	// 1. Unknown ancillary section (lowercase first byte) is accepted and preserved verbatim on re-save!
 	anc_payload := [?]u8{0xde, 0xad, 0xbe, 0xef, 1, 2, 3}
 	with_anc := insert_section(small, {'x', 'e', 'x', 't'}, anc_payload[:])
 	defer delete(with_anc)
@@ -131,7 +131,7 @@ test_v10_section_tags_critical_ancillary_duplicates_missing :: proc(t: ^testing.
 	testing.expect_value(t, deck.load(&loaded, with_anc), deck.Codec_Error.None)
 	resaved, rerr := deck.save(&loaded)
 	testing.expect_value(t, rerr, deck.Codec_Error.None)
-	testing.expect_value(t, string(resaved), string(small))
+	testing.expect_value(t, string(resaved), string(with_anc))
 	delete(resaved)
 	deck.destroy(&loaded)
 
@@ -208,12 +208,16 @@ test_v10_ext_block_unknown_critical_and_ancillary_and_corrupt :: proc(t: ^testin
 		return replace_section(base, deck.TAG_MSTR, new_mstr)
 	}
 
-	// Non-critical unknown sub-tag (0x33, len 2, payload {0xAA, 0xBB}) -> accepted & skipped!
+	// Non-critical unknown sub-tag (0x33, len 2, payload {0xAA, 0xBB}) -> accepted & preserved verbatim on re-save!
 	ok_ext := [?]u8{0x33, 2, 0, 0xAA, 0xBB}
 	doc_ok := make_master_ext(small, mstr_payload, ok_ext[:])
 	defer delete(doc_ok)
 	loaded: deck.Deck
 	testing.expect_value(t, deck.load(&loaded, doc_ok), deck.Codec_Error.None)
+	resaved_ext, rerr_ext := deck.save(&loaded)
+	testing.expect_value(t, rerr_ext, deck.Codec_Error.None)
+	testing.expect_value(t, string(resaved_ext), string(doc_ok))
+	delete(resaved_ext)
 	deck.destroy(&loaded)
 
 	// Critical unknown sub-tag (0x81, len 1, payload {0x01}) -> .Unsupported_Version!

@@ -14,6 +14,7 @@ Text_Box :: struct {
 	locked:       bool,
 	name:         Name_Text,
 	hidden:       bool,
+	unknown_ext:  []u8,
 }
 
 box_points :: proc(b: ^Text_Box) -> u16 {
@@ -93,10 +94,15 @@ put_layer :: proc(s: ^Slide, id: dagda.Object_Id, from, to: int) {
 	}
 }
 
+free_text_box :: proc(box: Text_Box, alloc: mem.Allocator) {
+	free_format(box.field.format)
+	delete(box.field.text, alloc)
+	delete(box.unknown_ext, alloc)
+}
+
 free_text_boxes :: proc(s: ^Slide, alloc: mem.Allocator) {
 	for box in s.boxes {
-		free_format(box.field.format)
-		delete(box.field.text, alloc)
+		free_text_box(box, alloc)
 	}
 	delete(s.boxes)
 	delete(s.layers)
@@ -104,22 +110,28 @@ free_text_boxes :: proc(s: ^Slide, alloc: mem.Allocator) {
 
 clone_box :: proc(source: ^Text_Box, alloc: mem.Allocator) -> (box: Text_Box, err: Error) {
 	box = source^
+	box.field.text = nil
+	box.field.format = {}
+	box.unknown_ext = nil
 	box.field.text = clone_text(string(source.field.text), alloc) or_return
 	f, e := clone_format(source.field.format, alloc)
 	if e != .None { delete(box.field.text, alloc); return {}, e }
 	box.field.format = f
+	ext, eerr := clone_bytes(source.unknown_ext, alloc)
+	if eerr != .None { free_format(box.field.format); delete(box.field.text, alloc); return {}, eerr }
+	box.unknown_ext = ext
 	return
 }
 
 object_hash :: proc(s: ^Slide) -> u64 {
 	h := shape_list_hash(s.shapes[:])
-	h = (h ~ text_hash(s.title_name) ~ text_hash(s.body_name)) * 1099511628211
+	h = (h ~ text_hash(s.title_name) ~ text_hash(s.body_name) ~ text_hash(s.unknown_ext) ~ text_hash(s.title_ext) ~ text_hash(s.body_ext)) * 1099511628211
 	for i in 0..<layer_count(s) {
 		id := layer_id(s, i)
 		h = (h ~ u64(id))*1099511628211
 		if b := text_box(s, id); b != nil {
 			h = (h ~ field_hash(&b.field) ~ u64(b.default_size) ~ body_props_hash(b.body_props))*1099511628211
-			h = (h ~ u64(b.locked ? 1 : 0) ~ (u64(b.hidden ? 1 : 0) << 1) ~ text_hash(b.name.bytes[:b.name.length]))*1099511628211
+			h = (h ~ u64(b.locked ? 1 : 0) ~ (u64(b.hidden ? 1 : 0) << 1) ~ text_hash(b.name.bytes[:b.name.length]) ~ text_hash(b.unknown_ext))*1099511628211
 			for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) {
 				h = (h ~ u64(u32(v)))*1099511628211
 			}
@@ -129,7 +141,7 @@ object_hash :: proc(s: ^Slide) -> u64 {
 		h = (h ~ u64(ph.field.info.id) ~ u64(ph.kind) ~ (u64(ph.index) << 8))*1099511628211
 		h = (h ~ field_hash(&ph.field) ~ body_props_hash(ph.body_props))*1099511628211
 		h = (h ~ u64(ph.has_rect ? 1 : 0) ~ (u64(ph.locked ? 1 : 0) << 1) ~ (u64(ph.has_image ? 1 : 0) << 2) ~ (u64(ph.hidden ? 1 : 0) << 3))*1099511628211
-		h = (h ~ u64(ph.layer_anchor) ~ text_hash(ph.name.bytes[:ph.name.length]))*1099511628211
+		h = (h ~ u64(ph.layer_anchor) ~ text_hash(ph.name.bytes[:ph.name.length]) ~ text_hash(ph.unknown_ext))*1099511628211
 		for v in ([4]i32{ph.field.rect.x, ph.field.rect.y, ph.field.rect.width, ph.field.rect.height}) {
 			h = (h ~ u64(u32(v)))*1099511628211
 		}
@@ -165,7 +177,7 @@ insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor,
 		box = cloned
 	}
 	if !prepare_layers(s, d.allocator, 1) {
-		free_format(box.field.format); delete(box.field.text, d.allocator)
+		free_text_box(box, d.allocator)
 		return 0, .Alloc_Failed
 	}
 	id := fresh_shape_id(d)

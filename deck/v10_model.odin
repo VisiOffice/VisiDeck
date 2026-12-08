@@ -264,18 +264,20 @@ Master_Placeholder :: struct {
 	body_props:  Text_Body_Props,
 	levels:      Text_Style_List,
 	prompt_text: []u8,
+	unknown_ext: []u8,
 }
 
 Layout_Placeholder :: struct {
-	id:         dagda.Object_Id,
-	revision:   dagda.Revision,
-	kind:       Placeholder_Type,
-	index:      u32,
-	locked:     bool,
-	has_rect:   bool,
-	rect:       Box_Rect,
-	body_props: Text_Body_Props,
-	levels:     Text_Style_List,
+	id:          dagda.Object_Id,
+	revision:    dagda.Revision,
+	kind:        Placeholder_Type,
+	index:       u32,
+	locked:      bool,
+	has_rect:    bool,
+	rect:        Box_Rect,
+	body_props:  Text_Body_Props,
+	levels:      Text_Style_List,
+	unknown_ext: []u8,
 }
 
 Slide_Placeholder :: struct {
@@ -290,6 +292,7 @@ Slide_Placeholder :: struct {
 	name:         Name_Text,
 	hidden:       bool,
 	layer_anchor: dagda.Object_Id,
+	unknown_ext:  []u8,
 }
 
 Placeholder_Meta :: struct {
@@ -300,6 +303,11 @@ Placeholder_Meta :: struct {
 	body_props: Text_Body_Props,
 	locked:     bool,
 	hidden:     bool,
+}
+
+Unknown_Section :: struct {
+	tag:     [4]u8,
+	payload: []u8,
 }
 
 Layout :: struct {
@@ -313,6 +321,7 @@ Layout :: struct {
 	background:             Background,
 	placeholders:           [dynamic]Layout_Placeholder,
 	art:                    [dynamic]Art_Object,
+	unknown_ext:            []u8,
 }
 
 Master :: struct {
@@ -331,6 +340,7 @@ Master :: struct {
 	placeholders: [dynamic]Master_Placeholder,
 	art:          [dynamic]Art_Object,
 	layouts:      [dynamic]Layout,
+	unknown_ext:  []u8,
 }
 
 // --- Name helpers ---
@@ -685,18 +695,42 @@ body_props_hash :: proc(bp: Text_Body_Props) -> u64 {
 	return h
 }
 
+clone_bytes :: proc(src: []u8, alloc: mem.Allocator) -> (out: []u8, err: Error) {
+	if len(src) == 0 { return nil, .None }
+	buf, aerr := make([]u8, len(src), alloc)
+	if aerr != nil { return nil, .Alloc_Failed }
+	copy(buf, src)
+	return buf, .None
+}
+
+free_unknown_sections :: proc(secs: ^[dynamic]Unknown_Section, alloc: mem.Allocator) {
+	for s in secs^ {
+		delete(s.payload, alloc)
+	}
+	delete(secs^)
+	secs^ = nil
+}
+
 free_shape :: proc(sh: Shape, alloc: mem.Allocator) {
 	if sh.has_text {
 		free_shape_text(sh.text, alloc)
 	}
+	delete(sh.unknown_ext, alloc)
 }
 
 clone_shape :: proc(sh: Shape, alloc: mem.Allocator) -> (out: Shape, err: Error) {
 	out = sh
 	out.text = {}
+	out.unknown_ext = nil
 	if sh.has_text {
 		out.text = clone_shape_text(sh.text, alloc) or_return
 	}
+	ext, eerr := clone_bytes(sh.unknown_ext, alloc)
+	if eerr != .None {
+		if out.has_text { free_shape_text(out.text, alloc) }
+		return {}, eerr
+	}
+	out.unknown_ext = ext
 	return out, .None
 }
 
@@ -706,6 +740,7 @@ shape_equal :: proc(a, b: Shape, ignore_revision := false) -> bool {
 	   a.outline_width != b.outline_width || a.corner_radius != b.corner_radius ||
 	   a.line_ends != b.line_ends || a.image != b.image ||
 	   a.locked != b.locked || a.hidden != b.hidden || !name_equal(a.name, b.name) ||
+	   string(a.unknown_ext) != string(b.unknown_ext) ||
 	   a.has_text != b.has_text {
 		return false
 	}
@@ -718,12 +753,14 @@ shape_equal :: proc(a, b: Shape, ignore_revision := false) -> bool {
 free_slide_placeholder :: proc(ph: Slide_Placeholder, alloc: mem.Allocator) {
 	delete(ph.field.text, alloc)
 	free_format(ph.field.format)
+	delete(ph.unknown_ext, alloc)
 }
 
 clone_slide_placeholder :: proc(ph: Slide_Placeholder, alloc: mem.Allocator) -> (out: Slide_Placeholder, err: Error) {
 	out = ph
 	out.field.text = nil
 	out.field.format = {}
+	out.unknown_ext = nil
 	if len(ph.field.text) > 0 {
 		out.field.text = clone_text(string(ph.field.text), alloc) or_return
 	}
@@ -733,6 +770,13 @@ clone_slide_placeholder :: proc(ph: Slide_Placeholder, alloc: mem.Allocator) -> 
 		return {}, fe
 	}
 	out.field.format = f
+	ext, eerr := clone_bytes(ph.unknown_ext, alloc)
+	if eerr != .None {
+		free_format(out.field.format)
+		delete(out.field.text, alloc)
+		return {}, eerr
+	}
+	out.unknown_ext = ext
 	return out, .None
 }
 
@@ -741,21 +785,25 @@ free_art_object :: proc(art: Art_Object, alloc: mem.Allocator) {
 	case .Shape:
 		free_shape(art.shape, alloc)
 	case .Text_Box:
-		free_format(art.box.field.format)
-		delete(art.box.field.text, alloc)
+		free_text_box(art.box, alloc)
 	}
 }
 
 free_master_placeholder :: proc(ph: Master_Placeholder, alloc: mem.Allocator) {
 	delete(ph.prompt_text, alloc)
+	delete(ph.unknown_ext, alloc)
 }
 
 free_layout :: proc(l: Layout, alloc: mem.Allocator) {
+	for ph in l.placeholders {
+		delete(ph.unknown_ext, alloc)
+	}
 	delete(l.placeholders)
 	for art in l.art {
 		free_art_object(art, alloc)
 	}
 	delete(l.art)
+	delete(l.unknown_ext, alloc)
 }
 
 free_master :: proc(m: Master, alloc: mem.Allocator) {
@@ -771,6 +819,7 @@ free_master :: proc(m: Master, alloc: mem.Allocator) {
 		free_layout(l, alloc)
 	}
 	delete(m.layouts)
+	delete(m.unknown_ext, alloc)
 }
 
 free_masters :: proc(masters: ^[dynamic]Master, alloc: mem.Allocator) {

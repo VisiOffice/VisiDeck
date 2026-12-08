@@ -914,3 +914,83 @@ test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&r15, b15), deck.Codec_Error.None)
 	deck.destroy(&r15)
 }
+
+@(test)
+test_v10_unknown_ancillary_sections_and_ext_subtags_preserved :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	// Attach unknown non-critical Ext_Block sub-tags (sub_tag=0x33, len=2, payload={0xAB, 0xCD})
+	// to Master, Layout, Master_Placeholder, Layout_Placeholder, Slide, Title, Shape, and Text_Box,
+	// plus an unknown ancillary section ("xtra") on the deck.
+	raw_sub := [?]u8{0x33, 2, 0, 0xAB, 0xCD}
+	clone_sub :: proc(src: []u8, alloc: ^deck.Deck) -> []u8 {
+		b, _ := deck.clone_bytes(src, alloc.allocator)
+		return b
+	}
+	d.masters[0].unknown_ext = clone_sub(raw_sub[:], &d)
+	d.masters[0].placeholders[0].unknown_ext = clone_sub(raw_sub[:], &d)
+	d.masters[0].layouts[0].unknown_ext = clone_sub(raw_sub[:], &d)
+	d.masters[0].layouts[0].placeholders[0].unknown_ext = clone_sub(raw_sub[:], &d)
+
+	o, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, o[1])
+	s.unknown_ext = clone_sub(raw_sub[:], &d)
+	s.title_ext = clone_sub(raw_sub[:], &d)
+	s.body_ext = clone_sub(raw_sub[:], &d)
+
+	sh_id, sh_err := deck.insert_shape(&d, o[1], {kind = .Rectangle, rect = {100_000, 100_000, 1_000_000, 500_000}, fill = deck.color_from_rgba({10, 20, 30, 255})}, PERSON)
+	testing.expect_value(t, sh_err, deck.Error.None)
+	_, sh, _ := deck.find_shape(&d, sh_id)
+	sh.unknown_ext = clone_sub(raw_sub[:], &d)
+
+	tb_id, tb_err := deck.insert_text_box(&d, o[1], {200_000, 700_000, 1_000_000, 500_000}, PERSON)
+	testing.expect_value(t, tb_err, deck.Error.None)
+	tb := deck.text_box(s, tb_id)
+	tb.unknown_ext = clone_sub(raw_sub[:], &d)
+
+	anc_raw := [?]u8{1, 2, 3, 4, 5}
+	anc_bytes := clone_sub(anc_raw[:], &d)
+	d.unknown_sections.allocator = d.allocator
+	append(&d.unknown_sections, deck.Unknown_Section{tag = {'x', 't', 'r', 'a'}, payload = anc_bytes})
+
+	bytes1, err1 := deck.save(&d)
+	testing.expect_value(t, err1, deck.Codec_Error.None)
+	defer delete(bytes1)
+
+	reloaded: deck.Deck
+	testing.expect_value(t, deck.load(&reloaded, bytes1), deck.Codec_Error.None)
+	defer deck.destroy(&reloaded)
+
+	// Re-save is byte-identical: every unknown ancillary section and ext sub-tag survived!
+	bytes2, err2 := deck.save(&reloaded)
+	testing.expect_value(t, err2, deck.Codec_Error.None)
+	defer delete(bytes2)
+	testing.expect_value(t, string(bytes2), string(bytes1))
+
+	testing.expect_value(t, len(reloaded.unknown_sections), 1)
+	testing.expect_value(t, reloaded.unknown_sections[0].tag, [4]u8{'x', 't', 'r', 'a'})
+	testing.expect_value(t, string(reloaded.unknown_sections[0].payload), string(anc_raw[:]))
+	testing.expect_value(t, string(reloaded.masters[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(reloaded.masters[0].placeholders[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(reloaded.masters[0].layouts[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(reloaded.masters[0].layouts[0].placeholders[0].unknown_ext), string(raw_sub[:]))
+
+	o2, _ := deck.slide_order(&reloaded)
+	rs := deck.slide_by_id(&reloaded, o2[1])
+	testing.expect_value(t, string(rs.unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(rs.title_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(rs.body_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(rs.shapes[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(rs.boxes[0].unknown_ext), string(raw_sub[:]))
+
+	// Duplicate slide & undo/redo cleanly preserve and free unknown_ext without leaking.
+	dup_snap, derr := deck.duplicate_slide(&reloaded, o2[1], PERSON)
+	testing.expect_value(t, derr, deck.Error.None)
+	dup := deck.slide_by_id(&reloaded, dup_snap.slide)
+	testing.expect_value(t, string(dup.unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(dup.shapes[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, string(dup.boxes[0].unknown_ext), string(raw_sub[:]))
+	testing.expect_value(t, deck.undo(&reloaded, PERSON).err, deck.Error.None)
+}

@@ -249,8 +249,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 				break
 			}
 			if !remap_format_fonts(&src.fonts, &table, &cloned.field.format) {
-				free_format(cloned.field.format)
-				delete(cloned.field.text, d.allocator)
+				free_text_box(cloned, d.allocator)
 				ok = false
 				fail_err = .Invalid_Text
 				break
@@ -371,6 +370,30 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		body_name = bn
 	}
 
+	slide_ext, slide_ext_err := clone_bytes(from.unknown_ext, d.allocator)
+	title_ext, title_ext_err := clone_bytes(from.title_ext, d.allocator)
+	body_ext, body_ext_err := clone_bytes(from.body_ext, d.allocator)
+	if slide_ext_err != .None || title_ext_err != .None || body_ext_err != .None {
+		delete(slide_ext, d.allocator)
+		delete(title_ext, d.allocator)
+		delete(body_ext, d.allocator)
+		delete(title_name, d.allocator)
+		delete(body_name, d.allocator)
+		for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
+		resize(&d.pictures, pic_count)
+		free_text_boxes(&extras, d.allocator)
+		for prior in extra_phs { free_slide_placeholder(prior, d.allocator) }
+		delete(extra_phs)
+		for prior in shapes { free_shape(prior, d.allocator) }
+		delete(shapes)
+		free_header_footer(cloned_footer, d.allocator)
+		for f in formats { free_format(f) }
+		delete(title, d.allocator)
+		delete(body, d.allocator)
+		delete(notes, d.allocator)
+		return {}, .Alloc_Failed
+	}
+
 	// Nothing below can fail.
 	dest_layout_id, dest_preset := match_destination_layout(d, src, from)
 	d.fonts = table
@@ -391,6 +414,9 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		body_meta           = from.body_meta,
 		title_name          = title_name,
 		body_name           = body_name,
+		unknown_ext         = slide_ext,
+		title_ext           = title_ext,
+		body_ext            = body_ext,
 		extra_placeholders  = extra_phs,
 		title               = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = d.revision, format = formats[0], text = title, rect = from.title.rect},
 		body                = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = d.revision, format = formats[1], text = body, rect = from.body.rect},

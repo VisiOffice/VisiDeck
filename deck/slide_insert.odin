@@ -119,6 +119,9 @@ free_removed_slide :: proc(deck: ^Deck, slide: Slide) {
 	delete(slide.notes.text, deck.allocator)
 	delete(slide.title_name, deck.allocator)
 	delete(slide.body_name, deck.allocator)
+	delete(slide.unknown_ext, deck.allocator)
+	delete(slide.title_ext, deck.allocator)
+	delete(slide.body_ext, deck.allocator)
 }
 
 undo_insert :: proc(d: ^Deck, index: int, actor: Actor) -> Undo_Result {

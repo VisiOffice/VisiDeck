@@ -115,7 +115,7 @@ end-4   4     crc32: u32 (IEEE CRC-32 of bytes 0 .. end-4)
 ```
 
 **Section rules & unknown-data skipping**:
-- **Criticality**: `tag[0]` in `'A'..'Z'` is **critical** (unknown tag → `.Unsupported_Version`). `tag[0]` in `'a'..'z'` is **ancillary/optional** (unknown tag: verify `length <= remaining` and skip `length` bytes). Any other `tag` byte → `.Corrupt`.
+- **Criticality**: `tag[0]` in `'A'..'Z'` is **critical** (unknown tag → `.Unsupported_Version`). `tag[0]` in `'a'..'z'` is **ancillary/optional** (unknown tag: verify `length <= remaining`, preserve verbatim in memory, and re-emit after known sections on save). Any other `tag` byte → `.Corrupt`.
 - **Uniqueness & requirements**: Each known tag appears at most once (duplicate → `.Corrupt`). `MSTR` and `SLDS` are required (missing → `.Corrupt`). Empty optional sections (`SLSZ` when 16:9, `FONT`, `HDRF`, `gude`, `ASET`) are omitted on write.
 - **Canonical write order**: `SLSZ` → `FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`. Readers accept any order by indexing sections in pass 1 (framing + CRC) and validating semantically in pass 2 (`SLSZ` → `FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`).
 
@@ -124,7 +124,7 @@ Every major record (`Master`, `Layout`, `Master_Placeholder`, `Layout_Placeholde
 ```
 4  byte_len: u32 (must be > 0)
    entries repeated until exact byte_len consumed:
-     1  sub_tag: u8 (bit 7 = 1 critical → Unsupported_Version if unknown; bit 7 = 0 skippable; 0x00 invalid)
+     1  sub_tag: u8 (bit 7 = 1 critical → Unsupported_Version if unknown; bit 7 = 0 non-critical, preserved verbatim on re-save; 0x00 invalid)
      2  sub_len: u16
      n  payload[sub_len]
 ```

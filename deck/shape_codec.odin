@@ -274,6 +274,7 @@ shape_list_hash :: proc(shapes: []Shape) -> u64 {
 		mix(&h, u64(u32(sh.outline_width)))
 		mix(&h, u64(u32(sh.corner_radius)))
 		mix(&h, text_hash(sh.name.bytes[:sh.name.length]))
+		mix(&h, text_hash(sh.unknown_ext))
 		img := sh.image
 		mix(&h, text_hash(img[:]))
 		if sh.has_text {

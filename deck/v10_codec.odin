@@ -268,8 +268,23 @@ slide_wire_objects :: proc(s: ^Slide, out: ^[MAX_LAYERS]Wire_Obj) -> int {
 // --- Sizing helpers ---
 
 @(private = "file")
-ext_object_size :: proc(name: Name_Text, hidden: bool) -> (size: u64, has_ext: bool) {
-	payload: u64
+ext_raw_size :: proc(unknown_ext: []u8) -> (size: u64, has_ext: bool) {
+	if len(unknown_ext) == 0 {
+		return 0, false
+	}
+	return 4 + u64(len(unknown_ext)), true
+}
+
+@(private = "file")
+write_ext_raw :: proc(dst: []u8, at: int, unknown_ext: []u8) -> int {
+	if len(unknown_ext) == 0 { return at }
+	p := put_u32(dst, at, u32(len(unknown_ext)))
+	return p + copy(dst[p:], unknown_ext)
+}
+
+@(private = "file")
+ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil) -> (size: u64, has_ext: bool) {
+	payload := u64(len(unknown_ext))
 	if name.length > 0 {
 		payload += 3 + u64(name.length)
 	}
@@ -283,8 +298,8 @@ ext_object_size :: proc(name: Name_Text, hidden: bool) -> (size: u64, has_ext: b
 }
 
 @(private = "file")
-write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool) -> int {
-	sz, has := ext_object_size(name, hidden)
+write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unknown_ext: []u8 = nil) -> int {
+	sz, has := ext_object_size(name, hidden, unknown_ext)
 	if !has { return at }
 	n := name
 	p := put_u32(dst, at, u32(sz - 4))
@@ -298,6 +313,9 @@ write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool) -> i
 		p = put_u16(dst, p + 1, 1)
 		dst[p] = 1
 		p += 1
+	}
+	if len(unknown_ext) > 0 {
+		p += copy(dst[p:], unknown_ext)
 	}
 	return p
 }
@@ -379,7 +397,7 @@ v10_shape_size :: proc(sh: ^Shape) -> (u64, Codec_Error) {
 		n += 2 + v10_body_props_size(sh.text.body_props) + 4 + u64(len(sh.text.text))
 		n += v10_formatting_size(sh.text.format)
 	}
-	ext_sz, _ := ext_object_size(sh.name, sh.hidden)
+	ext_sz, _ := ext_object_size(sh.name, sh.hidden, sh.unknown_ext)
 	n += ext_sz
 	return n, .None
 }
@@ -389,7 +407,7 @@ v10_text_box_size :: proc(b: ^Text_Box) -> (u64, Codec_Error) {
 	if u64(len(b.field.text)) > u64(max(u32)) { return 0, .Text_Too_Long }
 	// obj_tag(1) + id(8) + flags(1) + rect(16) + default_size(2) + body_props + text_len(4) + text + fmt + ext
 	n: u64 = 32 + v10_body_props_size(b.body_props) + u64(len(b.field.text)) + v10_formatting_size(b.field.format)
-	ext_sz, _ := ext_object_size(b.name, b.hidden)
+	ext_sz, _ := ext_object_size(b.name, b.hidden, b.unknown_ext)
 	n += ext_sz
 	return n, .None
 }
@@ -403,13 +421,14 @@ v10_placeholder_size :: proc(
 	has_image: bool,
 	name: Name_Text,
 	hidden: bool,
+	unknown_ext: []u8 = nil,
 ) -> (u64, Codec_Error) {
 	if u64(len(text)) > u64(max(u32)) { return 0, .Text_Too_Long }
 	// obj_tag(1) + id(8) + kind(1) + flags(1) + index(4) + opt rect(16) + body_props + opt image(32) + text_len(4) + text + fmt + ext
 	n: u64 = 19 + v10_body_props_size(body_props) + u64(len(text)) + v10_formatting_size(format)
 	if has_rect { n += 16 }
 	if has_image { n += 32 }
-	ext_sz, _ := ext_object_size(name, hidden)
+	ext_sz, _ := ext_object_size(name, hidden, unknown_ext)
 	n += ext_sz
 	return n, .None
 }
@@ -447,6 +466,8 @@ v10_master_size :: proc(m: ^Master) -> (n: u64, err: Codec_Error) {
 			if u64(len(ph.prompt_text)) > u64(max(u32)) { return 0, .Text_Too_Long }
 			n += 4 + u64(len(ph.prompt_text))
 		}
+		mph_ext_sz, _ := ext_raw_size(ph.unknown_ext)
+		n += mph_ext_sz
 	}
 	if len(m.art) > MAX_ART_OBJECTS { return 0, .Document_Too_Large }
 	art_sz := v10_art_list_size(m.art[:]) or_return
@@ -461,12 +482,17 @@ v10_master_size :: proc(m: ^Master) -> (n: u64, err: Codec_Error) {
 		if len(l.placeholders) > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 		for &lph in l.placeholders {
 			// id(8) + kind(1) + flags(1) + index(4) = 14
-			n += 14 + (lph.has_rect ? 16 : 0) + v10_body_props_size(lph.body_props) + v10_text_style_list_size(lph.levels)
+			lph_ext_sz, _ := ext_raw_size(lph.unknown_ext)
+			n += 14 + (lph.has_rect ? 16 : 0) + v10_body_props_size(lph.body_props) + v10_text_style_list_size(lph.levels) + lph_ext_sz
 		}
 		if len(l.art) > MAX_ART_OBJECTS { return 0, .Document_Too_Large }
 		lart_sz := v10_art_list_size(l.art[:]) or_return
 		n += lart_sz
+		lext_sz, _ := ext_raw_size(l.unknown_ext)
+		n += lext_sz
 	}
+	mext_sz, _ := ext_raw_size(m.unknown_ext)
+	n += mext_sz
 	return n, .None
 }
 
@@ -489,20 +515,20 @@ v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
 			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			tn, ok := name_from_string(string(s.title_name))
 			if !ok { return 0, .Invalid_Text }
-			sz := v10_placeholder_size(s.title.text, s.title.format, s.title_meta.has_rect, s.title_meta.body_props, false, tn, s.title_meta.hidden) or_return
+			sz := v10_placeholder_size(s.title.text, s.title.format, s.title_meta.has_rect, s.title_meta.body_props, false, tn, s.title_meta.hidden, s.title_ext) or_return
 			n += sz
 		case .Body:
 			ph_n += 1
 			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			bn, ok := name_from_string(string(s.body_name))
 			if !ok { return 0, .Invalid_Text }
-			sz := v10_placeholder_size(s.body.text, s.body.format, s.body_meta.has_rect, s.body_meta.body_props, false, bn, s.body_meta.hidden) or_return
+			sz := v10_placeholder_size(s.body.text, s.body.format, s.body_meta.has_rect, s.body_meta.body_props, false, bn, s.body_meta.hidden, s.body_ext) or_return
 			n += sz
 		case .Extra_PH:
 			ph_n += 1
 			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			ph := &s.extra_placeholders[obj.index]
-			sz := v10_placeholder_size(ph.field.text, ph.field.format, ph.has_rect, ph.body_props, ph.has_image, ph.name, ph.hidden) or_return
+			sz := v10_placeholder_size(ph.field.text, ph.field.format, ph.has_rect, ph.body_props, ph.has_image, ph.name, ph.hidden, ph.unknown_ext) or_return
 			n += sz
 		case .Shape:
 			obj_n += 1
@@ -516,6 +542,8 @@ v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
 			n += sz
 		}
 	}
+	sext_sz, _ := ext_raw_size(s.unknown_ext)
+	n += sext_sz
 	return n, .None
 }
 
@@ -611,6 +639,10 @@ v10_compute_sizes :: proc(d: ^Deck, used: map[Image_Hash]bool, defer_validation 
 	total += 8 + sz.slds_payload
 	if sz.has_gude { total += 8 + sz.gude_payload }
 	if sz.has_aset { total += 8 + sz.aset_payload }
+	for usec in d.unknown_sections {
+		if u64(len(usec.payload)) > u64(max(u32)) { return {}, .Document_Too_Large }
+		total += 8 + u64(len(usec.payload))
+	}
 	if total > u64(max(int)) { return {}, .Document_Too_Large }
 	sz.total = total
 	return sz, .None
@@ -812,7 +844,7 @@ write_header_footer :: proc(dst: []u8, at: int, hf: Header_Footer) -> int {
 
 @(private = "file")
 write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
-	_, has_ext := ext_object_size(sh.name, sh.hidden)
+	_, has_ext := ext_object_size(sh.name, sh.hidden, sh.unknown_ext)
 	has_text_fmt := sh.has_text && v10_formatting_has_data(sh.text.format)
 	flags: u8 = 0
 	if sh.locked { flags |= SHAPE_FLAG_LOCKED }
@@ -843,14 +875,14 @@ write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
 		}
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, sh.name, sh.hidden)
+		p = write_ext_object(dst, p, sh.name, sh.hidden, sh.unknown_ext)
 	}
 	return p
 }
 
 @(private = "file")
 write_v10_text_box :: proc(dst: []u8, at: int, b: ^Text_Box) -> int {
-	_, has_ext := ext_object_size(b.name, b.hidden)
+	_, has_ext := ext_object_size(b.name, b.hidden, b.unknown_ext)
 	has_fmt := v10_formatting_has_data(b.field.format)
 	flags: u8 = 0
 	if b.locked { flags |= TBOX_FLAG_LOCKED }
@@ -868,7 +900,7 @@ write_v10_text_box :: proc(dst: []u8, at: int, b: ^Text_Box) -> int {
 		p = write_v10_formatting(dst, p, b.field.format)
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, b.name, b.hidden)
+		p = write_ext_object(dst, p, b.name, b.hidden, b.unknown_ext)
 	}
 	return p
 }
@@ -890,8 +922,9 @@ write_v10_placeholder :: proc(
 	format: Formatting,
 	name: Name_Text,
 	hidden: bool,
+	unknown_ext: []u8 = nil,
 ) -> int {
-	_, has_ext := ext_object_size(name, hidden)
+	_, has_ext := ext_object_size(name, hidden, unknown_ext)
 	has_fmt := v10_formatting_has_data(format)
 	flags: u8 = 0
 	if locked { flags |= SPH_FLAG_LOCKED }
@@ -918,7 +951,7 @@ write_v10_placeholder :: proc(
 		p = write_v10_formatting(dst, p, format)
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, name, hidden)
+		p = write_ext_object(dst, p, name, hidden, unknown_ext)
 	}
 	return p
 }
@@ -941,7 +974,7 @@ write_art_list :: proc(dst: []u8, at: int, art: []Art_Object) -> int {
 @(private = "file")
 write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 	p := put_u64(dst, at, u64(m.id))
-	dst[p] = 0 // flags (no ext)
+	dst[p] = len(m.unknown_ext) > 0 ? MSTR_FLAG_EXT : 0
 	dst[p + 1] = m.theme_hint
 	p = write_utf8_short(dst, p + 2, m.name)
 	for c in m.colors {
@@ -967,6 +1000,7 @@ write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 		flags: u8 = 0
 		if ph.locked { flags |= MPH_FLAG_LOCKED }
 		if ph.has_prompt { flags |= MPH_FLAG_HAS_PROMPT }
+		if len(ph.unknown_ext) > 0 { flags |= MPH_FLAG_EXT }
 		dst[p + 1] = flags
 		p = put_u32(dst, p + 2, ph.index)
 		p = write_rect(dst, p, ph.rect)
@@ -974,6 +1008,9 @@ write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 		p = write_text_style_list(dst, p, ph.levels)
 		if ph.has_prompt {
 			p = write_utf8_long(dst, p, ph.prompt_text)
+		}
+		if len(ph.unknown_ext) > 0 {
+			p = write_ext_raw(dst, p, ph.unknown_ext)
 		}
 	}
 
@@ -987,6 +1024,7 @@ write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 		lflags: u8 = 0
 		if l.show_master_shapes { lflags |= LAYOUT_FLAG_SHOW_MASTER_SHAPES }
 		if l.has_color_map_override { lflags |= LAYOUT_FLAG_HAS_COLOR_MAP_OVR }
+		if len(l.unknown_ext) > 0 { lflags |= LAYOUT_FLAG_EXT }
 		dst[p + 1] = lflags
 		p = write_utf8_short(dst, p + 2, l.name)
 		if l.has_color_map_override {
@@ -1004,6 +1042,7 @@ write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 			phflags: u8 = 0
 			if lph.locked { phflags |= LPH_FLAG_LOCKED }
 			if lph.has_rect { phflags |= LPH_FLAG_HAS_RECT }
+			if len(lph.unknown_ext) > 0 { phflags |= LPH_FLAG_EXT }
 			dst[p + 1] = phflags
 			p = put_u32(dst, p + 2, lph.index)
 			if lph.has_rect {
@@ -1011,8 +1050,17 @@ write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
 			}
 			p = write_body_props(dst, p, lph.body_props)
 			p = write_text_style_list(dst, p, lph.levels)
+			if len(lph.unknown_ext) > 0 {
+				p = write_ext_raw(dst, p, lph.unknown_ext)
+			}
 		}
 		p = write_art_list(dst, p, l.art[:])
+		if len(l.unknown_ext) > 0 {
+			p = write_ext_raw(dst, p, l.unknown_ext)
+		}
+	}
+	if len(m.unknown_ext) > 0 {
+		p = write_ext_raw(dst, p, m.unknown_ext)
 	}
 	return p
 }
@@ -1025,6 +1073,7 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 	if s.show_master_shapes { flags |= SLIDE_FLAG_SHOW_MASTER_SHAPES }
 	if s.has_footer_override { flags |= SLIDE_FLAG_HAS_FOOTER_OVR }
 	if has_notes_fmt { flags |= SLIDE_FLAG_HAS_NOTES_FMT }
+	if len(s.unknown_ext) > 0 { flags |= SLIDE_FLAG_EXT }
 
 	p := put_u64(dst, at, u64(s.id))
 	p = put_u64(dst, p, u64(s.layout_id))
@@ -1050,7 +1099,7 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 				dst, p, s.title.info.id, s.title_meta.kind, s.title_meta.index,
 				s.title_meta.has_rect, s.title.rect, s.title_meta.body_props,
 				s.title_meta.locked, false, {}, s.title.text, s.title.format,
-				tn, s.title_meta.hidden,
+				tn, s.title_meta.hidden, s.title_ext,
 			)
 		case .Body:
 			bn, _ := name_from_string(string(s.body_name))
@@ -1058,7 +1107,7 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 				dst, p, s.body.info.id, s.body_meta.kind, s.body_meta.index,
 				s.body_meta.has_rect, s.body.rect, s.body_meta.body_props,
 				s.body_meta.locked, false, {}, s.body.text, s.body.format,
-				bn, s.body_meta.hidden,
+				bn, s.body_meta.hidden, s.body_ext,
 			)
 		case .Extra_PH:
 			ph := &s.extra_placeholders[obj.index]
@@ -1066,13 +1115,16 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 				dst, p, ph.field.info.id, ph.kind, ph.index,
 				ph.has_rect, ph.field.rect, ph.body_props,
 				ph.locked, ph.has_image, ph.image, ph.field.text, ph.field.format,
-				ph.name, ph.hidden,
+				ph.name, ph.hidden, ph.unknown_ext,
 			)
 		case .Shape:
 			p = write_v10_shape(dst, p, &s.shapes[obj.index])
 		case .Box:
 			p = write_v10_text_box(dst, p, &s.boxes[obj.index])
 		}
+	}
+	if len(s.unknown_ext) > 0 {
+		p = write_ext_raw(dst, p, s.unknown_ext)
 	}
 	return p
 }
@@ -1158,6 +1210,11 @@ write_v10_document_payload :: proc(d: ^Deck, dst: []u8, used: map[Image_Hash]boo
 			}
 			at += len(destination)
 		}
+	}
+
+	for usec in d.unknown_sections {
+		at = write_section_header(dst, at, usec.tag, u64(len(usec.payload)))
+		at += copy(dst[at:], usec.payload)
 	}
 
 	assert(at + FORMAT_CHECKSUM_SIZE == len(dst))
@@ -1473,40 +1530,64 @@ read_header_footer :: proc(
 }
 
 @(private = "file")
-read_ext_block :: proc(r: ^V10_Reader, allow_object_tags: bool) -> (name: Name_Text, hidden: bool, err: Codec_Error) {
+read_ext_block :: proc(
+	r: ^V10_Reader,
+	allow_object_tags: bool,
+	alloc: mem.Allocator = {},
+	materialize := false,
+) -> (name: Name_Text, hidden: bool, unknown_ext: []u8, err: Codec_Error) {
 	byte_len := r_u32(r) or_return
-	if byte_len == 0 { return {}, false, .Corrupt }
+	if byte_len == 0 { return {}, false, nil, .Corrupt }
 	block := r_bytes(r, u64(byte_len)) or_return
 	er := V10_Reader{data = block}
 	seen_name := false
 	seen_hidden := false
+	unknown_bytes := 0
 	for r_rem(&er) > 0 {
-		if r_rem(&er) < 3 { return {}, false, .Corrupt }
+		if r_rem(&er) < 3 { return {}, false, nil, .Corrupt }
 		sub_tag := r_u8(&er) or_return
 		sub_len := r_u16(&er) or_return
-		if sub_tag == 0x00 { return {}, false, .Corrupt }
-		if int(sub_len) > r_rem(&er) { return {}, false, .Corrupt }
+		if sub_tag == 0x00 { return {}, false, nil, .Corrupt }
+		if int(sub_len) > r_rem(&er) { return {}, false, nil, .Corrupt }
 		payload := r_bytes(&er, u64(sub_len)) or_return
 		if allow_object_tags && sub_tag == EXT_SUBTAG_OBJECT_NAME {
-			if seen_name || sub_len == 0 || sub_len > MAX_NAME_BYTES { return {}, false, .Corrupt }
+			if seen_name || sub_len == 0 || sub_len > MAX_NAME_BYTES { return {}, false, nil, .Corrupt }
 			seen_name = true
 			s := string(payload)
-			if !utf8.valid_string(s) { return {}, false, .Invalid_Text }
+			if !utf8.valid_string(s) { return {}, false, nil, .Invalid_Text }
 			for c in s {
-				if c < 0x20 || c == 0x7F || c == 0xFFFE || c == 0xFFFF { return {}, false, .Corrupt }
+				if c < 0x20 || c == 0x7F || c == 0xFFFE || c == 0xFFFF { return {}, false, nil, .Corrupt }
 			}
 			name.length = u8(sub_len)
 			copy(name.bytes[:], payload)
 		} else if allow_object_tags && sub_tag == EXT_SUBTAG_OBJECT_HIDDEN {
-			if seen_hidden || sub_len != 1 || payload[0] > 1 { return {}, false, .Corrupt }
+			if seen_hidden || sub_len != 1 || payload[0] > 1 { return {}, false, nil, .Corrupt }
 			seen_hidden = true
 			hidden = payload[0] == 1
 		} else if sub_tag & 0x80 != 0 {
-			return {}, false, .Unsupported_Version
+			return {}, false, nil, .Unsupported_Version
+		} else {
+			unknown_bytes += 3 + int(sub_len)
 		}
-		// Unknown non-critical sub-tags (0x01..0x7F) are skipped.
 	}
-	return name, hidden, .None
+	if materialize && unknown_bytes > 0 {
+		buf, aerr := make([]u8, unknown_bytes, alloc)
+		if aerr != nil { return {}, false, nil, .Alloc_Failed }
+		p := 0
+		er2 := V10_Reader{data = block}
+		for r_rem(&er2) > 0 {
+			entry_start := er2.pos
+			sub_tag, _ := r_u8(&er2)
+			sub_len, _ := r_u16(&er2)
+			_, _ = r_bytes(&er2, u64(sub_len))
+			known := allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN)
+			if !known {
+				p += copy(buf[p:], block[entry_start:er2.pos])
+			}
+		}
+		unknown_ext = buf
+	}
+	return name, hidden, unknown_ext, .None
 }
 
 @(private = "file")
@@ -1606,7 +1687,7 @@ read_v10_shape :: proc(
 	}
 
 	if flags & SHAPE_FLAG_EXT != 0 {
-		sh.name, sh.hidden = read_ext_block(r, allow_object_tags = true) or_return
+		sh.name, sh.hidden, sh.unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize) or_return
 	}
 	return sh, .None
 }
@@ -1622,8 +1703,7 @@ read_v10_text_box :: proc(
 	materialize: bool,
 ) -> (box: Text_Box, err: Codec_Error) {
 	defer if err != .None && materialize {
-		free_format(box.field.format)
-		delete(box.field.text, alloc)
+		free_text_box(box, alloc)
 		box = {}
 	}
 
@@ -1644,8 +1724,9 @@ read_v10_text_box :: proc(
 	}
 	name: Name_Text
 	hidden := false
+	unknown_ext: []u8
 	if flags & TBOX_FLAG_EXT != 0 {
-		name, hidden = read_ext_block(r, allow_object_tags = true) or_return
+		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize) or_return
 	}
 
 	box = {
@@ -1661,6 +1742,7 @@ read_v10_text_box :: proc(
 		locked       = (flags & TBOX_FLAG_LOCKED) != 0,
 		name         = name,
 		hidden       = hidden,
+		unknown_ext  = unknown_ext,
 	}
 	if materialize {
 		cloned, cerr := clone_text(string(txt_raw), alloc)
@@ -1720,8 +1802,9 @@ read_v10_slide_placeholder :: proc(
 	}
 	name: Name_Text
 	hidden := false
+	unknown_ext: []u8
 	if flags & SPH_FLAG_EXT != 0 {
-		name, hidden = read_ext_block(r, allow_object_tags = true) or_return
+		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize) or_return
 	}
 
 	ph = {
@@ -1731,15 +1814,16 @@ read_v10_slide_placeholder :: proc(
 			rect     = rect,
 			format   = fmt_val,
 		},
-		kind       = kind,
-		index      = index,
-		has_rect   = has_rect,
-		body_props = bp,
-		locked     = (flags & SPH_FLAG_LOCKED) != 0,
-		has_image  = has_image,
-		image      = image,
-		name       = name,
-		hidden     = hidden,
+		kind        = kind,
+		index       = index,
+		has_rect    = has_rect,
+		body_props  = bp,
+		locked      = (flags & SPH_FLAG_LOCKED) != 0,
+		has_image   = has_image,
+		image       = image,
+		name        = name,
+		hidden      = hidden,
+		unknown_ext = unknown_ext,
 	}
 	if materialize {
 		cloned, cerr := clone_text(string(txt_raw), alloc)
@@ -1900,14 +1984,15 @@ read_v10_mstr_section :: proc(
 			if has_prompt {
 				prompt_raw = read_utf8_long(&r) or_return
 			}
+			mph_ext: []u8
 			if pflags & MPH_FLAG_EXT != 0 {
-				_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+				_, _, mph_ext = read_ext_block(&r, allow_object_tags = false, alloc = alloc, materialize = materialize) or_return
 			}
 			if materialize {
 				prompt_copy: []u8
 				if has_prompt && len(prompt_raw) > 0 {
 					pc, cerr := clone_text(string(prompt_raw), alloc)
-					if cerr != .None { return nil, .Alloc_Failed }
+					if cerr != .None { delete(mph_ext, alloc); return nil, .Alloc_Failed }
 					prompt_copy = pc
 				}
 				append(&m.placeholders, Master_Placeholder{
@@ -1921,6 +2006,7 @@ read_v10_mstr_section :: proc(
 					body_props  = bp,
 					levels      = lvls,
 					prompt_text = prompt_copy,
+					unknown_ext = mph_ext,
 				})
 			}
 		}
@@ -1998,20 +2084,22 @@ read_v10_mstr_section :: proc(
 				}
 				bp := read_body_props(&r) or_return
 				lvls := read_text_style_list(&r, families) or_return
+				lph_ext: []u8
 				if pf & LPH_FLAG_EXT != 0 {
-					_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+					_, _, lph_ext = read_ext_block(&r, allow_object_tags = false, alloc = alloc, materialize = materialize) or_return
 				}
 				if materialize {
 					append(&l.placeholders, Layout_Placeholder{
-						id         = dagda.Object_Id(lph_id),
-						revision   = revision,
-						kind       = Placeholder_Type(pk_u),
-						index      = pidx,
-						locked     = (pf & LPH_FLAG_LOCKED) != 0,
-						has_rect   = has_rect,
-						rect       = rect,
-						body_props = bp,
-						levels     = lvls,
+						id          = dagda.Object_Id(lph_id),
+						revision    = revision,
+						kind        = Placeholder_Type(pk_u),
+						index       = pidx,
+						locked      = (pf & LPH_FLAG_LOCKED) != 0,
+						has_rect    = has_rect,
+						rect        = rect,
+						body_props  = bp,
+						levels      = lvls,
+						unknown_ext = lph_ext,
 					})
 				}
 			}
@@ -2019,14 +2107,14 @@ read_v10_mstr_section :: proc(
 			l.art = read_art_list(&r, slide_w, slide_h, families, ids, needed_images, revision, alloc, materialize) or_return
 
 			if lflags & LAYOUT_FLAG_EXT != 0 {
-				_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+				_, _, l.unknown_ext = read_ext_block(&r, allow_object_tags = false, alloc = alloc, materialize = materialize) or_return
 			}
 			l_ok = true
 			if materialize { append(&m.layouts, l) }
 		}
 
 		if mflags & MSTR_FLAG_EXT != 0 {
-			_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+			_, _, m.unknown_ext = read_ext_block(&r, allow_object_tags = false, alloc = alloc, materialize = materialize) or_return
 		}
 		m_ok = true
 		if materialize { append(&masters, m) }
@@ -2203,7 +2291,7 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 				}
 			}
 			if sflags & SLIDE_FLAG_EXT != 0 {
-				_, _ = read_ext_block(&sr, allow_object_tags = false) or_return
+				_, _, _ = read_ext_block(&sr, allow_object_tags = false) or_return
 			}
 		}
 		if r_rem(&sr) != 0 { return {}, .Corrupt }
@@ -2311,6 +2399,32 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	}
 	defer if !staged_ok { delete(guides) }
 
+	// Collect unknown ancillary sections verbatim so re-saving preserves them.
+	unknown_sections: [dynamic]Unknown_Section
+	unknown_sections.allocator = alloc
+	defer if !staged_ok { free_unknown_sections(&unknown_sections, alloc) }
+	{
+		uat := FORMAT_HEADER_SIZE
+		uend := len(doc.data) - FORMAT_CHECKSUM_SIZE
+		for uat < uend {
+			tag := [4]u8{doc.data[uat], doc.data[uat + 1], doc.data[uat + 2], doc.data[uat + 3]}
+			ulen := int(get_u32(doc.data, uat + 4))
+			upayload := doc.data[uat + 8 : uat + 8 + ulen]
+			uat += 8 + ulen
+			switch tag {
+			case TAG_SLSZ, TAG_FONT, TAG_MSTR, TAG_HDRF, TAG_SLDS, TAG_GUDE, TAG_ASET:
+				// Known section.
+			case:
+				payload_copy, cerr := clone_bytes(upayload, alloc)
+				if cerr != .None { return .Alloc_Failed }
+				if _, aerr := append(&unknown_sections, Unknown_Section{tag = tag, payload = payload_copy}); aerr != nil {
+					delete(payload_copy, alloc)
+					return .Alloc_Failed
+				}
+			}
+		}
+	}
+
 	// Load pictures from ASET.
 	pics: [dynamic]Picture
 	pics.allocator = alloc
@@ -2357,6 +2471,9 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			delete(s.notes.text, alloc)
 			delete(s.title_name, alloc)
 			delete(s.body_name, alloc)
+			delete(s.unknown_ext, alloc)
+			delete(s.title_ext, alloc)
+			delete(s.body_ext, alloc)
 		}
 	}
 
@@ -2488,10 +2605,10 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 				if tb_err != .None { return tb_err }
 				if shape_ids == nil {
 					m_ids, me := make(map[u64]bool, 8, alloc)
-					if me != nil { free_format(tb.field.format); delete(tb.field.text, alloc); return .Alloc_Failed }
+					if me != nil { free_text_box(tb, alloc); return .Alloc_Failed }
 					shape_ids = m_ids
 				}
-				if _, aerr := append(&s.boxes, tb); aerr != nil { free_format(tb.field.format); delete(tb.field.text, alloc); return .Alloc_Failed }
+				if _, aerr := append(&s.boxes, tb); aerr != nil { free_text_box(tb, alloc); return .Alloc_Failed }
 				shape_ids[u64(tb.field.info.id)] = true
 				has_any_shapes_or_boxes = true
 				raw_objs[raw_n] = {kind = .Box, idx = len(s.boxes) - 1, id = tb.field.info.id}
@@ -2500,7 +2617,9 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		}
 
 		if sflags & SLIDE_FLAG_EXT != 0 {
-			_, _, _ = read_ext_block(&sr, allow_object_tags = false)
+			sext_err: Codec_Error
+			_, _, s.unknown_ext, sext_err = read_ext_block(&sr, allow_object_tags = false, alloc = alloc, materialize = true)
+			if sext_err != .None { return sext_err }
 		}
 
 		// Pick primary Title and primary Body/Subtitle/Object placeholders for Slide.title / Slide.body.
@@ -2579,6 +2698,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			}
 			s.title = ph.field
 			s.title.info.role = ROLE_TITLE
+			s.title_ext = ph.unknown_ext
 			s.title_meta = {
 				present    = true,
 				kind       = ph.kind,
@@ -2600,6 +2720,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			}
 			s.body = ph.field
 			s.body.info.role = ROLE_BODY
+			s.body_ext = ph.unknown_ext
 			s.body_meta = {
 				present    = true,
 				kind       = ph.kind,
@@ -2682,6 +2803,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		free_masters(&d.masters, alloc)
 		free_header_footer(d.footer, alloc)
 		delete(d.guides)
+		free_unknown_sections(&d.unknown_sections, alloc)
 		delete(d.shape_ids)
 		delete(d.retired_ids)
 		d.retired_ids = nil
@@ -2698,6 +2820,9 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			delete(slide.notes.text, alloc)
 			delete(slide.title_name, alloc)
 			delete(slide.body_name, alloc)
+			delete(slide.unknown_ext, alloc)
+			delete(slide.title_ext, alloc)
+			delete(slide.body_ext, alloc)
 		}
 		clear_history(d)
 		clear_all_redo(d)
@@ -2719,6 +2844,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	d.grid_spacing = grid_spacing
 	d.slide_width = slide_w
 	d.slide_height = slide_h
+	d.unknown_sections = unknown_sections
 	d.theme = len(masters) > 0 && masters[0].theme_hint <= u8(Theme.Sand) ? Theme(masters[0].theme_hint) : .Office_Light
 	d.pictures = pics
 	d.shape_ids = shape_ids

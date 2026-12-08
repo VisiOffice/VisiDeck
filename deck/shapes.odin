@@ -43,6 +43,7 @@ Shape :: struct {
 	hidden: bool,
 	has_text: bool,
 	text: Shape_Text,
+	unknown_ext: []u8,
 }
 
 // Positions are in the slide's back-to-front order. -1 means absent.

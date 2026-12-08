@@ -26,8 +26,7 @@ free_group :: proc(d: ^Deck, group: Object_Group) {
 	for item in group.items {
 		free_format(item.format)
 		delete(item.text, d.allocator)
-		free_format(item.box.field.format)
-		delete(item.box.field.text, d.allocator)
+		free_text_box(item.box, d.allocator)
 		free_shape(item.shape, d.allocator)
 		free_shape(item.expected_shape, d.allocator)
 	}

@@ -89,12 +89,20 @@ replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, acto
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
 		return {err = .Alloc_Failed}
 	}
+	hist_before, berr := clone_shape(sh^, d.allocator)
+	if berr != .None { return {err = berr} }
+	live_after, lerr := clone_shape(next, d.allocator)
+	if lerr != .None { free_shape(hist_before, d.allocator); return {err = lerr} }
+	hist_after, herr := clone_shape(next, d.allocator)
+	if herr != .None { free_shape(hist_before, d.allocator); free_shape(live_after, d.allocator); return {err = herr} }
 	if add_asset {
 		if reserve(&d.pictures, len(d.pictures)+1) != nil {
+			free_shape(hist_before, d.allocator); free_shape(live_after, d.allocator); free_shape(hist_after, d.allocator)
 			return {err = .Alloc_Failed}
 		}
 		data, e := make([]u8, len(bytes), d.allocator)
 		if e != nil {
+			free_shape(hist_before, d.allocator); free_shape(live_after, d.allocator); free_shape(hist_after, d.allocator)
 			return {err = .Alloc_Failed}
 		}
 		copy(data, bytes)
@@ -102,7 +110,7 @@ replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, acto
 	} else if existing.validation == .Pending {
 		existing.validation = .Verified
 	}
-	apply_shape_change(d, s, {slide = s.id, before = sh^, after = next, from = index, to = index}, next, actor, .Commit)
+	apply_shape_change(d, s, {slide = s.id, before = hist_before, after = hist_after, from = index, to = index}, live_after, actor, .Commit)
 	return {revision = d.revision, changed = true}
 }
 
