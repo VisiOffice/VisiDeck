@@ -10473,6 +10473,7 @@ def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, captu
         w.close()
     print("[escape] text editing exit -> frame-select -> nudge/Delete/multi-select -> second Esc clear, notes -> canvas, and menu/dialog/palette/IME precedence passed")
 
+
 def check_find_and_replace(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #31: non-modal Find and Replace bar, in-place selection, match options,
     single-step Replace All undo, command palette / shortcut sheet actions, and
