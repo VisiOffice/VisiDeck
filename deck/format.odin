@@ -7,23 +7,45 @@ import "dagda:dagda"
 
 // Only non-default ranges are stored. Runs are sorted, disjoint, and end
 // on UTF-8 grapheme boundaries. Paragraph indices count LF separators.
+// aligns is kept in sync with paragraphs for zero-copy Dagda rendering.
 Formatting :: struct {
-	runs: [dynamic]Run,
-	aligns: [dynamic]dagda.Text_Paragraph_Align,
+	runs:       [dynamic]Run,
+	aligns:     [dynamic]dagda.Text_Paragraph_Align,
+	paragraphs: [dynamic]Paragraph_Entry,
 }
 
-// Size is in hundredths of a point. Zero values inherit the field or deck default.
-Character :: struct { bits, family: u8, size: u16, ink: u32 }
+// Size is in hundredths of a point. Zero values inherit the field, layout, master, or deck default.
+Character :: struct {
+	bits:         u8,
+	bits_mask:    u8,
+	family:       u8,
+	size:         u16,
+	ink:          u32,
+	highlight:    u32,
+	char_spacing: i16,
+}
 Run :: struct { start, end: int, style: Character }
 INK_PRESENT :: u32(1<<24)
 ink_color :: proc(ink: u32, fallback: dagda.Color) -> dagda.Color {
-	if ink == 0 { return fallback }
+	if ink == 0 || ink>>24 != 1 { return fallback }
 	return {u8(ink>>16), u8(ink>>8), u8(ink), 255}
 }
 ink_value :: proc(c: dagda.Color) -> u32 { return INK_PRESENT | u32(c.r)<<16 | u32(c.g)<<8 | u32(c.b) }
 
-valid_character :: proc(s:Character, families:u8) -> bool {
-	return s.bits<=7 && s.family<=families && s.size<=40000 && (s.ink==0 || s.ink>>24==1)
+normalize_character :: proc(s: Character) -> Character {
+	out := s
+	out.bits_mask |= out.bits
+	return out
+}
+
+valid_character :: proc(s: Character, families: u8, require_mask := true) -> bool {
+	if s.bits & ~CHAR_BITS_ALL != 0 || s.bits_mask & ~CHAR_BITS_ALL != 0 { return false }
+	if require_mask && (s.bits & ~s.bits_mask) != 0 { return false }
+	if s.family > families && s.family != FONT_SCHEME_MAJOR && s.family != FONT_SCHEME_MINOR { return false }
+	if s.size > 40000 { return false }
+	if !valid_ink(s.ink) || !valid_ink(s.highlight) { return false }
+	if s.char_spacing < MIN_CHAR_SPACING || s.char_spacing > MAX_CHAR_SPACING { return false }
+	return true
 }
 
 BOLD :: u8(1)
@@ -37,10 +59,71 @@ run_style :: proc(bits: u8) -> (s: dagda.Text_Style) {
 	return
 }
 
-free_format :: proc(f: Formatting) { delete(f.runs); delete(f.aligns) }
+label_to_para_align :: proc(a: dagda.Label_H_Align) -> Paragraph_Align {
+	switch a {
+	case .Left:   return .Left
+	case .Center: return .Center
+	case .Right:  return .Right
+	}
+	return .Left
+}
+
+para_to_label_align :: proc(a: Paragraph_Align) -> (dagda.Label_H_Align, bool) {
+	#partial switch a {
+	case .Center: return .Center, true
+	case .Right:  return .Right, true
+	}
+	return .Left, false
+}
+
+sync_aligns_from_paragraphs :: proc(f: ^Formatting) -> bool {
+	clear(&f.aligns)
+	for entry in f.paragraphs {
+		if entry.style.mask & PARA_ALIGN != 0 {
+			if la, ok := para_to_label_align(entry.style.align); ok {
+				if _, err := append(&f.aligns, dagda.Text_Paragraph_Align{entry.paragraph, la}); err != nil {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+add_alignment :: proc(f: ^Formatting, paragraph: int, align: dagda.Label_H_Align) -> bool {
+	if align == .Left { return true }
+	if _, err := append(&f.aligns, dagda.Text_Paragraph_Align{paragraph, align}); err != nil {
+		return false
+	}
+	if _, err := append(&f.paragraphs, Paragraph_Entry{
+		paragraph = paragraph,
+		style     = {mask = PARA_ALIGN, align = label_to_para_align(align)},
+	}); err != nil {
+		return false
+	}
+	return true
+}
+
+paragraph_style_at :: proc(f: Formatting, paragraph: int) -> Paragraph_Style {
+	lo, hi := 0, len(f.paragraphs)
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if f.paragraphs[mid].paragraph < paragraph { lo = mid + 1 } else { hi = mid }
+	}
+	if lo < len(f.paragraphs) && f.paragraphs[lo].paragraph == paragraph {
+		return f.paragraphs[lo].style
+	}
+	return {}
+}
+
+format_is_empty :: proc(f: Formatting) -> bool {
+	return len(f.runs) == 0 && len(f.paragraphs) == 0 && len(f.aligns) == 0
+}
+
+free_format :: proc(f: Formatting) { delete(f.runs); delete(f.aligns); delete(f.paragraphs) }
 
 format_equal :: proc(a, b: Formatting) -> bool {
-	if len(a.runs) != len(b.runs) || len(a.aligns) != len(b.aligns) { return false }
+	if len(a.runs) != len(b.runs) || len(a.aligns) != len(b.aligns) || len(a.paragraphs) != len(b.paragraphs) { return false }
 	for run, i in a.runs {
 		other := b.runs[i]
 		if run.start != other.start || run.end != other.end || run.style != other.style { return false }
@@ -48,13 +131,17 @@ format_equal :: proc(a, b: Formatting) -> bool {
 	for align, i in a.aligns {
 		if align != b.aligns[i] { return false }
 	}
+	for para, i in a.paragraphs {
+		if para != b.paragraphs[i] { return false }
+	}
 	return true
 }
 
 clone_format :: proc(f: Formatting, alloc: mem.Allocator) -> (out: Formatting, err: Error) {
-	out.runs.allocator, out.aligns.allocator = alloc, alloc
+	out.runs.allocator, out.aligns.allocator, out.paragraphs.allocator = alloc, alloc, alloc
 	if _, e := append(&out.runs, ..f.runs[:]); e != nil { return {}, .Alloc_Failed }
 	if _, e := append(&out.aligns, ..f.aligns[:]); e != nil { free_format(out); return {}, .Alloc_Failed }
+	if _, e := append(&out.paragraphs, ..f.paragraphs[:]); e != nil { free_format(out); return {}, .Alloc_Failed }
 	return
 }
 
@@ -109,16 +196,17 @@ range_state :: proc(f: Formatting, lo, hi: int, bit: u8) -> dagda.Toggle_State {
 }
 
 add_run :: proc(f: ^Formatting, start, end: int, bits: u8) -> bool {
-	return add_character(f, start, end, {bits=bits})
+	return add_character(f, start, end, {bits = bits, bits_mask = bits})
 }
 
 add_character :: proc(f: ^Formatting, start, end: int, style: Character) -> bool {
-	if style == {} || start == end { return true }
+	s := normalize_character(style)
+	if s == {} || start == end { return true }
 	if len(f.runs) > 0 {
 		last := &f.runs[len(f.runs) - 1]
-		if last.end == start && last.style == style { last.end = end; return true }
+		if last.end == start && last.style == s { last.end = end; return true }
 	}
-	_, err := append(&f.runs, Run{start, end, style})
+	_, err := append(&f.runs, Run{start, end, s})
 	return err == nil
 }
 
@@ -139,7 +227,7 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 	if lo < 0 || hi < lo || hi > len(text) || dagda.clamp_grapheme_boundary(text, lo) != lo ||
 	   dagda.clamp_grapheme_boundary(text, hi) != hi || (op.bit != 0 && op.bit != BOLD && op.bit != ITALIC && op.bit != UNDERLINE) ||
 	   !dagda.label_h_align_valid(op.align) { return {err = .Invalid_Position, revision = field.revision} }
-	if !valid_character(op.value,d.fonts.count) {
+	if !valid_character(op.value, d.fonts.count, require_mask = false) {
 		return {err=.Invalid_Position, revision=field.revision}
 	}
 	if !apply || (lo == hi && op.property != .None) { return {revision = field.revision} }
@@ -155,7 +243,7 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 	text := string(field.text)
 	lo, hi := op.start, op.end
 	f: Formatting
-	f.runs.allocator, f.aligns.allocator = d.allocator, d.allocator
+	f.runs.allocator, f.aligns.allocator, f.paragraphs.allocator = d.allocator, d.allocator, d.allocator
 	changed := false
 	if op.bit != 0 {
 		state := range_state(field.format, lo, hi, op.bit)
@@ -168,7 +256,14 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 			end = min(end, hi)
 			before := style
 			switch op.property {
-			case .None: if op.enabled { style.bits |= op.bit } else { style.bits &~= op.bit }
+			case .None:
+				if op.enabled {
+					style.bits |= op.bit
+					style.bits_mask |= op.bit
+				} else {
+					style.bits &~= op.bit
+					style.bits_mask &~= op.bit
+				}
 			case .Family: style.family = op.value.family
 			case .Size: style.size = op.value.size
 			case .Ink: style.ink = op.value.ink
@@ -181,8 +276,22 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 	first := paragraph_at(text, lo)
 	last := paragraph_at(text, max(lo, hi - 1))
 	for i in 0 ..= paragraph_at(text, len(text)) {
+		ps := paragraph_style_at(field.format, i)
 		a := alignment_at(field.format, i)
-		if op.bit == 0 && op.property == .None && first <= i && i <= last { changed = changed || a != op.align; a = op.align }
+		if op.bit == 0 && op.property == .None && first <= i && i <= last {
+			changed = changed || a != op.align
+			a = op.align
+			if a == .Left {
+				ps.mask &~= PARA_ALIGN
+				ps.align = .Inherit
+			} else {
+				ps.mask |= PARA_ALIGN
+				ps.align = label_to_para_align(a)
+			}
+		}
+		if ps.mask != 0 {
+			if _, e := append(&f.paragraphs, Paragraph_Entry{i, ps}); e != nil { free_format(f); return {}, false, .Alloc_Failed }
+		}
 		if a != .Left {
 			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{i, a}); e != nil { free_format(f); return {}, false, .Alloc_Failed }
 		}
@@ -211,7 +320,7 @@ slice_character_at :: proc(runs: []Run, at: int, fallback: Character) -> Charact
 splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), alloc: mem.Allocator) -> (out: Formatting, err: Error) {
 	old := string(field.text)
 	h, exact := hint.?
-	if len(field.format.runs) == 0 && len(field.format.aligns) == 0 && (h.style.? or_else Character{}) == {} && len(h.runs) == 0 { return }
+	if len(field.format.runs) == 0 && len(field.format.aligns) == 0 && len(field.format.paragraphs) == 0 && (h.style.? or_else Character{}) == {} && len(h.runs) == 0 { return }
 	lo, hi := h.start, h.end
 	inserted := len(next) - (len(old) - (hi - lo))
 	if !exact || lo < 0 || hi < lo || hi > len(old) || inserted < 0 || lo + inserted > len(next) || old[:lo] != next[:lo] || old[hi:] != next[lo + inserted:] {
@@ -223,21 +332,27 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 		hi, inserted = len(old) - suffix, len(next) - lo - suffix
 		h.runs = nil
 	}
-	typing := h.style.? or_else character_at(field.format, hi > lo ? lo : max(0, lo - 1))
-	out.runs.allocator, out.aligns.allocator = alloc, alloc
+	typing := normalize_character(h.style.? or_else character_at(field.format, hi > lo ? lo : max(0, lo - 1)))
+	out.runs.allocator, out.aligns.allocator, out.paragraphs.allocator = alloc, alloc, alloc
 	source_offset :: proc(at, lo, hi, inserted:int) ->int {
 		if at <= lo { return at }
 		if at < lo + inserted { return lo }
 		return at - inserted + hi - lo
 	}
-	if len(field.format.aligns) > 0 {
+	if len(field.format.paragraphs) > 0 || len(field.format.aligns) > 0 {
 		p, prior, source_paragraph := 0, 0, 0
 		for at in 0 ..= len(next) {
 			if at != 0 && next[at - 1] != '\n' { continue }
 			offset := source_offset(at, lo, hi, inserted)
 			source_paragraph += strings.count(old[prior:offset], "\n")
 			prior = offset
+			ps := paragraph_style_at(field.format, source_paragraph)
 			a := alignment_at(field.format, source_paragraph)
+			if ps.mask != 0 {
+				if _, e := append(&out.paragraphs, Paragraph_Entry{p, ps}); e != nil { free_format(out); return {}, .Alloc_Failed }
+			} else if a != .Left {
+				if _, e := append(&out.paragraphs, Paragraph_Entry{p, {mask = PARA_ALIGN, align = label_to_para_align(a)}}); e != nil { free_format(out); return {}, .Alloc_Failed }
+			}
 			if a != .Left {
 				if _, e := append(&out.aligns, dagda.Text_Paragraph_Align{p, a}); e != nil { free_format(out); return {}, .Alloc_Failed }
 			}
@@ -265,8 +380,27 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 field_hash :: proc(f: ^Field) -> u64 {
 	h := text_hash(f.text)
 	for r in f.format.runs {
-		for v in ([4]u64{u64(r.start), u64(r.end), u64(r.style.bits) | u64(r.style.family)<<8 | u64(r.style.size)<<16, u64(r.style.ink)}) { h = (h ~ v) * 1099511628211 }
+		for v in ([6]u64{
+			u64(r.start),
+			u64(r.end),
+			u64(r.style.bits) | u64(r.style.bits_mask)<<8 | u64(r.style.family)<<16 | u64(r.style.size)<<24,
+			u64(r.style.ink),
+			u64(r.style.highlight),
+			u64(u16(r.style.char_spacing)),
+		}) { h = (h ~ v) * 1099511628211 }
 	}
 	for a in f.format.aligns { h = (h ~ u64(a.paragraph)) * 1099511628211; h = (h ~ u64(a.align)) * 1099511628211 }
+	for p in f.format.paragraphs {
+		for v in ([8]u64{
+			u64(p.paragraph),
+			u64(p.style.mask) | u64(p.style.align)<<8 | u64(p.style.bullet_kind)<<16 | u64(p.style.level)<<24,
+			u64(u32(p.style.bullet_char)),
+			u64(u32(p.style.margin_left)),
+			u64(u32(p.style.indent)),
+			u64(p.style.line_spacing),
+			u64(p.style.space_before),
+			u64(p.style.space_after),
+		}) { h = (h ~ v) * 1099511628211 }
+	}
 	return h
 }

@@ -9,7 +9,7 @@ import "dagda:dagda"
 
 // The native host borrows fixed-capacity edit and graphics tables.
 MAX_PICTURE_BYTES :: 25_000_000
-MAX_SLIDE_SHAPES :: 200 // per slide; the editor displays one slide at a time
+MAX_SLIDE_SHAPES :: MAX_SLIDE_OBJECTS // per slide; the editor displays one slide at a time
 Shape_Kind :: enum u8 {Rectangle, Ellipse, Line, Picture}
 SHAPE_ROLES :: [Shape_Kind]string{.Rectangle = "shape.rectangle", .Ellipse = "shape.ellipse", .Line = "shape.line", .Picture = "shape.picture"}
 Image_Hash :: [32]u8
@@ -31,13 +31,18 @@ Shape :: struct {
 	revision: dagda.Revision,
 	kind: Shape_Kind,
 	rect: Box_Rect,
-	fill, outline: dagda.Color,
+	fill, outline: Color_Value,
 	outline_width, corner_radius: i32, // EMU
 	// Each endpoint lies on a corner of the bounding rectangle. Bits 0/1
 	// select right/bottom for the start, bits 2/3 for the end. A horizontal
 	// or vertical segment can use the same edge for both endpoints.
 	line_ends: u8,
 	image: Image_Hash,
+	locked: bool,
+	name: Name_Text,
+	hidden: bool,
+	has_text: bool,
+	text: Shape_Text,
 }
 
 // Positions are in the slide's back-to-front order. -1 means absent.
@@ -154,9 +159,43 @@ fresh_shape_id :: proc(d: ^Deck) -> dagda.Object_Id {
 	return dagda.Object_Id(id)
 }
 
-valid_shape :: proc(s: Shape) -> bool {
-	return u8(s.kind) <= u8(Shape_Kind.Picture) && valid_rect(s.rect) && s.outline_width >= 0 && s.corner_radius >= 0 && s.line_ends < 16 &&
-	       (s.kind == .Picture) == (s.image != Image_Hash{})
+normalize_shape_colors :: proc(s: Shape) -> Shape {
+	out := s
+	if out.fill.kind == .Inherit || (out.fill.kind == .Direct && out.fill.rgba.a == 0) {
+		out.fill = color_transparent()
+	}
+	if out.outline.kind == .Inherit || (out.outline.kind == .Direct && out.outline.rgba.a == 0) {
+		out.outline = color_transparent()
+	}
+	return out
+}
+
+valid_shape :: proc(s: Shape, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLIDE_HEIGHT_EMU, allow_inherit_zero := true) -> bool {
+	if u8(s.kind) > u8(Shape_Kind.Picture) || !valid_rect_in(s.rect, slide_w, slide_h) || s.outline_width < 0 || s.corner_radius < 0 {
+		return false
+	}
+	if s.kind == .Line {
+		if s.line_ends >= 16 { return false }
+	} else {
+		if s.line_ends != 0 { return false }
+	}
+	if (s.kind == .Picture) != (s.image != Image_Hash{}) {
+		return false
+	}
+	if !valid_color_value(s.fill, allow_inherit = allow_inherit_zero) || !valid_color_value(s.outline, allow_inherit = allow_inherit_zero) {
+		return false
+	}
+	if s.has_text {
+		if (s.kind != .Rectangle && s.kind != .Ellipse) || s.text.default_size > 40000 || !valid_body_props(s.text.body_props) {
+			return false
+		}
+	}
+	return true
+}
+
+free_shape_change :: proc(op: Shape_Change, alloc: mem.Allocator) {
+	free_shape(op.before, alloc)
+	free_shape(op.after, alloc)
 }
 
 insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, bytes: []u8 = nil, fit_picture := false) -> (id: dagda.Object_Id, err: Error) {
@@ -164,10 +203,10 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 	if s == nil {
 		return 0, .Unknown_Slide
 	}
-	if layer_count(s) >= MAX_LAYERS {
+	if slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS {
 		return 0, .Deck_Full
 	}
-	next := shape
+	next := normalize_shape_colors(shape)
 	if !valid_rect(next.rect) {
 		return 0, .Invalid_Position
 	}
@@ -188,7 +227,7 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 			}
 		}
 	}
-	if !valid_shape(next) {
+	if !valid_shape(next, allow_inherit_zero = false) {
 		return 0, .Invalid_Position
 	}
 	add_asset := next.kind == .Picture && picture_by_hash(d, next.image) == nil
@@ -201,30 +240,43 @@ insert_shape :: proc(d: ^Deck, slide: Slide_Id, shape: Shape, actor: Actor, byte
 	if !reserve_shape_ids(d, 1) || reserve(&s.shapes, len(s.shapes)+1) != nil || reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
 		return 0, .Alloc_Failed
 	}
+	live_next, live_err := clone_shape(next, d.allocator)
+	if live_err != .None { return 0, live_err }
+	hist_next, hist_err := clone_shape(next, d.allocator)
+	if hist_err != .None { free_shape(live_next, d.allocator); return 0, hist_err }
 	image_bytes: []u8
 	if add_asset {
 		if reserve(&d.pictures, len(d.pictures)+1) != nil {
+			free_shape(live_next, d.allocator); free_shape(hist_next, d.allocator)
 			return 0, .Alloc_Failed
 		}
 		data, e := make([]u8, len(bytes), d.allocator)
 		if e != nil {
+			free_shape(live_next, d.allocator); free_shape(hist_next, d.allocator)
 			return 0, .Alloc_Failed
 		}
 		copy(data, bytes)
 		image_bytes = data
 	}
-	if !prepare_layers(s, d.allocator, 1) { delete(image_bytes, d.allocator); return 0, .Alloc_Failed }
+	if !prepare_layers(s, d.allocator, 1) {
+		delete(image_bytes, d.allocator)
+		free_shape(live_next, d.allocator); free_shape(hist_next, d.allocator)
+		return 0, .Alloc_Failed
+	}
 	if add_asset { append(&d.pictures, Picture{hash=next.image, bytes=image_bytes}) }
-	next.id = fresh_shape_id(d)
-	d.shape_ids[u64(next.id)] = true
-	d.shape_cursor = u64(next.id) + 1
-	change := Shape_Change{slide = slide, after = next, from = -1, to = len(s.shapes)}
-	apply_shape_change(d, s, change, actor, .Commit)
-	return next.id, .None
+	new_id := fresh_shape_id(d)
+	live_next.id, hist_next.id = new_id, new_id
+	d.shape_ids[u64(new_id)] = true
+	d.shape_cursor = u64(new_id) + 1
+	change := Shape_Change{slide = slide, after = hist_next, from = -1, to = len(s.shapes)}
+	apply_shape_change(d, s, change, live_next, actor, .Commit)
+	return new_id, .None
 }
 
 // Apply a validated change. Caller reserves both destination arrays first.
-apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, kind: Change_Kind) {
+// Ownership: live_after (when op.to >= 0) moves into s.shapes; record.before/after
+// are owned by the history/redo entry; removed slide shape (if op.from >= 0) is freed.
+apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, live_after: Shape, actor: Actor, kind: Change_Kind) {
 	d.revision += 1
 	if op.from != op.to { s.layer_revision = d.revision }
 	record := op
@@ -237,7 +289,7 @@ apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, 
 		}
 	}
 	if len(s.layers)>0 {
-		id := op.to >= 0 ? op.after.id : op.before.id
+		id := op.to >= 0 ? live_after.id : op.before.id
 		from := layer_index(s, id)
 		to := from
 		if op.to<0 {
@@ -253,9 +305,10 @@ apply_shape_change :: proc(d: ^Deck, s: ^Slide, op: Shape_Change, actor: Actor, 
 		} else if op.from != op.to { to = layer_index(s, s.shapes[op.to].id) }
 		put_layer(s, id, from, to)
 	}
-	next := op.after
+	next := live_after
 	next.revision = d.revision
 	if op.from >= 0 {
+		free_shape(s.shapes[op.from], d.allocator)
 		ordered_remove(&s.shapes, op.from)
 	}
 	if op.to >= 0 {
@@ -288,16 +341,27 @@ modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: in
 	if sh.revision != target.base_revision {
 		return {err = .Stale_Revision, revision = sh.revision}
 	}
-	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(after) || after.id != sh.id || after.kind != sh.kind ||
-	   after.image != sh.image)) { return {err = .Invalid_Position, revision = sh.revision} }
-	if to == i && after == sh^ {
+	norm := to >= 0 ? normalize_shape_colors(after) : Shape{}
+	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(norm, allow_inherit_zero = false) || norm.id != sh.id || norm.kind != sh.kind ||
+	   norm.image != sh.image)) { return {err = .Invalid_Position, revision = sh.revision} }
+	if to == i && shape_equal(norm, sh^, ignore_revision = true) {
 		return {revision = sh.revision}
 	}
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) {
 		return {err = .Alloc_Failed}
 	}
 	if to < 0 && !prepare_layers(s, d.allocator, 0) { return {err = .Alloc_Failed} }
-	apply_shape_change(d, s, {slide = s.id, before = sh^, after = after, from = i, to = to}, actor, .Commit)
+	hist_before, berr := clone_shape(sh^, d.allocator)
+	if berr != .None { return {err = berr} }
+	live_after, hist_after: Shape
+	if to >= 0 {
+		aerr: Error
+		live_after, aerr = clone_shape(norm, d.allocator)
+		if aerr != .None { free_shape(hist_before, d.allocator); return {err = aerr} }
+		hist_after, aerr = clone_shape(norm, d.allocator)
+		if aerr != .None { free_shape(hist_before, d.allocator); free_shape(live_after, d.allocator); return {err = aerr} }
+	}
+	apply_shape_change(d, s, {slide = s.id, before = hist_before, after = hist_after, from = i, to = to}, live_after, actor, .Commit)
 	return {revision = d.revision, changed = true}
 }
 
@@ -313,9 +377,7 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 		return bad
 	}
 	if sh != nil {
-		want := op.before
-		want.revision = sh.revision
-		if want != sh^ {
+		if !shape_equal(op.before, sh^, ignore_revision = true) {
 			return bad
 		}
 		if op.to == op.from {
@@ -326,7 +388,7 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 		}
 		op.from = current
 	} else {
-		if layer_count(s) >= MAX_LAYERS {
+		if slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS {
 			return bad
 		}
 		op.to = min(op.to, len(s.shapes))
@@ -349,8 +411,14 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 	if !undoing && reserve(&d.history, len(d.history)+1) != nil {
 		return {err = .Alloc_Failed}
 	}
+	live_after: Shape
+	if op.to >= 0 {
+		cerr: Error
+		live_after, cerr = clone_shape(op.after, d.allocator)
+		if cerr != .None { return {err = cerr} }
+	}
 	if undoing { ordered_remove(&d.history, index) } else { ordered_remove(&d.redo, index) }
-	apply_shape_change(d, s, op, actor, undoing ? .Undo : .Redo)
+	apply_shape_change(d, s, op, live_after, actor, undoing ? .Undo : .Redo)
 	return {object = id, revision = d.revision}
 }
 

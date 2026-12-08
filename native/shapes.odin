@@ -20,8 +20,8 @@ Shape_View :: struct {
 default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light) -> deck.Shape {
 	colors := deck.palette(theme)
 	return {kind = kind, rect = {4_572_000, 2_286_000, 3_048_000, 1_714_500},
-	        fill = colors.accent, outline = kind == .Line ? colors.line : colors.outline, outline_width = 28_575,
-	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = 12}
+	        fill = deck.color_from_rgba(colors.accent), outline = deck.color_from_rgba(kind == .Line ? colors.line : colors.outline), outline_width = 28_575,
+	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = kind == .Line ? 12 : 0}
 }
 
 shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor: deck.Actor, bytes: []u8 = nil) -> bool {
@@ -103,7 +103,7 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.thumbs.graphics_used += 1
 		}
 		out[i] = {info={id=id, role=role}, kind=kinds[sh.kind], bounds=bounds}
-		g := sdlhost.Graphic{id=id, fill = sh.fill, stroke = sh.outline, stroke_width = f32(sh.outline_width)*scale,
+		g := sdlhost.Graphic{id=id, fill = deck.resolve_color(w.doc, s, sh.fill), stroke = deck.resolve_color(w.doc, s, sh.outline), stroke_width = f32(sh.outline_width)*scale,
 			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},
 			end = {f32((sh.line_ends>>2)&1), f32((sh.line_ends>>3)&1)}}
 		if preview:=w.appearance.preview; preview.id==sh.id {

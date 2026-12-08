@@ -111,7 +111,8 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		n += 1
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
 		w.box_styles_used += 1
-		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, f32(box.default_points)*sheet.width/960), valign = .Top, align = .Left}}
+		box_pt := f32(box.default_size != 0 ? box.default_size : 2200) / 100.0
+		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
 		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text))

@@ -5,11 +5,17 @@
 // caller. It reads and writes one byte at a time, so the same bytes
 // come out on every target, native or js_wasm32.
 //
-// Format version 8. All integers are little-endian.
+// Format version 10 (see docs/format-v10.md and v10_codec.odin) uses a
+// sectioned container (`SLSZ`, `FONT`, `MSTR`, `HDRF`, `SLDS`, `gude`, `ASET`)
+// with per-record extension blocks and a trailing IEEE CRC-32. Save always
+// writes v10, including synthesized masters/layouts and migrated IDs.
 //
-//	offset  size  field
+// Legacy versions v1–v9 remain readable and migrate to a single synthesized
+// master with the four built-in layouts:
+//
+//	offset  size  field (v1–v9)
 //	0       8     magic, the bytes "VISIDECK"
-//	8       4     format version (u32), 8
+//	8       4     format version (u32), 1..9
 //	12      4     slide count (u32)
 //	16      ...   one slide record per slide, in presentation order:
 //	                8  slide ID (u64)
@@ -28,15 +34,13 @@
 //	                ... if bit 31 is set, three formatting tables (see format_codec.odin)
 //	                ... if bit 30 is set, independent text boxes and layer IDs (see layer_codec.odin)
 //	                ... after all slides, one length-prefixed asset per distinct image hash
+//	                ... optional v9 font table (marked by bit 7 of the theme byte)
 //	end-5   1     deck theme (v6 onward)
 //	end-4   4     CRC-32 (IEEE) of every byte before it (u32)
 //
 // v2 records end after the body. v1 records end after the title.
 // Older documents acquire default geometry and empty notes when loaded.
 // v1–v4 slides receive the Title and Content preset for Reset.
-// v9 stores an optional font table after the image assets. Bit 7 of the theme
-// marks its presence. A trailing u32 length permits validating it before runs.
-// Save always writes v9, including the IDs allocated during migration.
 //
 // The reader accepts MIN_SLIDES through MAX_SLIDES (1 to 200).
 // The record layout is independent of those limits. Older readers
@@ -66,8 +70,10 @@ import "dagda:dagda"
 
 FORMAT_MAGIC :: "VISIDECK"
 // v3 introduced text geometry and notes. v4 added shapes and pictures. v5 adds the layout preset.
-FORMAT_VERSION :: 9
+// v10 introduces sectioned container, masters, layouts, multi-placeholders, backgrounds, art, footers, guides, locks, shape text.
+FORMAT_VERSION :: FORMAT_VERSION_V10
 FORMAT_THEME_SIZE :: 1
+FORMAT_VERSION_9 :: 9
 FORMAT_VERSION_2 :: 2
 FORMAT_VERSION_1 :: 1
 
@@ -141,26 +147,21 @@ get_u64 :: proc(src: []u8, at: int) -> u64 {
 	return value
 }
 
-// document_size is the exact size of a unstyled, shape-free version 8 document with one
-// slide per given length, each the length of that slide's title in
-// bytes. Optional body and notes lengths follow the same order. It reports
-// Unsupported_Slide_Count when there are fewer than MIN_SLIDES lengths
-// or more than MAX_SLIDES, or bodies is given and is not as long;
-// Text_Too_Long when a length does not fit the format's 32-bit field;
-// and Document_Too_Large when the total is more than limit. The default
-// limit is the largest buffer the target can describe, which on
-// js_wasm32 is smaller than two texts the format itself allows.
+// document_size is the exact size of an unstyled, shape-free default-master
+// version 10 document with one slide per given length, each the length of that
+// slide's title in bytes. Optional body and notes lengths follow the same order.
 document_size :: proc(lengths: []int, limit := max(int), bodies: []int = nil, notes: []int = nil) -> (size: int, err: Codec_Error) {
 	if len(lengths) < MIN_SLIDES || len(lengths) > MAX_SLIDES || (bodies != nil && len(bodies) != len(lengths)) || (notes != nil && len(notes) != len(lengths)) {
 		return 0, .Unsupported_Slide_Count
 	}
 	// Each length is checked first, so the 64-bit sum cannot wrap.
-	total := u64(FORMAT_HEADER_SIZE + FORMAT_THEME_SIZE + FORMAT_CHECKSUM_SIZE)
+	// Header(16) + MSTR section + SLDS section header(8) + slides + CRC(4).
+	total := u64(FORMAT_HEADER_SIZE + v10_default_mstr_section_size() + 8 + FORMAT_CHECKSUM_SIZE)
 	for length in lengths {
 		if length < 0 || u64(length) > u64(max(u32)) {
 			return 0, .Text_Too_Long
 		}
-		total += u64(FORMAT_SLIDE_FIXED_SIZE) + u64(length)
+		total += u64(FORMAT_V10_SLIDE_FIXED_SIZE) + u64(length)
 	}
 	for fields in ([2][]int{bodies, notes}) {
 		for length in fields {
@@ -185,30 +186,7 @@ saved_size :: proc(deck: ^Deck) -> (size: int, err: Codec_Error) {
 }
 
 saved_size_with_pictures :: proc(deck: ^Deck, used: map[Image_Hash]bool, defer_validation := false) -> (size: int, err: Codec_Error) {
-	lengths, bodies, notes: [MAX_SLIDES]int
-	for id, i in deck.order[:deck.count] {
-		slide := slide_by_id(deck, id)
-		lengths[i] = len(slide.title.text)
-		bodies[i] = len(slide.body.text)
-		notes[i] = len(slide.notes.text)
-	}
-	base := document_size(lengths[:deck.count], bodies=bodies[:deck.count], notes=notes[:deck.count]) or_return
-	total := u64(base) + u64(font_bytes(&deck.fonts)) + u64(shape_count(deck))*SHAPE_RECORD_SIZE
-	for id in deck.order[:deck.count] {
-		slide := slide_by_id(deck, id)
-		extra := layer_bytes(slide)
-		if extra > u64(max(u32)) { return 0, .Document_Too_Large }
-		total += slide_format_size(slide) + extra
-	}
-	for &pic in deck.pictures {
-		if used[pic.hash] {
-			if pic.validation == .Invalid || (!defer_validation && !verify_picture(&pic)) { return 0, .Corrupt }
-			if u64(len(pic.bytes)) > u64(max(u32)) { return 0, .Document_Too_Large }
-			total += 36 + u64(len(pic.bytes))
-		}
-	}
-	if total > u64(max(int)) { return 0, .Document_Too_Large }
-	return int(total), .None
+	return v10_saved_size_with_pictures(deck, used, defer_validation)
 }
 
 // save_into writes the deck's document into dst and returns the number
@@ -299,53 +277,7 @@ finish_save_snapshot :: proc(data: []u8) {
 
 @(private = "file")
 write_document_payload :: proc(deck: ^Deck, dst: []u8, used: map[Image_Hash]bool, staged: []Staged_Picture = nil) {
-	at := copy(dst, FORMAT_MAGIC)
-	at = put_u32(dst, at, FORMAT_VERSION)
-	at = put_u32(dst, at, u32(deck.count))
-	for id in deck.order[:deck.count] {
-		slide := slide_by_id(deck, id)
-		at = put_u64(dst, at, u64(slide.id))
-		at = put_u64(dst, at, u64(slide.title.info.id))
-		at = put_u32(dst, at, u32(len(slide.title.text)))
-		at += copy(dst[at:], slide.title.text)
-		at = put_u64(dst, at, u64(slide.body.info.id))
-		at = put_u32(dst, at, u32(len(slide.body.text)))
-		at += copy(dst[at:], slide.body.text)
-		for rect in ([2]Box_Rect{slide.title.rect, slide.body.rect}) {
-			for component in ([4]i32{rect.x, rect.y, rect.width, rect.height}) {
-				at = put_u32(dst, at, transmute(u32)component)
-			}
-		}
-		at = put_u64(dst, at, u64(slide.notes.info.id))
-		at = put_u32(dst, at, u32(len(slide.notes.text)))
-		at += copy(dst[at:], slide.notes.text)
-		dst[at] = u8(slide.layout)
-		at += 1
-		has_format := slide_format_size(slide)!=0
-		at = put_u32(dst, at, u32(len(slide.shapes)) | (len(slide.layers)>0 ? LAYERS_PRESENT : 0) | (has_format ? FORMAT_PRESENT : 0))
-		for sh in slide.shapes { at = write_shape(dst, at, sh) }
-		if has_format { for f in ([3]^Field{&slide.title,&slide.body,&slide.notes}) { at=write_format(dst,at,f.format) } }
-		if len(slide.layers)>0 { at = write_layers(dst, at, slide) }
-	}
-	index := 0
-	for &pic in deck.pictures {
-		if used[pic.hash] {
-			at += copy(dst[at:], pic.hash[:])
-			at = put_u32(dst, at, u32(len(pic.bytes)))
-			destination := dst[at:][:len(pic.bytes)]
-			if staged != nil {
-				assert(staged[index].picture.hash == pic.hash)
-				staged[index].destination = destination
-				index += 1
-			} else {
-				copy(destination, pic.bytes)
-			}
-			at += len(destination)
-		}
-	}
-	at = write_fonts(dst,at,&deck.fonts)
-	dst[at] = u8(deck.theme) | (deck.fonts.count == 0 ? 0 : 128)
-	assert(at + FORMAT_THEME_SIZE + FORMAT_CHECKSUM_SIZE == len(dst))
+	write_v10_document_payload(deck, dst, used, staged)
 }
 
 // save returns the deck's document in a new buffer the caller owns and
@@ -395,6 +327,11 @@ parse :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (slides: [M
 	version := get_u32(data, len(FORMAT_MAGIC))
 	if version < FORMAT_VERSION_1 || version > FORMAT_VERSION {
 		return {}, 0, .Unsupported_Version
+	}
+	if version == FORMAT_VERSION_V10 {
+		sec, verr := parse_v10(data, picture_check)
+		if verr != .None { return {}, 0, verr }
+		return {}, sec.slide_count, .None
 	}
 	has_bodies := version >= FORMAT_VERSION_2
 	has_layout := version >= 3
@@ -615,14 +552,42 @@ Picture_Check :: enum { On_Load, On_Use }
 // load_prepared returns. A recovery prompt can then commit exactly what it checked.
 Prepared_Document :: struct {
 	picture_check: Picture_Check,
-	data: []u8,
-	slides: [MAX_SLIDES]Saved_Slide,
-	count: int,
+	version:       u32,
+	data:          []u8,
+	slides:        [MAX_SLIDES]Saved_Slide,
+	count:         int,
+	v10:           V10_Sections,
 }
 
 prepare_load :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (doc: Prepared_Document, err: Codec_Error) {
+	magic := FORMAT_MAGIC
+	magic_len := min(len(data), len(magic))
+	if string(data[:magic_len]) != magic[:magic_len] {
+		return {}, .Not_A_Deck
+	}
+	if len(data) < len(FORMAT_MAGIC) + 4 {
+		return {}, .Truncated
+	}
+	version := get_u32(data, len(FORMAT_MAGIC))
+	if version < FORMAT_VERSION_1 || version > FORMAT_VERSION {
+		return {}, .Unsupported_Version
+	}
+	if version == FORMAT_VERSION_V10 {
+		sec, verr := parse_v10(data, picture_check)
+		if verr != .None { return {}, verr }
+		doc.version = version
+		doc.v10 = sec
+		doc.count = sec.slide_count
+		doc.data = data
+		doc.picture_check = picture_check
+		return doc, .None
+	}
 	doc.slides, doc.count, err = parse(data, picture_check)
-	if err == .None { doc.data, doc.picture_check = data, picture_check }
+	if err == .None {
+		doc.version = version
+		doc.data = data
+		doc.picture_check = picture_check
+	}
 	return
 }
 
@@ -665,6 +630,9 @@ load :: proc(deck: ^Deck, data: []u8, allocator := context.allocator, picture_ch
 
 load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context.allocator) -> Codec_Error {
 	if doc.count == 0 { return .Corrupt }
+	if doc.version == FORMAT_VERSION_V10 {
+		return load_v10_prepared(deck, doc, allocator)
+	}
 	data, saved, count := doc.data, doc.slides, doc.count
 	is_open := deck.allocator.procedure != nil
 	alloc := is_open ? deck.allocator : allocator
@@ -744,20 +712,78 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 		for f in formats { free_format(f) }
 		return e
 	}
+	// Synthesize v10 master + 4 layouts for v1-v9 migration, skipping every loaded ID.
+	loaded_fonts: Font_Table
+	if len(saved[0].font_data) > 0 { read_fonts(saved[0].font_data, &loaded_fonts) }
+	loaded_theme := Theme.Office_Light
+	if get_u32(data, 8) >= 6 {
+		loaded_theme = Theme(data[len(data)-FORMAT_CHECKSUM_SIZE-FORMAT_THEME_SIZE]&127)
+	}
+	used_ids, uerr := make(map[u64]bool, 4 * count + len(shape_ids) + 32)
+	if uerr != nil {
+		for &s in extras[:count] { free_text_boxes(&s, alloc) }
+		delete(shape_ids)
+		for list in lists { delete(list) }
+		for pic in pics { release_picture(pic, alloc) }
+		delete(pics)
+		for text in texts { delete(text, alloc) }
+		for f in formats { free_format(f) }
+		return .Alloc_Failed
+	}
+	defer delete(used_ids)
+	for slide in saved[:count] {
+		used_ids[u64(slide.slide)] = true
+		used_ids[u64(slide.title)] = true
+		used_ids[u64(slide.body)] = true
+		used_ids[u64(slide.notes)] = true
+	}
+	for id in shape_ids { used_ids[id] = true }
+
+	master, merr := build_default_master(loaded_theme, loaded_fonts.default_family, deck.revision + 1, &used_ids, alloc)
+	masters: [dynamic]Master
+	if merr == .None {
+		masters.allocator = alloc
+		if reserve(&masters, 1) != nil {
+			free_master(master, alloc)
+			merr = .Alloc_Failed
+		} else {
+			append(&masters, master)
+		}
+	}
+	if merr != .None {
+		for &s in extras[:count] { free_text_boxes(&s, alloc) }
+		delete(shape_ids)
+		for list in lists { delete(list) }
+		for pic in pics { release_picture(pic, alloc) }
+		delete(pics)
+		for text in texts { delete(text, alloc) }
+		for f in formats { free_format(f) }
+		return .Alloc_Failed
+	}
+
 	// Nothing below can fail.
 	if is_open {
 		for pic in deck.pictures { release_picture(pic, alloc) }
 		delete(deck.pictures)
+		free_masters(&deck.masters, alloc)
+		free_header_footer(deck.footer, alloc)
+		delete(deck.guides)
 		delete(deck.shape_ids)
 		delete(deck.retired_ids)
 		deck.retired_ids = nil
 		for &slide in deck.slides {
 			free_text_boxes(&slide, alloc)
+			for sh in slide.shapes { free_shape(sh, alloc) }
 			delete(slide.shapes)
+			for ph in slide.extra_placeholders { free_slide_placeholder(ph, alloc) }
+			delete(slide.extra_placeholders)
+			free_header_footer(slide.footer, alloc)
 			for f in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(f.format) }
 			delete(slide.title.text, alloc)
 			delete(slide.body.text, alloc)
 			delete(slide.notes.text, alloc)
+			delete(slide.title_name, alloc)
+			delete(slide.body_name, alloc)
 		}
 		clear_history(deck)
 		clear_all_redo(deck)
@@ -771,22 +797,44 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 	deck.slides = {}
 	deck.order = {}
 	deck.count = count
-	deck.fonts = {}
-	if len(saved[0].font_data)>0 { read_fonts(saved[0].font_data,&deck.fonts) }
-	deck.theme = .Office_Light
-	if get_u32(data, 8) >= 6 {
-		deck.theme = Theme(data[len(data)-FORMAT_CHECKSUM_SIZE-FORMAT_THEME_SIZE]&127)
-	}
+	deck.fonts = loaded_fonts
+	deck.theme = loaded_theme
+	deck.masters = masters
+	deck.footer = {}
+	deck.guides = nil
+	deck.guides.allocator = alloc
+	deck.grid_spacing = 0
+	deck.slide_width = SLIDE_WIDTH_EMU
+	deck.slide_height = SLIDE_HEIGHT_EMU
 	deck.pictures = pics
 	deck.shape_ids = shape_ids
 	deck.shape_cursor = 0
 	for slide, i in saved[:count] {
 		if len(lists[i]) > 0 { deck.shape_cursor = 1<<48 }
+		place := layout_placement(slide.layout)
+		title_meta, body_meta: Placeholder_Meta
+		if slide.layout == .Blank {
+			title_meta = {present = len(texts[3 * i]) > 0, kind = .Title, index = 0, has_rect = true}
+			body_meta = {present = len(texts[3 * i + 1]) > 0, kind = .Body, index = 1, has_rect = true}
+		} else {
+			title_meta = {present = true, kind = .Title, index = 0, has_rect = slide.title_rect != place.title}
+			body_meta = {present = true, kind = slide.layout == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = slide.body_rect != place.body}
+		}
 		deck.slides[i] = {
-			layer_revision = deck.revision, boxes = extras[i].boxes, layers = extras[i].layers, layout = slide.layout, shapes = lists[i], id = slide.slide,
-			title = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, format=formats[3 * i], text = texts[3 * i], rect = slide.title_rect},
-			body = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, format=formats[3 * i + 1], text = texts[3 * i + 1], rect = slide.body_rect},
-			notes = {info = {id = slide.notes, role = ROLE_NOTES}, revision = deck.revision, format=formats[3 * i + 2], text = texts[3 * i + 2]},
+			layer_revision     = deck.revision,
+			boxes              = extras[i].boxes,
+			layers             = extras[i].layers,
+			layout             = slide.layout,
+			layout_id          = layout_id_for_preset(deck, slide.layout),
+			show_master_shapes = true,
+			background         = {kind = .Inherit},
+			title_meta         = title_meta,
+			body_meta          = body_meta,
+			shapes             = lists[i],
+			id                 = slide.slide,
+			title              = {info = {id = slide.title, role = ROLE_TITLE}, revision = deck.revision, format=formats[3 * i], text = texts[3 * i], rect = slide.title_rect},
+			body               = {info = {id = slide.body, role = ROLE_BODY}, revision = deck.revision, format=formats[3 * i + 1], text = texts[3 * i + 1], rect = slide.body_rect},
+			notes              = {info = {id = slide.notes, role = ROLE_NOTES}, revision = deck.revision, format=formats[3 * i + 2], text = texts[3 * i + 2]},
 		}
 		deck.order[i] = slide.slide
 	}

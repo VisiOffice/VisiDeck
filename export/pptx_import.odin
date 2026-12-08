@@ -72,6 +72,7 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 		if v == "0" || v == "false" || v == "none" { bits &~= flag } else { bits |= flag }
 	}
 	style.bits = bits
+	style.bits_mask = bits
 	if sz := xml_attr(d,props,"sz"); sz!="" {
 		n,valid := strconv.parse_int(sz)
 		if !valid || n<1 || n>40000 { return {},false }
@@ -95,7 +96,7 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
 	text := strings.builder_make(allocator = alloc)
 	defer strings.builder_destroy(&text)
-	f.format.runs.allocator, f.format.aligns.allocator = alloc, alloc
+	f.format.runs.allocator, f.format.aligns.allocator, f.format.paragraphs.allocator = alloc, alloc, alloc
 	if ls,found:=xml_child(d,body,"lstStyle");found {
 		if level,found:=xml_child(d,ls,"lvl1pPr");found {
 			if pr,found:=xml_child(d,level,"defRPr");found {
@@ -118,7 +119,7 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			key := xml_attr(d, prop, "algn")
 			if key == "ctr" || key == "r" {
 				alignment = key == "ctr" ? .Center : .Right
-				if _, e := append(&f.format.aligns, dagda.Text_Paragraph_Align{paragraph, alignment}); e != nil { return false }
+				if !deck.add_alignment(&f.format, paragraph, alignment) { return false }
 			}
 			if _, bullet := xml_child(d, prop, "buChar"); bullet {
 				level, _ := strconv.parse_int(xml_attr(d, prop, "lvl"))
@@ -135,7 +136,7 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 				strings.write_byte(&text, '\n')
 				paragraph += 1
 				if alignment != .Left {
-					if _, err := append(&f.format.aligns, dagda.Text_Paragraph_Align{paragraph, alignment}); err != nil { return false }
+					if !deck.add_alignment(&f.format, paragraph, alignment) { return false }
 				}
 				continue
 			}
@@ -208,7 +209,7 @@ shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
 import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
-	sh:=deck.Shape{rect=r,fill=shape_paint(doc,props)}
+	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
 	switch xml_attr(doc,geom,"prst") {
 	case "rect","roundRect":
 		sh.kind=.Rectangle
@@ -233,10 +234,11 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 	}
 	if !deck.valid_rect(sh.rect) { return true }
 	if ln,ok:=xml_child(doc,props,"ln");ok {
-		sh.outline=shape_paint(doc,ln)
+		outline_c := shape_paint(doc,ln)
+		sh.outline = deck.color_from_rgba(outline_c)
 		w,valid:=strconv.parse_int(xml_attr(doc,ln,"w"))
 		if valid && w>=0 && w<=int(max(i32)) { sh.outline_width=i32(w) }
-		else if sh.outline.a>0 { sh.outline_width=12700 }
+		else if outline_c.a>0 { sh.outline_width=12700 }
 	}
 	_,e:=deck.insert_shape(d,s.id,sh,{})
 	return e==.None
@@ -319,7 +321,14 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 		}
 		break
 	}
-	if !has_placeholder { s.layout = .Blank }
+	if !has_placeholder {
+		s.layout = .Blank
+		s.layout_id = deck.layout_id_for_preset(d, .Blank)
+		s.title_meta.present = len(s.title.text) > 0
+		s.title_meta.has_rect = true
+		s.body_meta.present = len(s.body.text) > 0
+		s.body_meta.has_rect = true
+	}
 	return true
 }
 import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {

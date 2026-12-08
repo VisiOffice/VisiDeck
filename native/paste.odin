@@ -288,7 +288,7 @@ html_decode_entity :: proc(s: string, out: ^[4]u8) -> (n: int, consumed: int) {
 @(private = "file")
 html_append_run :: proc(runs: ^[dynamic]deck.Run, start, end: int, bits: u8) {
 	if bits == 0 || end <= start { return }
-	style := deck.Character{bits = bits}
+	style := deck.Character{bits = bits, bits_mask = bits}
 	if len(runs) > 0 {
 		last := &runs[len(runs) - 1]
 		if last.end == start && last.style == style {

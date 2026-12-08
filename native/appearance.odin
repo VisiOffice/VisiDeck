@@ -80,9 +80,9 @@ appearance_apply_shape_color :: proc(w: ^Window, id: dagda.Object_Id, k: Appeara
 	if sh == nil { return false, false }
 	next := sh^
 	if k == .Fill {
-		next.fill = color
+		next.fill = deck.color_from_rgba(color)
 	} else {
-		next.outline = color
+		next.outline = deck.color_from_rgba(color)
 		if color.a != 0 && next.outline_width == 0 { next.outline_width = default_shape(sh.kind, w.doc.theme).outline_width }
 	}
 	res := deck.modify_shape(w.doc, {sh.id, sh.revision}, next, pos, actor)
@@ -288,8 +288,8 @@ appearance_prepare_control :: proc(w: ^Window, k: Appearance, compact := false) 
 			base := p.body
 			if f, _, _ := appearance_selection(w); f != nil && f.info.role == deck.ROLE_TITLE { base = p.title }
 			value = deck.ink_color(c.ink, base)
-		} else if _, sh, _ := deck.find_shape(w.doc, w.box.selected); sh != nil && k != .Text {
-			value = k == .Fill ? sh.fill : sh.outline
+		} else if owner, sh, _ := deck.find_shape(w.doc, w.box.selected); sh != nil && k != .Text {
+			value = deck.resolve_color(w.doc, owner, k == .Fill ? sh.fill : sh.outline)
 		}
 		a.pickers[slot] = {id = id, kind = .Full, swatches = a.swatches[slot][:count], value = value, alpha = k != .Text, disabled = !available}
 	}
@@ -439,12 +439,12 @@ step_font_size :: proc(w: ^Window, grow: bool, actor: deck.Actor) -> bool {
 	box := deck.text_box(s, f.info.id)
 	step := grow ? 2 : -2
 	if box != nil && lo == hi && len(f.format.runs) == 0 && w.format.typing == nil {
-		return deck.set_box_size(w.doc, {f.info.id, f.revision}, clamp(int(box.default_points)+step, 1, 400), actor).changed
+		return deck.set_box_size(w.doc, {f.info.id, f.revision}, clamp(int(deck.box_points(box))+step, 1, 400), actor).changed
 	}
 	c := lo == hi ? caret_character(w, f, lo) : deck.character_at(f.format, lo)
 	size := int(c.size)
 	if size == 0 {
-		size = box != nil ? int(box.default_points)*100 : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
+		size = box != nil ? int(box.default_size != 0 ? box.default_size : 2200) : f == &s.title ? 3600 : f == &s.notes ? 1200 : 2200
 	}
 	c.size = u16(clamp(size+step*100, 100, 40000))
 	if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Size, value = c}, actor).changed }

@@ -59,7 +59,7 @@ Revisions, undo/redo history, authors, and observers remain transient (never sav
 | `Background` | `kind: Background_Kind` (`0=Inherit, 1=Solid, 2=Picture`), `color: Color_Value` (for `Solid`, or letterbox colour for `Picture` with `Fit`), `fit: Background_Fit` (`0=Fill, 1=Fit`), `image: Image_Hash`. |
 | `Placeholder_Type` (`u8`) | `0=Title, 1=Body, 2=Subtitle, 3=Object, 4=Picture, 5=Date, 6=Footer, 7=Slide_Number`. Keyed by `(kind, index: u32)`; `(kind, index)` pairs are unique within a master, layout, or slide. |
 | `Layout_Kind` (`u8`) | `0=Title_and_Content, 1=Title_Slide, 2=Section_Header, 3=Blank, 4=Two_Content, 5=Comparison, 6=Title_Only, 7=Picture_With_Caption, 255=Custom`. |
-| `Character` | `bits: u8` (`0=Bold, 1=Italic, 2=Underline, 3=Strikethrough`), `bits_mask: u8` (bit `k` set = explicit override; clear = inherit), `family: u8` (`0`=inherit, `1..64`=index into `deck.fonts`, `254`=`FONT_SCHEME_MAJOR`, `255`=`FONT_SCHEME_MINOR`), `size: u16` (hundredths of pt, `0`=inherit, `1..40000`), `ink: u32` (`0`=inherit, `0x01_RRGGBB`=direct RGB, `0x02_TTTT_RR`=scheme `role=RR` + `i16` tint `TTTT`). |
+| `Character` | `bits: u8` (`0=Bold, 1=Italic, 2=Underline, 3=Strikethrough`), `bits_mask: u8` (bit `k` set = explicit override; clear = inherit), `family: u8` (`0`=inherit, `1..64`=index into `deck.fonts`, `254`=`FONT_SCHEME_MAJOR`, `255`=`FONT_SCHEME_MINOR`), `size: u16` (hundredths of pt, `0`=inherit, `1..40000`), `ink: u32` (`0`=inherit, `0x01_RRGGBB`=direct RGB, `0x02_TTTT_RR`=scheme `role=RR` + `i16` tint `TTTT`), `highlight: u32` (same encoding as `ink`, #52), `char_spacing: i16` (`-10000..10000` hundredths of pt, `0`=inherit, #52). |
 | `Paragraph_Style` | `mask: u8` (presence bits for `align`, `bullet`, `level`, `margin_left`, `indent`, `line_spacing`, `space_before_after`), `align: Paragraph_Align` (`0=Inherit, 1=Left, 2=Center, 3=Right, 4=Justify`), `bullet_kind: Bullet_Kind` (`0=Inherit, 1=None, 2=Char, 3..7=Numbered`), `bullet_char: rune`, `level: u8` (`0..8`), `margin_left, indent: i32` (EMU), `line_spacing: u16` (thousandths of line, `500..10000`), `space_before, space_after: u16` (hundredths of pt). |
 | `Text_Body_Props` | `valign: Text_V_Align` (`0=Inherit, 1=Top, 2=Middle, 3=Bottom`), `has_insets: bool`, `insets: [4]i32` (left, top, right, bottom EMU). |
 | `Text_Level_Style` | `paragraph: Paragraph_Style`, `character: Character`. `Text_Style_List :: [MAX_TEXT_LEVELS]Text_Level_Style`. |
@@ -116,18 +116,21 @@ end-4   4     crc32: u32 (IEEE CRC-32 of bytes 0 .. end-4)
 
 **Section rules & unknown-data skipping**:
 - **Criticality**: `tag[0]` in `'A'..'Z'` is **critical** (unknown tag → `.Unsupported_Version`). `tag[0]` in `'a'..'z'` is **ancillary/optional** (unknown tag: verify `length <= remaining` and skip `length` bytes). Any other `tag` byte → `.Corrupt`.
-- **Uniqueness & requirements**: Each known tag appears at most once (duplicate → `.Corrupt`). `MSTR` and `SLDS` are required (missing → `.Corrupt`). Empty optional sections (`FONT`, `HDRF`, `gude`, `ASET`) are omitted on write.
-- **Canonical write order**: `FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`. Readers accept any order by indexing sections in pass 1 (framing + CRC) and validating semantically in pass 2 (`FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`).
+- **Uniqueness & requirements**: Each known tag appears at most once (duplicate → `.Corrupt`). `MSTR` and `SLDS` are required (missing → `.Corrupt`). Empty optional sections (`SLSZ` when 16:9, `FONT`, `HDRF`, `gude`, `ASET`) are omitted on write.
+- **Canonical write order**: `SLSZ` → `FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`. Readers accept any order by indexing sections in pass 1 (framing + CRC) and validating semantically in pass 2 (`SLSZ` → `FONT` → `MSTR` → `HDRF` → `SLDS` → `gude` → `ASET`).
 
 **Per-record extension block (`Ext_Block`)**:
 Every major record (`Master`, `Layout`, `Master_Placeholder`, `Layout_Placeholder`, `Slide`, `Slide_Placeholder`, `Shape`, `Text_Box`) reserves one `EXT_PRESENT` bit in its `flags: u8`. When `0`: 0 bytes. When `1`:
 ```
-4  byte_len: u32
+4  byte_len: u32 (must be > 0)
    entries repeated until exact byte_len consumed:
      1  sub_tag: u8 (bit 7 = 1 critical → Unsupported_Version if unknown; bit 7 = 0 skippable; 0x00 invalid)
      2  sub_len: u16
      n  payload[sub_len]
 ```
+Reserved non-critical object sub-tags on `Slide_Placeholder`, `Shape`, and `Text_Box` (Decision 1, #55):
+- `0x01` (`OBJECT_NAME`): raw UTF-8 bytes (`sub_len` in `1..96`, valid UTF-8, no control chars `<0x20`, `0x7F`, `0xFFFE`, `0xFFFF`). Appears at most once per record.
+- `0x02` (`OBJECT_HIDDEN`): 1 byte (`0` = visible, `1` = hidden; omitted on write when `0`). Appears at most once per record.
 
 ### 2.2 Common Sub-Records
 
@@ -138,17 +141,18 @@ Every major record (`Master`, `Layout`, `Master_Placeholder`, `Layout_Placeholde
 | `Utf8_Long` (4+n B) | `len: u32`, `bytes[len]` (valid UTF-8). |
 | `Color_Value` (8 B) | `kind: u8` (`0..3`), `role: u8` (`0..11` if Scheme else `0`), `tint: i16` (`-10000..10000` if Scheme else `0`), `r, g, b, a: u8` (`r,g,b=0` unless Direct; `a=0` if Inherit/Transparent). |
 | `Background` (1 / 9 / 42 B) | `kind: u8` (`0=Inherit`: 1 B; `1=Solid`: + `Color_Value` [8 B]; `2=Picture`: + `fit: u8` [0..1] + `fill_color: Color_Value` [8 B] + `image: [32]u8`). |
-| `Character` (10 B) | `bits: u8`, `bits_mask: u8`, `family: u8`, `reserved: u8` (`0`), `size: u16`, `ink: u32`. |
-| `Paragraph_Style` (1+ B) | `mask: u8` (bits 0..6; bit 7=`0`), followed in bit order by present fields: bit 0 `align: u8` (`1..4`); bit 1 `bullet_kind: u8` (`1..7`) + (`bullet_char: u32` if `bullet_kind == 2`); bit 2 `level: u8` (`0..8`); bit 3 `margin_left: i32`; bit 4 `indent: i32`; bit 5 `line_spacing: u16` (`500..10000`); bit 6 `space_before: u16, space_after: u16` (`0..40000`). |
+| `Character` (16 B) | `bits: u8`, `bits_mask: u8`, `family: u8`, `reserved: u8` (`0`), `size: u16`, `ink: u32`, `highlight: u32`, `char_spacing: i16` (`-10000..10000`). |
+| `Paragraph_Style` (1+ B) | `mask: u8` (bits 0..6; bit 7=`0`), followed in bit order by present fields: bit 0 `align: u8` (`1..4`); bit 1 `bullet_kind: u8` (`1..7`) + (`bullet_char: u32` if `bullet_kind == 2`); bit 2 `level: u8` (`0..8`); bit 3 `margin_left: i32` (`>= 0`); bit 4 `indent: i32`; bit 5 `line_spacing: u16` (`500..10000`); bit 6 `space_before: u16, space_after: u16` (`0..40000`). |
 | `Text_Body_Props` (1 / 17 B) | `flags: u8` (bits 0..1=`valign` `0..3`, bit 2=`HAS_INSETS`, bits 3..7=`0`); if `HAS_INSETS`: `left, top, right, bottom: i32` (`>= 0`). |
 | `Text_Style_List` (2+ B) | `present_mask: u16` (bits 0..8; bits 9..15=`0`); for each set bit `L` ascending: `level_flags: u8` (bit 0=`HAS_PARA`, bit 1=`HAS_CHAR`, bits 2..7=`0`, non-zero), optional `Paragraph_Style` (`mask != 0`), optional `Character` (non-zero). |
-| `Formatting` (8+ B) | `run_count: u32`, `para_count: u32`; `run_count` × (`start: u32, end: u32, Character` [18 B]); `para_count` × (`paragraph: u32, Paragraph_Style`). Omitted entirely when parent `HAS_FORMAT == 0`. |
+| `Formatting` (8+ B) | `run_count: u32`, `para_count: u32`; `run_count` × (`start: u32, end: u32, Character` [24 B]); `para_count` × (`paragraph: u32, Paragraph_Style`). Omitted entirely when parent `HAS_FORMAT == 0`. |
 | `Header_Footer` (6+ B) | `flags: u8` (bits 0..4; bits 5..7=`0`), `date_format: u8` (`0..4`), `date_len: u16` (`<=256`), `date_text[date_len]`, `footer_len: u16` (`<=256`), `footer_text[footer_len]`. |
 
 ### 2.3 Top-Level Section Payloads
 
 | Tag | Crit | Payload Layout |
 | --- | --- | --- |
+| `SLSZ` | Yes (opt) | `width_emu: i32, height_emu: i32` (8 B, each `914_400..51_206_400`, i.e. 1"–56"; omitted when default 16:9 `12_192_000 × 6_858_000`, Decision 1, #23). |
 | `FONT` | Yes (opt) | `count: u8` (`1..64`), `default_family: u8` (`0..count`), `count` × `Utf8_Short` (unique, non-empty). |
 | `MSTR` | Yes (req) | `master_count: u8` (`1..8`), `master_count` × **Master**: `id: u64`, `flags: u8` (bit 0=`EXT`), `theme_hint: u8` (`0..4` or `255`), `name: Utf8_Short`, `colors: [12][3]u8` (36 B), `color_map: [12]u8` (`0..11`), `major_font: u8`, `minor_font: u8`, `background: Background` (not Inherit), `title_style: Text_Style_List`, `body_style: Text_Style_List`, `other_style: Text_Style_List`, `ph_count: u8` (`0..16`), `ph_count` × **Master_Placeholder**, `art: Art_List`, `layout_count: u8` (`1..32`), `layout_count` × **Layout**, optional `Ext_Block`. |
 | — | — | **Master_Placeholder**: `id: u64`, `kind: u8` (`0..7`), `flags: u8` (0=`LOCKED`, 1=`HAS_PROMPT`, 2=`EXT`), `index: u32`, `rect: Rect`, `body_props: Text_Body_Props`, `levels: Text_Style_List`, optional `prompt_text: Utf8_Long`, optional `Ext_Block`. |

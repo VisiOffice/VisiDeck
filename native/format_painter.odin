@@ -321,13 +321,13 @@ painter_sample_from_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, from_
 	sample.align = deck.alignment_at(f.format, deck.paragraph_at(text, lo))
 	if s := deck.slide_by_id(w.doc, w.selected); s != nil {
 		if box := deck.text_box(s, f.info.id); box != nil {
-			sample.default_points = box.default_points
+			sample.default_points = deck.box_points(box)
 		}
 	}
 	return sample
 }
 
-painter_sample_from_shape :: proc(sh: ^deck.Shape) -> Format_Sample {
+painter_sample_from_shape :: proc(d: ^deck.Deck, s: ^deck.Slide, sh: ^deck.Shape) -> Format_Sample {
 	if sh == nil || sh.kind == .Picture {
 		return {}
 	}
@@ -335,12 +335,12 @@ painter_sample_from_shape :: proc(sh: ^deck.Shape) -> Format_Sample {
 		valid         = true,
 		source_kind   = .Object,
 		has_outline   = true,
-		outline       = sh.outline,
+		outline       = deck.resolve_color(d, s, sh.outline),
 		outline_width = sh.outline_width,
 	}
 	if sh.kind != .Line {
 		sample.has_fill = true
-		sample.fill = sh.fill
+		sample.fill = deck.resolve_color(d, s, sh.fill)
 	}
 	if sh.kind == .Rectangle {
 		sample.has_corner_radius = true
@@ -365,7 +365,7 @@ painter_copy :: proc(w: ^Window) -> bool {
 			return w.painter.sample.valid
 		}
 		if _, sh, _ := deck.find_shape(w.doc, id); sh != nil && sh.kind != .Picture {
-			w.painter.sample = painter_sample_from_shape(sh)
+			w.painter.sample = painter_sample_from_shape(w.doc, deck.slide_by_id(w.doc, w.selected), sh)
 			return w.painter.sample.valid
 		}
 	}
@@ -437,7 +437,7 @@ painter_build_field_op :: proc(sample: ^Format_Sample, f: ^deck.Field, lo, hi: i
 		style := sample.char_style
 		if style.size == 0 && sample.default_points != 0 {
 			if target_box != nil {
-				if target_box.default_points != sample.default_points {
+				if deck.box_points(target_box) != sample.default_points {
 					style.size = sample.default_points * 100
 				}
 			} else if sample.default_points != 22 {
@@ -481,22 +481,22 @@ painter_build_shape_after :: proc(w: ^Window, sample: ^Format_Sample, sh: ^deck.
 	after = sh^
 	if sample.has_text {
 		if sh.kind == .Line {
-			after.outline = sample.effective_color
+			after.outline = deck.color_from_rgba(sample.effective_color)
 			if after.outline_width == 0 {
 				after.outline_width = default_shape(.Line, w.doc.theme).outline_width
 			}
 		} else {
-			after.fill = sample.effective_color
+			after.fill = deck.color_from_rgba(sample.effective_color)
 		}
 		return after, true
 	}
 	applied := false
 	if sample.has_fill && sh.kind != .Line {
-		after.fill = sample.fill
+		after.fill = deck.color_from_rgba(sample.fill)
 		applied = true
 	}
 	if sample.has_outline {
-		after.outline = sample.outline
+		after.outline = deck.color_from_rgba(sample.outline)
 		after.outline_width = sample.outline_width
 		applied = true
 	}
@@ -516,7 +516,7 @@ painter_apply_to_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, actor: d
 
 	if from_object && len(f.text) == 0 && target_box != nil && sample.has_text {
 		want_pts := sample.char_style.size != 0 ? max(u16(1), sample.char_style.size / 100) : sample.default_points
-		if want_pts != 0 && want_pts != target_box.default_points {
+		if want_pts != 0 && want_pts != deck.box_points(target_box) {
 			return deck.set_box_size(w.doc, {f.info.id, f.revision}, int(want_pts), actor).changed, true
 		}
 	}

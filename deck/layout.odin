@@ -40,8 +40,11 @@ layout_placement :: proc(layout: Slide_Layout) -> Placement {
 }
 
 Layout_Change :: struct {
-	before, after: Placement,
-	previous_revisions: [2]dagda.Revision,
+	before, after:                  Placement,
+	before_layout, after_layout:    Layout_Id,
+	before_title_meta, after_title_meta: Placeholder_Meta,
+	before_body_meta, after_body_meta:   Placeholder_Meta,
+	previous_revisions:             [2]dagda.Revision,
 }
 
 placement_of :: proc(s: ^Slide) -> Placement {
@@ -144,7 +147,38 @@ apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor)
 	if before == next { return {revision = d.revision} }
 	if !valid_rect(next.title) || !valid_rect(next.body) { return {err = .Invalid_Position} }
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
-	change := Layout_Change{before, next, {s.title.revision, s.body.revision}}
+	after_title_meta := s.title_meta
+	after_body_meta := s.body_meta
+	if layout == .Blank {
+		after_title_meta.present = len(s.title.text) > 0
+		after_title_meta.kind = .Title
+		after_title_meta.index = 0
+		after_title_meta.has_rect = true
+		after_body_meta.present = len(s.body.text) > 0
+		after_body_meta.kind = .Body
+		after_body_meta.index = 1
+		after_body_meta.has_rect = true
+	} else {
+		after_title_meta.present = true
+		after_title_meta.kind = .Title
+		after_title_meta.index = 0
+		after_title_meta.has_rect = false
+		after_body_meta.present = true
+		after_body_meta.kind = layout == .Title_Slide ? .Subtitle : .Body
+		after_body_meta.index = 1
+		after_body_meta.has_rect = false
+	}
+	change := Layout_Change{
+		before             = before,
+		after              = next,
+		before_layout      = s.layout_id,
+		after_layout       = layout_id_for_preset(d, layout),
+		before_title_meta  = s.title_meta,
+		after_title_meta   = after_title_meta,
+		before_body_meta   = s.body_meta,
+		after_body_meta    = after_body_meta,
+		previous_revisions = {s.title.revision, s.body.revision},
+	}
 	record_layout(d, s, change, actor, .Commit)
 	return {revision = d.revision, changed = true}
 }
@@ -175,6 +209,9 @@ record_layout :: proc(d: ^Deck, s: ^Slide, change: Layout_Change, actor: Actor, 
 		}
 	}
 	s.layout = next.layout
+	s.layout_id = undoing ? change.before_layout : change.after_layout
+	s.title_meta = undoing ? change.before_title_meta : change.after_title_meta
+	s.body_meta = undoing ? change.before_body_meta : change.after_body_meta
 	id := dagda.Object_Id(s.id)
 	d.revision += 1
 	if undoing {

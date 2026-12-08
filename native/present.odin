@@ -471,8 +471,8 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
 		g := sdlhost.Graphic{
 			id            = sh.id,
-			fill          = sh.fill,
-			stroke        = sh.outline,
+			fill          = deck.resolve_color(doc, s, sh.fill),
+			stroke        = deck.resolve_color(doc, s, sh.outline),
 			stroke_width  = f32(sh.outline_width) * emu_scale,
 			corner_radius = f32(sh.corner_radius) * emu_scale,
 			start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
@@ -555,7 +555,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			style = {
 				box       = .None,
 				color     = colors.body,
-				font_size = max(4, f32(box.default_points) * text_scale),
+				font_size = max(4, (f32(box.default_size != 0 ? box.default_size : 2200) / 100.0) * text_scale),
 				valign    = .Top,
 				align     = .Left,
 			},

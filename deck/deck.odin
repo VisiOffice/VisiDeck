@@ -127,15 +127,26 @@ Title :: struct {
 Field :: Title
 
 Slide :: struct {
-	layer_revision: dagda.Revision,
-	layers: [dynamic]dagda.Object_Id, // back to front; nil uses the legacy order
-	boxes: [dynamic]Text_Box,
-	layout: Slide_Layout,
-	shapes: [dynamic]Shape,
-	id:    Slide_Id,
-	title: Title,
-	body:  Field,
-	notes: Field,
+	layer_revision:      dagda.Revision,
+	layers:              [dynamic]dagda.Object_Id, // back to front; nil uses the legacy order
+	boxes:               [dynamic]Text_Box,
+	layout:              Slide_Layout,
+	layout_id:           Layout_Id,
+	hidden:              bool,
+	show_master_shapes:  bool,
+	background:          Background,
+	has_footer_override: bool,
+	footer:              Header_Footer,
+	title_meta:          Placeholder_Meta,
+	body_meta:           Placeholder_Meta,
+	title_name:          []u8,
+	body_name:           []u8,
+	extra_placeholders:  [dynamic]Slide_Placeholder,
+	shapes:              [dynamic]Shape,
+	id:                  Slide_Id,
+	title:               Title,
+	body:                Field,
+	notes:               Field,
 }
 
 // A removed slide owns its fields while its delete is undoable.
@@ -167,6 +178,7 @@ Change :: struct {
 	before:          []u8,
 	geometry:        bool,
 	before_rect:     Box_Rect,
+	before_has_rect: bool,
 }
 
 // One undone change that redo can reapply. text is the field's text
@@ -188,6 +200,7 @@ Redo_Entry :: struct {
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect: Box_Rect,
+	has_rect, expected_has_rect: bool,
 	actor:             Actor,
 	object:            dagda.Object_Id,
 	expected_revision: dagda.Revision,
@@ -283,21 +296,27 @@ Observer_Slot :: struct {
 // count entries of order are in use. A zero slide ID marks a free
 // storage slot. Each live slide stays in its slot until removed.
 Deck :: struct {
-	theme: Theme,
-	fonts: Font_Table,
-	pictures: [dynamic]Picture,
+	theme:        Theme,
+	masters:      [dynamic]Master,
+	footer:       Header_Footer,
+	guides:       [dynamic]Guide,
+	grid_spacing: i32,
+	slide_width:  i32,
+	slide_height: i32,
+	fonts:        Font_Table,
+	pictures:     [dynamic]Picture,
 	shape_cursor: u64,
-	shape_ids: map[u64]bool, // reserved for the lifetime of this document
-	retired_ids: map[u64]bool, // slide and field IDs retained after undoing an insertion
-	allocator: mem.Allocator,
-	revision:  dagda.Revision,
-	count:     int,
-	slides:    [MAX_SLIDES]Slide,
-	order:     [MAX_SLIDES]Slide_Id,
-	history:   [dynamic]Change,
-	deleted:   [dynamic]Deleted_Slide,
-	redo:      [dynamic]Redo_Entry,
-	observers: [MAX_OBSERVERS]Observer_Slot,
+	shape_ids:    map[u64]bool, // reserved for the lifetime of this document
+	retired_ids:  map[u64]bool, // slide and field IDs retained after undoing an insertion
+	allocator:    mem.Allocator,
+	revision:     dagda.Revision,
+	count:        int,
+	slides:       [MAX_SLIDES]Slide,
+	order:        [MAX_SLIDES]Slide_Id,
+	history:      [dynamic]Change,
+	deleted:      [dynamic]Deleted_Slide,
+	redo:         [dynamic]Redo_Entry,
+	observers:    [MAX_OBSERVERS]Observer_Slot,
 }
 
 // An owned copy of proposed text for one title. It shares no storage
@@ -364,7 +383,29 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		}
 		texts[i] = storage
 	}
+	master, master_err := build_default_master(.Office_Light, 0, 0, nil, allocator)
+	if master_err != .None {
+		for j in 0 ..< SLIDE_COUNT {
+			delete(texts[j], allocator)
+		}
+		return master_err
+	}
+	masters := make([dynamic]Master, 0, 1, allocator)
+	if reserve(&masters, 1) != nil {
+		free_master(master, allocator)
+		delete(masters)
+		for j in 0 ..< SLIDE_COUNT {
+			delete(texts[j], allocator)
+		}
+		return .Alloc_Failed
+	}
+	append(&masters, master)
+
 	deck.allocator = allocator
+	deck.masters = masters
+	deck.guides.allocator = allocator
+	deck.slide_width = SLIDE_WIDTH_EMU
+	deck.slide_height = SLIDE_HEIGHT_EMU
 	deck.history = make([dynamic]Change, 0, 0, allocator)
 	deck.deleted.allocator = allocator
 	deck.redo = make([dynamic]Redo_Entry, 0, 0, allocator)
@@ -375,6 +416,11 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 		slide.title.info = {id = dagda.Object_Id(next_id + 1), role = ROLE_TITLE}
 		slide.title.text = texts[i]
 		slide.layout = i == 0 ? .Title_Slide : .Title_and_Content
+		slide.layout_id = layout_id_for_preset(deck, slide.layout)
+		slide.show_master_shapes = true
+		slide.background = {kind = .Inherit}
+		slide.title_meta = {present = true, kind = .Title, index = 0, has_rect = false}
+		slide.body_meta = {present = true, kind = slide.layout == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = false}
 		placement := layout_placement(slide.layout)
 		slide.title.rect, slide.body.rect = placement.title, placement.body
 		slide.notes.info = {id = dagda.Object_Id(NOTES_ID_START - u64(i)), role = ROLE_NOTES}
@@ -389,6 +435,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 clear_history :: proc(deck: ^Deck) {
 	for change in deck.history {
 		free_group(deck, change.group)
+		free_shape_change(change.shape, deck.allocator)
 		free_format(change.format)
 		delete(change.before, deck.allocator)
 	}
@@ -402,21 +449,31 @@ clear_history :: proc(deck: ^Deck) {
 destroy :: proc(deck: ^Deck) {
 	for asset in deck.pictures { release_picture(asset, deck.allocator) }
 	delete(deck.pictures)
+	free_masters(&deck.masters, deck.allocator)
+	free_header_footer(deck.footer, deck.allocator)
+	delete(deck.guides)
 	delete(deck.shape_ids)
 	delete(deck.retired_ids)
 	for &slide in deck.slides {
 		free_text_boxes(&slide, deck.allocator)
+		for sh in slide.shapes { free_shape(sh, deck.allocator) }
 		delete(slide.shapes)
+		for ph in slide.extra_placeholders { free_slide_placeholder(ph, deck.allocator) }
+		delete(slide.extra_placeholders)
+		free_header_footer(slide.footer, deck.allocator)
 		for field in ([3]Field{slide.title,slide.body,slide.notes}) { free_format(field.format) }
 		delete(slide.title.text, deck.allocator)
 		delete(slide.body.text, deck.allocator)
 		delete(slide.notes.text, deck.allocator)
+		delete(slide.title_name, deck.allocator)
+		delete(slide.body_name, deck.allocator)
 	}
 	clear_history(deck)
 	delete(deck.deleted)
 	delete(deck.history)
 	for entry in deck.redo {
 		free_group(deck, entry.group)
+		free_shape_change(entry.shape, deck.allocator)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -536,12 +593,18 @@ slide_order :: proc(deck: ^Deck) -> (order: [MAX_SLIDES]Slide_Id, count: int) {
 // id_in_use reports whether a slide, a title or a body has this ID.
 // The three share one space.
 id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
+	for &m in deck.masters {
+		if master_has_id(&m, id) { return true }
+	}
 	for slide in deck.slides {
 		if slide.id == 0 {
 			continue
 		}
 		for sh in slide.shapes {
 			if u64(sh.id) == id { return true }
+		}
+		for ph in slide.extra_placeholders {
+			if u64(ph.field.info.id) == id { return true }
 		}
 		if u64(slide.id) == id || u64(slide.title.info.id) == id || u64(slide.body.info.id) == id || u64(slide.notes.info.id) == id {
 			return true
@@ -553,15 +616,16 @@ id_in_use :: proc(deck: ^Deck, id: u64) -> bool {
 // Ids is every ID a deck uses, apart by kind: slide and title IDs,
 // which new slides and titles are numbered after, and body IDs.
 Ids :: struct {
-	retired: map[u64]bool,
-	shapes: map[u64]bool,
-	structural: [2 * MAX_SLIDES]u64,
-	n:          int,
-	bodies:     [MAX_SLIDES]u64,
-	body_count: int,
-	deleted:    []Deleted_Slide, // IDs reserved for undo
-	notes:      [MAX_SLIDES]u64,
-	note_count: int,
+	retired:     map[u64]bool,
+	shapes:      map[u64]bool,
+	masters:     []Master,
+	structural:  [2 * MAX_SLIDES]u64,
+	n:           int,
+	bodies:      [MAX_SLIDES]u64,
+	body_count:  int,
+	deleted:     []Deleted_Slide, // IDs reserved for undo
+	notes:       [MAX_SLIDES]u64,
+	note_count:  int,
 	note_cursor: u64,
 	body_cursor: u64, // highest candidate left during a growth forecast
 	gap_cursor:  u64, // lowest candidate left when filling structural gaps
@@ -570,6 +634,7 @@ Ids :: struct {
 ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 	ids.shapes = deck.shape_ids
 	ids.retired = deck.retired_ids
+	ids.masters = deck.masters[:]
 	ids.deleted = deck.deleted[:]
 	for slide in deck.slides {
 		if slide.id == 0 {
@@ -588,10 +653,16 @@ ids_in_use :: proc(deck: ^Deck) -> (ids: Ids) {
 
 ids_has :: proc(ids: ^Ids, id: u64) -> bool {
 	if ids.shapes[id] || ids.retired[id] { return true }
+	for &m in ids.masters {
+		if master_has_id(&m, id) { return true }
+	}
 	for removed in ids.deleted {
 		slide := removed.slide
 		if id == u64(slide.id) || id == u64(slide.title.info.id) || id == u64(slide.body.info.id) || id == u64(slide.notes.info.id) {
 			return true
+		}
+		for ph in slide.extra_placeholders {
+			if u64(ph.field.info.id) == id { return true }
 		}
 	}
 	for other in ids.structural[:ids.n] {
@@ -769,10 +840,17 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout
 	place := layout_placement(layout)
 	slide := free_slide_slot(deck)
 	slide^ = {
-		id = Slide_Id(slide_id), layer_revision = deck.revision, layout = layout,
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text, rect = place.title},
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = place.body},
-		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision},
+		id                 = Slide_Id(slide_id),
+		layer_revision     = deck.revision,
+		layout             = layout,
+		layout_id          = layout_id_for_preset(deck, layout),
+		show_master_shapes = true,
+		background         = {kind = .Inherit},
+		title_meta         = {present = layout != .Blank || len(text) > 0, kind = .Title, index = 0, has_rect = layout == .Blank},
+		body_meta          = {present = layout != .Blank, kind = layout == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = layout == .Blank},
+		title              = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, text = text, rect = place.title},
+		body               = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = place.body},
+		notes              = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision},
 	}
 	for i := deck.count; i > at; i -= 1 {
 		deck.order[i] = deck.order[i - 1]
@@ -839,22 +917,67 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 			delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
 			return {}, .Alloc_Failed
 		}
+		for original in from.shapes {
+			cloned_sh, sh_err := clone_shape(original, deck.allocator)
+			if sh_err != .None {
+				for prior in shapes { free_shape(prior, deck.allocator) }
+				delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+				return {}, sh_err
+			}
+			append(&shapes, cloned_sh)
+		}
 	}
 	formats: [3]Formatting
 	for field, i in ([3]Field{from.title,from.body,from.notes}) {
 		f, e := clone_format(field.format,deck.allocator)
 		if e != .None {
 			for prior in formats[:i] { free_format(prior) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
 			delete(shapes); delete(title,deck.allocator); delete(body,deck.allocator); delete(notes,deck.allocator)
 			return {},e
 		}
 		formats[i] = f
 	}
+	cloned_footer: Header_Footer
+	if from.has_footer_override {
+		ferr: Error
+		cloned_footer, ferr = clone_header_footer(from.footer, deck.allocator)
+		if ferr != .None {
+			for f in formats { free_format(f) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
+			delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+			return {}, ferr
+		}
+	}
+	extra_phs: [dynamic]Slide_Placeholder
+	if len(from.extra_placeholders) > 0 {
+		extra_phs.allocator = deck.allocator
+		if !reserve_shape_ids(deck, len(from.shapes) + len(from.extra_placeholders)) || reserve(&extra_phs, len(from.extra_placeholders)) != nil {
+			free_header_footer(cloned_footer, deck.allocator)
+			for f in formats { free_format(f) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
+			delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+			return {}, .Alloc_Failed
+		}
+		for ph in from.extra_placeholders {
+			cph, ph_err := clone_slide_placeholder(ph, deck.allocator)
+			if ph_err != .None {
+				for prior in extra_phs { free_slide_placeholder(prior, deck.allocator) }
+				delete(extra_phs)
+				free_header_footer(cloned_footer, deck.allocator)
+				for f in formats { free_format(f) }
+				for prior in shapes { free_shape(prior, deck.allocator) }
+				delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+				return {}, ph_err
+			}
+			append(&extra_phs, cph)
+		}
+	}
 	extras := Slide{}
 	if len(from.layers)>0 {
 		extras.layers.allocator, extras.boxes.allocator = deck.allocator, deck.allocator
-		count := len(from.layers)-2-len(from.shapes)
-		ok := reserve_shape_ids(deck, len(from.shapes)+count) && reserve(&extras.layers, len(from.layers)) == nil && reserve(&extras.boxes, count) == nil
+		count := live_box_count(from)
+		ok := reserve_shape_ids(deck, len(from.shapes)+count+len(from.extra_placeholders)) && reserve(&extras.layers, len(from.layers)) == nil && reserve(&extras.boxes, count) == nil
 		for &b in from.boxes {
 			if !ok || !b.live { continue }
 			cloned, e := clone_box(&b, deck.allocator)
@@ -863,30 +986,75 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		}
 		if !ok {
 			free_text_boxes(&extras, deck.allocator)
+			for prior in extra_phs { free_slide_placeholder(prior, deck.allocator) }
+			delete(extra_phs)
+			free_header_footer(cloned_footer, deck.allocator)
 			for f in formats { free_format(f) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
 			delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
 			return {}, .Alloc_Failed
 		}
+	}
+	title_name: []u8
+	body_name: []u8
+	if len(from.title_name) > 0 {
+		tn, terr := clone_text(string(from.title_name), deck.allocator)
+		if terr != .None {
+			free_text_boxes(&extras, deck.allocator)
+			for prior in extra_phs { free_slide_placeholder(prior, deck.allocator) }
+			delete(extra_phs)
+			free_header_footer(cloned_footer, deck.allocator)
+			for f in formats { free_format(f) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
+			delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+			return {}, .Alloc_Failed
+		}
+		title_name = tn
+	}
+	if len(from.body_name) > 0 {
+		bn, berr := clone_text(string(from.body_name), deck.allocator)
+		if berr != .None {
+			delete(title_name, deck.allocator)
+			free_text_boxes(&extras, deck.allocator)
+			for prior in extra_phs { free_slide_placeholder(prior, deck.allocator) }
+			delete(extra_phs)
+			free_header_footer(cloned_footer, deck.allocator)
+			for f in formats { free_format(f) }
+			for prior in shapes { free_shape(prior, deck.allocator) }
+			delete(shapes); delete(title, deck.allocator); delete(body, deck.allocator); delete(notes, deck.allocator)
+			return {}, .Alloc_Failed
+		}
+		body_name = bn
 	}
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
 	deck.revision += 1
 	slide := free_slide_slot(deck)
 	slide^ = {
-		id = Slide_Id(slide_id), layer_revision = deck.revision,
-		title = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, format = formats[0], text = title, rect = from.title.rect},
-		layout = from.layout,
-		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, format = formats[1], text = body, rect = from.body.rect},
-		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes, format = formats[2]},
+		id                  = Slide_Id(slide_id),
+		layer_revision      = deck.revision,
+		layout              = from.layout,
+		layout_id           = from.layout_id,
+		hidden              = from.hidden,
+		show_master_shapes  = from.show_master_shapes,
+		background          = from.background,
+		has_footer_override = from.has_footer_override,
+		footer              = cloned_footer,
+		title_meta          = from.title_meta,
+		body_meta           = from.body_meta,
+		title_name          = title_name,
+		body_name           = body_name,
+		extra_placeholders  = extra_phs,
+		title               = {info = {id = dagda.Object_Id(title_id), role = ROLE_TITLE}, revision = deck.revision, format = formats[0], text = title, rect = from.title.rect},
+		body                = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, format = formats[1], text = body, rect = from.body.rect},
+		notes               = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision, text = notes, format = formats[2]},
 	}
 	slide.shapes = shapes
-	for original in from.shapes {
-		next := original
-		next.id = fresh_shape_id(deck)
-		deck.shape_ids[u64(next.id)] = true
-		deck.shape_cursor = u64(next.id) + 1
-		next.revision = deck.revision
-		append(&slide.shapes, next)
+	for &sh in slide.shapes {
+		sh.id = fresh_shape_id(deck)
+		deck.shape_ids[u64(sh.id)] = true
+		deck.shape_cursor = u64(sh.id) + 1
+		sh.revision = deck.revision
 	}
 	slide.boxes, slide.layers = extras.boxes, extras.layers
 	for &b in slide.boxes {
@@ -895,23 +1063,33 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		deck.shape_cursor = u64(id)+1
 		b.field.info.id, b.field.revision = id, deck.revision
 	}
-	for id in from.layers {
-		next: dagda.Object_Id
-		switch id {
-		case from.title.info.id: next = slide.title.info.id
-		case from.body.info.id: next = slide.body.info.id
-		case:
-			for sh, j in from.shapes { if sh.id == id { next = slide.shapes[j].id; break } }
-			if next == 0 {
-				j := 0
-				for b in from.boxes {
-					if !b.live { continue }
-					if b.field.info.id == id { next = slide.boxes[j].field.info.id; break }
-					j += 1
-				}
-			}
+	for &ph in slide.extra_placeholders {
+		id := fresh_shape_id(deck)
+		deck.shape_ids[u64(id)] = true
+		deck.shape_cursor = u64(id)+1
+		ph.field.info.id, ph.field.revision = id, deck.revision
+	}
+	remap_slide_id :: proc(from, to: ^Slide, id: dagda.Object_Id) -> dagda.Object_Id {
+		if id == 0 { return 0 }
+		if id == from.title.info.id { return to.title.info.id }
+		if id == from.body.info.id { return to.body.info.id }
+		for sh, j in from.shapes { if sh.id == id { return to.shapes[j].id } }
+		j := 0
+		for b in from.boxes {
+			if !b.live { continue }
+			if b.field.info.id == id { return to.boxes[j].field.info.id }
+			j += 1
 		}
-		append(&slide.layers, next)
+		for ph, k in from.extra_placeholders {
+			if ph.field.info.id == id { return to.extra_placeholders[k].field.info.id }
+		}
+		return 0
+	}
+	for &ph in slide.extra_placeholders {
+		ph.layer_anchor = remap_slide_id(from, slide, ph.layer_anchor)
+	}
+	for id in from.layers {
+		append(&slide.layers, remap_slide_id(from, slide, id))
 	}
 	at := 0
 	for id, i in deck.order[:deck.count] {
@@ -1123,9 +1301,9 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 		return {err = .Invalid_Text, revision = title.revision}
 	}
 	if h, ok := splice.?; ok {
-		if style, has := h.style.?; has && !valid_character(style, deck.fonts.count) { return {err = .Invalid_Text, revision = title.revision} }
+		if style, has := h.style.?; has && !valid_character(style, deck.fonts.count, require_mask = false) { return {err = .Invalid_Text, revision = title.revision} }
 		for r in h.runs {
-			if !valid_character(r.style, deck.fonts.count) { return {err = .Invalid_Text, revision = title.revision} }
+			if !valid_character(r.style, deck.fonts.count, require_mask = false) { return {err = .Invalid_Text, revision = title.revision} }
 		}
 	}
 	same_text := new_text == string(title.text)
@@ -1159,6 +1337,12 @@ commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, 
 		delete(storage, deck.allocator)
 		return {err = .Alloc_Failed, revision = field.revision}
 	}
+	owner, _ := field_by_id(deck, field.info.id)
+	before_has_rect := false
+	if owner != nil {
+		if field == &owner.title { before_has_rect = owner.title_meta.has_rect }
+		else if field == &owner.body { before_has_rect = owner.body_meta.has_rect }
+	}
 	clear_redo(deck, actor.author)
 	append(
 		&deck.history,
@@ -1169,17 +1353,23 @@ commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, 
 			after_revision = field.revision + 1,
 			format = geometry ? Formatting{} : field.format,
 			before = geometry ? nil : field.text,
-			before_rect = field.rect, geometry = geometry,
+			before_rect = field.rect, geometry = geometry, before_has_rect = before_has_rect,
 		},
 	)
 	if !geometry {
 		field.text = storage
 		field.format = format
+		if owner != nil && len(storage) > 0 {
+			if field == &owner.title { owner.title_meta.present = true }
+			else if field == &owner.body { owner.body_meta.present = true }
+		}
+	} else if owner != nil {
+		if field == &owner.title { owner.title_meta.has_rect = true }
+		else if field == &owner.body { owner.body_meta.has_rect = true }
 	}
 	field.rect = rect
 	field.revision += 1
 	deck.revision += 1
-	owner, _ := field_by_id(deck, field.info.id)
 	notify(deck, Event{kind = .Commit, deck_revision = deck.revision, actor = actor, slide = owner.id, title = field_snapshot(owner, field)})
 	return {revision = field.revision, changed = true}
 }
@@ -1226,6 +1416,7 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 				}
 			}
 			check_images = check_images || deck.redo[i].kind == .Shape_Edit
+			free_shape_change(deck.redo[i].shape, deck.allocator)
 			free_group(deck, deck.redo[i].group)
 			check_images ||= deck.redo[i].kind == .Group
 			free_format(deck.redo[i].format)
@@ -1259,6 +1450,7 @@ undo_delete :: proc(deck: ^Deck, index: int, actor: Actor) -> Undo_Result {
 clear_all_redo :: proc(deck: ^Deck) {
 	for entry in deck.redo {
 		free_group(deck, entry.group)
+		free_shape_change(entry.shape, deck.allocator)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1314,8 +1506,13 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	redo_format: Formatting
 	redo_text: []u8
 	redo_rect := title.rect
+	redo_has_rect := false
+	if title == &owner.title { redo_has_rect = owner.title_meta.has_rect }
+	else if title == &owner.body { redo_has_rect = owner.body_meta.has_rect }
 	if change.geometry {
 		title.rect = change.before_rect
+		if title == &owner.title { owner.title_meta.has_rect = change.before_has_rect }
+		else if title == &owner.body { owner.body_meta.has_rect = change.before_has_rect }
 	} else {
 		redo_format, title.format = title.format, change.format
 		redo_text = title.text
@@ -1335,6 +1532,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 			expected_text_len = len(title.text),
 			expected_hash = field_hash(title),
 			geometry = change.geometry, rect = redo_rect, expected_rect = title.rect,
+			has_rect = redo_has_rect, expected_has_rect = change.before_has_rect,
 			text = redo_text, format = redo_format,
 		},
 	)
@@ -1410,9 +1608,14 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	old_format: Formatting
 	before: []u8
 	before_rect := title.rect
+	before_has_rect := false
+	if title == &owner.title { before_has_rect = owner.title_meta.has_rect }
+	else if title == &owner.body { before_has_rect = owner.body_meta.has_rect }
 	before_revision := title.revision
 	if entry.geometry {
 		title.rect = entry.rect
+		if title == &owner.title { owner.title_meta.has_rect = entry.has_rect }
+		else if title == &owner.body { owner.body_meta.has_rect = entry.has_rect }
 	} else {
 		old_format, title.format = title.format, entry.format
 		before = title.text
@@ -1428,7 +1631,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			object = entry.object,
 			before_revision = before_revision,
 			after_revision = title.revision,
-			format = old_format, before = before, geometry = entry.geometry, before_rect = before_rect,
+			format = old_format, before = before, geometry = entry.geometry, before_rect = before_rect, before_has_rect = before_has_rect,
 		},
 	)
 	// A redo entry waiting on the state this change originally

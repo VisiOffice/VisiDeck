@@ -21,11 +21,11 @@ layer_bytes :: proc(s: ^Slide) -> u64 {
 write_layers :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 	p := put_u32(dst, at, u32(layer_bytes(s)-4))
 	p = put_u32(dst, p, u32(len(s.layers)-len(s.shapes)-2))
-	for b in s.boxes {
+	for &b in s.boxes {
 		if !b.live { continue }
 		p = put_u64(dst, p, u64(b.field.info.id))
 		for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) { p = put_u32(dst, p, u32(v)) }
-		p = put_u32(dst, p, u32(b.default_points))
+		p = put_u32(dst, p, u32(box_points(&b)))
 		p = put_u32(dst, p, u32(len(b.field.text)))
 		p += copy(dst[p:], b.field.text)
 		p = write_format(dst, p, b.field.format)
@@ -72,7 +72,7 @@ decode_layers :: proc(saved: Saved_Slide, all: ^map[u64]bool, dest: ^Slide = nil
 			if e != .None { return e }
 			t, te := clone_text(text, alloc)
 			if te != .None { free_format(f); return .Alloc_Failed }
-			append(&dest.boxes, Text_Box{field = {text = t, rect = rect, format = f, revision = revision, info = {id = dagda.Object_Id(id), role = ROLE_TEXT_BOX}}, live = true, default_points = u16(points)})
+			append(&dest.boxes, Text_Box{field = {text = t, rect = rect, format = f, revision = revision, info = {id = dagda.Object_Id(id), role = ROLE_TEXT_BOX}}, live = true, default_size = u16(points) * 100})
 		}
 		p = end
 	}

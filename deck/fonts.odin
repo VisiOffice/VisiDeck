@@ -3,8 +3,8 @@ package deck
 import "core:unicode/utf8"
 import "dagda:dagda"
 
-MAX_FAMILIES :: 32
-Family_Name :: struct { bytes: [96]u8, length: u8 }
+MAX_FAMILIES :: 64
+Family_Name :: struct { bytes: [MAX_NAME_BYTES]u8, length: u8 }
 Font_Table :: struct { names: [MAX_FAMILIES]Family_Name, count, default_family: u8 }
 
 font_name :: proc(table: ^Font_Table, index: u8) -> string {
@@ -40,12 +40,20 @@ set_default_font :: proc(d: ^Deck, name: string, actor: Actor) -> Commit_Result 
 
 record_font :: proc(d: ^Deck, pair: [2]u8, actor: Actor, kind: Change_Kind) {
 	d.revision += 1
+	old_fam, new_fam: u8
 	if kind == .Undo {
+		old_fam, new_fam = pair[1], pair[0]
 		d.fonts.default_family = pair[0]
 		append(&d.redo,Redo_Entry{kind=.Default_Font, actor=actor,font=pair})
 	} else {
+		old_fam, new_fam = pair[0], pair[1]
 		d.fonts.default_family = pair[1]
 		append(&d.history,Change{kind=.Default_Font, actor=actor,font=pair,before_revision=d.revision-1,after_revision=d.revision})
+	}
+	if len(d.masters) > 0 {
+		m := &d.masters[0]
+		if m.major_font == old_fam { m.major_font = new_fam }
+		if m.minor_font == old_fam { m.minor_font = new_fam }
 	}
 	for slide in d.order[:d.count] { slide_by_id(d,slide).layer_revision=d.revision }
 	notify(d,{kind=kind,actor=actor,deck_revision=d.revision})

@@ -150,7 +150,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
 	max_edits := 25*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
-	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*(deck.layer_count(s)-len(s.shapes)-2) }
+	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*deck.live_box_count(s) }
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
 	} else {

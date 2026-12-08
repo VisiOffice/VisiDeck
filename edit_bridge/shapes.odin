@@ -84,7 +84,7 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		if !ok {
 			return bad
 		}
-		color := dagda.Color{u8(n>>24), u8(n>>16), u8(n>>8), u8(n)}
+		color := deck.color_from_rgba(dagda.Color{u8(n>>24), u8(n>>16), u8(n>>8), u8(n)})
 		if edit == "set_fill" { next.fill = color } else { next.outline = color }
 	case "set_outline_width", "set_corner_radius":
 		read: int
@@ -129,7 +129,7 @@ insert_box_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, r: dagda.Rec
 	if slide.layer_revision != target.base_revision { return {err = .Stale_Revision, revision = slide.layer_revision} }
 	rect := box_rect(r)
 	if !deck.valid_rect(rect) { return {err = .Invalid_Position, revision = slide.layer_revision} }
-	if deck.layer_count(slide) >= deck.MAX_LAYERS { return {err = .Deck_Full, revision = slide.layer_revision} }
+	if deck.slide_object_count(slide) >= deck.MAX_SLIDE_OBJECTS || deck.layer_count(slide) >= deck.MAX_LAYERS { return {err = .Deck_Full, revision = slide.layer_revision} }
 	if !apply { return {revision = slide.layer_revision} }
 	_, err := deck.insert_text_box(d, slide.id, rect, actor)
 	return {err = err, revision = slide.layer_revision, changed = err == .None}

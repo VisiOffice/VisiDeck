@@ -4,12 +4,34 @@ import "core:mem"
 import "dagda:dagda"
 
 ROLE_TEXT_BOX :: "slide.text_box"
-MAX_LAYERS :: MAX_SLIDE_SHAPES + 2
+MAX_LAYERS :: MAX_SLIDE_OBJECTS + MAX_PLACEHOLDERS
 
 Text_Box :: struct {
-	field: Field,
-	live: bool,
-	default_points: u16,
+	field:        Field,
+	live:         bool,
+	default_size: u16, // hundredths of a point (0 = inherit, 1..40000)
+	body_props:   Text_Body_Props,
+	locked:       bool,
+	name:         Name_Text,
+	hidden:       bool,
+}
+
+box_points :: proc(b: ^Text_Box) -> u16 {
+	if b == nil || b.default_size == 0 { return 22 }
+	return max(u16(1), b.default_size / 100)
+}
+
+live_box_count :: proc(s: ^Slide) -> (n: int) {
+	if s == nil { return 0 }
+	for b in s.boxes {
+		if b.live { n += 1 }
+	}
+	return n
+}
+
+slide_object_count :: proc(s: ^Slide) -> int {
+	if s == nil { return 0 }
+	return len(s.shapes) + live_box_count(s)
 }
 
 Layer_Change :: struct {
@@ -91,14 +113,29 @@ clone_box :: proc(source: ^Text_Box, alloc: mem.Allocator) -> (box: Text_Box, er
 
 object_hash :: proc(s: ^Slide) -> u64 {
 	h := shape_list_hash(s.shapes[:])
+	h = (h ~ text_hash(s.title_name) ~ text_hash(s.body_name)) * 1099511628211
 	for i in 0..<layer_count(s) {
 		id := layer_id(s, i)
 		h = (h ~ u64(id))*1099511628211
 		if b := text_box(s, id); b != nil {
-			h = (h ~ field_hash(&b.field) ~ u64(b.default_points))*1099511628211
+			h = (h ~ field_hash(&b.field) ~ u64(b.default_size) ~ body_props_hash(b.body_props))*1099511628211
+			h = (h ~ u64(b.locked ? 1 : 0) ~ (u64(b.hidden ? 1 : 0) << 1) ~ text_hash(b.name.bytes[:b.name.length]))*1099511628211
 			for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) {
 				h = (h ~ u64(u32(v)))*1099511628211
 			}
+		}
+	}
+	for &ph in s.extra_placeholders {
+		h = (h ~ u64(ph.field.info.id) ~ u64(ph.kind) ~ (u64(ph.index) << 8))*1099511628211
+		h = (h ~ field_hash(&ph.field) ~ body_props_hash(ph.body_props))*1099511628211
+		h = (h ~ u64(ph.has_rect ? 1 : 0) ~ (u64(ph.locked ? 1 : 0) << 1) ~ (u64(ph.has_image ? 1 : 0) << 2) ~ (u64(ph.hidden ? 1 : 0) << 3))*1099511628211
+		h = (h ~ u64(ph.layer_anchor) ~ text_hash(ph.name.bytes[:ph.name.length]))*1099511628211
+		for v in ([4]i32{ph.field.rect.x, ph.field.rect.y, ph.field.rect.width, ph.field.rect.height}) {
+			h = (h ~ u64(u32(v)))*1099511628211
+		}
+		if ph.has_image {
+			img := ph.image
+			h = (h ~ text_hash(img[:]))*1099511628211
 		}
 	}
 	return h
@@ -113,7 +150,7 @@ object_revision :: proc(d: ^Deck, id: dagda.Object_Id) -> (s: ^Slide, revision: 
 insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor, source: ^Text_Box = nil, points: u16 = 22) -> (dagda.Object_Id, Error) {
 	s := slide_by_id(d, slide)
 	if s == nil { return 0, .Unknown_Slide }
-	if layer_count(s) >= MAX_LAYERS { return 0, .Deck_Full }
+	if slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS { return 0, .Deck_Full }
 	if !valid_rect(rect) || points == 0 || points>400 { return 0, .Invalid_Position }
 	original: Text_Box
 	if source != nil { original = source^ }
@@ -121,7 +158,7 @@ insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor,
 	for box, i in s.boxes { if box.field.info.id == 0 { slot = i; break } }
 	s.boxes.allocator = d.allocator
 	if !reserve_shape_ids(d, 1) || reserve(&s.boxes, slot+1) != nil || !reserve_insert(d) { return 0, .Alloc_Failed }
-	box := Text_Box{default_points = points}
+	box := Text_Box{default_size = points * 100}
 	if source != nil {
 		cloned, err := clone_box(&original, d.allocator)
 		if err != .None { return 0, err }
@@ -165,7 +202,7 @@ record_layer :: proc(d: ^Deck, s: ^Slide, op: Layer_Change, actor: Actor, kind: 
 	if b := text_box(s, op.id); b != nil {
 		f = &b.field
 		b.live = op.to >= 0
-		step.hash, step.rect, step.points = field_hash(f), f.rect, b.default_points
+		step.hash, step.rect, step.points = field_hash(f), f.rect, b.default_size
 	} else if op.id == s.title.info.id { f = &s.title }
 	else if op.id == s.body.info.id { f = &s.body }
 	else if _, sh, _ := find_shape(d, op.id); sh != nil { sh.revision = d.revision }
@@ -194,10 +231,10 @@ replay_layer :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 	if (op.from<0) != (at<0) { return bad }
 	if op.to<0 {
 		b := text_box(s, op.id)
-		if b == nil || field_hash(&b.field) != op.hash || b.field.rect != op.rect || b.default_points != op.points { return bad }
+		if b == nil || field_hash(&b.field) != op.hash || b.field.rect != op.rect || b.default_size != op.points { return bad }
 		op.from = at
 	} else {
-		if at<0 && (layer_count(s) >= MAX_LAYERS || text_box(s, op.id) == nil) { return bad }
+		if at<0 && (slide_object_count(s) >= MAX_SLIDE_OBJECTS || layer_count(s) >= MAX_LAYERS || text_box(s, op.id) == nil) { return bad }
 		if at >= 0 && at != op.from { return bad }
 		to := layer_index(s, op.next)
 		if to<0 {
@@ -222,10 +259,11 @@ set_box_size :: proc(d: ^Deck, target: dagda.Action_Target, points: int, actor: 
 	if f.revision != target.base_revision { return {revision = f.revision, err = .Stale_Revision} }
 	if points < 1 || points > 400 { return {revision = f.revision, err = .Invalid_Position} }
 	box := text_box(s, target.id)
-	if !apply || int(box.default_points) == points { return {revision = f.revision} }
+	next_size := u16(points) * 100
+	if !apply || box.default_size == next_size { return {revision = f.revision} }
 	if !reserve_insert(d) { return {err = .Alloc_Failed} }
 	clear_redo(d, actor.author)
-	record_box_size(d, s, box, {box.default_points, u16(points)}, actor, .Commit)
+	record_box_size(d, s, box, {box.default_size, next_size}, actor, .Commit)
 	return {revision = f.revision, changed = true}
 }
 
@@ -235,10 +273,10 @@ record_box_size :: proc(d: ^Deck, s: ^Slide, b: ^Text_Box, sizes: [2]u16, actor:
 	rebase_history(d, b.field.info.id, before, d.revision)
 	b.field.revision = d.revision
 	if kind == .Undo {
-		b.default_points = sizes[0]
+		b.default_size = sizes[0]
 		append(&d.redo, Redo_Entry{kind = .Box_Size, object = b.field.info.id, actor = actor, point_sizes = sizes})
 	} else {
-		b.default_points = sizes[1]
+		b.default_size = sizes[1]
 		append(&d.history, Change{kind = .Box_Size, object = b.field.info.id, actor = actor, point_sizes = sizes, before_revision = before, after_revision = d.revision})
 	}
 	notify(d, {kind = kind, actor = actor, slide = s.id, shape = b.field.info.id, deck_revision = d.revision})
@@ -248,7 +286,7 @@ replay_box_size :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Un
 	id := undoing ? d.history[index].object : d.redo[index].object
 	sizes := undoing ? d.history[index].point_sizes : d.redo[index].point_sizes
 	s, f := field_by_id(d, id)
-	if f == nil || text_box(s, id).default_points != sizes[int(undoing)] {
+	if f == nil || text_box(s, id).default_size != sizes[int(undoing)] {
 		return {object = id, err = undoing ? .Undo_Conflict : .Redo_Conflict}
 	}
 	if undoing { ordered_remove(&d.history, index) }

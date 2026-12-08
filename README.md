@@ -147,25 +147,9 @@ scales it until it covers the slide. Moving the picture changes which part is
 visible. Undo restores its previous position and size. The original image stays
 in the deck.
 
-Saves write format version 9. Each slide record contains the slide ID, its title
-and body fields and their rectangles, its speaker notes, a one-byte layout preset, and up to 200 additional objects. Independent text boxes, pictures, shapes, and
-both placeholders share one back-to-front order. Pictures reference PNG or JPEG bytes by SHA-256. The
-document stores each referenced image once. Every
-field has a stable ID and length-prefixed UTF-8 text. Rectangles use signed
-32-bit English Metric Units (EMU) measured from the top left of a
-12,192,000 × 6,858,000 slide. The file starts with `VISIDECK`, a version and
-a slide count, and ends with a CRC-32. Integers are little-endian.
+Saves write format version 10 (see [docs/format-v10.md](docs/format-v10.md)), a sectioned container (`SLSZ`, `FONT`, `MSTR`, `HDRF`, `SLDS`, `gude`, `ASET`) with slide masters, layouts, per-slide placeholders, backgrounds, headers/footers, guides, object locks, shape text, and a trailing CRC-32. Pictures reference PNG or JPEG bytes by SHA-256 and each referenced image is stored once in `ASET`. Rectangles use signed 32-bit English Metric Units (EMU) measured from the top left of a 12,192,000 × 6,858,000 (16:9) slide by default. The file starts with `VISIDECK`, a version and a slide count, and ends with a CRC-32. Integers are little-endian.
 
-Opening a v1 or v2 document preserves its IDs, order and text. Each slide
-receives the default rectangles and empty notes with a fresh ID. V1 slides
-also receive an empty body. A v3 slide keeps its layout and notes and starts with
-an empty shape list. V4 retains its shapes and pictures. V1–v4 slides use
-Title and Content for Reset Slide. Their stored positions are preserved.
-Version 6 stores a one-byte deck theme before the CRC-32. Documents from v1
-through v5 open as Office Light. Version 7 stores character styles as UTF-8 byte
-ranges and alignment by paragraph. Documents from v1 through v6 open with plain,
-left-aligned text. Version 8 adds independent formatted text boxes and an optional layer table.
-Slides from v1–v7 keep their placeholders above their shapes. Version 9 adds run size, colour, and a family index into a deck font table. V1–v8 documents inherit their existing appearance, including an independent box’s default size. Earlier readers report `Unsupported_Version` for v9 files.
+Opening any v1–v9 document migrates it to a synthesized master for its theme and the four built-in layouts with zero visual movement, preserving IDs, order, text, formatting, geometry, shapes, pictures, and layers. Earlier desktop readers (v1–v9) report `Unsupported_Version` for v10 files.
 
 On reopen:
 

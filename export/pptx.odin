@@ -306,17 +306,19 @@ write_srgb_clr :: proc(b: ^strings.Builder, c: dagda.Color) {
 }
 
 @(private = "file")
-write_shape_fill_and_line :: proc(b: ^strings.Builder, sh: deck.Shape, allow_fill: bool) {
-	if allow_fill && sh.fill.a > 0 {
+write_shape_fill_and_line :: proc(b: ^strings.Builder, d: ^deck.Deck, slide: ^deck.Slide, sh: deck.Shape, allow_fill: bool) {
+	fill := deck.resolve_color(d, slide, sh.fill)
+	outline := deck.resolve_color(d, slide, sh.outline)
+	if allow_fill && fill.a > 0 {
 		strings.write_string(b, `<a:solidFill>`)
-		write_srgb_clr(b, sh.fill)
+		write_srgb_clr(b, fill)
 		strings.write_string(b, `</a:solidFill>`)
 	} else {
 		strings.write_string(b, `<a:noFill/>`)
 	}
-	if sh.outline.a > 0 && sh.outline_width > 0 {
+	if outline.a > 0 && sh.outline_width > 0 {
 		fmt.sbprintf(b, `<a:ln w="%d"><a:solidFill>`, sh.outline_width)
-		write_srgb_clr(b, sh.outline)
+		write_srgb_clr(b, outline)
 		strings.write_string(b, `</a:solidFill></a:ln>`)
 	} else {
 		fmt.sbprintf(b, `<a:ln w="%d"><a:noFill/></a:ln>`, sh.outline_width)
@@ -325,6 +327,8 @@ write_shape_fill_and_line :: proc(b: ^strings.Builder, sh: deck.Shape, allow_fil
 
 @(private = "file")
 write_slide_shapes :: proc(
+	d: ^deck.Deck,
+	slide: ^deck.Slide,
 	b: ^strings.Builder,
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
@@ -344,13 +348,13 @@ write_slide_shapes :: proc(
 			} else {
 				strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`)
 			}
-			write_shape_fill_and_line(b, sh, true)
+			write_shape_fill_and_line(b, d, slide, sh, true)
 			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
 		case .Ellipse:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Ellipse %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>`, sp_id, i + 1)
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
 			strings.write_string(b, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`)
-			write_shape_fill_and_line(b, sh, true)
+			write_shape_fill_and_line(b, d, slide, sh, true)
 			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
 		case .Line:
 			sx := sh.line_ends & 1
@@ -380,7 +384,7 @@ write_slide_shapes :: proc(
 				strings.write_string(b, ` flipV="1"`)
 			}
 			fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>`, box.x, box.y, box.cx, box.cy)
-			write_shape_fill_and_line(b, sh, false)
+			write_shape_fill_and_line(b, d, slide, sh, false)
 			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
 		case .Picture:
 			midx, found := find_pptx_media(media, sh.image)
@@ -689,6 +693,7 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field, fonts:^de
 
 @(private = "file")
 build_slide_xml :: proc(
+	d: ^deck.Deck,
 	colors: deck.Palette,
 	fonts:^deck.Font_Table,
 	b: ^strings.Builder,
@@ -729,11 +734,11 @@ build_slide_xml :: proc(
 				r := box.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
 				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>`)
-				write_field_paragraphs(b, &box.field, int(box.default_points)*100, colors.body,fonts)
+				write_field_paragraphs(b, &box.field, int(box.default_size != 0 ? box.default_size : 2200), colors.body,fonts)
 				strings.write_string(b,`</p:txBody></p:sp>`)
 			} else {
 				for sh, i in shapes {
-					if sh.id == id { write_slide_shapes(b, shapes[i: i+1], media, slide_media, i); break }
+					if sh.id == id { write_slide_shapes(d, slide, b, shapes[i: i+1], media, slide_media, i); break }
 				}
 			}
 		}
@@ -865,7 +870,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:])
+		build_slide_xml(d, deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:])
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 

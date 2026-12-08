@@ -943,6 +943,8 @@ emit_pdf_ellipse_path :: proc(cb: ^strings.Builder, x, y, w, h: f32) {
 
 @(private = "file")
 emit_pdf_shapes :: proc(
+	d: ^deck.Deck,
+	slide: ^deck.Slide,
 	cb: ^strings.Builder,
 	shapes: []deck.Shape,
 	pdf_images: []PDF_Image,
@@ -969,7 +971,8 @@ emit_pdf_shapes :: proc(
 			}
 		case .Line:
 			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
-			if sh.outline.a == 0 || !(stroke_w > 0) {
+			outline := deck.resolve_color(d, slide, sh.outline)
+			if outline.a == 0 || !(stroke_w > 0) {
 				continue
 			}
 			sx := (sh.line_ends & 1) != 0 ? x + w : x
@@ -977,37 +980,39 @@ emit_pdf_shapes :: proc(
 			ex := ((sh.line_ends >> 2) & 1) != 0 ? x + w : x
 			ey := ((sh.line_ends >> 3) & 1) != 0 ? y : top_y
 			strings.write_string(cb, "q ")
-			if sh.outline.a < 255 {
-				if gs, ok := find_pdf_alpha(alpha_states, 255, sh.outline.a); ok {
+			if outline.a < 255 {
+				if gs, ok := find_pdf_alpha(alpha_states, 255, outline.a); ok {
 					fmt.sbprintf(cb, "%s gs ", gs)
 				}
 			}
 			fmt.sbprintf(
 				cb,
 				"%.4f %.4f %.4f RG %.2f w 2 J %.2f %.2f m %.2f %.2f l S Q\n",
-				f32(sh.outline.r) / 255.0, f32(sh.outline.g) / 255.0, f32(sh.outline.b) / 255.0,
+				f32(outline.r) / 255.0, f32(outline.g) / 255.0, f32(outline.b) / 255.0,
 				stroke_w, sx, sy, ex, ey,
 			)
 		case .Rectangle, .Ellipse:
-			has_fill := sh.fill.a > 0
+			fill := deck.resolve_color(d, slide, sh.fill)
+			outline := deck.resolve_color(d, slide, sh.outline)
+			has_fill := fill.a > 0
 			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
-			has_stroke := sh.outline.a > 0 && stroke_w > 0
+			has_stroke := outline.a > 0 && stroke_w > 0
 			if !has_fill && !has_stroke {
 				continue
 			}
 			strings.write_string(cb, "q\n")
-			fa := has_fill ? sh.fill.a : u8(255)
-			sa := has_stroke ? sh.outline.a : u8(255)
+			fa := has_fill ? fill.a : u8(255)
+			sa := has_stroke ? outline.a : u8(255)
 			if fa < 255 || sa < 255 {
 				if gs, ok := find_pdf_alpha(alpha_states, fa, sa); ok {
 					fmt.sbprintf(cb, "%s gs\n", gs)
 				}
 			}
 			if has_fill {
-				fmt.sbprintf(cb, "%.4f %.4f %.4f rg\n", f32(sh.fill.r) / 255.0, f32(sh.fill.g) / 255.0, f32(sh.fill.b) / 255.0)
+				fmt.sbprintf(cb, "%.4f %.4f %.4f rg\n", f32(fill.r) / 255.0, f32(fill.g) / 255.0, f32(fill.b) / 255.0)
 			}
 			if has_stroke {
-				fmt.sbprintf(cb, "%.4f %.4f %.4f RG %.2f w\n", f32(sh.outline.r) / 255.0, f32(sh.outline.g) / 255.0, f32(sh.outline.b) / 255.0, stroke_w)
+				fmt.sbprintf(cb, "%.4f %.4f %.4f RG %.2f w\n", f32(outline.r) / 255.0, f32(outline.g) / 255.0, f32(outline.b) / 255.0, stroke_w)
 			}
 			if sh.kind == .Rectangle {
 				emit_pdf_rounded_rect_path(cb, x, y, w, h, f32(sh.corner_radius) / PDF_EMU_PER_PT)
@@ -1033,6 +1038,7 @@ write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
 
 @(private = "file")
 emit_slide_stream :: proc(
+	d: ^deck.Deck,
 	colors: deck.Palette,
 	cb: ^strings.Builder,
 	fonts: []Loaded_Font,
@@ -1112,7 +1118,7 @@ emit_slide_stream :: proc(
 		case:
 			if box := deck.text_box(slide, id); box != nil {
 				r := deck.slide_bounds(box.field.rect, page)
-				size := f32(box.default_points)
+				size := f32(box.default_size != 0 ? box.default_size : 2200) / 100.0
 				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, colors.body)
 				lines: [dynamic]string
@@ -1129,7 +1135,7 @@ emit_slide_stream :: proc(
 				strings.write_string(cb, "Q\n")
 			} else {
 				for sh, j in shapes {
-					if sh.id == id { emit_pdf_shapes(cb, shapes[j: j+1], pdf_images, alpha_states); break }
+					if sh.id == id { emit_pdf_shapes(d, slide, cb, shapes[j: j+1], pdf_images, alpha_states); break }
 				}
 			}
 		}
@@ -1413,21 +1419,24 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 					}
 				}
 			} else if sh.kind == .Line {
-				if sh.outline.a > 0 && sh.outline.a < 255 && sh.outline_width > 0 {
-					if _, seen := find_pdf_alpha(alpha_states[:], 255, sh.outline.a); !seen {
+				outline := deck.resolve_color(d, slide, sh.outline)
+				if outline.a > 0 && outline.a < 255 && sh.outline_width > 0 {
+					if _, seen := find_pdf_alpha(alpha_states[:], 255, outline.a); !seen {
 						obj_id := pdf_reserve_obj(&pdf)
 						name := fmt.aprintf("/GS%d", len(alpha_states) + 1, allocator = allocator)
-						gs_str := fmt.aprintf("<< /Type /ExtGState /ca 1.0000 /CA %.4f >>\n", f32(sh.outline.a) / 255.0, allocator = allocator)
+						gs_str := fmt.aprintf("<< /Type /ExtGState /ca 1.0000 /CA %.4f >>\n", f32(outline.a) / 255.0, allocator = allocator)
 						defer delete(gs_str, allocator)
 						pdf_begin_obj(&pdf, obj_id)
 						pdf_write_str(&pdf, gs_str)
 						pdf_end_obj(&pdf)
-						append(&alpha_states, PDF_Alpha_State{fill_a = 255, stroke_a = sh.outline.a, pdf_name = name, obj_id = obj_id})
+						append(&alpha_states, PDF_Alpha_State{fill_a = 255, stroke_a = outline.a, pdf_name = name, obj_id = obj_id})
 					}
 				}
 			} else {
-				fa := sh.fill.a > 0 ? sh.fill.a : u8(255)
-				sa := (sh.outline.a > 0 && sh.outline_width > 0) ? sh.outline.a : u8(255)
+				fill := deck.resolve_color(d, slide, sh.fill)
+				outline := deck.resolve_color(d, slide, sh.outline)
+				fa := fill.a > 0 ? fill.a : u8(255)
+				sa := (outline.a > 0 && sh.outline_width > 0) ? outline.a : u8(255)
 				if fa < 255 || sa < 255 {
 					if _, seen := find_pdf_alpha(alpha_states[:], fa, sa); !seen {
 						obj_id := pdf_reserve_obj(&pdf)
@@ -1494,7 +1503,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		defer strings.builder_destroy(&cb)
 
 		if !include_notes {
-			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 		} else {
 			// Portrait notes page: white sheet, scaled 16:9 slide preview in
 			// the upper half with a light frame, speaker notes below.
@@ -1506,7 +1515,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
 			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
-			emit_slide_stream(deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
 			strings.write_string(&cb, "Q\n")
 			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 

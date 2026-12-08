@@ -14,7 +14,7 @@ write_shape :: proc(data: []u8, at: int, s: Shape) -> int {
 	for n in ([4]i32{s.rect.x, s.rect.y, s.rect.width, s.rect.height}) {
 		p = put_u32(data, p, u32(n))
 	}
-	for color in ([2]dagda.Color{s.fill, s.outline}) {
+	for color in ([2]dagda.Color{s.fill.rgba, s.outline.rgba}) {
 		data[p], data[p+1], data[p+2], data[p+3] = color.r, color.g, color.b, color.a
 		p += 4
 	}
@@ -27,12 +27,37 @@ write_shape :: proc(data: []u8, at: int, s: Shape) -> int {
 read_shape :: proc(data: []u8) -> (s: Shape) {
 	s.id = dagda.Object_Id(get_u64(data, 0))
 	s.kind, s.line_ends = Shape_Kind(data[8]), data[9]
+	if s.kind != .Line { s.line_ends = 0 }
 	s.rect = {i32(get_u32(data, 10)), i32(get_u32(data, 14)), i32(get_u32(data, 18)), i32(get_u32(data, 22))}
-	s.fill = {data[26], data[27], data[28], data[29]}
-	s.outline = {data[30], data[31], data[32], data[33]}
+	s.fill = color_from_rgba({data[26], data[27], data[28], data[29]})
+	s.outline = color_from_rgba({data[30], data[31], data[32], data[33]})
 	s.outline_width, s.corner_radius = i32(get_u32(data, 34)), i32(get_u32(data, 38))
 	copy(s.image[:], data[42:74])
 	return
+}
+
+collect_slide_pictures :: proc(s: ^Slide, used: ^map[Image_Hash]bool) {
+	if s.background.kind == .Picture && s.background.image != {} {
+		used^[s.background.image] = true
+	}
+	for sh in s.shapes {
+		if sh.kind == .Picture && sh.image != {} {
+			used^[sh.image] = true
+		}
+	}
+	for ph in s.extra_placeholders {
+		if ph.kind == .Picture && ph.has_image && ph.image != {} {
+			used^[ph.image] = true
+		}
+	}
+}
+
+collect_art_pictures :: proc(art_list: []Art_Object, used: ^map[Image_Hash]bool) {
+	for art in art_list {
+		if art.kind == .Shape && art.shape.kind == .Picture && art.shape.image != {} {
+			used^[art.shape.image] = true
+		}
+	}
 }
 
 live_picture_hashes :: proc(d: ^Deck) -> (used: map[Image_Hash]bool, err: Codec_Error) {
@@ -44,30 +69,35 @@ live_picture_hashes :: proc(d: ^Deck) -> (used: map[Image_Hash]bool, err: Codec_
 	if e != nil {
 		return nil, .Alloc_Failed
 	}
-	for &slide in d.slides {
-		for sh in slide.shapes {
-			if sh.kind == .Picture {
-				used[sh.image] = true
-			}
+	for &m in d.masters {
+		if m.background.kind == .Picture && m.background.image != {} {
+			used[m.background.image] = true
 		}
+		collect_art_pictures(m.art[:], &used)
+		for &l in m.layouts {
+			if l.background.kind == .Picture && l.background.image != {} {
+				used[l.background.image] = true
+			}
+			collect_art_pictures(l.art[:], &used)
+		}
+	}
+	for &slide in d.slides {
+		if slide.id == 0 { continue }
+		collect_slide_pictures(&slide, &used)
 	}
 	return used, .None
 }
 
 // Redo can be the last owner of a large image. When a new edit abandons
-// that redo, keep assets still needed by slides or either author's history.
+// that redo, keep assets still needed by masters, layouts, slides, or history.
 collect_pictures :: proc(d: ^Deck) {
 	used, err := live_picture_hashes(d)
 	if err != .None || used == nil {
 		return
 	}
 	defer delete(used)
-	for deleted in d.deleted {
-		for sh in deleted.slide.shapes {
-			if sh.kind == .Picture {
-				used[sh.image] = true
-			}
-		}
+	for &deleted in d.deleted {
+		collect_slide_pictures(&deleted.slide, &used)
 	}
 	for change in d.history {
 		for item in change.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
@@ -128,11 +158,11 @@ validate_shapes :: proc(slides: []Saved_Slide, field_ids: []u64, assets: []u8, p
 	for slide in slides {
 		for p := 0; p < len(slide.shapes); p += SHAPE_RECORD_SIZE {
 			data := slide.shapes[p:p+SHAPE_RECORD_SIZE]
-			if data[8] > u8(Shape_Kind.Picture) {
+			if data[8] > u8(Shape_Kind.Picture) || data[9] >= 16 {
 				return .Corrupt
 			}
 			s := read_shape(data)
-			if !valid_shape(s) {
+			if !valid_shape(s, allow_inherit_zero = false) {
 				return .Corrupt
 			}
 			if s.id == 0 {
@@ -228,11 +258,26 @@ load_shapes :: proc(saved: []Saved_Slide, allocator: mem.Allocator, revision: da
 // the same graphics in the same order. Revisions themselves are transient.
 shape_list_hash :: proc(shapes: []Shape) -> u64 {
 	h: u64 = 14695981039346656037
-	buf: [SHAPE_RECORD_SIZE]u8
-	for sh in shapes {
-		write_shape(buf[:], 0, sh)
-		for b in buf {
-			h = (h ~ u64(b)) * 1099511628211
+	mix :: proc(h: ^u64, v: u64) {
+		h^ = (h^ ~ v) * 1099511628211
+	}
+	mix_color :: proc(h: ^u64, c: Color_Value) {
+		mix(h, u64(c.kind) | u64(c.role)<<8 | u64(u16(c.tint))<<16)
+		mix(h, u64(c.rgba.r) | u64(c.rgba.g)<<8 | u64(c.rgba.b)<<16 | u64(c.rgba.a)<<24)
+	}
+	for &sh in shapes {
+		mix(&h, u64(sh.id))
+		mix(&h, u64(sh.kind) | u64(sh.line_ends)<<8 | u64(sh.locked ? 1 : 0)<<16 | u64(sh.hidden ? 1 : 0)<<17 | u64(sh.has_text ? 1 : 0)<<18)
+		for n in ([4]i32{sh.rect.x, sh.rect.y, sh.rect.width, sh.rect.height}) { mix(&h, u64(u32(n))) }
+		mix_color(&h, sh.fill)
+		mix_color(&h, sh.outline)
+		mix(&h, u64(u32(sh.outline_width)))
+		mix(&h, u64(u32(sh.corner_radius)))
+		mix(&h, text_hash(sh.name.bytes[:sh.name.length]))
+		img := sh.image
+		mix(&h, text_hash(img[:]))
+		if sh.has_text {
+			mix(&h, shape_text_hash(sh.text))
 		}
 	}
 	return h

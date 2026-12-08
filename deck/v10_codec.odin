@@ -1,0 +1,2706 @@
+package deck
+
+import "core:hash"
+import "core:mem"
+import "core:unicode/utf8"
+import "dagda:dagda"
+
+FORMAT_VERSION_V10 :: 10
+
+// Fixed size of one minimal v10 slide with 2 inherited-rect placeholders (Title + Body/Subtitle),
+// no shapes, no formatting, no footer override, no ext block.
+// Slide header: id(8)+layout_id(8)+flags(1)+bg(1)+notes_id(8)+notes_len(4)+obj_count(2) = 32
+// Each inherited placeholder: tag(1)+id(8)+kind(1)+flags(1)+index(4)+body_props(1)+text_len(4) = 20
+FORMAT_V10_SLIDE_FIXED_SIZE :: 32 + 2 * 20
+
+// Top-level section tags.
+TAG_SLSZ :: [4]u8{'S', 'L', 'S', 'Z'}
+TAG_FONT :: [4]u8{'F', 'O', 'N', 'T'}
+TAG_MSTR :: [4]u8{'M', 'S', 'T', 'R'}
+TAG_HDRF :: [4]u8{'H', 'D', 'R', 'F'}
+TAG_SLDS :: [4]u8{'S', 'L', 'D', 'S'}
+TAG_GUDE :: [4]u8{'g', 'u', 'd', 'e'}
+TAG_ASET :: [4]u8{'A', 'S', 'E', 'T'}
+
+// Record flag bits.
+MSTR_FLAG_EXT :: u8(1 << 0)
+
+MPH_FLAG_LOCKED :: u8(1 << 0)
+MPH_FLAG_HAS_PROMPT :: u8(1 << 1)
+MPH_FLAG_EXT :: u8(1 << 2)
+
+LAYOUT_FLAG_SHOW_MASTER_SHAPES :: u8(1 << 0)
+LAYOUT_FLAG_HAS_COLOR_MAP_OVR :: u8(1 << 1)
+LAYOUT_FLAG_EXT :: u8(1 << 2)
+
+LPH_FLAG_LOCKED :: u8(1 << 0)
+LPH_FLAG_HAS_RECT :: u8(1 << 1)
+LPH_FLAG_EXT :: u8(1 << 2)
+
+SLIDE_FLAG_HIDDEN :: u8(1 << 0)
+SLIDE_FLAG_SHOW_MASTER_SHAPES :: u8(1 << 1)
+SLIDE_FLAG_HAS_FOOTER_OVR :: u8(1 << 2)
+SLIDE_FLAG_HAS_NOTES_FMT :: u8(1 << 3)
+SLIDE_FLAG_EXT :: u8(1 << 4)
+
+SPH_FLAG_LOCKED :: u8(1 << 0)
+SPH_FLAG_HAS_RECT :: u8(1 << 1)
+SPH_FLAG_HAS_FORMAT :: u8(1 << 2)
+SPH_FLAG_HAS_IMAGE :: u8(1 << 3)
+SPH_FLAG_EXT :: u8(1 << 4)
+
+SHAPE_FLAG_LOCKED :: u8(1 << 0)
+SHAPE_FLAG_HAS_TEXT :: u8(1 << 1)
+SHAPE_FLAG_HAS_TEXT_FMT :: u8(1 << 2)
+SHAPE_FLAG_EXT :: u8(1 << 3)
+
+TBOX_FLAG_LOCKED :: u8(1 << 0)
+TBOX_FLAG_HAS_FORMAT :: u8(1 << 1)
+TBOX_FLAG_EXT :: u8(1 << 2)
+
+OBJ_TAG_PLACEHOLDER :: u8(0)
+OBJ_TAG_SHAPE :: u8(1)
+OBJ_TAG_TEXT_BOX :: u8(2)
+
+V10_CHARACTER_BYTES :: 16
+V10_RUN_BYTES :: 8 + V10_CHARACTER_BYTES // 24 B
+
+// Zero-allocation index of top-level sections borrowing the validated input buffer.
+V10_Sections :: struct {
+	slsz, font, mstr, hdrf, slds, gude, aset: []u8,
+	has_slsz, has_font, has_mstr, has_hdrf, has_slds, has_gude, has_aset: bool,
+	slide_count: int,
+}
+
+// --- Little-endian primitives ---
+
+put_u16 :: proc(dst: []u8, at: int, value: u16) -> int {
+	dst[at] = u8(value)
+	dst[at + 1] = u8(value >> 8)
+	return at + 2
+}
+
+get_u16 :: proc(src: []u8, at: int) -> u16 {
+	return u16(src[at]) | (u16(src[at + 1]) << 8)
+}
+
+put_i16 :: proc(dst: []u8, at: int, value: i16) -> int {
+	return put_u16(dst, at, transmute(u16)value)
+}
+
+get_i16 :: proc(src: []u8, at: int) -> i16 {
+	return transmute(i16)get_u16(src, at)
+}
+
+put_i32 :: proc(dst: []u8, at: int, value: i32) -> int {
+	return put_u32(dst, at, transmute(u32)value)
+}
+
+get_i32 :: proc(src: []u8, at: int) -> i32 {
+	return transmute(i32)get_u32(src, at)
+}
+
+// --- Bounds-checked reader ---
+
+@(private = "file")
+V10_Reader :: struct {
+	data: []u8,
+	pos:  int,
+}
+
+@(private = "file")
+r_rem :: proc(r: ^V10_Reader) -> int {
+	return len(r.data) - r.pos
+}
+
+@(private = "file")
+r_u8 :: proc(r: ^V10_Reader) -> (u8, Codec_Error) {
+	if r_rem(r) < 1 { return 0, .Truncated }
+	v := r.data[r.pos]
+	r.pos += 1
+	return v, .None
+}
+
+@(private = "file")
+r_u16 :: proc(r: ^V10_Reader) -> (u16, Codec_Error) {
+	if r_rem(r) < 2 { return 0, .Truncated }
+	v := get_u16(r.data, r.pos)
+	r.pos += 2
+	return v, .None
+}
+
+@(private = "file")
+r_i16 :: proc(r: ^V10_Reader) -> (i16, Codec_Error) {
+	v, err := r_u16(r)
+	return transmute(i16)v, err
+}
+
+@(private = "file")
+r_u32 :: proc(r: ^V10_Reader) -> (u32, Codec_Error) {
+	if r_rem(r) < 4 { return 0, .Truncated }
+	v := get_u32(r.data, r.pos)
+	r.pos += 4
+	return v, .None
+}
+
+@(private = "file")
+r_i32 :: proc(r: ^V10_Reader) -> (i32, Codec_Error) {
+	v, err := r_u32(r)
+	return transmute(i32)v, err
+}
+
+@(private = "file")
+r_u64 :: proc(r: ^V10_Reader) -> (u64, Codec_Error) {
+	if r_rem(r) < 8 { return 0, .Truncated }
+	v := get_u64(r.data, r.pos)
+	r.pos += 8
+	return v, .None
+}
+
+@(private = "file")
+r_bytes :: proc(r: ^V10_Reader, n: u64) -> ([]u8, Codec_Error) {
+	if n > u64(r_rem(r)) { return nil, .Truncated }
+	s := r.data[r.pos : r.pos + int(n)]
+	r.pos += int(n)
+	return s, .None
+}
+
+// --- Wire enumeration of slide objects in exact z-order ---
+
+@(private = "package")
+Wire_Obj_Kind :: enum u8 {
+	Title,
+	Body,
+	Extra_PH,
+	Shape,
+	Box,
+}
+
+@(private = "package")
+Wire_Obj :: struct {
+	kind:  Wire_Obj_Kind,
+	index: int, // index into shapes / boxes / extra_placeholders
+	id:    dagda.Object_Id,
+}
+
+@(private = "package")
+slide_wire_objects :: proc(s: ^Slide, out: ^[MAX_LAYERS]Wire_Obj) -> int {
+	n := 0
+	emitted_extra: [MAX_PLACEHOLDERS]bool
+	extra_n := min(len(s.extra_placeholders), MAX_PLACEHOLDERS)
+
+	emit_chained :: proc(s: ^Slide, anchor: dagda.Object_Id, extra_n: int, emitted: ^[MAX_PLACEHOLDERS]bool, out: ^[MAX_LAYERS]Wire_Obj, n: ^int) {
+		for i in 0 ..< extra_n {
+			if emitted[i] { continue }
+			if s.extra_placeholders[i].layer_anchor == anchor {
+				emitted[i] = true
+				ph_id := s.extra_placeholders[i].field.info.id
+				if n^ < MAX_LAYERS {
+					out[n^] = {kind = .Extra_PH, index = i, id = ph_id}
+					n^ += 1
+				}
+				emit_chained(s, ph_id, extra_n, emitted, out, n)
+			}
+		}
+	}
+
+	// Extra placeholders anchored at the very back (anchor == 0).
+	emit_chained(s, 0, extra_n, &emitted_extra, out, &n)
+
+	total := layer_count(s)
+	for i in 0 ..< total {
+		id := layer_id(s, i)
+		if id == s.title.info.id {
+			if s.title_meta.present || len(s.title.text) > 0 {
+				if n < MAX_LAYERS {
+					out[n] = {kind = .Title, id = id}
+					n += 1
+				}
+			}
+		} else if id == s.body.info.id {
+			if s.body_meta.present || len(s.body.text) > 0 {
+				if n < MAX_LAYERS {
+					out[n] = {kind = .Body, id = id}
+					n += 1
+				}
+			}
+		} else {
+			found := false
+			for sh, si in s.shapes {
+				if sh.id == id {
+					if n < MAX_LAYERS {
+						out[n] = {kind = .Shape, index = si, id = id}
+						n += 1
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				for b, bi in s.boxes {
+					if b.live && b.field.info.id == id {
+						if n < MAX_LAYERS {
+							out[n] = {kind = .Box, index = bi, id = id}
+							n += 1
+						}
+						break
+					}
+				}
+			}
+		}
+		emit_chained(s, id, extra_n, &emitted_extra, out, &n)
+	}
+
+	// Any extra placeholders whose anchor was removed still round-trip at the top.
+	for i in 0 ..< extra_n {
+		if emitted_extra[i] { continue }
+		emitted_extra[i] = true
+		ph_id := s.extra_placeholders[i].field.info.id
+		if n < MAX_LAYERS {
+			out[n] = {kind = .Extra_PH, index = i, id = ph_id}
+			n += 1
+		}
+		emit_chained(s, ph_id, extra_n, &emitted_extra, out, &n)
+	}
+	return n
+}
+
+// --- Sizing helpers ---
+
+@(private = "file")
+ext_object_size :: proc(name: Name_Text, hidden: bool) -> (size: u64, has_ext: bool) {
+	payload: u64
+	if name.length > 0 {
+		payload += 3 + u64(name.length)
+	}
+	if hidden {
+		payload += 3 + 1
+	}
+	if payload == 0 {
+		return 0, false
+	}
+	return 4 + payload, true
+}
+
+@(private = "file")
+write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool) -> int {
+	sz, has := ext_object_size(name, hidden)
+	if !has { return at }
+	n := name
+	p := put_u32(dst, at, u32(sz - 4))
+	if n.length > 0 {
+		dst[p] = EXT_SUBTAG_OBJECT_NAME
+		p = put_u16(dst, p + 1, u16(n.length))
+		p += copy(dst[p:], n.bytes[:n.length])
+	}
+	if hidden {
+		dst[p] = EXT_SUBTAG_OBJECT_HIDDEN
+		p = put_u16(dst, p + 1, 1)
+		dst[p] = 1
+		p += 1
+	}
+	return p
+}
+
+@(private = "file")
+v10_bg_size :: proc(bg: Background) -> u64 {
+	switch bg.kind {
+	case .Inherit: return 1
+	case .Solid:   return 9
+	case .Picture: return 42
+	}
+	return 1
+}
+
+@(private = "file")
+v10_body_props_size :: proc(bp: Text_Body_Props) -> u64 {
+	return bp.has_insets ? 17 : 1
+}
+
+@(private = "file")
+v10_para_style_size :: proc(ps: Paragraph_Style) -> u64 {
+	n: u64 = 1
+	if ps.mask & PARA_ALIGN != 0 { n += 1 }
+	if ps.mask & PARA_BULLET != 0 {
+		n += 1
+		if ps.bullet_kind == .Char { n += 4 }
+	}
+	if ps.mask & PARA_LEVEL != 0 { n += 1 }
+	if ps.mask & PARA_MARGIN_LEFT != 0 { n += 4 }
+	if ps.mask & PARA_INDENT != 0 { n += 4 }
+	if ps.mask & PARA_LINE_SPACING != 0 { n += 2 }
+	if ps.mask & PARA_SPACE != 0 { n += 4 }
+	return n
+}
+
+@(private = "file")
+v10_text_style_list_size :: proc(list: Text_Style_List) -> u64 {
+	n: u64 = 2
+	for lvl in list {
+		has_p := lvl.paragraph.mask != 0
+		has_c := lvl.character != {}
+		if !has_p && !has_c { continue }
+		n += 1
+		if has_p { n += v10_para_style_size(lvl.paragraph) }
+		if has_c { n += V10_CHARACTER_BYTES }
+	}
+	return n
+}
+
+@(private = "file")
+v10_formatting_para_count :: proc(f: Formatting) -> int {
+	if len(f.paragraphs) > 0 { return len(f.paragraphs) }
+	return len(f.aligns)
+}
+
+@(private = "file")
+v10_formatting_has_data :: proc(f: Formatting) -> bool {
+	return len(f.runs) > 0 || v10_formatting_para_count(f) > 0
+}
+
+@(private = "file")
+v10_formatting_size :: proc(f: Formatting) -> u64 {
+	if !v10_formatting_has_data(f) { return 0 }
+	n: u64 = 8 + u64(len(f.runs)) * V10_RUN_BYTES
+	if len(f.paragraphs) > 0 {
+		for p in f.paragraphs {
+			n += 4 + v10_para_style_size(p.style)
+		}
+	} else {
+		for _ in f.aligns {
+			n += 4 + 2 // mask(1) + align(1)
+		}
+	}
+	return n
+}
+
+@(private = "file")
+v10_header_footer_size :: proc(hf: Header_Footer) -> u64 {
+	return 6 + u64(len(hf.date_text)) + u64(len(hf.footer_text))
+}
+
+@(private = "file")
+v10_shape_size :: proc(sh: ^Shape) -> (u64, Codec_Error) {
+	// obj_tag(1) + id(8) + kind(1) + flags(1) + line_ends(1) + rect(16) + fill(8) + outline(8) + outline_w(4) + corner_r(4) = 52
+	n: u64 = 52
+	if sh.kind == .Picture {
+		n += 32
+	}
+	if sh.has_text {
+		if u64(len(sh.text.text)) > u64(max(u32)) { return 0, .Text_Too_Long }
+		n += 2 + v10_body_props_size(sh.text.body_props) + 4 + u64(len(sh.text.text))
+		n += v10_formatting_size(sh.text.format)
+	}
+	ext_sz, _ := ext_object_size(sh.name, sh.hidden)
+	n += ext_sz
+	return n, .None
+}
+
+@(private = "file")
+v10_text_box_size :: proc(b: ^Text_Box) -> (u64, Codec_Error) {
+	if u64(len(b.field.text)) > u64(max(u32)) { return 0, .Text_Too_Long }
+	// obj_tag(1) + id(8) + flags(1) + rect(16) + default_size(2) + body_props + text_len(4) + text + fmt + ext
+	n: u64 = 32 + v10_body_props_size(b.body_props) + u64(len(b.field.text)) + v10_formatting_size(b.field.format)
+	ext_sz, _ := ext_object_size(b.name, b.hidden)
+	n += ext_sz
+	return n, .None
+}
+
+@(private = "file")
+v10_placeholder_size :: proc(
+	text: []u8,
+	format: Formatting,
+	has_rect: bool,
+	body_props: Text_Body_Props,
+	has_image: bool,
+	name: Name_Text,
+	hidden: bool,
+) -> (u64, Codec_Error) {
+	if u64(len(text)) > u64(max(u32)) { return 0, .Text_Too_Long }
+	// obj_tag(1) + id(8) + kind(1) + flags(1) + index(4) + opt rect(16) + body_props + opt image(32) + text_len(4) + text + fmt + ext
+	n: u64 = 19 + v10_body_props_size(body_props) + u64(len(text)) + v10_formatting_size(format)
+	if has_rect { n += 16 }
+	if has_image { n += 32 }
+	ext_sz, _ := ext_object_size(name, hidden)
+	n += ext_sz
+	return n, .None
+}
+
+@(private = "file")
+v10_art_list_size :: proc(art: []Art_Object) -> (n: u64, err: Codec_Error) {
+	n = 1
+	for &obj in art {
+		switch obj.kind {
+		case .Shape:
+			sz := v10_shape_size(&obj.shape) or_return
+			n += sz
+		case .Text_Box:
+			sz := v10_text_box_size(&obj.box) or_return
+			n += sz
+		}
+	}
+	return n, .None
+}
+
+@(private = "file")
+v10_master_size :: proc(m: ^Master) -> (n: u64, err: Codec_Error) {
+	// id(8) + flags(1) + theme_hint(1) + name(1+n) + colors(36) + color_map(12) + major(1) + minor(1) = 61 + name.length
+	n = 61 + u64(m.name.length)
+	n += v10_bg_size(m.background)
+	n += v10_text_style_list_size(m.title_style)
+	n += v10_text_style_list_size(m.body_style)
+	n += v10_text_style_list_size(m.other_style)
+	n += 1 // ph_count
+	if len(m.placeholders) > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
+	for &ph in m.placeholders {
+		// id(8) + kind(1) + flags(1) + index(4) + rect(16) = 30
+		n += 30 + v10_body_props_size(ph.body_props) + v10_text_style_list_size(ph.levels)
+		if ph.has_prompt {
+			if u64(len(ph.prompt_text)) > u64(max(u32)) { return 0, .Text_Too_Long }
+			n += 4 + u64(len(ph.prompt_text))
+		}
+	}
+	if len(m.art) > MAX_ART_OBJECTS { return 0, .Document_Too_Large }
+	art_sz := v10_art_list_size(m.art[:]) or_return
+	n += art_sz
+	n += 1 // layout_count
+	for &l in m.layouts {
+		// id(8) + kind(1) + flags(1) + name(1+n) = 11 + name.length
+		n += 11 + u64(l.name.length)
+		if l.has_color_map_override { n += 12 }
+		n += v10_bg_size(l.background)
+		n += 1 // ph_count
+		if len(l.placeholders) > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
+		for &lph in l.placeholders {
+			// id(8) + kind(1) + flags(1) + index(4) = 14
+			n += 14 + (lph.has_rect ? 16 : 0) + v10_body_props_size(lph.body_props) + v10_text_style_list_size(lph.levels)
+		}
+		if len(l.art) > MAX_ART_OBJECTS { return 0, .Document_Too_Large }
+		lart_sz := v10_art_list_size(l.art[:]) or_return
+		n += lart_sz
+	}
+	return n, .None
+}
+
+@(private = "file")
+v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
+	if u64(len(s.notes.text)) > u64(max(u32)) { return 0, .Text_Too_Long }
+	// id(8) + layout_id(8) + flags(1) + bg + opt footer + notes_id(8) + notes_len(4) + notes + opt notes_fmt + obj_count(2)
+	n = 31 + v10_bg_size(s.background) + u64(len(s.notes.text)) + v10_formatting_size(s.notes.format)
+	if s.has_footer_override {
+		n += v10_header_footer_size(s.footer)
+	}
+	objs: [MAX_LAYERS]Wire_Obj
+	count := slide_wire_objects(s, &objs)
+	for obj in objs[:count] {
+		switch obj.kind {
+		case .Title:
+			tn, ok := name_from_string(string(s.title_name))
+			if !ok { return 0, .Invalid_Text }
+			sz := v10_placeholder_size(s.title.text, s.title.format, s.title_meta.has_rect, s.title_meta.body_props, false, tn, s.title_meta.hidden) or_return
+			n += sz
+		case .Body:
+			bn, ok := name_from_string(string(s.body_name))
+			if !ok { return 0, .Invalid_Text }
+			sz := v10_placeholder_size(s.body.text, s.body.format, s.body_meta.has_rect, s.body_meta.body_props, false, bn, s.body_meta.hidden) or_return
+			n += sz
+		case .Extra_PH:
+			ph := &s.extra_placeholders[obj.index]
+			sz := v10_placeholder_size(ph.field.text, ph.field.format, ph.has_rect, ph.body_props, ph.has_image, ph.name, ph.hidden) or_return
+			n += sz
+		case .Shape:
+			sz := v10_shape_size(&s.shapes[obj.index]) or_return
+			n += sz
+		case .Box:
+			sz := v10_text_box_size(&s.boxes[obj.index]) or_return
+			n += sz
+		}
+	}
+	return n, .None
+}
+
+@(private = "file")
+V10_Sizes :: struct {
+	slsz_payload: u64,
+	font_payload: u64,
+	mstr_payload: u64,
+	hdrf_payload: u64,
+	slds_payload: u64,
+	gude_payload: u64,
+	aset_payload: u64,
+	has_slsz:     bool,
+	has_font:     bool,
+	has_hdrf:     bool,
+	has_gude:     bool,
+	has_aset:     bool,
+	total:        u64,
+}
+
+@(private = "file")
+v10_compute_sizes :: proc(d: ^Deck, used: map[Image_Hash]bool, defer_validation := false) -> (sz: V10_Sizes, err: Codec_Error) {
+	if d.count < MIN_SLIDES || d.count > MAX_SLIDES {
+		return {}, .Unsupported_Slide_Count
+	}
+	if len(d.masters) < MIN_MASTERS || len(d.masters) > MAX_MASTERS {
+		return {}, .Corrupt
+	}
+
+	sw := d.slide_width != 0 ? d.slide_width : SLIDE_WIDTH_EMU
+	sh := d.slide_height != 0 ? d.slide_height : SLIDE_HEIGHT_EMU
+	if sw != SLIDE_WIDTH_EMU || sh != SLIDE_HEIGHT_EMU {
+		sz.has_slsz = true
+		sz.slsz_payload = 8
+	}
+
+	if d.fonts.count > 0 {
+		sz.has_font = true
+		n: u64 = 2
+		for &name in d.fonts.names[:d.fonts.count] {
+			n += 1 + u64(name.length)
+		}
+		sz.font_payload = n
+	}
+
+	sz.mstr_payload = 1
+	for &m in d.masters {
+		if len(m.layouts) < MIN_MASTER_LAYOUTS || len(m.layouts) > MAX_MASTER_LAYOUTS {
+			return {}, .Corrupt
+		}
+		msz := v10_master_size(&m) or_return
+		sz.mstr_payload += msz
+	}
+	if sz.mstr_payload > u64(max(u32)) { return {}, .Document_Too_Large }
+
+	if !header_footer_is_empty(d.footer) {
+		sz.has_hdrf = true
+		sz.hdrf_payload = v10_header_footer_size(d.footer)
+	}
+
+	for id in d.order[:d.count] {
+		slide := slide_by_id(d, id)
+		ssz := v10_slide_size(slide) or_return
+		sz.slds_payload += ssz
+	}
+	if sz.slds_payload > u64(max(u32)) { return {}, .Document_Too_Large }
+
+	if len(d.guides) > MAX_GUIDES { return {}, .Document_Too_Large }
+	if d.grid_spacing != 0 || len(d.guides) > 0 {
+		sz.has_gude = true
+		sz.gude_payload = 5 + 5 * u64(len(d.guides))
+	}
+
+	for &pic in d.pictures {
+		if used[pic.hash] {
+			if pic.validation == .Invalid || (!defer_validation && !verify_picture(&pic)) {
+				return {}, .Corrupt
+			}
+			if u64(len(pic.bytes)) > MAX_PICTURE_BYTES || u64(len(pic.bytes)) > u64(max(u32)) {
+				return {}, .Document_Too_Large
+			}
+			sz.has_aset = true
+			sz.aset_payload += 36 + u64(len(pic.bytes))
+		}
+	}
+	if sz.aset_payload > u64(max(u32)) { return {}, .Document_Too_Large }
+
+	total: u64 = FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE
+	if sz.has_slsz { total += 8 + sz.slsz_payload }
+	if sz.has_font { total += 8 + sz.font_payload }
+	total += 8 + sz.mstr_payload
+	if sz.has_hdrf { total += 8 + sz.hdrf_payload }
+	total += 8 + sz.slds_payload
+	if sz.has_gude { total += 8 + sz.gude_payload }
+	if sz.has_aset { total += 8 + sz.aset_payload }
+	if total > u64(max(int)) { return {}, .Document_Too_Large }
+	sz.total = total
+	return sz, .None
+}
+
+// Compute the exact size of the canonical single-master MSTR section payload
+// produced by init (used by document_size).
+v10_default_mstr_section_size :: proc() -> int {
+	// Master(Office Light):
+	// id(8)+flags(1)+theme_hint(1)+name(1+12)+colors(36)+color_map(12)+major(1)+minor(1)+bg_solid(9) = 82
+	// title_style: mask(2) + lvl0(flags 1 + char 16) = 19
+	// body_style:  mask(2) + 9*(flags 1 + char 16) = 155
+	// other_style: mask(2) + 9*(flags 1 + char 16) = 155
+	// ph_count(1) + 5 * (id 8 + kind 1 + flags 1 + index 4 + rect 16 + bp 1 + levels 2 = 33) = 166
+	// art_count(1) = 1
+	// layout_count(1) = 1
+	// Layout 0 "Title and Content" (17): 11+17 + bg(1) + ph_count(1) + 5*(14+1+2=17) + art(1) = 116
+	// Layout 1 "Title Slide" (11): 11+11 + bg(1) + ph_count(1) + 2*(14+16+1+2=33) + art(1) = 91
+	// Layout 2 "Section Header" (14): 11+14 + bg(1) + ph_count(1) + 2*(14+16+1+2=33) + art(1) = 94
+	// Layout 3 "Blank" (5): 11+5 + bg(1) + ph_count(1) + art(1) = 19
+	// MSTR payload = 1 (master_count) + 82+19+155+155+166+1+1 + 116+91+94+19 = 900
+	// Plus section header 8 B = 908 B.
+	return 8 + 1 + 82 + 19 + 155 + 155 + 166 + 1 + 1 + 116 + 91 + 94 + 19
+}
+
+// --- Writers ---
+
+@(private = "file")
+write_section_header :: proc(dst: []u8, at: int, tag: [4]u8, payload_len: u64) -> int {
+	t := tag
+	p := at + copy(dst[at:], t[:])
+	return put_u32(dst, p, u32(payload_len))
+}
+
+@(private = "file")
+write_rect :: proc(dst: []u8, at: int, r: Box_Rect) -> int {
+	p := put_i32(dst, at, r.x)
+	p = put_i32(dst, p, r.y)
+	p = put_i32(dst, p, r.width)
+	return put_i32(dst, p, r.height)
+}
+
+@(private = "file")
+write_utf8_short :: proc(dst: []u8, at: int, name: Name_Text) -> int {
+	n := name
+	dst[at] = n.length
+	return at + 1 + copy(dst[at + 1:], n.bytes[:n.length])
+}
+
+@(private = "file")
+write_utf8_long :: proc(dst: []u8, at: int, bytes: []u8) -> int {
+	p := put_u32(dst, at, u32(len(bytes)))
+	return p + copy(dst[p:], bytes)
+}
+
+@(private = "file")
+write_color_value :: proc(dst: []u8, at: int, cv: Color_Value) -> int {
+	p := at
+	dst[p] = u8(cv.kind)
+	dst[p + 1] = cv.kind == .Scheme ? u8(cv.role) : 0
+	p = put_i16(dst, p + 2, cv.kind == .Scheme ? cv.tint : 0)
+	switch cv.kind {
+	case .Inherit, .Transparent:
+		dst[p], dst[p + 1], dst[p + 2], dst[p + 3] = 0, 0, 0, 0
+	case .Direct:
+		dst[p], dst[p + 1], dst[p + 2], dst[p + 3] = cv.rgba.r, cv.rgba.g, cv.rgba.b, cv.rgba.a
+	case .Scheme:
+		dst[p], dst[p + 1], dst[p + 2], dst[p + 3] = 0, 0, 0, cv.rgba.a
+	}
+	return p + 4
+}
+
+@(private = "file")
+write_background :: proc(dst: []u8, at: int, bg: Background) -> int {
+	dst[at] = u8(bg.kind)
+	p := at + 1
+	switch bg.kind {
+	case .Inherit:
+		return p
+	case .Solid:
+		return write_color_value(dst, p, bg.color)
+	case .Picture:
+		dst[p] = u8(bg.fit)
+		p = write_color_value(dst, p + 1, bg.color)
+		img := bg.image
+		return p + copy(dst[p:], img[:])
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_character :: proc(dst: []u8, at: int, c: Character) -> int {
+	s := normalize_character(c)
+	dst[at] = s.bits
+	dst[at + 1] = s.bits_mask
+	dst[at + 2] = s.family
+	dst[at + 3] = 0 // reserved
+	p := put_u16(dst, at + 4, s.size)
+	p = put_u32(dst, p, s.ink)
+	p = put_u32(dst, p, s.highlight)
+	return put_i16(dst, p, s.char_spacing)
+}
+
+@(private = "file")
+write_para_style :: proc(dst: []u8, at: int, ps: Paragraph_Style) -> int {
+	dst[at] = ps.mask
+	p := at + 1
+	if ps.mask & PARA_ALIGN != 0 {
+		dst[p] = u8(ps.align)
+		p += 1
+	}
+	if ps.mask & PARA_BULLET != 0 {
+		dst[p] = u8(ps.bullet_kind)
+		p += 1
+		if ps.bullet_kind == .Char {
+			p = put_u32(dst, p, u32(ps.bullet_char))
+		}
+	}
+	if ps.mask & PARA_LEVEL != 0 {
+		dst[p] = ps.level
+		p += 1
+	}
+	if ps.mask & PARA_MARGIN_LEFT != 0 {
+		p = put_i32(dst, p, ps.margin_left)
+	}
+	if ps.mask & PARA_INDENT != 0 {
+		p = put_i32(dst, p, ps.indent)
+	}
+	if ps.mask & PARA_LINE_SPACING != 0 {
+		p = put_u16(dst, p, ps.line_spacing)
+	}
+	if ps.mask & PARA_SPACE != 0 {
+		p = put_u16(dst, p, ps.space_before)
+		p = put_u16(dst, p, ps.space_after)
+	}
+	return p
+}
+
+@(private = "file")
+write_body_props :: proc(dst: []u8, at: int, bp: Text_Body_Props) -> int {
+	flags := (u8(bp.valign) & 0x03) | (bp.has_insets ? u8(1 << 2) : 0)
+	dst[at] = flags
+	p := at + 1
+	if bp.has_insets {
+		for v in bp.insets {
+			p = put_i32(dst, p, v)
+		}
+	}
+	return p
+}
+
+@(private = "file")
+write_text_style_list :: proc(dst: []u8, at: int, list: Text_Style_List) -> int {
+	mask: u16 = 0
+	for lvl, i in list {
+		if lvl.paragraph.mask != 0 || lvl.character != {} {
+			mask |= u16(1) << uint(i)
+		}
+	}
+	p := put_u16(dst, at, mask)
+	for lvl in list {
+		has_p := lvl.paragraph.mask != 0
+		has_c := lvl.character != {}
+		if !has_p && !has_c { continue }
+		dst[p] = (has_p ? u8(1) : 0) | (has_c ? u8(2) : 0)
+		p += 1
+		if has_p { p = write_para_style(dst, p, lvl.paragraph) }
+		if has_c { p = write_v10_character(dst, p, lvl.character) }
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_formatting :: proc(dst: []u8, at: int, f: Formatting) -> int {
+	para_n := v10_formatting_para_count(f)
+	p := put_u32(dst, at, u32(len(f.runs)))
+	p = put_u32(dst, p, u32(para_n))
+	for r in f.runs {
+		p = put_u32(dst, p, u32(r.start))
+		p = put_u32(dst, p, u32(r.end))
+		p = write_v10_character(dst, p, r.style)
+	}
+	if len(f.paragraphs) > 0 {
+		for entry in f.paragraphs {
+			p = put_u32(dst, p, u32(entry.paragraph))
+			p = write_para_style(dst, p, entry.style)
+		}
+	} else {
+		for a in f.aligns {
+			p = put_u32(dst, p, u32(a.paragraph))
+			p = write_para_style(dst, p, {mask = PARA_ALIGN, align = label_to_para_align(a.align)})
+		}
+	}
+	return p
+}
+
+@(private = "file")
+write_header_footer :: proc(dst: []u8, at: int, hf: Header_Footer) -> int {
+	dst[at] = hf.flags
+	dst[at + 1] = u8(hf.date_format)
+	p := put_u16(dst, at + 2, u16(len(hf.date_text)))
+	p += copy(dst[p:], hf.date_text)
+	p = put_u16(dst, p, u16(len(hf.footer_text)))
+	p += copy(dst[p:], hf.footer_text)
+	return p
+}
+
+@(private = "file")
+write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
+	_, has_ext := ext_object_size(sh.name, sh.hidden)
+	has_text_fmt := sh.has_text && v10_formatting_has_data(sh.text.format)
+	flags: u8 = 0
+	if sh.locked { flags |= SHAPE_FLAG_LOCKED }
+	if sh.has_text { flags |= SHAPE_FLAG_HAS_TEXT }
+	if has_text_fmt { flags |= SHAPE_FLAG_HAS_TEXT_FMT }
+	if has_ext { flags |= SHAPE_FLAG_EXT }
+
+	dst[at] = OBJ_TAG_SHAPE
+	p := put_u64(dst, at + 1, u64(sh.id))
+	dst[p] = u8(sh.kind)
+	dst[p + 1] = flags
+	dst[p + 2] = sh.kind == .Line ? sh.line_ends : 0
+	p = write_rect(dst, p + 3, sh.rect)
+	p = write_color_value(dst, p, sh.fill.kind == .Inherit ? color_transparent() : sh.fill)
+	p = write_color_value(dst, p, sh.outline.kind == .Inherit ? color_transparent() : sh.outline)
+	p = put_i32(dst, p, sh.outline_width)
+	p = put_i32(dst, p, sh.corner_radius)
+	if sh.kind == .Picture {
+		img := sh.image
+		p += copy(dst[p:], img[:])
+	}
+	if sh.has_text {
+		p = put_u16(dst, p, sh.text.default_size)
+		p = write_body_props(dst, p, sh.text.body_props)
+		p = write_utf8_long(dst, p, sh.text.text)
+		if has_text_fmt {
+			p = write_v10_formatting(dst, p, sh.text.format)
+		}
+	}
+	if has_ext {
+		p = write_ext_object(dst, p, sh.name, sh.hidden)
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_text_box :: proc(dst: []u8, at: int, b: ^Text_Box) -> int {
+	_, has_ext := ext_object_size(b.name, b.hidden)
+	has_fmt := v10_formatting_has_data(b.field.format)
+	flags: u8 = 0
+	if b.locked { flags |= TBOX_FLAG_LOCKED }
+	if has_fmt { flags |= TBOX_FLAG_HAS_FORMAT }
+	if has_ext { flags |= TBOX_FLAG_EXT }
+
+	dst[at] = OBJ_TAG_TEXT_BOX
+	p := put_u64(dst, at + 1, u64(b.field.info.id))
+	dst[p] = flags
+	p = write_rect(dst, p + 1, b.field.rect)
+	p = put_u16(dst, p, b.default_size)
+	p = write_body_props(dst, p, b.body_props)
+	p = write_utf8_long(dst, p, b.field.text)
+	if has_fmt {
+		p = write_v10_formatting(dst, p, b.field.format)
+	}
+	if has_ext {
+		p = write_ext_object(dst, p, b.name, b.hidden)
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_placeholder :: proc(
+	dst: []u8,
+	at: int,
+	id: dagda.Object_Id,
+	kind: Placeholder_Type,
+	index: u32,
+	has_rect: bool,
+	rect: Box_Rect,
+	body_props: Text_Body_Props,
+	locked: bool,
+	has_image: bool,
+	image: Image_Hash,
+	text: []u8,
+	format: Formatting,
+	name: Name_Text,
+	hidden: bool,
+) -> int {
+	_, has_ext := ext_object_size(name, hidden)
+	has_fmt := v10_formatting_has_data(format)
+	flags: u8 = 0
+	if locked { flags |= SPH_FLAG_LOCKED }
+	if has_rect { flags |= SPH_FLAG_HAS_RECT }
+	if has_fmt { flags |= SPH_FLAG_HAS_FORMAT }
+	if has_image { flags |= SPH_FLAG_HAS_IMAGE }
+	if has_ext { flags |= SPH_FLAG_EXT }
+
+	dst[at] = OBJ_TAG_PLACEHOLDER
+	p := put_u64(dst, at + 1, u64(id))
+	dst[p] = u8(kind)
+	dst[p + 1] = flags
+	p = put_u32(dst, p + 2, index)
+	if has_rect {
+		p = write_rect(dst, p, rect)
+	}
+	p = write_body_props(dst, p, body_props)
+	if has_image {
+		img := image
+		p += copy(dst[p:], img[:])
+	}
+	p = write_utf8_long(dst, p, text)
+	if has_fmt {
+		p = write_v10_formatting(dst, p, format)
+	}
+	if has_ext {
+		p = write_ext_object(dst, p, name, hidden)
+	}
+	return p
+}
+
+@(private = "file")
+write_art_list :: proc(dst: []u8, at: int, art: []Art_Object) -> int {
+	dst[at] = u8(len(art))
+	p := at + 1
+	for &obj in art {
+		switch obj.kind {
+		case .Shape:
+			p = write_v10_shape(dst, p, &obj.shape)
+		case .Text_Box:
+			p = write_v10_text_box(dst, p, &obj.box)
+		}
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_master :: proc(dst: []u8, at: int, m: ^Master) -> int {
+	p := put_u64(dst, at, u64(m.id))
+	dst[p] = 0 // flags (no ext)
+	dst[p + 1] = m.theme_hint
+	p = write_utf8_short(dst, p + 2, m.name)
+	for c in m.colors {
+		dst[p], dst[p + 1], dst[p + 2] = c.r, c.g, c.b
+		p += 3
+	}
+	for slot in m.color_map {
+		dst[p] = u8(slot)
+		p += 1
+	}
+	dst[p] = m.major_font
+	dst[p + 1] = m.minor_font
+	p = write_background(dst, p + 2, m.background)
+	p = write_text_style_list(dst, p, m.title_style)
+	p = write_text_style_list(dst, p, m.body_style)
+	p = write_text_style_list(dst, p, m.other_style)
+
+	dst[p] = u8(len(m.placeholders))
+	p += 1
+	for &ph in m.placeholders {
+		p = put_u64(dst, p, u64(ph.id))
+		dst[p] = u8(ph.kind)
+		flags: u8 = 0
+		if ph.locked { flags |= MPH_FLAG_LOCKED }
+		if ph.has_prompt { flags |= MPH_FLAG_HAS_PROMPT }
+		dst[p + 1] = flags
+		p = put_u32(dst, p + 2, ph.index)
+		p = write_rect(dst, p, ph.rect)
+		p = write_body_props(dst, p, ph.body_props)
+		p = write_text_style_list(dst, p, ph.levels)
+		if ph.has_prompt {
+			p = write_utf8_long(dst, p, ph.prompt_text)
+		}
+	}
+
+	p = write_art_list(dst, p, m.art[:])
+
+	dst[p] = u8(len(m.layouts))
+	p += 1
+	for &l in m.layouts {
+		p = put_u64(dst, p, u64(l.id))
+		dst[p] = u8(l.kind)
+		lflags: u8 = 0
+		if l.show_master_shapes { lflags |= LAYOUT_FLAG_SHOW_MASTER_SHAPES }
+		if l.has_color_map_override { lflags |= LAYOUT_FLAG_HAS_COLOR_MAP_OVR }
+		dst[p + 1] = lflags
+		p = write_utf8_short(dst, p + 2, l.name)
+		if l.has_color_map_override {
+			for slot in l.color_map_override {
+				dst[p] = u8(slot)
+				p += 1
+			}
+		}
+		p = write_background(dst, p, l.background)
+		dst[p] = u8(len(l.placeholders))
+		p += 1
+		for &lph in l.placeholders {
+			p = put_u64(dst, p, u64(lph.id))
+			dst[p] = u8(lph.kind)
+			phflags: u8 = 0
+			if lph.locked { phflags |= LPH_FLAG_LOCKED }
+			if lph.has_rect { phflags |= LPH_FLAG_HAS_RECT }
+			dst[p + 1] = phflags
+			p = put_u32(dst, p + 2, lph.index)
+			if lph.has_rect {
+				p = write_rect(dst, p, lph.rect)
+			}
+			p = write_body_props(dst, p, lph.body_props)
+			p = write_text_style_list(dst, p, lph.levels)
+		}
+		p = write_art_list(dst, p, l.art[:])
+	}
+	return p
+}
+
+@(private = "file")
+write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
+	has_notes_fmt := v10_formatting_has_data(s.notes.format)
+	flags: u8 = 0
+	if s.hidden { flags |= SLIDE_FLAG_HIDDEN }
+	if s.show_master_shapes { flags |= SLIDE_FLAG_SHOW_MASTER_SHAPES }
+	if s.has_footer_override { flags |= SLIDE_FLAG_HAS_FOOTER_OVR }
+	if has_notes_fmt { flags |= SLIDE_FLAG_HAS_NOTES_FMT }
+
+	p := put_u64(dst, at, u64(s.id))
+	p = put_u64(dst, p, u64(s.layout_id))
+	dst[p] = flags
+	p = write_background(dst, p + 1, s.background)
+	if s.has_footer_override {
+		p = write_header_footer(dst, p, s.footer)
+	}
+	p = put_u64(dst, p, u64(s.notes.info.id))
+	p = write_utf8_long(dst, p, s.notes.text)
+	if has_notes_fmt {
+		p = write_v10_formatting(dst, p, s.notes.format)
+	}
+
+	objs: [MAX_LAYERS]Wire_Obj
+	count := slide_wire_objects(s, &objs)
+	p = put_u16(dst, p, u16(count))
+	for obj in objs[:count] {
+		switch obj.kind {
+		case .Title:
+			tn, _ := name_from_string(string(s.title_name))
+			p = write_v10_placeholder(
+				dst, p, s.title.info.id, s.title_meta.kind, s.title_meta.index,
+				s.title_meta.has_rect, s.title.rect, s.title_meta.body_props,
+				s.title_meta.locked, false, {}, s.title.text, s.title.format,
+				tn, s.title_meta.hidden,
+			)
+		case .Body:
+			bn, _ := name_from_string(string(s.body_name))
+			p = write_v10_placeholder(
+				dst, p, s.body.info.id, s.body_meta.kind, s.body_meta.index,
+				s.body_meta.has_rect, s.body.rect, s.body_meta.body_props,
+				s.body_meta.locked, false, {}, s.body.text, s.body.format,
+				bn, s.body_meta.hidden,
+			)
+		case .Extra_PH:
+			ph := &s.extra_placeholders[obj.index]
+			p = write_v10_placeholder(
+				dst, p, ph.field.info.id, ph.kind, ph.index,
+				ph.has_rect, ph.field.rect, ph.body_props,
+				ph.locked, ph.has_image, ph.image, ph.field.text, ph.field.format,
+				ph.name, ph.hidden,
+			)
+		case .Shape:
+			p = write_v10_shape(dst, p, &s.shapes[obj.index])
+		case .Box:
+			p = write_v10_text_box(dst, p, &s.boxes[obj.index])
+		}
+	}
+	return p
+}
+
+v10_saved_size_with_pictures :: proc(d: ^Deck, used: map[Image_Hash]bool, defer_validation := false) -> (int, Codec_Error) {
+	sz, err := v10_compute_sizes(d, used, defer_validation)
+	if err != .None { return 0, err }
+	return int(sz.total), .None
+}
+
+write_v10_document_payload :: proc(d: ^Deck, dst: []u8, used: map[Image_Hash]bool, staged: []Staged_Picture = nil) {
+	sz, err := v10_compute_sizes(d, used, defer_validation = true)
+	assert(err == .None && int(sz.total) == len(dst))
+
+	at := copy(dst, FORMAT_MAGIC)
+	at = put_u32(dst, at, FORMAT_VERSION_V10)
+	at = put_u32(dst, at, u32(d.count))
+
+	if sz.has_slsz {
+		at = write_section_header(dst, at, TAG_SLSZ, sz.slsz_payload)
+		sw := d.slide_width != 0 ? d.slide_width : SLIDE_WIDTH_EMU
+		sh := d.slide_height != 0 ? d.slide_height : SLIDE_HEIGHT_EMU
+		at = put_i32(dst, at, sw)
+		at = put_i32(dst, at, sh)
+	}
+
+	if sz.has_font {
+		at = write_section_header(dst, at, TAG_FONT, sz.font_payload)
+		dst[at] = d.fonts.count
+		dst[at + 1] = d.fonts.default_family
+		at += 2
+		for &name in d.fonts.names[:d.fonts.count] {
+			dst[at] = name.length
+			at += 1 + copy(dst[at + 1:], name.bytes[:name.length])
+		}
+	}
+
+	// MSTR (required)
+	at = write_section_header(dst, at, TAG_MSTR, sz.mstr_payload)
+	dst[at] = u8(len(d.masters))
+	at += 1
+	for &m in d.masters {
+		at = write_v10_master(dst, at, &m)
+	}
+
+	if sz.has_hdrf {
+		at = write_section_header(dst, at, TAG_HDRF, sz.hdrf_payload)
+		at = write_header_footer(dst, at, d.footer)
+	}
+
+	// SLDS (required)
+	at = write_section_header(dst, at, TAG_SLDS, sz.slds_payload)
+	for id in d.order[:d.count] {
+		slide := slide_by_id(d, id)
+		at = write_v10_slide(dst, at, slide)
+	}
+
+	if sz.has_gude {
+		at = write_section_header(dst, at, TAG_GUDE, sz.gude_payload)
+		at = put_i32(dst, at, d.grid_spacing)
+		dst[at] = u8(len(d.guides))
+		at += 1
+		for g in d.guides {
+			dst[at] = u8(g.orientation)
+			at = put_i32(dst, at + 1, g.position)
+		}
+	}
+
+	if sz.has_aset {
+		at = write_section_header(dst, at, TAG_ASET, sz.aset_payload)
+		index := 0
+		for &pic in d.pictures {
+			if !used[pic.hash] { continue }
+			at += copy(dst[at:], pic.hash[:])
+			at = put_u32(dst, at, u32(len(pic.bytes)))
+			destination := dst[at:][:len(pic.bytes)]
+			if staged != nil {
+				assert(staged[index].picture.hash == pic.hash)
+				staged[index].destination = destination
+				index += 1
+			} else {
+				copy(destination, pic.bytes)
+			}
+			at += len(destination)
+		}
+	}
+
+	assert(at + FORMAT_CHECKSUM_SIZE == len(dst))
+}
+
+// --- Readers & Validators ---
+
+@(private = "file")
+valid_tag_bytes :: proc(tag: [4]u8) -> (critical: bool, ok: bool) {
+	if tag[0] >= 'A' && tag[0] <= 'Z' {
+		critical = true
+	} else if tag[0] >= 'a' && tag[0] <= 'z' {
+		critical = false
+	} else {
+		return false, false
+	}
+	for i in 1 ..< 4 {
+		b := tag[i]
+		good := (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+		if !good { return false, false }
+	}
+	return critical, true
+}
+
+@(private = "file")
+read_rect :: proc(r: ^V10_Reader, slide_w, slide_h: i32) -> (rect: Box_Rect, err: Codec_Error) {
+	x := r_i32(r) or_return
+	y := r_i32(r) or_return
+	w := r_i32(r) or_return
+	h := r_i32(r) or_return
+	rect = Box_Rect{x, y, w, h}
+	if !valid_rect_in(rect, slide_w, slide_h) {
+		return {}, .Corrupt
+	}
+	return rect, .None
+}
+
+@(private = "file")
+read_utf8_short :: proc(r: ^V10_Reader, allow_empty := true) -> (out: Name_Text, err: Codec_Error) {
+	n := r_u8(r) or_return
+	if int(n) > MAX_NAME_BYTES || (!allow_empty && n == 0) { return {}, .Corrupt }
+	raw := r_bytes(r, u64(n)) or_return
+	s := string(raw)
+	if !utf8.valid_string(s) { return {}, .Invalid_Text }
+	for c in s {
+		if c < 0x20 || c == 0x7F || c == 0xFFFE || c == 0xFFFF { return {}, .Corrupt }
+	}
+	out.length = n
+	copy(out.bytes[:], raw)
+	return out, .None
+}
+
+@(private = "file")
+read_utf8_long :: proc(r: ^V10_Reader) -> (raw: []u8, err: Codec_Error) {
+	n := r_u32(r) or_return
+	raw = r_bytes(r, u64(n)) or_return
+	if !utf8.valid_string(string(raw)) { return nil, .Invalid_Text }
+	return raw, .None
+}
+
+@(private = "file")
+read_color_value :: proc(r: ^V10_Reader, allow_inherit := true) -> (cv: Color_Value, err: Codec_Error) {
+	raw := r_bytes(r, 8) or_return
+	if raw[0] > u8(Color_Kind.Scheme) { return {}, .Corrupt }
+	cv = Color_Value{
+		kind = Color_Kind(raw[0]),
+		role = Color_Role(raw[1]),
+		tint = get_i16(raw, 2),
+		rgba = {raw[4], raw[5], raw[6], raw[7]},
+	}
+	if !valid_color_value(cv, allow_inherit) { return {}, .Corrupt }
+	return cv, .None
+}
+
+@(private = "file")
+read_background :: proc(r: ^V10_Reader, allow_inherit: bool, needed_images: ^map[Image_Hash]bool) -> (bg: Background, err: Codec_Error) {
+	k := r_u8(r) or_return
+	if k > u8(Background_Kind.Picture) { return {}, .Corrupt }
+	bg = Background{kind = Background_Kind(k)}
+	switch bg.kind {
+	case .Inherit:
+		if !allow_inherit { return {}, .Corrupt }
+	case .Solid:
+		bg.color = read_color_value(r, allow_inherit = false) or_return
+	case .Picture:
+		fit := r_u8(r) or_return
+		if fit > u8(Background_Fit.Fit) { return {}, .Corrupt }
+		bg.fit = Background_Fit(fit)
+		bg.color = read_color_value(r, allow_inherit = false) or_return
+		img := r_bytes(r, 32) or_return
+		copy(bg.image[:], img)
+		if bg.image == {} { return {}, .Corrupt }
+		if needed_images != nil {
+			needed_images^[bg.image] = true
+		}
+	}
+	return bg, .None
+}
+
+@(private = "file")
+read_v10_character :: proc(r: ^V10_Reader, families: u8) -> (c: Character, err: Codec_Error) {
+	raw := r_bytes(r, V10_CHARACTER_BYTES) or_return
+	if raw[3] != 0 { return {}, .Corrupt } // reserved byte
+	c = Character{
+		bits         = raw[0],
+		bits_mask    = raw[1],
+		family       = raw[2],
+		size         = get_u16(raw, 4),
+		ink          = get_u32(raw, 6),
+		highlight    = get_u32(raw, 10),
+		char_spacing = get_i16(raw, 14),
+	}
+	if !valid_character(c, families, require_mask = true) { return {}, .Corrupt }
+	return c, .None
+}
+
+@(private = "file")
+read_para_style :: proc(r: ^V10_Reader) -> (ps: Paragraph_Style, err: Codec_Error) {
+	mask := r_u8(r) or_return
+	if mask == 0 || (mask & ~PARA_MASK_ALL) != 0 { return {}, .Corrupt }
+	ps = Paragraph_Style{mask = mask}
+	if mask & PARA_ALIGN != 0 {
+		a := r_u8(r) or_return
+		if a < u8(Paragraph_Align.Left) || a > u8(Paragraph_Align.Justify) { return {}, .Corrupt }
+		ps.align = Paragraph_Align(a)
+	}
+	if mask & PARA_BULLET != 0 {
+		bk := r_u8(r) or_return
+		if bk < u8(Bullet_Kind.None) || bk > u8(Bullet_Kind.Roman_Upper) { return {}, .Corrupt }
+		ps.bullet_kind = Bullet_Kind(bk)
+		if ps.bullet_kind == .Char {
+			ch := r_u32(r) or_return
+			if ch == 0 || ch > 0x10FFFF || !utf8.valid_rune(rune(ch)) { return {}, .Corrupt }
+			ps.bullet_char = rune(ch)
+		}
+	}
+	if mask & PARA_LEVEL != 0 {
+		lvl := r_u8(r) or_return
+		if lvl >= MAX_TEXT_LEVELS { return {}, .Corrupt }
+		ps.level = lvl
+	}
+	if mask & PARA_MARGIN_LEFT != 0 {
+		ml := r_i32(r) or_return
+		if ml < 0 { return {}, .Corrupt }
+		ps.margin_left = ml
+	}
+	if mask & PARA_INDENT != 0 {
+		ps.indent = r_i32(r) or_return
+	}
+	if mask & PARA_LINE_SPACING != 0 {
+		ls := r_u16(r) or_return
+		if ls < 500 || ls > 10000 { return {}, .Corrupt }
+		ps.line_spacing = ls
+	}
+	if mask & PARA_SPACE != 0 {
+		sb := r_u16(r) or_return
+		sa := r_u16(r) or_return
+		if sb > 40000 || sa > 40000 { return {}, .Corrupt }
+		ps.space_before = sb
+		ps.space_after = sa
+	}
+	return ps, .None
+}
+
+@(private = "file")
+read_body_props :: proc(r: ^V10_Reader) -> (bp: Text_Body_Props, err: Codec_Error) {
+	flags := r_u8(r) or_return
+	if flags & ~u8(0x07) != 0 { return {}, .Corrupt }
+	bp = Text_Body_Props{
+		valign     = Text_V_Align(flags & 0x03),
+		has_insets = (flags & 0x04) != 0,
+	}
+	if bp.has_insets {
+		for &v in bp.insets {
+			val := r_i32(r) or_return
+			if val < 0 { return {}, .Corrupt }
+			v = val
+		}
+	}
+	return bp, .None
+}
+
+@(private = "file")
+read_text_style_list :: proc(r: ^V10_Reader, families: u8) -> (list: Text_Style_List, err: Codec_Error) {
+	mask := r_u16(r) or_return
+	if mask & ~u16((1 << MAX_TEXT_LEVELS) - 1) != 0 { return {}, .Corrupt }
+	for i in 0 ..< MAX_TEXT_LEVELS {
+		if mask & (u16(1) << uint(i)) == 0 { continue }
+		lflags := r_u8(r) or_return
+		if lflags == 0 || lflags & ~u8(0x03) != 0 { return {}, .Corrupt }
+		if lflags & 0x01 != 0 {
+			list[i].paragraph = read_para_style(r) or_return
+		}
+		if lflags & 0x02 != 0 {
+			c := read_v10_character(r, families) or_return
+			if c == {} { return {}, .Corrupt }
+			list[i].character = c
+		}
+	}
+	return list, .None
+}
+
+@(private = "file")
+read_v10_formatting :: proc(
+	r: ^V10_Reader,
+	text: string,
+	families: u8,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (f: Formatting, err: Codec_Error) {
+	defer if err != .None { free_format(f); f = {} }
+	run_count := r_u32(r) or_return
+	para_count := r_u32(r) or_return
+	if run_count == 0 && para_count == 0 { return {}, .Corrupt }
+
+	if materialize {
+		f.runs.allocator = alloc
+		f.aligns.allocator = alloc
+		f.paragraphs.allocator = alloc
+		if u64(run_count) * V10_RUN_BYTES > u64(r_rem(r)) { return {}, .Truncated }
+		if reserve(&f.runs, int(run_count)) != nil { return {}, .Alloc_Failed }
+	}
+
+	boundary, previous_end := 0, -1
+	previous_style: Character
+	it := utf8.decode_grapheme_iterator_make(text)
+	for _ in 0 ..< run_count {
+		start_u := r_u32(r) or_return
+		end_u := r_u32(r) or_return
+		style := read_v10_character(r, families) or_return
+		if u64(start_u) >= u64(end_u) || u64(end_u) > u64(len(text)) || style == {} {
+			return {}, .Corrupt
+		}
+		start, end := int(start_u), int(end_u)
+		if start < previous_end || (start == previous_end && style == previous_style) {
+			return {}, .Corrupt
+		}
+		for edge in ([2]int{start, end}) {
+			for boundary < edge {
+				cluster, _, ok := utf8.decode_grapheme_iterate(&it)
+				if !ok { return {}, .Corrupt }
+				boundary += len(cluster)
+			}
+			if boundary != edge { return {}, .Corrupt }
+		}
+		previous_end, previous_style = end, style
+		if materialize {
+			append(&f.runs, Run{start = start, end = end, style = style})
+		}
+	}
+
+	total_paras := paragraph_at(text, len(text)) + 1
+	if materialize {
+		if u64(para_count) * 5 > u64(r_rem(r)) { return {}, .Truncated }
+		if reserve(&f.paragraphs, int(para_count)) != nil { return {}, .Alloc_Failed }
+	}
+	last_para := -1
+	for _ in 0 ..< para_count {
+		idx_u := r_u32(r) or_return
+		ps := read_para_style(r) or_return
+		if u64(idx_u) >= u64(total_paras) || int(idx_u) <= last_para {
+			return {}, .Corrupt
+		}
+		idx := int(idx_u)
+		last_para = idx
+		if materialize {
+			append(&f.paragraphs, Paragraph_Entry{paragraph = idx, style = ps})
+		}
+	}
+	if materialize {
+		if !sync_aligns_from_paragraphs(&f) { return {}, .Alloc_Failed }
+	}
+	return f, .None
+}
+
+@(private = "file")
+read_header_footer :: proc(
+	r: ^V10_Reader,
+	is_slide_override: bool,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (hf: Header_Footer, err: Codec_Error) {
+	defer if err != .None { free_header_footer(hf, alloc); hf = {} }
+	flags := r_u8(r) or_return
+	if flags & ~FOOTER_FLAGS_ALL != 0 { return {}, .Corrupt }
+	if is_slide_override && (flags & FOOTER_DONT_SHOW_ON_TITLE != 0) { return {}, .Corrupt }
+	df := r_u8(r) or_return
+	if df > u8(Date_Format.Month_Year) { return {}, .Corrupt }
+	date_len := r_u16(r) or_return
+	if date_len > MAX_FOOTER_BYTES { return {}, .Corrupt }
+	date_raw := r_bytes(r, u64(date_len)) or_return
+	if !utf8.valid_string(string(date_raw)) { return {}, .Invalid_Text }
+	footer_len := r_u16(r) or_return
+	if footer_len > MAX_FOOTER_BYTES { return {}, .Corrupt }
+	footer_raw := r_bytes(r, u64(footer_len)) or_return
+	if !utf8.valid_string(string(footer_raw)) { return {}, .Invalid_Text }
+
+	hf.flags = flags
+	hf.date_format = Date_Format(df)
+	if materialize {
+		if len(date_raw) > 0 {
+			dt, cerr := clone_text(string(date_raw), alloc)
+			if cerr != .None { return {}, .Alloc_Failed }
+			hf.date_text = dt
+		}
+		if len(footer_raw) > 0 {
+			ft, cerr := clone_text(string(footer_raw), alloc)
+			if cerr != .None { return {}, .Alloc_Failed }
+			hf.footer_text = ft
+		}
+	}
+	return hf, .None
+}
+
+@(private = "file")
+read_ext_block :: proc(r: ^V10_Reader, allow_object_tags: bool) -> (name: Name_Text, hidden: bool, err: Codec_Error) {
+	byte_len := r_u32(r) or_return
+	if byte_len == 0 { return {}, false, .Corrupt }
+	block := r_bytes(r, u64(byte_len)) or_return
+	er := V10_Reader{data = block}
+	seen_name := false
+	seen_hidden := false
+	for r_rem(&er) > 0 {
+		if r_rem(&er) < 3 { return {}, false, .Corrupt }
+		sub_tag := r_u8(&er) or_return
+		sub_len := r_u16(&er) or_return
+		if sub_tag == 0x00 { return {}, false, .Corrupt }
+		if int(sub_len) > r_rem(&er) { return {}, false, .Corrupt }
+		payload := r_bytes(&er, u64(sub_len)) or_return
+		if allow_object_tags && sub_tag == EXT_SUBTAG_OBJECT_NAME {
+			if seen_name || sub_len == 0 || sub_len > MAX_NAME_BYTES { return {}, false, .Corrupt }
+			seen_name = true
+			s := string(payload)
+			if !utf8.valid_string(s) { return {}, false, .Invalid_Text }
+			for c in s {
+				if c < 0x20 || c == 0x7F || c == 0xFFFE || c == 0xFFFF { return {}, false, .Corrupt }
+			}
+			name.length = u8(sub_len)
+			copy(name.bytes[:], payload)
+		} else if allow_object_tags && sub_tag == EXT_SUBTAG_OBJECT_HIDDEN {
+			if seen_hidden || sub_len != 1 || payload[0] > 1 { return {}, false, .Corrupt }
+			seen_hidden = true
+			hidden = payload[0] == 1
+		} else if sub_tag & 0x80 != 0 {
+			return {}, false, .Unsupported_Version
+		}
+		// Unknown non-critical sub-tags (0x01..0x7F) are skipped.
+	}
+	return name, hidden, .None
+}
+
+@(private = "file")
+register_id :: proc(ids: ^map[u64]bool, id: u64) -> Codec_Error {
+	if id == 0 { return .Invalid_Id }
+	if ids != nil {
+		if ids^[id] { return .Duplicate_Id }
+		ids^[id] = true
+	}
+	return .None
+}
+
+@(private = "file")
+PH_Key :: struct {
+	kind:  Placeholder_Type,
+	index: u32,
+}
+
+@(private = "file")
+read_v10_shape :: proc(
+	r: ^V10_Reader,
+	slide_w, slide_h: i32,
+	families: u8,
+	ids: ^map[u64]bool,
+	needed_images: ^map[Image_Hash]bool,
+	revision: dagda.Revision,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (sh: Shape, err: Codec_Error) {
+	defer if err != .None && materialize { free_shape(sh, alloc); sh = {} }
+
+	id := r_u64(r) or_return
+	register_id(ids, id) or_return
+	kind_u := r_u8(r) or_return
+	if kind_u > u8(Shape_Kind.Picture) { return {}, .Corrupt }
+	flags := r_u8(r) or_return
+	if flags & ~(SHAPE_FLAG_LOCKED | SHAPE_FLAG_HAS_TEXT | SHAPE_FLAG_HAS_TEXT_FMT | SHAPE_FLAG_EXT) != 0 {
+		return {}, .Corrupt
+	}
+	line_ends := r_u8(r) or_return
+	kind := Shape_Kind(kind_u)
+	if kind == .Line {
+		if line_ends >= 16 { return {}, .Corrupt }
+	} else {
+		if line_ends != 0 { return {}, .Corrupt }
+	}
+	has_text := (flags & SHAPE_FLAG_HAS_TEXT) != 0
+	has_text_fmt := (flags & SHAPE_FLAG_HAS_TEXT_FMT) != 0
+	if has_text && kind != .Rectangle && kind != .Ellipse { return {}, .Corrupt }
+	if has_text_fmt && !has_text { return {}, .Corrupt }
+
+	rect := read_rect(r, slide_w, slide_h) or_return
+	fill := read_color_value(r, allow_inherit = false) or_return
+	outline := read_color_value(r, allow_inherit = false) or_return
+	outline_w := r_i32(r) or_return
+	corner_r := r_i32(r) or_return
+	if outline_w < 0 || corner_r < 0 { return {}, .Corrupt }
+
+	sh = {
+		id            = dagda.Object_Id(id),
+		revision      = revision,
+		kind          = kind,
+		rect          = rect,
+		fill          = fill,
+		outline       = outline,
+		outline_width = outline_w,
+		corner_radius = corner_r,
+		line_ends     = line_ends,
+		locked        = (flags & SHAPE_FLAG_LOCKED) != 0,
+		has_text      = has_text,
+	}
+
+	if kind == .Picture {
+		img := r_bytes(r, 32) or_return
+		copy(sh.image[:], img)
+		if sh.image == {} { return {}, .Corrupt }
+		if needed_images != nil { needed_images^[sh.image] = true }
+	}
+
+	if has_text {
+		def_sz := r_u16(r) or_return
+		if def_sz > 40000 { return {}, .Corrupt }
+		bp := read_body_props(r) or_return
+		txt_raw := read_utf8_long(r) or_return
+		fmt_val: Formatting
+		if has_text_fmt {
+			fmt_val = read_v10_formatting(r, string(txt_raw), families, alloc, materialize) or_return
+		}
+		sh.text.default_size = def_sz
+		sh.text.body_props = bp
+		sh.text.format = fmt_val
+		if materialize && len(txt_raw) > 0 {
+			cloned, cerr := clone_text(string(txt_raw), alloc)
+			if cerr != .None { return {}, .Alloc_Failed }
+			sh.text.text = cloned
+		}
+	}
+
+	if flags & SHAPE_FLAG_EXT != 0 {
+		sh.name, sh.hidden = read_ext_block(r, allow_object_tags = true) or_return
+	}
+	return sh, .None
+}
+
+@(private = "file")
+read_v10_text_box :: proc(
+	r: ^V10_Reader,
+	slide_w, slide_h: i32,
+	families: u8,
+	ids: ^map[u64]bool,
+	revision: dagda.Revision,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (box: Text_Box, err: Codec_Error) {
+	defer if err != .None && materialize {
+		free_format(box.field.format)
+		delete(box.field.text, alloc)
+		box = {}
+	}
+
+	id := r_u64(r) or_return
+	register_id(ids, id) or_return
+	flags := r_u8(r) or_return
+	if flags & ~(TBOX_FLAG_LOCKED | TBOX_FLAG_HAS_FORMAT | TBOX_FLAG_EXT) != 0 {
+		return {}, .Corrupt
+	}
+	rect := read_rect(r, slide_w, slide_h) or_return
+	def_sz := r_u16(r) or_return
+	if def_sz > 40000 { return {}, .Corrupt }
+	bp := read_body_props(r) or_return
+	txt_raw := read_utf8_long(r) or_return
+	fmt_val: Formatting
+	if flags & TBOX_FLAG_HAS_FORMAT != 0 {
+		fmt_val = read_v10_formatting(r, string(txt_raw), families, alloc, materialize) or_return
+	}
+	name: Name_Text
+	hidden := false
+	if flags & TBOX_FLAG_EXT != 0 {
+		name, hidden = read_ext_block(r, allow_object_tags = true) or_return
+	}
+
+	box = {
+		field = {
+			info     = {id = dagda.Object_Id(id), role = ROLE_TEXT_BOX},
+			revision = revision,
+			rect     = rect,
+			format   = fmt_val,
+		},
+		live         = true,
+		default_size = def_sz,
+		body_props   = bp,
+		locked       = (flags & TBOX_FLAG_LOCKED) != 0,
+		name         = name,
+		hidden       = hidden,
+	}
+	if materialize {
+		cloned, cerr := clone_text(string(txt_raw), alloc)
+		if cerr != .None { return {}, .Alloc_Failed }
+		box.field.text = cloned
+	}
+	return box, .None
+}
+
+@(private = "file")
+read_v10_slide_placeholder :: proc(
+	r: ^V10_Reader,
+	slide_w, slide_h: i32,
+	families: u8,
+	ids: ^map[u64]bool,
+	needed_images: ^map[Image_Hash]bool,
+	revision: dagda.Revision,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (ph: Slide_Placeholder, err: Codec_Error) {
+	defer if err != .None && materialize {
+		free_slide_placeholder(ph, alloc)
+		ph = {}
+	}
+
+	id := r_u64(r) or_return
+	register_id(ids, id) or_return
+	kind_u := r_u8(r) or_return
+	if kind_u > u8(Placeholder_Type.Slide_Number) { return {}, .Corrupt }
+	flags := r_u8(r) or_return
+	if flags & ~(SPH_FLAG_LOCKED | SPH_FLAG_HAS_RECT | SPH_FLAG_HAS_FORMAT | SPH_FLAG_HAS_IMAGE | SPH_FLAG_EXT) != 0 {
+		return {}, .Corrupt
+	}
+	index := r_u32(r) or_return
+	kind := Placeholder_Type(kind_u)
+	has_rect := (flags & SPH_FLAG_HAS_RECT) != 0
+	has_fmt := (flags & SPH_FLAG_HAS_FORMAT) != 0
+	has_image := (flags & SPH_FLAG_HAS_IMAGE) != 0
+	if has_image && kind != .Picture { return {}, .Corrupt }
+
+	rect: Box_Rect
+	if has_rect {
+		rect = read_rect(r, slide_w, slide_h) or_return
+	}
+	bp := read_body_props(r) or_return
+	image: Image_Hash
+	if has_image {
+		img := r_bytes(r, 32) or_return
+		copy(image[:], img)
+		if image == {} { return {}, .Corrupt }
+		if needed_images != nil { needed_images^[image] = true }
+	}
+	txt_raw := read_utf8_long(r) or_return
+	fmt_val: Formatting
+	if has_fmt {
+		fmt_val = read_v10_formatting(r, string(txt_raw), families, alloc, materialize) or_return
+	}
+	name: Name_Text
+	hidden := false
+	if flags & SPH_FLAG_EXT != 0 {
+		name, hidden = read_ext_block(r, allow_object_tags = true) or_return
+	}
+
+	ph = {
+		field = {
+			info     = {id = dagda.Object_Id(id), role = ROLE_PLACEHOLDER},
+			revision = revision,
+			rect     = rect,
+			format   = fmt_val,
+		},
+		kind       = kind,
+		index      = index,
+		has_rect   = has_rect,
+		body_props = bp,
+		locked     = (flags & SPH_FLAG_LOCKED) != 0,
+		has_image  = has_image,
+		image      = image,
+		name       = name,
+		hidden     = hidden,
+	}
+	if materialize {
+		cloned, cerr := clone_text(string(txt_raw), alloc)
+		if cerr != .None { return {}, .Alloc_Failed }
+		ph.field.text = cloned
+	}
+	return ph, .None
+}
+
+@(private = "file")
+read_art_list :: proc(
+	r: ^V10_Reader,
+	slide_w, slide_h: i32,
+	families: u8,
+	ids: ^map[u64]bool,
+	needed_images: ^map[Image_Hash]bool,
+	revision: dagda.Revision,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (art: [dynamic]Art_Object, err: Codec_Error) {
+	defer if err != .None && materialize {
+		for a in art { free_art_object(a, alloc) }
+		delete(art)
+		art = nil
+	}
+	count := r_u8(r) or_return
+	if int(count) > MAX_ART_OBJECTS { return nil, .Document_Too_Large }
+	if materialize {
+		art.allocator = alloc
+		if reserve(&art, int(count)) != nil { return nil, .Alloc_Failed }
+	}
+	for _ in 0 ..< int(count) {
+		tag := r_u8(r) or_return
+		switch tag {
+		case OBJ_TAG_SHAPE:
+			sh := read_v10_shape(r, slide_w, slide_h, families, ids, needed_images, revision, alloc, materialize) or_return
+			if materialize { append(&art, Art_Object{kind = .Shape, shape = sh}) }
+		case OBJ_TAG_TEXT_BOX:
+			tb := read_v10_text_box(r, slide_w, slide_h, families, ids, revision, alloc, materialize) or_return
+			if materialize { append(&art, Art_Object{kind = .Text_Box, box = tb}) }
+		case:
+			return nil, .Corrupt
+		}
+	}
+	return art, .None
+}
+
+@(private = "file")
+read_v10_font_section :: proc(data: []u8, out: ^Font_Table) -> Codec_Error {
+	r := V10_Reader{data = data}
+	count := r_u8(&r) or_return
+	if count == 0 { return .Corrupt }
+	if int(count) > MAX_FAMILIES { return .Document_Too_Large }
+	def_fam := r_u8(&r) or_return
+	if def_fam > count { return .Corrupt }
+	table: Font_Table
+	for i in 0 ..< int(count) {
+		name := read_utf8_short(&r, allow_empty = false) or_return
+		id, ok := intern_font(&table, name_string(&name))
+		if !ok || int(id) != i + 1 { return .Corrupt }
+	}
+	if r_rem(&r) != 0 { return .Corrupt }
+	table.default_family = def_fam
+	if out != nil { out^ = table }
+	return .None
+}
+
+@(private = "file")
+read_v10_mstr_section :: proc(
+	data: []u8,
+	slide_w, slide_h: i32,
+	families: u8,
+	ids: ^map[u64]bool,
+	layout_ids: ^map[Layout_Id]bool,
+	needed_images: ^map[Image_Hash]bool,
+	revision: dagda.Revision,
+	alloc: mem.Allocator,
+	materialize: bool,
+) -> (masters: [dynamic]Master, err: Codec_Error) {
+	defer if err != .None && materialize {
+		free_masters(&masters, alloc)
+	}
+	r := V10_Reader{data = data}
+	m_count := r_u8(&r) or_return
+	if m_count == 0 { return nil, .Corrupt }
+	if int(m_count) > MAX_MASTERS { return nil, .Document_Too_Large }
+	if materialize {
+		masters.allocator = alloc
+		if reserve(&masters, int(m_count)) != nil { return nil, .Alloc_Failed }
+	}
+
+	for _ in 0 ..< int(m_count) {
+		m: Master
+		m_ok := false
+		defer if !m_ok && materialize { free_master(m, alloc) }
+
+		mid := r_u64(&r) or_return
+		register_id(ids, mid) or_return
+		mflags := r_u8(&r) or_return
+		if mflags & ~MSTR_FLAG_EXT != 0 { return nil, .Corrupt }
+		hint := r_u8(&r) or_return
+		if !valid_theme_hint(hint) { return nil, .Corrupt }
+		mname := read_utf8_short(&r, allow_empty = true) or_return
+		colors_raw := r_bytes(&r, 36) or_return
+		cmap_raw := r_bytes(&r, 12) or_return
+		for b in cmap_raw {
+			if b > u8(Scheme_Slot.Fol_Hlink) { return nil, .Corrupt }
+		}
+		major := r_u8(&r) or_return
+		minor := r_u8(&r) or_return
+		if major > families || minor > families { return nil, .Corrupt }
+		bg := read_background(&r, allow_inherit = false, needed_images = needed_images) or_return
+		title_st := read_text_style_list(&r, families) or_return
+		body_st := read_text_style_list(&r, families) or_return
+		other_st := read_text_style_list(&r, families) or_return
+
+		m.id = Master_Id(mid)
+		m.revision = revision
+		m.theme_hint = hint
+		m.name = mname
+		for i in 0 ..< 12 {
+			m.colors[i] = {colors_raw[3*i], colors_raw[3*i + 1], colors_raw[3*i + 2], 255}
+			m.color_map[i] = Scheme_Slot(cmap_raw[i])
+		}
+		m.major_font = major
+		m.minor_font = minor
+		m.background = bg
+		m.title_style = title_st
+		m.body_style = body_st
+		m.other_style = other_st
+
+		// Master placeholders
+		ph_count := r_u8(&r) or_return
+		if int(ph_count) > MAX_PLACEHOLDERS { return nil, .Document_Too_Large }
+		if materialize {
+			m.placeholders.allocator = alloc
+			if reserve(&m.placeholders, int(ph_count)) != nil { return nil, .Alloc_Failed }
+		}
+		mph_keys: [MAX_PLACEHOLDERS]PH_Key
+		for pi in 0 ..< int(ph_count) {
+			ph_id := r_u64(&r) or_return
+			register_id(ids, ph_id) or_return
+			kind_u := r_u8(&r) or_return
+			if kind_u > u8(Placeholder_Type.Slide_Number) { return nil, .Corrupt }
+			pflags := r_u8(&r) or_return
+			if pflags & ~(MPH_FLAG_LOCKED | MPH_FLAG_HAS_PROMPT | MPH_FLAG_EXT) != 0 { return nil, .Corrupt }
+			idx := r_u32(&r) or_return
+			key := PH_Key{Placeholder_Type(kind_u), idx}
+			for prev in mph_keys[:pi] {
+				if prev == key { return nil, .Corrupt }
+			}
+			mph_keys[pi] = key
+			rect := read_rect(&r, slide_w, slide_h) or_return
+			bp := read_body_props(&r) or_return
+			lvls := read_text_style_list(&r, families) or_return
+			prompt_raw: []u8
+			has_prompt := (pflags & MPH_FLAG_HAS_PROMPT) != 0
+			if has_prompt {
+				prompt_raw = read_utf8_long(&r) or_return
+			}
+			if pflags & MPH_FLAG_EXT != 0 {
+				_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+			}
+			if materialize {
+				prompt_copy: []u8
+				if has_prompt && len(prompt_raw) > 0 {
+					pc, cerr := clone_text(string(prompt_raw), alloc)
+					if cerr != .None { return nil, .Alloc_Failed }
+					prompt_copy = pc
+				}
+				append(&m.placeholders, Master_Placeholder{
+					id          = dagda.Object_Id(ph_id),
+					revision    = revision,
+					kind        = Placeholder_Type(kind_u),
+					index       = idx,
+					locked      = (pflags & MPH_FLAG_LOCKED) != 0,
+					has_prompt  = has_prompt,
+					rect        = rect,
+					body_props  = bp,
+					levels      = lvls,
+					prompt_text = prompt_copy,
+				})
+			}
+		}
+
+		// Master art
+		m.art = read_art_list(&r, slide_w, slide_h, families, ids, needed_images, revision, alloc, materialize) or_return
+
+		// Layouts
+		l_count := r_u8(&r) or_return
+		if l_count == 0 { return nil, .Corrupt }
+		if int(l_count) > MAX_MASTER_LAYOUTS { return nil, .Document_Too_Large }
+		if materialize {
+			m.layouts.allocator = alloc
+			if reserve(&m.layouts, int(l_count)) != nil { return nil, .Alloc_Failed }
+		}
+		for _ in 0 ..< int(l_count) {
+			l: Layout
+			l_ok := false
+			defer if !l_ok && materialize { free_layout(l, alloc) }
+
+			lid := r_u64(&r) or_return
+			register_id(ids, lid) or_return
+			if layout_ids != nil { layout_ids^[Layout_Id(lid)] = true }
+			lkind_u := r_u8(&r) or_return
+			if !valid_layout_kind(Layout_Kind(lkind_u)) { return nil, .Corrupt }
+			lflags := r_u8(&r) or_return
+			if lflags & ~(LAYOUT_FLAG_SHOW_MASTER_SHAPES | LAYOUT_FLAG_HAS_COLOR_MAP_OVR | LAYOUT_FLAG_EXT) != 0 {
+				return nil, .Corrupt
+			}
+			lname := read_utf8_short(&r, allow_empty = true) or_return
+			has_ovr := (lflags & LAYOUT_FLAG_HAS_COLOR_MAP_OVR) != 0
+			ovr: [12]Scheme_Slot
+			if has_ovr {
+				ovr_raw := r_bytes(&r, 12) or_return
+				for b, ci in ovr_raw {
+					if b > u8(Scheme_Slot.Fol_Hlink) { return nil, .Corrupt }
+					ovr[ci] = Scheme_Slot(b)
+				}
+			}
+			lbg := read_background(&r, allow_inherit = true, needed_images = needed_images) or_return
+
+			l.id = Layout_Id(lid)
+			l.revision = revision
+			l.kind = Layout_Kind(lkind_u)
+			l.show_master_shapes = (lflags & LAYOUT_FLAG_SHOW_MASTER_SHAPES) != 0
+			l.has_color_map_override = has_ovr
+			l.color_map_override = ovr
+			l.name = lname
+			l.background = lbg
+
+			lph_count := r_u8(&r) or_return
+			if int(lph_count) > MAX_PLACEHOLDERS { return nil, .Document_Too_Large }
+			if materialize {
+				l.placeholders.allocator = alloc
+				if reserve(&l.placeholders, int(lph_count)) != nil { return nil, .Alloc_Failed }
+			}
+			lph_keys: [MAX_PLACEHOLDERS]PH_Key
+			for lpi in 0 ..< int(lph_count) {
+				lph_id := r_u64(&r) or_return
+				register_id(ids, lph_id) or_return
+				pk_u := r_u8(&r) or_return
+				if pk_u > u8(Placeholder_Type.Slide_Number) { return nil, .Corrupt }
+				pf := r_u8(&r) or_return
+				if pf & ~(LPH_FLAG_LOCKED | LPH_FLAG_HAS_RECT | LPH_FLAG_EXT) != 0 { return nil, .Corrupt }
+				pidx := r_u32(&r) or_return
+				key := PH_Key{Placeholder_Type(pk_u), pidx}
+				for prev in lph_keys[:lpi] {
+					if prev == key { return nil, .Corrupt }
+				}
+				lph_keys[lpi] = key
+				has_rect := (pf & LPH_FLAG_HAS_RECT) != 0
+				rect: Box_Rect
+				if has_rect {
+					rect = read_rect(&r, slide_w, slide_h) or_return
+				}
+				bp := read_body_props(&r) or_return
+				lvls := read_text_style_list(&r, families) or_return
+				if pf & LPH_FLAG_EXT != 0 {
+					_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+				}
+				if materialize {
+					append(&l.placeholders, Layout_Placeholder{
+						id         = dagda.Object_Id(lph_id),
+						revision   = revision,
+						kind       = Placeholder_Type(pk_u),
+						index      = pidx,
+						locked     = (pf & LPH_FLAG_LOCKED) != 0,
+						has_rect   = has_rect,
+						rect       = rect,
+						body_props = bp,
+						levels     = lvls,
+					})
+				}
+			}
+
+			l.art = read_art_list(&r, slide_w, slide_h, families, ids, needed_images, revision, alloc, materialize) or_return
+
+			if lflags & LAYOUT_FLAG_EXT != 0 {
+				_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+			}
+			l_ok = true
+			if materialize { append(&m.layouts, l) }
+		}
+
+		if mflags & MSTR_FLAG_EXT != 0 {
+			_, _ = read_ext_block(&r, allow_object_tags = false) or_return
+		}
+		m_ok = true
+		if materialize { append(&masters, m) }
+	}
+
+	if r_rem(&r) != 0 { return nil, .Corrupt }
+	return masters, .None
+}
+
+// --- Top-level v10 parse (Pass 1 + Pass 2 validation) ---
+
+parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V10_Sections, err: Codec_Error) {
+	if len(data) < FORMAT_HEADER_SIZE + FORMAT_CHECKSUM_SIZE {
+		return {}, .Truncated
+	}
+	declared := get_u32(data, len(FORMAT_MAGIC) + 4)
+	sections_end := len(data) - FORMAT_CHECKSUM_SIZE
+
+	// Pass 1a: framing walk so any truncation returns .Truncated before CRC check,
+	// while valid documents followed by trailing bytes return .Corrupt.
+	at := FORMAT_HEADER_SIZE
+	for at < sections_end {
+		if len(data) - at > FORMAT_CHECKSUM_SIZE && get_u32(data, at) == hash.crc32(data[:at]) {
+			return {}, .Corrupt
+		}
+		if sections_end - at < 8 { return {}, .Truncated }
+		length := u64(get_u32(data, at + 4))
+		if length > u64(sections_end - (at + 8)) { return {}, .Truncated }
+		at += 8 + int(length)
+	}
+
+	// Pass 1b: CRC-32 verification.
+	if get_u32(data, sections_end) != hash.crc32(data[:sections_end]) {
+		return {}, .Corrupt
+	}
+
+	// Pass 1c: index sections, check tag syntax, criticality, duplicates, required tags.
+	at = FORMAT_HEADER_SIZE
+	for at < sections_end {
+		tag := [4]u8{data[at], data[at + 1], data[at + 2], data[at + 3]}
+		length := int(get_u32(data, at + 4))
+		payload := data[at + 8 : at + 8 + length]
+		at += 8 + length
+
+		critical, tag_ok := valid_tag_bytes(tag)
+		if !tag_ok { return {}, .Corrupt }
+
+		switch tag {
+		case TAG_SLSZ:
+			if sec.has_slsz { return {}, .Corrupt }
+			sec.has_slsz, sec.slsz = true, payload
+		case TAG_FONT:
+			if sec.has_font { return {}, .Corrupt }
+			sec.has_font, sec.font = true, payload
+		case TAG_MSTR:
+			if sec.has_mstr { return {}, .Corrupt }
+			sec.has_mstr, sec.mstr = true, payload
+		case TAG_HDRF:
+			if sec.has_hdrf { return {}, .Corrupt }
+			sec.has_hdrf, sec.hdrf = true, payload
+		case TAG_SLDS:
+			if sec.has_slds { return {}, .Corrupt }
+			sec.has_slds, sec.slds = true, payload
+		case TAG_GUDE:
+			if sec.has_gude { return {}, .Corrupt }
+			sec.has_gude, sec.gude = true, payload
+		case TAG_ASET:
+			if sec.has_aset { return {}, .Corrupt }
+			sec.has_aset, sec.aset = true, payload
+		case:
+			if critical { return {}, .Unsupported_Version }
+			// Unknown ancillary section skipped.
+		}
+	}
+
+	if !sec.has_mstr || !sec.has_slds { return {}, .Corrupt }
+	if declared < MIN_SLIDES || declared > MAX_SLIDES {
+		return {}, .Unsupported_Slide_Count
+	}
+	sec.slide_count = int(declared)
+
+	// Pass 2: semantic validation in canonical order.
+	slide_w, slide_h: i32 = SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU
+	if sec.has_slsz {
+		sr := V10_Reader{data = sec.slsz}
+		w := r_i32(&sr) or_return
+		h := r_i32(&sr) or_return
+		if r_rem(&sr) != 0 || !valid_slide_dimensions(w, h) { return {}, .Corrupt }
+		slide_w, slide_h = w, h
+	}
+
+	fonts: Font_Table
+	if sec.has_font {
+		read_v10_font_section(sec.font, &fonts) or_return
+	}
+
+	ids, id_err := make(map[u64]bool, 64)
+	if id_err != nil { return {}, .Alloc_Failed }
+	defer delete(ids)
+
+	layout_ids, lid_err := make(map[Layout_Id]bool, 16)
+	if lid_err != nil { return {}, .Alloc_Failed }
+	defer delete(layout_ids)
+
+	needed_images, img_err := make(map[Image_Hash]bool, 8)
+	if img_err != nil { return {}, .Alloc_Failed }
+	defer delete(needed_images)
+
+	// Validate MSTR.
+	_, err = read_v10_mstr_section(sec.mstr, slide_w, slide_h, fonts.count, &ids, &layout_ids, &needed_images, 0, {}, false)
+	if err != .None { return {}, err }
+
+	// Validate HDRF.
+	if sec.has_hdrf {
+		hr := V10_Reader{data = sec.hdrf}
+		_ = read_header_footer(&hr, false, {}, false) or_return
+		if r_rem(&hr) != 0 { return {}, .Corrupt }
+	}
+
+	// Validate SLDS.
+	{
+		sr := V10_Reader{data = sec.slds}
+		for _ in 0 ..< sec.slide_count {
+			sid := r_u64(&sr) or_return
+			register_id(&ids, sid) or_return
+			lid := r_u64(&sr) or_return
+			if !layout_ids[Layout_Id(lid)] { return {}, .Corrupt }
+			sflags := r_u8(&sr) or_return
+			if sflags & ~(SLIDE_FLAG_HIDDEN | SLIDE_FLAG_SHOW_MASTER_SHAPES | SLIDE_FLAG_HAS_FOOTER_OVR | SLIDE_FLAG_HAS_NOTES_FMT | SLIDE_FLAG_EXT) != 0 {
+				return {}, .Corrupt
+			}
+			_ = read_background(&sr, allow_inherit = true, needed_images = &needed_images) or_return
+			if sflags & SLIDE_FLAG_HAS_FOOTER_OVR != 0 {
+				_ = read_header_footer(&sr, true, {}, false) or_return
+			}
+			notes_id := r_u64(&sr) or_return
+			register_id(&ids, notes_id) or_return
+			notes_raw := read_utf8_long(&sr) or_return
+			if sflags & SLIDE_FLAG_HAS_NOTES_FMT != 0 {
+				_ = read_v10_formatting(&sr, string(notes_raw), fonts.count, {}, false) or_return
+			}
+			obj_count := r_u16(&sr) or_return
+			if int(obj_count) > MAX_LAYERS { return {}, .Document_Too_Large }
+
+			ph_keys: [MAX_PLACEHOLDERS]PH_Key
+			ph_n := 0
+			slide_obj_n := 0
+			for _ in 0 ..< int(obj_count) {
+				tag := r_u8(&sr) or_return
+				switch tag {
+				case OBJ_TAG_PLACEHOLDER:
+					if ph_n >= MAX_PLACEHOLDERS { return {}, .Document_Too_Large }
+					ph := read_v10_slide_placeholder(&sr, slide_w, slide_h, fonts.count, &ids, &needed_images, 0, {}, false) or_return
+					key := PH_Key{ph.kind, ph.index}
+					for prev in ph_keys[:ph_n] {
+						if prev == key { return {}, .Corrupt }
+					}
+					ph_keys[ph_n] = key
+					ph_n += 1
+				case OBJ_TAG_SHAPE:
+					if slide_obj_n >= MAX_SLIDE_OBJECTS { return {}, .Document_Too_Large }
+					_ = read_v10_shape(&sr, slide_w, slide_h, fonts.count, &ids, &needed_images, 0, {}, false) or_return
+					slide_obj_n += 1
+				case OBJ_TAG_TEXT_BOX:
+					if slide_obj_n >= MAX_SLIDE_OBJECTS { return {}, .Document_Too_Large }
+					_ = read_v10_text_box(&sr, slide_w, slide_h, fonts.count, &ids, 0, {}, false) or_return
+					slide_obj_n += 1
+				case:
+					return {}, .Corrupt
+				}
+			}
+			if sflags & SLIDE_FLAG_EXT != 0 {
+				_, _ = read_ext_block(&sr, allow_object_tags = false) or_return
+			}
+		}
+		if r_rem(&sr) != 0 { return {}, .Corrupt }
+	}
+
+	// Validate gude.
+	if sec.has_gude {
+		gr := V10_Reader{data = sec.gude}
+		spacing := r_i32(&gr) or_return
+		if !valid_grid_spacing(spacing) { return {}, .Corrupt }
+		gcount := r_u8(&gr) or_return
+		if int(gcount) > MAX_GUIDES { return {}, .Document_Too_Large }
+		for _ in 0 ..< int(gcount) {
+			ori := r_u8(&gr) or_return
+			if ori > u8(Guide_Orientation.Horizontal) { return {}, .Corrupt }
+			pos := r_i32(&gr) or_return
+			if !valid_guide({Guide_Orientation(ori), pos}, slide_w, slide_h) { return {}, .Corrupt }
+		}
+		if r_rem(&gr) != 0 { return {}, .Corrupt }
+	}
+
+	// Validate ASET.
+	if !sec.has_aset {
+		if len(needed_images) != 0 { return {}, .Corrupt }
+	} else {
+		if len(sec.aset) == 0 { return {}, .Corrupt }
+		ar := V10_Reader{data = sec.aset}
+		for r_rem(&ar) > 0 {
+			hraw := r_bytes(&ar, 32) or_return
+			size := r_u32(&ar) or_return
+			if size == 0 { return {}, .Corrupt }
+			if size > MAX_PICTURE_BYTES { return {}, .Document_Too_Large }
+			raw := r_bytes(&ar, u64(size)) or_return
+			h := picture_hash(raw)
+			if string(h[:]) != string(hraw) { return {}, .Corrupt }
+			if !needed_images[h] { return {}, .Corrupt }
+			if !picture_format_ok(raw) { return {}, .Corrupt }
+			if picture_check == .On_Load {
+				if _, _, ok := picture_dimensions(raw); !ok { return {}, .Corrupt }
+			}
+			delete_key(&needed_images, h)
+		}
+		if len(needed_images) != 0 { return {}, .Corrupt }
+	}
+
+	return sec, .None
+}
+
+// --- Materialize validated v10 document atomically into Deck ---
+
+load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allocator) -> Codec_Error {
+	sec := doc.v10
+	if sec.slide_count < MIN_SLIDES || sec.slide_count > MAX_SLIDES { return .Corrupt }
+	is_open := d.allocator.procedure != nil
+	alloc := is_open ? d.allocator : allocator
+	next_rev := d.revision + 1
+
+	slide_w, slide_h: i32 = SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU
+	if sec.has_slsz {
+		slide_w = get_i32(sec.slsz, 0)
+		slide_h = get_i32(sec.slsz, 4)
+	}
+
+	fonts: Font_Table
+	if sec.has_font {
+		read_v10_font_section(sec.font, &fonts) or_return
+	}
+
+	// Track all IDs present in the file so we can allocate non-colliding
+	// in-memory dummy IDs for omitted title/body placeholders on Blank slides.
+	all_ids, id_err := make(map[u64]bool, 64)
+	if id_err != nil { return .Alloc_Failed }
+	defer delete(all_ids)
+
+	staged_ok := false
+
+	masters, merr := read_v10_mstr_section(sec.mstr, slide_w, slide_h, fonts.count, &all_ids, nil, nil, next_rev, alloc, true)
+	if merr != .None { return merr }
+	defer if !staged_ok { free_masters(&masters, alloc) }
+
+	deck_footer: Header_Footer
+	if sec.has_hdrf {
+		hr := V10_Reader{data = sec.hdrf}
+		ferr: Codec_Error
+		deck_footer, ferr = read_header_footer(&hr, false, alloc, true)
+		if ferr != .None { return ferr }
+	}
+	defer if !staged_ok { free_header_footer(deck_footer, alloc) }
+
+	guides: [dynamic]Guide
+	guides.allocator = alloc
+	grid_spacing: i32 = 0
+	if sec.has_gude {
+		gr := V10_Reader{data = sec.gude}
+		grid_spacing, _ = r_i32(&gr)
+		gcount, _ := r_u8(&gr)
+		if gcount > 0 {
+			if reserve(&guides, int(gcount)) != nil { return .Alloc_Failed }
+			for _ in 0 ..< int(gcount) {
+				ori, _ := r_u8(&gr)
+				pos, _ := r_i32(&gr)
+				append(&guides, Guide{orientation = Guide_Orientation(ori), position = pos})
+			}
+		}
+	}
+	defer if !staged_ok { delete(guides) }
+
+	// Load pictures from ASET.
+	pics: [dynamic]Picture
+	pics.allocator = alloc
+	defer if !staged_ok {
+		for pic in pics { release_picture(pic, alloc) }
+		delete(pics)
+	}
+	if sec.has_aset {
+		ar := V10_Reader{data = sec.aset}
+		for r_rem(&ar) > 0 {
+			hraw, _ := r_bytes(&ar, 32)
+			size, _ := r_u32(&ar)
+			raw, _ := r_bytes(&ar, u64(size))
+			bytes, berr := make([]u8, int(size), alloc)
+			if berr != nil { return .Alloc_Failed }
+			copy(bytes, raw)
+			pic: Picture
+			copy(pic.hash[:], hraw)
+			pic.bytes = bytes
+			if doc.picture_check == .On_Use { pic.validation = .Pending }
+			if _, aerr := append(&pics, pic); aerr != nil {
+				delete(bytes, alloc)
+				return .Alloc_Failed
+			}
+		}
+	}
+
+	// Stage slides.
+	slides := new([MAX_SLIDES]Slide)
+	defer free(slides)
+	loaded_slides := 0
+	defer if !staged_ok {
+		for i in 0 ..< loaded_slides {
+			s := &slides[i]
+			free_text_boxes(s, alloc)
+			for sh in s.shapes { free_shape(sh, alloc) }
+			delete(s.shapes)
+			for ph in s.extra_placeholders { free_slide_placeholder(ph, alloc) }
+			delete(s.extra_placeholders)
+			free_header_footer(s.footer, alloc)
+			for f in ([3]Field{s.title, s.body, s.notes}) { free_format(f.format) }
+			delete(s.title.text, alloc)
+			delete(s.body.text, alloc)
+			delete(s.notes.text, alloc)
+			delete(s.title_name, alloc)
+			delete(s.body_name, alloc)
+		}
+	}
+
+	shape_ids: map[u64]bool
+	defer if !staged_ok { delete(shape_ids) }
+
+	// Helper to find master+layout in staged masters.
+	find_staged_layout :: proc(masters: []Master, id: Layout_Id) -> (^Master, ^Layout) {
+		for &m in masters {
+			for &l in m.layouts {
+				if l.id == id { return &m, &l }
+			}
+		}
+		return nil, nil
+	}
+
+	resolve_staged_ph_rect :: proc(m: ^Master, l: ^Layout, kind: Placeholder_Type, index: u32) -> Box_Rect {
+		if lph := match_layout_placeholder(l, kind, index); lph != nil && lph.has_rect {
+			return lph.rect
+		}
+		if mph := match_master_placeholder(m, kind, false); mph != nil {
+			return mph.rect
+		}
+		return default_placeholder_rect(kind)
+	}
+
+	// Decode SLDS.
+	sr := V10_Reader{data = sec.slds}
+	has_any_shapes_or_boxes := false
+	for si in 0 ..< sec.slide_count {
+		s := &slides[si]
+		loaded_slides = si + 1
+		s.shapes.allocator = alloc
+		s.boxes.allocator = alloc
+		s.layers.allocator = alloc
+		s.extra_placeholders.allocator = alloc
+
+		sid, _ := r_u64(&sr)
+		all_ids[sid] = true
+		lid, _ := r_u64(&sr)
+		sflags, _ := r_u8(&sr)
+		sbg, _ := read_background(&sr, allow_inherit = true, needed_images = nil)
+		has_fovr := (sflags & SLIDE_FLAG_HAS_FOOTER_OVR) != 0
+		sfooter: Header_Footer
+		if has_fovr {
+			ferr: Codec_Error
+			sfooter, ferr = read_header_footer(&sr, true, alloc, true)
+			if ferr != .None { return ferr }
+		}
+		notes_id, _ := r_u64(&sr)
+		all_ids[notes_id] = true
+		notes_raw, _ := read_utf8_long(&sr)
+		notes_text, nerr := clone_text(string(notes_raw), alloc)
+		if nerr != .None { free_header_footer(sfooter, alloc); return .Alloc_Failed }
+		notes_fmt: Formatting
+		if sflags & SLIDE_FLAG_HAS_NOTES_FMT != 0 {
+			nferr: Codec_Error
+			notes_fmt, nferr = read_v10_formatting(&sr, string(notes_raw), fonts.count, alloc, true)
+			if nferr != .None { delete(notes_text, alloc); free_header_footer(sfooter, alloc); return nferr }
+		}
+
+		sm, sl := find_staged_layout(masters[:], Layout_Id(lid))
+		preset := sl != nil ? layout_kind_to_preset(sl.kind) : Slide_Layout.Title_and_Content
+		place := layout_placement(preset)
+
+		s.id = Slide_Id(sid)
+		s.layout_id = Layout_Id(lid)
+		s.layout = preset
+		s.layer_revision = next_rev
+		s.hidden = (sflags & SLIDE_FLAG_HIDDEN) != 0
+		s.show_master_shapes = (sflags & SLIDE_FLAG_SHOW_MASTER_SHAPES) != 0
+		s.background = sbg
+		s.has_footer_override = has_fovr
+		s.footer = sfooter
+		s.notes = {info = {id = dagda.Object_Id(notes_id), role = ROLE_NOTES}, revision = next_rev, text = notes_text, format = notes_fmt}
+		s.title = {info = {role = ROLE_TITLE}, revision = next_rev, rect = place.title}
+		s.body = {info = {role = ROLE_BODY}, revision = next_rev, rect = place.body}
+		s.title_meta = {present = false, kind = .Title, index = 0, has_rect = preset == .Blank}
+		s.body_meta = {present = false, kind = preset == .Title_Slide ? .Subtitle : .Body, index = 1, has_rect = preset == .Blank}
+
+		obj_count, _ := r_u16(&sr)
+
+		// Temporary list of decoded objects on this slide to assign Title/Body vs extra_placeholders
+		// and reconstruct exact z-order (layers + extra_placeholders layer_anchor).
+		Raw_Obj_Kind :: enum u8 { PH, Shape, Box }
+		Raw_Obj :: struct {
+			kind: Raw_Obj_Kind,
+			idx:  int,
+			id:   dagda.Object_Id,
+		}
+		raw_objs: [MAX_LAYERS]Raw_Obj
+		raw_n := 0
+		temp_phs: [MAX_PLACEHOLDERS]Slide_Placeholder
+		temp_ph_n := 0
+		defer for tpi in 0 ..< temp_ph_n {
+			if temp_phs[tpi].field.info.id != 0 {
+				free_slide_placeholder(temp_phs[tpi], alloc)
+			}
+		}
+
+		for _ in 0 ..< int(obj_count) {
+			tag, _ := r_u8(&sr)
+			switch tag {
+			case OBJ_TAG_PLACEHOLDER:
+				ph, ph_err := read_v10_slide_placeholder(&sr, slide_w, slide_h, fonts.count, &all_ids, nil, next_rev, alloc, true)
+				if ph_err != .None { return ph_err }
+				if !ph.has_rect {
+					ph.field.rect = resolve_staged_ph_rect(sm, sl, ph.kind, ph.index)
+				}
+				temp_phs[temp_ph_n] = ph
+				raw_objs[raw_n] = {kind = .PH, idx = temp_ph_n, id = ph.field.info.id}
+				temp_ph_n += 1
+				raw_n += 1
+			case OBJ_TAG_SHAPE:
+				sh, sh_err := read_v10_shape(&sr, slide_w, slide_h, fonts.count, &all_ids, nil, next_rev, alloc, true)
+				if sh_err != .None { return sh_err }
+				if shape_ids == nil {
+					m_ids, me := make(map[u64]bool, 8, alloc)
+					if me != nil { free_shape(sh, alloc); return .Alloc_Failed }
+					shape_ids = m_ids
+				}
+				if _, aerr := append(&s.shapes, sh); aerr != nil { free_shape(sh, alloc); return .Alloc_Failed }
+				shape_ids[u64(sh.id)] = true
+				has_any_shapes_or_boxes = true
+				raw_objs[raw_n] = {kind = .Shape, idx = len(s.shapes) - 1, id = sh.id}
+				raw_n += 1
+			case OBJ_TAG_TEXT_BOX:
+				tb, tb_err := read_v10_text_box(&sr, slide_w, slide_h, fonts.count, &all_ids, next_rev, alloc, true)
+				if tb_err != .None { return tb_err }
+				if shape_ids == nil {
+					m_ids, me := make(map[u64]bool, 8, alloc)
+					if me != nil { free_format(tb.field.format); delete(tb.field.text, alloc); return .Alloc_Failed }
+					shape_ids = m_ids
+				}
+				if _, aerr := append(&s.boxes, tb); aerr != nil { free_format(tb.field.format); delete(tb.field.text, alloc); return .Alloc_Failed }
+				shape_ids[u64(tb.field.info.id)] = true
+				has_any_shapes_or_boxes = true
+				raw_objs[raw_n] = {kind = .Box, idx = len(s.boxes) - 1, id = tb.field.info.id}
+				raw_n += 1
+			}
+		}
+
+		if sflags & SLIDE_FLAG_EXT != 0 {
+			_, _, _ = read_ext_block(&sr, allow_object_tags = false)
+		}
+
+		// Pick primary Title and primary Body/Subtitle placeholders for Slide.title / Slide.body.
+		title_ph_idx := -1
+		body_ph_idx := -1
+		for tpi in 0 ..< temp_ph_n {
+			ph := &temp_phs[tpi]
+			if ph.kind == .Title && ph.index == 0 {
+				title_ph_idx = tpi
+				break
+			}
+		}
+		if title_ph_idx < 0 {
+			for tpi in 0 ..< temp_ph_n {
+				if temp_phs[tpi].kind == .Title {
+					title_ph_idx = tpi
+					break
+				}
+			}
+		}
+		for tpi in 0 ..< temp_ph_n {
+			ph := &temp_phs[tpi]
+			if (ph.kind == .Body || ph.kind == .Subtitle) && ph.index == 1 {
+				body_ph_idx = tpi
+				break
+			}
+		}
+		if body_ph_idx < 0 {
+			for tpi in 0 ..< temp_ph_n {
+				ph := &temp_phs[tpi]
+				if ph.kind == .Body || ph.kind == .Subtitle {
+					body_ph_idx = tpi
+					break
+				}
+			}
+		}
+
+		// Move primary Title & Body into Slide.title / Slide.body.
+		if title_ph_idx >= 0 {
+			ph := temp_phs[title_ph_idx]
+			if ph.name.length > 0 {
+				tn, terr := make([]u8, int(ph.name.length), alloc)
+				if terr != nil { return .Alloc_Failed }
+				copy(tn, ph.name.bytes[:ph.name.length])
+				s.title_name = tn
+			}
+			s.title = ph.field
+			s.title.info.role = ROLE_TITLE
+			s.title_meta = {
+				present    = true,
+				kind       = ph.kind,
+				index      = ph.index,
+				has_rect   = ph.has_rect,
+				body_props = ph.body_props,
+				locked     = ph.locked,
+				hidden     = ph.hidden,
+			}
+			temp_phs[title_ph_idx] = {}
+		}
+		if body_ph_idx >= 0 {
+			ph := temp_phs[body_ph_idx]
+			if ph.name.length > 0 {
+				bn, berr := make([]u8, int(ph.name.length), alloc)
+				if berr != nil { return .Alloc_Failed }
+				copy(bn, ph.name.bytes[:ph.name.length])
+				s.body_name = bn
+			}
+			s.body = ph.field
+			s.body.info.role = ROLE_BODY
+			s.body_meta = {
+				present    = true,
+				kind       = ph.kind,
+				index      = ph.index,
+				has_rect   = ph.has_rect,
+				body_props = ph.body_props,
+				locked     = ph.locked,
+				hidden     = ph.hidden,
+			}
+			temp_phs[body_ph_idx] = {}
+		}
+
+		// Reconstruct z-order: build layers for {shapes, boxes, title, body} and
+		// anchor every extra placeholder to the preceding object in wire order.
+		extra_count := temp_ph_n - (title_ph_idx >= 0 ? 1 : 0) - (body_ph_idx >= 0 ? 1 : 0)
+		if extra_count > 0 {
+			if reserve(&s.extra_placeholders, extra_count) != nil { return .Alloc_Failed }
+			if shape_ids == nil {
+				m_ids, me := make(map[u64]bool, extra_count, alloc)
+				if me != nil { return .Alloc_Failed }
+				shape_ids = m_ids
+			}
+		}
+		if reserve(&s.layers, len(s.shapes) + len(s.boxes) + 2) != nil { return .Alloc_Failed }
+
+		prev_wire_id: dagda.Object_Id = 0
+		for ro in raw_objs[:raw_n] {
+			if ro.kind == .PH && ro.idx != title_ph_idx && ro.idx != body_ph_idx {
+				ph := temp_phs[ro.idx]
+				ph.layer_anchor = prev_wire_id
+				append(&s.extra_placeholders, ph)
+				shape_ids[u64(ph.field.info.id)] = true
+				temp_phs[ro.idx] = {}
+			} else {
+				append(&s.layers, ro.id)
+			}
+			prev_wire_id = ro.id
+		}
+	}
+
+	// Assign non-colliding in-memory IDs to any omitted title/body placeholders
+	// (e.g. Blank slides) and append them to s.layers so Slice 1 editor stays invariant-safe.
+	dummy_title_cursor: u64 = 1
+	dummy_body_cursor: u64 = max(u64)
+	for si in 0 ..< sec.slide_count {
+		s := &slides[si]
+		if s.title.info.id == 0 {
+			for all_ids[dummy_title_cursor] { dummy_title_cursor += 1 }
+			s.title.info.id = dagda.Object_Id(dummy_title_cursor)
+			all_ids[dummy_title_cursor] = true
+			dummy_title_cursor += 1
+			append(&s.layers, s.title.info.id)
+		}
+		if s.body.info.id == 0 {
+			for all_ids[dummy_body_cursor] { dummy_body_cursor -= 1 }
+			s.body.info.id = dagda.Object_Id(dummy_body_cursor)
+			all_ids[dummy_body_cursor] = true
+			dummy_body_cursor -= 1
+			append(&s.layers, s.body.info.id)
+		}
+		// If layers matches implicit legacy order (shapes..., title, body) and no boxes,
+		// keep layers nil only when both title and body are present and order is implicit.
+		if len(s.boxes) == 0 && len(s.layers) == len(s.shapes) + 2 {
+			is_implicit := true
+			for sh, idx in s.shapes {
+				if s.layers[idx] != sh.id { is_implicit = false; break }
+			}
+			if is_implicit && s.layers[len(s.shapes)] == s.title.info.id && s.layers[len(s.shapes) + 1] == s.body.info.id {
+				delete(s.layers)
+				s.layers = nil
+			}
+		}
+	}
+
+	// Nothing below can fail — swap staged data atomically into Deck.
+	staged_ok = true
+	if is_open {
+		for pic in d.pictures { release_picture(pic, alloc) }
+		delete(d.pictures)
+		free_masters(&d.masters, alloc)
+		free_header_footer(d.footer, alloc)
+		delete(d.guides)
+		delete(d.shape_ids)
+		delete(d.retired_ids)
+		d.retired_ids = nil
+		for &slide in d.slides {
+			free_text_boxes(&slide, alloc)
+			for sh in slide.shapes { free_shape(sh, alloc) }
+			delete(slide.shapes)
+			for ph in slide.extra_placeholders { free_slide_placeholder(ph, alloc) }
+			delete(slide.extra_placeholders)
+			free_header_footer(slide.footer, alloc)
+			for f in ([3]Field{slide.title, slide.body, slide.notes}) { free_format(f.format) }
+			delete(slide.title.text, alloc)
+			delete(slide.body.text, alloc)
+			delete(slide.notes.text, alloc)
+			delete(slide.title_name, alloc)
+			delete(slide.body_name, alloc)
+		}
+		clear_history(d)
+		clear_all_redo(d)
+	} else {
+		d.allocator = alloc
+		d.deleted.allocator = alloc
+		d.history = make([dynamic]Change, 0, 0, alloc)
+		d.redo = make([dynamic]Redo_Entry, 0, 0, alloc)
+	}
+
+	d.revision = next_rev
+	d.slides = {}
+	d.order = {}
+	d.count = sec.slide_count
+	d.fonts = fonts
+	d.masters = masters
+	d.footer = deck_footer
+	d.guides = guides
+	d.grid_spacing = grid_spacing
+	d.slide_width = slide_w
+	d.slide_height = slide_h
+	d.theme = len(masters) > 0 && masters[0].theme_hint <= u8(Theme.Sand) ? Theme(masters[0].theme_hint) : .Office_Light
+	d.pictures = pics
+	d.shape_ids = shape_ids
+	d.shape_cursor = has_any_shapes_or_boxes ? u64(1) << 48 : 0
+
+	for si in 0 ..< sec.slide_count {
+		d.slides[si] = slides[si]
+		d.order[si] = slides[si].id
+	}
+	return .None
+}

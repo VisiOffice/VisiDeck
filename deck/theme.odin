@@ -52,6 +52,9 @@ record_theme :: proc(d: ^Deck, change: Theme_Change, actor: Actor, kind: Change_
 		append(&d.history, Change{kind = .Theme, actor = actor, theme = change,
 			before_revision = d.revision-1, after_revision = d.revision})
 	}
+	if len(d.masters) > 0 {
+		sync_master_theme(&d.masters[0], d.theme)
+	}
 	notify(d, {kind = kind, actor = actor, deck_revision = d.revision})
 }
 

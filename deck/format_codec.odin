@@ -40,8 +40,18 @@ RUN_BYTES :: 16
 run_bytes :: proc(version: u32) -> int { return version >= 9 ? RUN_BYTES : 9 }
 
 read_character :: proc(data: []u8, at: int, version: u32) -> Character {
-	if version < 9 { return {bits=data[at+8]} }
-	return {data[at+8], data[at+9], u16(data[at+10]) | u16(data[at+11])<<8, get_u32(data,at+12)}
+	if version < 9 {
+		b := data[at+8]
+		return {bits = b, bits_mask = b}
+	}
+	b := data[at+8]
+	return {
+		bits      = b,
+		bits_mask = b,
+		family    = data[at+9],
+		size      = u16(data[at+10]) | u16(data[at+11])<<8,
+		ink       = get_u32(data, at+12),
+	}
 }
 
 format_end :: proc(data: []u8, at: int, version: u32) -> (int, bool) {
@@ -61,7 +71,8 @@ validate_format :: proc(data: []u8, text: string, version:u32, families:u8) -> C
 	for _ in 0 ..< get_u32(data, 0) {
 		start, end := int(get_u32(data, at)), int(get_u32(data, at + 4))
 		flags := read_character(data,at,version)
-		if start < 0 || start >= end || end > len(text) || flags == {} || !valid_character(flags,families) { return .Corrupt }
+		valid_legacy := flags.bits <= 7 && flags.family <= families && flags.size <= 40000 && (flags.ink == 0 || flags.ink>>24 == 1)
+		if start < 0 || start >= end || end > len(text) || flags == {} || !valid_legacy { return .Corrupt }
 		if start < previous_end || (start == previous_end && flags == previous_style) { return .Corrupt }
 		for edge in ([2]int{start, end}) {
 			for boundary < edge {
@@ -89,7 +100,7 @@ validate_format :: proc(data: []u8, text: string, version:u32, families:u8) -> C
 read_format :: proc(data: []u8, alloc: mem.Allocator, version:u32) -> (f: Formatting, err: Codec_Error) {
 	if len(data) == 0 { return }
 	defer if err != .None { free_format(f); f = {} }
-	f.runs.allocator, f.aligns.allocator = alloc, alloc
+	f.runs.allocator, f.aligns.allocator, f.paragraphs.allocator = alloc, alloc, alloc
 	at := 8
 	for _ in 0 ..< get_u32(data, 0) {
 		start, end := int(get_u32(data, at)), int(get_u32(data, at + 4))
@@ -97,8 +108,7 @@ read_format :: proc(data: []u8, alloc: mem.Allocator, version:u32) -> (f: Format
 		at += run_bytes(version)
 	}
 	for _ in 0 ..< get_u32(data, 4) {
-		entry := dagda.Text_Paragraph_Align{int(get_u32(data, at)), dagda.Label_H_Align(data[at + 4])}
-		if _, e := append(&f.aligns, entry); e != nil { return f, .Alloc_Failed }
+		if !add_alignment(&f, int(get_u32(data, at)), dagda.Label_H_Align(data[at + 4])) { return f, .Alloc_Failed }
 		at += 5
 	}
 	return

@@ -79,7 +79,7 @@ replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, acto
 	next.image = new_hash
 	next.rect = fit_picture_in_frame(frame, width, height)
 	if !valid_shape(next) { return {err = .Invalid_Position, revision = sh.revision} }
-	if next == sh^ { return {revision = sh.revision} }
+	if shape_equal(next, sh^, ignore_revision = true) { return {revision = sh.revision} }
 
 	existing := picture_by_hash(d, new_hash)
 	add_asset := existing == nil
@@ -100,7 +100,7 @@ replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, acto
 	} else if existing.validation == .Pending {
 		existing.validation = .Verified
 	}
-	apply_shape_change(d, s, {slide = s.id, before = sh^, after = next, from = index, to = index}, actor, .Commit)
+	apply_shape_change(d, s, {slide = s.id, before = sh^, after = next, from = index, to = index}, next, actor, .Commit)
 	return {revision = d.revision, changed = true}
 }
 

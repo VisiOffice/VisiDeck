@@ -56,7 +56,7 @@ validate_paint :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Charact
 	if op.apply_list && (op.indent_level < 0 || op.indent_level > 32 || field.info.role != ROLE_BODY) {
 		return .Invalid_Position
 	}
-	if op.apply_char && !valid_character(style, d.fonts.count) {
+	if op.apply_char && !valid_character(style, d.fonts.count, require_mask = false) {
 		return .Invalid_Position
 	}
 	return .None
@@ -68,7 +68,8 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 	lo, hi := op.start, op.end
 	f: Formatting
 	next_text: []u8
-	f.runs.allocator, f.aligns.allocator = d.allocator, d.allocator
+	f.runs.allocator, f.aligns.allocator, f.paragraphs.allocator = d.allocator, d.allocator, d.allocator
+	norm_style := normalize_character(style)
 	transferred := false
 	defer {
 		if !transferred {
@@ -89,9 +90,9 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 				} else if at < hi {
 					end = min(end, hi)
 					if op.ink_only {
-						cur.ink = style.ink
+						cur.ink = norm_style.ink
 					} else {
-						cur = style
+						cur = norm_style
 					}
 				}
 			}
@@ -101,9 +102,22 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 			at = end
 		}
 		for p in 0 ..= paragraph_at(text, len(text)) {
+			ps := paragraph_style_at(field.format, p)
 			a := alignment_at(field.format, p)
 			if op.apply_align && first_para <= p && p <= last_para {
 				a = op.align
+				if a == .Left {
+					ps.mask &~= PARA_ALIGN
+					ps.align = .Inherit
+				} else {
+					ps.mask |= PARA_ALIGN
+					ps.align = label_to_para_align(a)
+				}
+			}
+			if ps.mask != 0 {
+				if _, e := append(&f.paragraphs, Paragraph_Entry{p, ps}); e != nil {
+					return nil, {}, false, .Alloc_Failed
+				}
 			}
 			if a != .Left {
 				if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{p, a}); e != nil {
@@ -152,9 +166,9 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 				prefix_style := character_at(field.format, min(content_src, line_end))
 				if op.apply_char && lo < hi && lo <= i && hi >= content_src {
 					if op.ink_only {
-						prefix_style.ink = style.ink
+						prefix_style.ink = norm_style.ink
 					} else {
-						prefix_style = style
+						prefix_style = norm_style
 					}
 				}
 				if !add_character(&f, dest_line_start, dest_line_start + new_prefix_len, prefix_style) {
@@ -174,9 +188,9 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 				c := character_at(field.format, src)
 				if op.apply_char && lo < hi && src >= lo && src < hi {
 					if op.ink_only {
-						c.ink = style.ink
+						c.ink = norm_style.ink
 					} else {
-						c = style
+						c = norm_style
 					}
 				}
 				if !add_character(&f, dst, dst + len(cluster), c) {
@@ -195,9 +209,22 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 			}
 		}
 
+		ps := paragraph_style_at(field.format, para)
 		a := alignment_at(field.format, para)
 		if op.apply_align && first_para <= para && para <= last_para {
 			a = op.align
+			if a == .Left {
+				ps.mask &~= PARA_ALIGN
+				ps.align = .Inherit
+			} else {
+				ps.mask |= PARA_ALIGN
+				ps.align = label_to_para_align(a)
+			}
+		}
+		if ps.mask != 0 {
+			if _, e := append(&f.paragraphs, Paragraph_Entry{para, ps}); e != nil {
+				return nil, {}, false, .Alloc_Failed
+			}
 		}
 		if a != .Left {
 			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{para, a}); e != nil {
@@ -278,17 +305,31 @@ group_paint :: proc(d: ^Deck, slide: Slide_Id, items: []Group_Paint_Item, actor:
 				d.fonts = prev_fonts
 				return {err = .Unknown_Object}
 			}
-			after := item.shape_after
-			if !valid_shape(after) || after.id != sh.id || after.kind != sh.kind || after.image != sh.image {
+			after := normalize_shape_colors(item.shape_after)
+			if !valid_shape(after, allow_inherit_zero = false) || after.id != sh.id || after.kind != sh.kind || after.image != sh.image {
 				free_group(d, g)
 				d.fonts = prev_fonts
 				return {err = .Invalid_Position}
 			}
-			after.revision = sh.revision
-			if after == sh^ {
+			if shape_equal(after, sh^, ignore_revision = true) {
 				continue
 			}
-			if _, e := append(&g.items, Object_Edit{id = item.id, kind = .Shape, shape = after, expected_shape = sh^}); e != nil {
+			cloned_after, aerr := clone_shape(after, d.allocator)
+			if aerr != .None {
+				free_group(d, g)
+				d.fonts = prev_fonts
+				return {err = aerr}
+			}
+			cloned_expected, eerr := clone_shape(sh^, d.allocator)
+			if eerr != .None {
+				free_shape(cloned_after, d.allocator)
+				free_group(d, g)
+				d.fonts = prev_fonts
+				return {err = eerr}
+			}
+			if _, e := append(&g.items, Object_Edit{id = item.id, kind = .Shape, shape = cloned_after, expected_shape = cloned_expected}); e != nil {
+				free_shape(cloned_after, d.allocator)
+				free_shape(cloned_expected, d.allocator)
 				free_group(d, g)
 				d.fonts = prev_fonts
 				return {err = .Alloc_Failed}

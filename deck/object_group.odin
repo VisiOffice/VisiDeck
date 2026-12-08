@@ -8,6 +8,7 @@ Object_Edit :: struct {
 	id: dagda.Object_Id,
 	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape},
 	rect, expected_rect: Box_Rect,
+	has_rect: bool,
 	format: Formatting,
 	text: []u8,
 	hash: u64,
@@ -27,6 +28,8 @@ free_group :: proc(d: ^Deck, group: Object_Group) {
 		delete(item.text, d.allocator)
 		free_format(item.box.field.format)
 		delete(item.box.field.text, d.allocator)
+		free_shape(item.shape, d.allocator)
+		free_shape(item.expected_shape, d.allocator)
 	}
 	delete(group.items)
 }
@@ -40,7 +43,7 @@ group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets: []dagda.Action_Target
 		if check.err != .None { free_group(d, g); return check }
 		owner, _ := object_revision(d, t.id)
 		if owner == nil || owner.id != slide { free_group(d, g); return {err = .Unknown_Object} }
-		item := Object_Edit{id = t.id, rect = rects[i]}
+		item := Object_Edit{id = t.id, rect = rects[i], has_rect = true}
 		if _, f := field_by_id(d, t.id); f != nil { item.expected_rect = f.rect }
 		else { _, sh, _ := find_shape(d, t.id); item.expected_rect = sh.rect }
 		if item.rect == item.expected_rect { continue }
@@ -52,7 +55,7 @@ group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets: []dagda.Action_Target
 group_format :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, op: Format_Edit, actor: Actor) -> Commit_Result {
 	g := Object_Group{slide = slide}
 	g.items.allocator = d.allocator
-	if !valid_character(op.value, d.fonts.count) { return {err = .Invalid_Position} }
+	if !valid_character(op.value, d.fonts.count, require_mask = false) { return {err = .Invalid_Position} }
 	for id in ids {
 		owner, f := field_by_id(d, id)
 		if f == nil { continue }
@@ -86,18 +89,20 @@ group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: A
 		_, f := field_by_id(d, id)
 		if f != nil {
 			item.hash, item.expected_rect = field_hash(f), f.rect
-			if b := text_box(s, id); b != nil { item.is_box = true; item.box.default_points = b.default_points }
+			if b := text_box(s, id); b != nil { item.is_box = true; item.box.default_size = b.default_size }
 			else {
 				if len(f.text) == 0 { continue }
 				item.kind = .Clear
 			}
 		} else {
 			_, sh, position := find_shape(d, id)
-			item.shape, item.shape_position = sh^, position
+			cloned_sh, cerr := clone_shape(sh^, d.allocator)
+			if cerr != .None { free_group(d, g); return {err = cerr} }
+			item.shape, item.shape_position = cloned_sh, position
 			if position > 0 { item.shape_previous = s.shapes[position - 1].id }
 			if position + 1 < len(s.shapes) { item.shape_next = s.shapes[position + 1].id }
 		}
-		if _, e := append(&g.items, item); e != nil { free_group(d, g); return {err = .Alloc_Failed} }
+		if _, e := append(&g.items, item); e != nil { free_shape(item.shape, d.allocator); free_group(d, g); return {err = .Alloc_Failed} }
 	}
 	return commit_group(d, g, actor)
 }
@@ -139,23 +144,19 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
 		case .Shape:
 			if sh == nil { return .Unknown_Object }
-			expected := item.expected_shape
-			expected.revision = sh.revision
-			if expected != sh^ { return .Stale_Revision }
+			if !shape_equal(item.expected_shape, sh^, ignore_revision = true) { return .Stale_Revision }
 		case .Presence:
 			if item.is_box {
 				b := text_box(s, item.id)
-				if b == nil || b.default_points != item.box.default_points || b.field.rect != item.expected_rect || field_hash(&b.field) != item.hash { return .Stale_Revision }
+				if b == nil || b.default_size != item.box.default_size || b.field.rect != item.expected_rect || field_hash(&b.field) != item.hash { return .Stale_Revision }
 			} else {
 				if sh == nil { return .Unknown_Object }
-				expected := item.shape
-				expected.revision = sh.revision
-				if expected != sh^ { return .Stale_Revision }
+				if !shape_equal(item.shape, sh^, ignore_revision = true) { return .Stale_Revision }
 			}
 		}
 	}
 	if !structural { return .None }
-	if layer_count(s) + add > MAX_LAYERS { return .Deck_Full }
+	if slide_object_count(s) + shapes + boxes > MAX_SLIDE_OBJECTS || layer_count(s) + add > MAX_LAYERS { return .Deck_Full }
 	s.shapes.allocator, s.boxes.allocator = d.allocator, d.allocator
 	if reserve(&s.shapes, len(s.shapes) + shapes) != nil || reserve(&s.boxes, len(s.boxes) + boxes) != nil || !prepare_layers(s, d.allocator, add) { return .Alloc_Failed }
 	return .None
@@ -184,6 +185,8 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 		case .Geometry:
 			rect^, item.rect = item.rect, rect^
 			item.expected_rect = rect^
+			if item.id == s.title.info.id { s.title_meta.has_rect, item.has_rect = item.has_rect, s.title_meta.has_rect }
+			else if item.id == s.body.info.id { s.body_meta.has_rect, item.has_rect = item.has_rect, s.body_meta.has_rect }
 		case .Format, .Clear, .Paint:
 			f.format, item.format = item.format, f.format
 			if item.kind == .Clear || item.kind == .Paint { f.text, item.text = item.text, f.text }
@@ -193,7 +196,8 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 			next_sh.revision = sh.revision
 			item.shape = sh^
 			sh^ = next_sh
-			item.expected_shape = sh^
+			free_shape(item.expected_shape, d.allocator)
+			item.expected_shape, _ = clone_shape(sh^, d.allocator)
 		case .Presence:
 			if item.insert {
 				at := layer_index(s, item.previous)
@@ -203,23 +207,29 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 					rebase_history(d, item.id, item.prior_revision, d.revision)
 					item.box.field.revision = d.revision
 					append(&s.boxes, item.box)
-					item.box = Text_Box{default_points = item.box.default_points}
+					item.box = Text_Box{default_size = item.box.default_size}
 				} else {
-					item.shape.revision = d.revision
+					live_sh := item.shape
+					live_sh.revision = d.revision
+					item.shape, _ = clone_shape(live_sh, d.allocator)
 					at_shape := min(item.shape_position, len(s.shapes))
 					for other, index in s.shapes {
 						if other.id == item.shape_previous { at_shape = index + 1; break }
 						if other.id == item.shape_next { at_shape = index; break }
 					}
-					append(&s.shapes, item.shape)
+					append(&s.shapes, live_sh)
 					copy(s.shapes[at_shape + 1:], s.shapes[at_shape: len(s.shapes) - 1])
-					s.shapes[at_shape] = item.shape
+					s.shapes[at_shape] = live_sh
 				}
 			} else {
 				put_layer(s, item.id, layer_index(s, item.id), -1)
 				if item.is_box {
 					for b, i in s.boxes { if b.field.info.id == item.id { item.box = b; ordered_remove(&s.boxes, i); break } }
-				} else { ordered_remove(&s.shapes, shape_at) }
+				} else {
+					free_shape(item.shape, d.allocator)
+					item.shape = s.shapes[shape_at]
+					ordered_remove(&s.shapes, shape_at)
+				}
 			}
 			item.insert = !item.insert
 			s.layer_revision = d.revision
