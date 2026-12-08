@@ -1,6 +1,7 @@
 package main
 
 import "core:math"
+import "core:strings"
 import "core:testing"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
@@ -674,4 +675,380 @@ test_present_shapes_order_and_black_end_screen :: proc(t: ^testing.T) {
 	testing.expect(t, bg_idx >= 0 && end_idx > bg_idx)
 	testing.expect_value(t, w.shapes.graphics[0].id, w.present.sheet_id)
 	testing.expect_value(t, w.shapes.graphics[0].fill, dagda.Color{0, 0, 0, 255})
+}
+
+@(thread_local)
+presenter_test_now_ms: i64
+@(thread_local)
+presenter_test_displays: int
+@(thread_local)
+presenter_test_hour: int
+@(thread_local)
+presenter_test_minute: int
+
+presenter_test_clock :: proc() -> i64 { return presenter_test_now_ms }
+presenter_test_display_count :: proc() -> int { return presenter_test_displays }
+presenter_test_wall_clock :: proc() -> (int, int, bool) { return presenter_test_hour, presenter_test_minute, true }
+
+presenter_find_role :: proc(canvas: dagda.Canvas, role: string) -> (el: dagda.Canvas_Element, found: bool) {
+	for e in canvas.elements {
+		if e.info.role == role {
+			return e, true
+		}
+	}
+	return {}, false
+}
+
+// One show across two windows: advancing, going back, number+Enter jumps,
+// B/W blank, and Escape work identically from either window once, the
+// audience window never shows notes or presenter controls, and exiting
+// returns the editor to the final slide without touching the deck.
+@(test)
+test_presenter_two_window_shared_show_state :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+
+	order := six_slides(t, &f)
+	// Add speaker notes to slides 1 and 2.
+	for i in 0 ..< 2 {
+		notes, nerr := deck.find_notes(&f.doc, order[i])
+		testing.expect_value(t, nerr, deck.Error.None)
+		text := i == 0 ? "Welcome note on slide one" : "Second slide talking points\nLine two"
+		res := deck.commit(&f.doc, deck.target_of(notes), text, PERSON)
+		testing.expect_value(t, res.err, deck.Error.None)
+	}
+
+	presenter_test_now_ms = 10_000
+	presenter_test_displays = 2
+	presenter_test_hour = 14
+	presenter_test_minute = 35
+	w.present.clock = presenter_test_clock
+	w.present.display_count_fn = presenter_test_display_count
+	w.present.wall_clock_fn = presenter_test_wall_clock
+
+	// With two displays, "Use Presenter View" defaults on and is checked in View menu.
+	testing.expect(t, present_use_presenter_view(w))
+	_ = window_canvas(w)
+	found_check := false
+	for chk in w.menus.checks {
+		if chk.id == w.use_presenter_view_id {
+			found_check = true
+			testing.expect(t, chk.checked.? or_else false)
+		}
+	}
+	testing.expect(t, found_check)
+
+	rev, depth := f.doc.revision, deck.history_len(&f.doc)
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect(t, w.presenting && w.present.two_window && !w.present.in_editor_window)
+
+	// Build both dedicated audience and presenter canvases over the shared Presentation.
+	aud := new(Audience_Window_State)
+	defer audience_window_destroy(aud)
+	aud.window = w
+	_ = audience_window_app(aud)
+
+	pres := new(Presenter_Window_State)
+	defer presenter_window_destroy(pres)
+	pres.window = w
+	pres.viewport = PRESENTER_DEFAULT_SIZE
+	_ = presenter_window_app(pres)
+
+	check_sync :: proc(t: ^testing.T, aud: ^Audience_Window_State, pres: ^Presenter_Window_State, want_title, want_next, want_pos: string, loc := #caller_location) {
+		ac := audience_window_canvas(aud)
+		ares, aok := dagda.resolve_canvas(ac, PRESENT_CANVAS_SIZE)
+		testing.expect(t, aok, "audience canvas IDs must be unique", loc = loc)
+		dagda.frame_destroy(&ares)
+		// Audience window must NEVER show notes or presenter controls.
+		for el in ac.elements {
+			testing.expect(t, !strings.has_prefix(el.info.role, "presenter."), "audience must not show presenter elements", loc = loc)
+			testing.expect(t, el.info.role != deck.ROLE_NOTES, "audience must not show notes", loc = loc)
+		}
+		at, has_at := presenter_find_role(ac, ROLE_PRESENT_TITLE)
+		testing.expect(t, has_at && at.text == want_title, "audience slide title mismatch", loc = loc)
+
+		pc := presenter_window_canvas(pres)
+		pres_res, pok := dagda.resolve_canvas(pc, PRESENTER_DEFAULT_SIZE)
+		testing.expect(t, pok, "presenter canvas IDs must be unique", loc = loc)
+		dagda.frame_destroy(&pres_res)
+		pt, has_pt := presenter_find_role(pc, ROLE_PRESENTER_CURRENT_TITLE)
+		testing.expect(t, has_pt && pt.text == want_title, "presenter current title mismatch", loc = loc)
+		pos, has_pos := presenter_find_role(pc, ROLE_PRESENTER_POSITION)
+		testing.expect(t, has_pos && pos.text == want_pos, "presenter position mismatch", loc = loc)
+		if want_next != "" {
+			nt, has_nt := presenter_find_role(pc, ROLE_PRESENTER_NEXT_TITLE)
+			testing.expect(t, has_nt && nt.text == want_next, "presenter next title mismatch", loc = loc)
+		} else {
+			ne, has_ne := presenter_find_role(pc, ROLE_PRESENTER_NEXT_END)
+			testing.expect(t, has_ne && ne.text == END_OF_PRESENTATION_LABEL, "presenter end-of-presentation label missing", loc = loc)
+		}
+	}
+
+	check_sync(t, aud, pres, FIRST, SECOND, "1 of 6")
+	pc := presenter_window_canvas(pres)
+	notes_el, has_notes := presenter_find_role(pc, ROLE_PRESENTER_NOTES)
+	testing.expect(t, has_notes && notes_el.text == "Welcome note on slide one")
+	clk_el, has_clk := presenter_find_role(pc, ROLE_PRESENTER_CLOCK)
+	testing.expect(t, has_clk && clk_el.text == "14:35")
+	// Swap action is disabled while two windows are open.
+	testing.expect(t, !present_handle_action(w, {name = ROLE_PRESENT_SWAP_VIEW, origin = .Local}))
+
+	// Advance from presenter window -> both windows advance ONCE to slide 2.
+	testing.expect(t, presenter_window_on_action(pres, {name = "navigate.advance", origin = .Local}))
+	check_sync(t, aud, pres, SECOND, "Third", "2 of 6")
+	pc = presenter_window_canvas(pres)
+	notes_el, has_notes = presenter_find_role(pc, ROLE_PRESENTER_NOTES)
+	testing.expect(t, has_notes && notes_el.text == "Second slide talking points\nLine two")
+
+	// Advance from audience window -> both windows advance ONCE to slide 3.
+	testing.expect(t, audience_window_on_action(aud, {name = "navigate.right", origin = .Local}))
+	check_sync(t, aud, pres, "Third", "Fourth", "3 of 6")
+
+	// Go back from audience window -> slide 2.
+	testing.expect(t, audience_window_on_action(aud, {name = "navigate.left", origin = .Local}))
+	check_sync(t, aud, pres, SECOND, "Third", "2 of 6")
+
+	// Number + Enter jump from presenter window (type 6, Enter -> slide 6, next shows "End of presentation").
+	testing.expect(t, presenter_window_on_action(pres, {name = "present.digit", arg = "6", origin = .Local}))
+	testing.expect(t, presenter_window_on_action(pres, {name = "navigate.confirm", origin = .Local}))
+	check_sync(t, aud, pres, "Sixth", "", "6 of 6")
+
+	// B toggles black screen from audience window; audience shows only present.blank, presenter shows indicator.
+	testing.expect(t, audience_window_on_action(aud, {name = "present.black", origin = .Local}))
+	testing.expect_value(t, w.present.blank, Blank_Screen.Black)
+	ac := audience_window_canvas(aud)
+	_, has_blank := presenter_find_role(ac, "present.blank")
+	testing.expect(t, has_blank && len(ac.elements) == 1)
+	pc = presenter_window_canvas(pres)
+	cur_lbl, has_lbl := presenter_find_role(pc, ROLE_PRESENTER_CURRENT_LABEL)
+	testing.expect(t, has_lbl && strings.contains(cur_lbl.text, "Black"))
+
+	// Pressing Black Screen button in presenter window unblanks.
+	black_btn_id := presenter_ctrl_id(w.present.presenter_ids[:], .Black)
+	testing.expect(t, presenter_window_action(pres, black_btn_id, .Activate))
+	testing.expect_value(t, w.present.blank, Blank_Screen.None)
+
+	// W toggles white screen and back.
+	testing.expect(t, presenter_window_on_action(pres, {name = "present.white", origin = .Local}))
+	testing.expect_value(t, w.present.blank, Blank_Screen.White)
+	testing.expect(t, audience_window_on_action(aud, {name = "present.white", origin = .Local}))
+	testing.expect_value(t, w.present.blank, Blank_Screen.None)
+
+	// Step past slide 6 -> "End of slide show" in both; next slide still says "End of presentation".
+	testing.expect(t, presenter_window_on_action(pres, {name = "navigate.advance", origin = .Local}))
+	testing.expect(t, w.present.at_end)
+	ac = audience_window_canvas(aud)
+	ae, has_ae := presenter_find_role(ac, ROLE_PRESENT_END)
+	testing.expect(t, has_ae && ae.text == END_OF_SHOW_LABEL)
+	pc = presenter_window_canvas(pres)
+	pe, has_pe := presenter_find_role(pc, ROLE_PRESENTER_CURRENT_END)
+	testing.expect(t, has_pe && pe.text == END_OF_SHOW_LABEL)
+	ne, has_ne := presenter_find_role(pc, ROLE_PRESENTER_NEXT_END)
+	testing.expect(t, has_ne && ne.text == END_OF_PRESENTATION_LABEL)
+
+	// Driver activations cannot advance, blank, or exit.
+	testing.expect(t, !audience_window_on_action(aud, {name = "navigate.cancel", origin = .Driver}))
+	testing.expect(t, !presenter_window_on_action(pres, {name = "navigate.left", origin = .Driver}))
+	testing.expect(t, w.presenting)
+
+	// Esc from audience window ends show and selects slide 6 in the editor; deck untouched.
+	testing.expect(t, audience_window_on_action(aud, {name = "navigate.cancel", origin = .Local}))
+	testing.expect(t, !w.presenting && !w.present.two_window)
+	testing.expect_value(t, w.selected, order[5])
+	testing.expect_value(t, f.doc.revision, rev)
+	testing.expect_value(t, deck.history_len(&f.doc), depth)
+}
+
+// Elapsed timer starts at 00:00:00, ticks at most once a second, supports
+// Pause/Resume and Reset, and notes A-/A+ clamp between 12 and 40 pt.
+@(test)
+test_presenter_timer_pause_reset_and_notes_size :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+
+	presenter_test_now_ms = 5_000
+	presenter_test_displays = 1
+	presenter_test_hour = 9
+	presenter_test_minute = 42
+	w.present.clock = presenter_test_clock
+	w.present.display_count_fn = presenter_test_display_count
+	w.present.wall_clock_fn = presenter_test_wall_clock
+
+	order, _ := deck.slide_order(&f.doc)
+	testing.expect(t, present_enter(w, order[0]))
+	buf: [32]u8
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:00:00")
+	// Initial tick records sec=0, min=9:42.
+	testing.expect(t, present_tick_check(w))
+	// Sub-second advance does not trigger a redraw.
+	presenter_test_now_ms += 400
+	testing.expect(t, !present_tick_check(w))
+	// Crossing 1s triggers redraw once.
+	presenter_test_now_ms += 600
+	testing.expect(t, present_tick_check(w))
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:00:01")
+	testing.expect(t, !present_tick_check(w))
+
+	// Advance 65s -> 00:01:06, then Pause freezes time.
+	presenter_test_now_ms += 65_000
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:01:06")
+	testing.expect(t, present_timer_toggle_pause(w))
+	testing.expect(t, w.present.timer_paused)
+	presenter_test_now_ms += 30_000
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:01:06")
+	// While paused, ticking returns false unless wall-clock minute changes.
+	_ = present_tick_check(w)
+	testing.expect(t, !present_tick_check(w))
+	presenter_test_minute = 43
+	testing.expect(t, present_tick_check(w))
+
+	// Resume continues from 00:01:06.
+	testing.expect(t, present_timer_toggle_pause(w))
+	testing.expect(t, !w.present.timer_paused)
+	presenter_test_now_ms += 4_000
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:01:10")
+
+	// Reset zeroes elapsed and keeps running; reset while paused stays at 00:00:00.
+	testing.expect(t, present_timer_reset(w))
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:00:00")
+	presenter_test_now_ms += 2_000
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:00:02")
+	testing.expect(t, present_timer_toggle_pause(w))
+	testing.expect(t, present_timer_reset(w))
+	presenter_test_now_ms += 10_000
+	testing.expect_value(t, present_format_elapsed(present_elapsed_ms(w), buf[:]), "00:00:00")
+
+	// Notes A-/A+ clamp cleanly at [12, 40].
+	testing.expect_value(t, present_notes_font_px(w), PRESENTER_NOTES_DEFAULT_PX)
+	testing.expect(t, present_notes_larger(w))
+	testing.expect_value(t, present_notes_font_px(w), PRESENTER_NOTES_DEFAULT_PX + PRESENTER_NOTES_STEP_PX)
+	for _ in 0 ..< 30 { _ = present_notes_larger(w) }
+	testing.expect_value(t, present_notes_font_px(w), PRESENTER_NOTES_MAX_PX)
+	testing.expect(t, !present_notes_larger(w))
+	for _ in 0 ..< 30 { _ = present_notes_smaller(w) }
+	testing.expect_value(t, present_notes_font_px(w), PRESENTER_NOTES_MIN_PX)
+	testing.expect(t, !present_notes_smaller(w))
+
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, present_elapsed_ms(w), i64(0))
+}
+
+// Single display: Present defaults to audience view, P / present.swap_view
+// swaps between audience and presenter views in-window, and View > Use
+// Presenter View can disable two-window mode even when two displays are present.
+@(test)
+test_presenter_single_display_swap_and_setting :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+
+	presenter_test_now_ms = 1_000
+	presenter_test_displays = 1
+	presenter_test_hour = 10
+	presenter_test_minute = 15
+	w.present.clock = presenter_test_clock
+	w.present.display_count_fn = presenter_test_display_count
+	w.present.wall_clock_fn = presenter_test_wall_clock
+
+	// On one display, Use Presenter View defaults off.
+	testing.expect(t, !present_use_presenter_view(w))
+	order, _ := deck.slide_order(&f.doc)
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect(t, w.presenting && w.present.in_editor_window && !w.present.two_window)
+	testing.expect_value(t, w.present.view, Present_View.Audience)
+
+	// Audience canvas initially.
+	c1 := window_canvas(w)
+	_, has_aud_title := presenter_find_role(c1, ROLE_PRESENT_TITLE)
+	testing.expect(t, has_aud_title)
+
+	// Swap to Presenter View via P (present.swap_view).
+	testing.expect(t, keyboard_action(w, {name = ROLE_PRESENT_SWAP_VIEW, origin = .Local}))
+	testing.expect_value(t, w.present.view, Present_View.Presenter)
+	c2 := window_canvas(w)
+	res2, ok2 := dagda.resolve_canvas(c2, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, ok2, "single-window presenter canvas IDs must be unique")
+	dagda.frame_destroy(&res2)
+	_, has_pres_title := presenter_find_role(c2, ROLE_PRESENTER_CURRENT_TITLE)
+	swap_btn, has_swap_btn := presenter_find_role(c2, ROLE_PRESENTER_SWAP_VIEW)
+	testing.expect(t, has_pres_title && has_swap_btn && swap_btn.text == "Audience View")
+
+	// Clicking Audience View button swaps back to Audience View.
+	changed, handled := menu_action(w, swap_btn.info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, w.present.view, Present_View.Audience)
+	testing.expect(t, present_exit(w))
+
+	// With two displays connected, turning off "Use Presenter View" keeps Present single-window.
+	presenter_test_displays = 2
+	testing.expect(t, present_use_presenter_view(w))
+	// Driver cannot toggle the setting.
+	testing.expect(t, !command_run(w, .Use_Presenter_View, .Driver))
+	testing.expect(t, present_use_presenter_view(w))
+	// Local toggle turns it off.
+	testing.expect(t, command_run(w, .Use_Presenter_View, .Local))
+	testing.expect(t, !present_use_presenter_view(w))
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect(t, w.presenting && w.present.in_editor_window && !w.present.two_window)
+	testing.expect_value(t, w.present.view, Present_View.Audience)
+	testing.expect(t, present_exit(w))
+}
+
+// Display disconnect during a two-window show keeps the show running in the
+// remaining window without losing slide position, elapsed time or blank state,
+// and enables single-display view swapping.
+@(test)
+test_presenter_display_disconnect_fallback :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+
+	order := six_slides(t, &f)
+	presenter_test_now_ms = 2_000
+	presenter_test_displays = 2
+	presenter_test_hour = 16
+	presenter_test_minute = 5
+	w.present.clock = presenter_test_clock
+	w.present.display_count_fn = presenter_test_display_count
+	w.present.wall_clock_fn = presenter_test_wall_clock
+
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect(t, present_step(w, 1)) // slide 2
+	testing.expect(t, present_step(w, 1)) // slide 3
+	presenter_test_now_ms += 12_000
+	testing.expect(t, present_toggle_blank(w, .Black))
+	testing.expect(t, w.presenting && w.present.two_window)
+
+	// Simulate the second display disconnecting -> detected on the 1s tick.
+	presenter_test_displays = 1
+	testing.expect(t, present_tick_check(w))
+	testing.expect(t, w.presenting && !w.present.two_window)
+	testing.expect_value(t, w.present.slide, order[2])
+	testing.expect_value(t, w.present.blank, Blank_Screen.Black)
+	testing.expect_value(t, present_elapsed_ms(w), i64(12_000))
+	testing.expect_value(t, w.present.view, Present_View.Presenter)
+
+	// Swap to audience view now works on the remaining single-display show.
+	testing.expect(t, present_swap_view(w))
+	testing.expect_value(t, w.present.view, Present_View.Audience)
+	testing.expect(t, present_step(w, 1)) // slide 4
+	testing.expect_value(t, w.present.slide, order[3])
+
+	// Shortcut sheet documents P.
+	sbuf: [3072]u8
+	sheet := help_format_shortcuts(w, sbuf[:])
+	testing.expect(t, strings.contains(sheet, "Switch Presenter / Audience View"))
+
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, w.selected, order[3])
 }

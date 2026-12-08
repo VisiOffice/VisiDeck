@@ -58,7 +58,7 @@ CONTEXT_OUTLINE = (47, 107, 224)
 
 
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, config_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, config_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None, displays: int | None = None, displays_file: Path | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -73,6 +73,10 @@ class Window:
             opened += ["--test-save-as", str(save_as_file)]
         if url_log_file:
             opened += ["--test-url-log", str(url_log_file)]
+        if displays is not None:
+            opened += ["--test-displays", str(displays)]
+        if displays_file is not None:
+            opened += ["--test-displays-file", str(displays_file)]
         self.add_file = add_file
         self.proc = subprocess.Popen(
             [str(binary), *opened, "--socket", str(sock), "--control-stdin"],
@@ -269,6 +273,7 @@ COMMAND_MENUS = {
     "view.zoom_fit": "View",
     "view.present": "View",
     "view.present_first": "View",
+    "view.use_presenter_view": "View",
     "view.slide_sorter": "View",
     "view.grid_guides": "View",
     "deck.add_slide": "Slide",
@@ -2762,7 +2767,8 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, sorter, grid = open_items(agent)
+        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, sorter, grid = open_items(agent)
+        assert (use_presenter["role"], use_presenter["text"]) == ("view.use_presenter_view", "Use Presenter View"), use_presenter
         assert (grid["role"], grid["text"], bool(grid.get("submenu"))) == ("view.grid_guides", "Grid and Guides", True), grid
         assert (zoom_in["role"], zoom_in["text"]) == ("view.zoom_in", "Zoom In"), zoom_in
         assert (zoom_out["role"], zoom_out["text"]) == ("view.zoom_out", "Zoom Out"), zoom_out
@@ -11483,6 +11489,250 @@ def check_grid_and_guides(binary: Path, client: Path, sock: Path, capture_dir: P
     print("[grid and guides] grid toggle, add, drag with readout, driver add, drag-off removal, undo, slide menu, Present and reopen passed")
 
 
+def check_presenter_view(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #26: Multi-window Presenter View, shared show state across windows,
+    driven-clock elapsed timer (Pause/Resume/Reset), speaker notes sizing,
+    display disconnect fallback, single-display view swap, and View > Use Presenter View."""
+
+    def raw_win(agent: Agent, op: str, window_id: int | None = None, **fields) -> dict:
+        payload = {"op": op, **fields}
+        if window_id is not None:
+            payload["window"] = window_id
+        code, reply = agent.call("raw", json.dumps(payload))
+        assert code == 0 and reply.get("ok"), (payload, code, reply)
+        return reply
+
+    def win_elements(agent: Agent, window_id: int) -> list[dict]:
+        return raw_win(agent, "inspect", window_id)["elements"]
+
+    def win_one(agent: Agent, window_id: int, role: str) -> dict:
+        matches = [e for e in win_elements(agent, window_id) if e["role"] == role]
+        assert len(matches) == 1, (window_id, role, matches)
+        return matches[0]
+
+    def win_any(agent: Agent, window_id: int, role: str) -> list[dict]:
+        return [e for e in win_elements(agent, window_id) if e["role"] == role]
+
+    def await_windows(agent: Agent, count: int, timeout: float = 4.0) -> dict:
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = raw_win(agent, "windows")
+            if len(last["windows"]) == count:
+                return last
+            time.sleep(0.02)
+        raise AssertionError(f"expected {count} windows, got {last}")
+
+    def await_pred(pred, label: str, timeout: float = 4.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return
+            time.sleep(0.02)
+        assert pred(), f"timed out waiting for: {label}"
+
+    # --- Part 1: Two displays -> two show windows (Audience + Presenter), timer, sync, disconnect ---
+    displays_file = tmp / "displays.txt"
+    displays_file.write_text("2\n", encoding="utf-8")
+    w = Window(binary, sock, capture_dir, driven_clock=True, displays_file=displays_file)
+    try:
+        agent = Agent(client, sock)
+
+        # Add a 3rd slide and write speaker notes on slides 1 and 2 via the editor.
+        w.key("ctrl+m")
+        w.settle()
+        await_pred(lambda: agent.one("status.position")["text"] == "Slide 3 of 3", "3 slides")
+
+        # Select slide 1 and add speaker notes.
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text(":1")
+        w.settle()
+        w.key("enter")
+        w.settle()
+        await_pred(lambda: agent.one("status.position")["text"] == "Slide 1 of 3", "back to slide 1")
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.settle()
+        notes_el = agent.one(NOTES_ROLE)
+        w.click(*middle(notes_el))
+        w.text("Opening speaker notes for slide 1")
+        w.settle()
+
+        # Select slide 2 and add speaker notes.
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text(":2")
+        w.settle()
+        w.key("enter")
+        w.settle()
+        await_pred(lambda: agent.one("status.position")["text"] == "Slide 2 of 3", "slide 2")
+        notes_el = agent.one(NOTES_ROLE)
+        w.click(*middle(notes_el))
+        w.text("Second slide presenter cues")
+        w.settle()
+
+        # Confirm 1 window initially (editor).
+        wins1 = await_windows(agent, 1)
+        editor_id = wins1["windows"][0]["id"]
+        status_before = agent.status()
+
+        # Start Present from first slide (F5): opens Audience + Presenter windows alongside editor.
+        w.key("f5")
+        wins3 = await_windows(agent, 3)
+        by_title = {win["title"]: win["id"] for win in wins3["windows"]}
+        assert "VisiDeck — Slide Show" in by_title, wins3
+        assert "VisiDeck — Presenter View" in by_title, wins3
+        aud_id = by_title["VisiDeck — Slide Show"]
+        pres_id = by_title["VisiDeck — Presenter View"]
+        assert wins3["active_window"] == pres_id, wins3
+
+        # Audience window shows only slide 1, never notes or presenter controls.
+        aud_els = win_elements(agent, aud_id)
+        assert not any(e["role"].startswith("presenter.") or e["role"] == NOTES_ROLE for e in aud_els), aud_els
+        assert win_one(agent, aud_id, PRESENT_TITLE_ROLE)["text"] == SLIDE_A
+
+        # Presenter window shows current slide, next slide, notes, position, timer, clock, and controls.
+        assert win_one(agent, pres_id, "presenter.current_title")["text"] == SLIDE_A
+        assert win_one(agent, pres_id, "presenter.next_title")["text"] == SLIDE_B
+        assert win_one(agent, pres_id, "presenter.notes")["text"] == "Opening speaker notes for slide 1"
+        assert win_one(agent, pres_id, "presenter.position")["text"] == "1 of 3"
+        assert win_one(agent, pres_id, "presenter.elapsed")["text"] == "00:00:00"
+        assert len(win_one(agent, pres_id, "presenter.clock")["text"]) == 5
+        for role in ("presenter.previous", "presenter.next", "presenter.black", "presenter.end_show",
+                     "presenter.timer_pause", "presenter.timer_reset", "presenter.notes_smaller", "presenter.notes_larger"):
+            win_one(agent, pres_id, role)
+        assert not win_any(agent, pres_id, "presenter.swap_view")
+
+        # Driven clock advances presenter elapsed time, Pause freezes, Resume continues, Reset zeroes.
+        raw_win(agent, "clock-advance", pres_id, ms=5000)
+        await_pred(lambda: win_one(agent, pres_id, "presenter.elapsed")["text"] == "00:00:05", "elapsed 00:00:05")
+        w.click(*middle(win_one(agent, pres_id, "presenter.timer_pause")))
+        await_pred(lambda: win_one(agent, pres_id, "presenter.timer_pause")["text"] == "Resume", "timer paused")
+        raw_win(agent, "clock-advance", pres_id, ms=4000)
+        assert win_one(agent, pres_id, "presenter.elapsed")["text"] == "00:00:05"
+        w.click(*middle(win_one(agent, pres_id, "presenter.timer_pause")))
+        await_pred(lambda: win_one(agent, pres_id, "presenter.timer_pause")["text"] == "Pause", "timer resumed")
+        raw_win(agent, "clock-advance", pres_id, ms=2000)
+        await_pred(lambda: win_one(agent, pres_id, "presenter.elapsed")["text"] == "00:00:07", "elapsed 00:00:07")
+        w.click(*middle(win_one(agent, pres_id, "presenter.timer_reset")))
+        await_pred(lambda: win_one(agent, pres_id, "presenter.elapsed")["text"] == "00:00:00", "timer reset")
+
+        # Notes text size buttons A+ / A-.
+        w.click(*middle(win_one(agent, pres_id, "presenter.notes_larger")))
+        w.click(*middle(win_one(agent, pres_id, "presenter.notes_smaller")))
+        w.settle()
+
+        # Advance from Presenter window -> BOTH advance once to slide 2.
+        w.key("space")
+        await_pred(lambda: win_one(agent, aud_id, PRESENT_TITLE_ROLE)["text"] == SLIDE_B, "audience on slide 2")
+        await_pred(lambda: win_one(agent, pres_id, "presenter.position")["text"] == "2 of 3", "presenter on slide 2")
+        assert win_one(agent, pres_id, "presenter.notes")["text"] == "Second slide presenter cues"
+        assert win_one(agent, pres_id, "presenter.next_title")["text"] == "Untitled slide"
+
+        # Advance from Audience window -> BOTH advance once to slide 3 (next shows End of presentation).
+        w.control(f"focus-window {aud_id}")
+        w.key("right")
+        await_pred(lambda: win_one(agent, aud_id, PRESENT_TITLE_ROLE)["text"] == "Untitled slide", "audience on slide 3")
+        await_pred(lambda: win_one(agent, pres_id, "presenter.position")["text"] == "3 of 3", "presenter on slide 3")
+        assert win_one(agent, pres_id, "presenter.next_end")["text"] == "End of presentation"
+
+        # Black screen from Audience window (B), then unblank from Presenter button.
+        w.key("b")
+        await_pred(lambda: len(win_any(agent, aud_id, "present.blank")) == 1, "audience blanked")
+        await_pred(lambda: "Black" in win_one(agent, pres_id, "presenter.current_label")["text"], "presenter shows blank indicator")
+        w.control(f"focus-window {pres_id}")
+        w.click(*middle(win_one(agent, pres_id, "presenter.black")))
+        await_pred(lambda: len(win_any(agent, aud_id, "present.blank")) == 0, "audience unblanked")
+
+        # Number + Enter jump from Presenter window (1 + Enter -> slide 1 in both).
+        w.key("1")
+        w.key("enter")
+        await_pred(lambda: win_one(agent, aud_id, PRESENT_TITLE_ROLE)["text"] == SLIDE_A, "audience jumped to slide 1")
+        await_pred(lambda: win_one(agent, pres_id, "presenter.position")["text"] == "1 of 3", "presenter jumped to slide 1")
+
+        # Escape from Audience window closes BOTH show windows and returns to editor on slide 1.
+        w.control(f"focus-window {aud_id}")
+        w.key("escape")
+        wins_after = await_windows(agent, 1)
+        assert wins_after["windows"][0]["id"] == editor_id
+        assert wins_after["active_window"] == editor_id
+        await_pred(lambda: agent.one(HEADLINE_ROLE)["text"] == SLIDE_A, "editor on slide 1")
+        assert agent.status() == status_before
+
+        # --- Display disconnect during show (audience window closes mid-show) ---
+        w.key("f5")
+        wins_disc = await_windows(agent, 3)
+        by_title2 = {win["title"]: win["id"] for win in wins_disc["windows"]}
+        aud2_id = by_title2["VisiDeck — Slide Show"]
+        pres2_id = by_title2["VisiDeck — Presenter View"]
+        w.key("space")
+        await_pred(lambda: win_one(agent, pres2_id, "presenter.position")["text"] == "2 of 3", "slide 2 before disconnect")
+        w.control(f"close-window {aud2_id}")
+        wins_rem = await_windows(agent, 2)
+        assert wins_rem["active_window"] == pres2_id, wins_rem
+        await_pred(lambda: win_one(agent, pres2_id, "presenter.position")["text"] == "2 of 3", "kept slide 2 after disconnect")
+        assert win_one(agent, pres2_id, "presenter.swap_view")["text"] == "Audience View"
+        # Surviving window swaps cleanly to Audience View and back with P, then Escape exits to slide 2.
+        w.key("p")
+        await_pred(lambda: win_one(agent, pres2_id, PRESENT_TITLE_ROLE)["text"] == SLIDE_B, "swapped to audience view")
+        w.key("p")
+        await_pred(lambda: win_one(agent, pres2_id, "presenter.current_title")["text"] == SLIDE_B, "swapped back to presenter view")
+        w.key("escape")
+        await_windows(agent, 1)
+        await_pred(lambda: agent.one(HEADLINE_ROLE)["text"] == SLIDE_B, "editor on slide 2 after disconnect show")
+
+        # Also test display-count drop detected on the 1s presenter tick.
+        w.key("f5")
+        wins_tick = await_windows(agent, 3)
+        by_title3 = {win["title"]: win["id"] for win in wins_tick["windows"]}
+        pres3_id = by_title3["VisiDeck — Presenter View"]
+        w.key("space")
+        await_pred(lambda: win_one(agent, pres3_id, "presenter.position")["text"] == "2 of 3", "slide 2 before display-count drop")
+        displays_file.write_text("1\n", encoding="utf-8")
+        raw_win(agent, "clock-advance", pres3_id, ms=1000)
+        wins_after_drop = await_windows(agent, 2)
+        assert wins_after_drop["active_window"] == pres3_id, wins_after_drop
+        await_pred(lambda: win_one(agent, pres3_id, "presenter.position")["text"] == "2 of 3", "kept slide 2 after display-count drop")
+        w.key("escape")
+        await_windows(agent, 1)
+        displays_file.write_text("2\n", encoding="utf-8")
+
+        # Turn off View > Use Presenter View with 2 displays -> Present stays single-window.
+        open_menu(w, agent, "View")
+        toggle_item = next(el for el in open_items(agent) if el["role"] == "view.use_presenter_view")
+        w.click(*middle(toggle_item))
+        w.settle()
+        w.key("f5")
+        await_pred(lambda: len(agent.any(PRESENT_TITLE_ROLE)) == 1, "single-window present when setting off")
+        assert len(raw_win(agent, "windows")["windows"]) == 1
+        w.key("escape")
+        await_pred(lambda: len(agent.any(HEADLINE_ROLE)) == 1, "returned to editor")
+        assert w.quit() == 0
+    finally:
+        w.close()
+
+    # --- Part 2: Single display -> audience view by default, P swaps to presenter view & back ---
+    w1 = Window(binary, sock, capture_dir, displays=1)
+    try:
+        agent1 = Agent(client, sock)
+        w1.key("f5")
+        await_pred(lambda: len(agent1.any(PRESENT_TITLE_ROLE)) == 1, "single-display audience view")
+        assert len(raw_win(agent1, "windows")["windows"]) == 1
+        w1.key("p")
+        await_pred(lambda: len(agent1.any("presenter.current_title")) == 1, "swapped to single-display presenter view")
+        assert agent1.one("presenter.next_title")["text"] == SLIDE_B
+        assert agent1.one("presenter.swap_view")["text"] == "Audience View"
+        w1.click(*middle(agent1.one("presenter.swap_view")))
+        await_pred(lambda: len(agent1.any(PRESENT_TITLE_ROLE)) == 1, "button swapped back to audience view")
+        w1.key("escape")
+        await_pred(lambda: len(agent1.any(HEADLINE_ROLE)) == 1, "exited single-display show")
+        assert w1.quit() == 0
+    finally:
+        w1.close()
+
+    print("[presenter view] two-window audience+presenter sync, driven-clock timer pause/resume/reset, notes sizing, blank/jump/Esc from either window, display disconnect fallback, View > Use Presenter View, and single-display P swap passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -11721,6 +11971,7 @@ def main() -> int:
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         check_find_and_replace(binary, client, sock, capture_dir, tmp)
         check_grid_and_guides(binary, client, sock, capture_dir, tmp)
+        check_presenter_view(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
