@@ -225,6 +225,7 @@ anything to undo.
 | Slide | Duplicate | `deck.duplicate_slide` | fewer than 200 slides |
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
+| Insert | Symbol… | `insert.symbol` | a text field (title, body, text box or speaker notes) has caret focus |
 
 Save, Undo, Add Slide and Present are also on the toolbar. Present mode hides the editor menus.
 
@@ -511,6 +512,37 @@ driver activations).
     - Text (selection or text object) → graphic shape: applies the text's
       effective colour as the fill of a rectangle or ellipse, or the outline of
       a line.
+
+### Insert Symbol
+
+**Insert > Symbol…** (`insert.symbol`, also in the command palette) opens a
+modal symbol picker when a text field — a slide title, body, empty placeholder,
+independent text box, or speaker notes — has caret focus. Without an active
+caret, the command is disabled and the command palette explains why.
+
+- **Search and categories.** Type in the search field to filter by Unicode name
+  (such as `arrow`, `euro`, `degree`, or `alpha`), category, or code point
+  (`U+2192` / `2192`). Category tabs filter across Arrows, Currency, Maths,
+  Greek, Latin accented letters, Punctuation, Shapes/bullets, and Fractions.
+  The footer shows the selected symbol's glyph, Unicode name, and code point.
+- **Recently used.** Up to 20 recently inserted symbols appear first in a
+  **Recently used** row and persist in `$XDG_CONFIG_HOME/visideck/recent_symbols.txt`
+  (normally `~/.config/visideck/recent_symbols.txt`).
+- **Keyboard navigation.** Opening the picker focuses the search field so
+  typing filters immediately and **Enter** inserts the selected match. **Tab**
+  steps through the category bar (**Left**/**Right** arrows), the symbol grid
+  (**Left**/**Right**/**Up**/**Down**/**Home**/**End**/**Page Up**/**Page Down**,
+  **Enter** to insert), **Insert**, and **Cancel**. **Escape** from any button
+  or the grid closes the picker without changing the deck and restores the
+  previous text selection.
+- **Insertion and undo.** Inserting replaces any selection at the caret,
+  inherits the caret position's formatting (or pending typing style), and
+  commits as one undo step (`Ctrl+Z`).
+- **Font fallback.** Characters absent from the active font fall back through
+  Dagda's system font fallback chain in both the editor and Present. PDF export
+  embeds subsetted TrueType fallback fonts (checking standard symbol/math faces
+  and querying fontconfig on Linux for any remaining glyphs) so inserted
+  symbols print cleanly; PPTX keeps the UTF-8 character as text.
 
 ## Build and test
 
