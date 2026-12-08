@@ -172,6 +172,7 @@ Change :: struct {
 	move: Slide_Move,
 	format: Formatting,
 	layout: Layout_Change,
+	slide_hidden: Slide_Hidden_Change,
 	theme: Theme_Change,
 	font: [2]u8,
 	shape: Shape_Change,
@@ -198,6 +199,7 @@ Redo_Entry :: struct {
 	move: Slide_Move,
 	format: Formatting,
 	layout: Layout_Change,
+	slide_hidden: Slide_Hidden_Change,
 	theme: Theme_Change,
 	font: [2]u8,
 	expected_slide: Slide_State,
@@ -247,6 +249,7 @@ Change_Kind :: enum {
 	Shape_Edit,
 	Layer_Edit, Box_Size,
 	Layout,
+	Slide_Hidden,
 	Theme, Default_Font, Group,
 }
 
@@ -1547,6 +1550,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if change.kind == .Default_Font { return replay_font(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
+	if change.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, true) }
 	if change.kind == .Box_Size { return replay_box_size(deck, index, actor, true) }
 	if change.kind == .Layer_Edit { return replay_layer(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
@@ -1649,6 +1653,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Default_Font { return replay_font(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
+	if entry.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, false) }
 	if entry.kind == .Box_Size { return replay_box_size(deck, index, actor, false) }
 	if entry.kind == .Layer_Edit { return replay_layer(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }
