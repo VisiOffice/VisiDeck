@@ -339,6 +339,39 @@ A driver's activation runs the command and nothing else: it does not open,
 close or move the person's menu, and it cannot hide the toolbar or start,
 move or end a presentation, which are the person's view and not the deck.
 
+### Layouts and placeholders
+
+**Slide > Layout ▸** (and the slide canvas menu's Layout ▸) lists the deck's
+own layouts, in the order its master holds them, with the slide's layout
+checked; up to twelve are listed. A new deck has seven: Title and Content,
+Title Slide, Section Header, Blank, Title Only, Two Content and Comparison. A
+deck saved by an earlier VisiDeck keeps the four it had. Each item's role is
+`layout.title_content`, `layout.title_slide`, `layout.section_header`,
+`layout.blank`, `layout.title_only`, `layout.two_content`, `layout.comparison`
+or `layout.picture_caption` for the first layout of that kind, and
+`layout.choice_N` (its place in the list) for any other.
+
+Choosing a layout keeps the slide's content, in one undo step. The title goes
+to the layout's title and the body to its first body, subtitle or content
+placeholder; every other placeholder goes to the layout placeholder with the
+same type and index, or failing that to one of the same kind (body, subtitle
+and content count as one kind), those with text first. A matched placeholder
+moves to where the layout puts it unless it is locked. One the layout has no
+place for stays where it is if it has text, a picture or a lock, and goes
+otherwise. Each layout placeholder left over arrives as a new, empty
+placeholder. Undo puts back the old layout, and redo the same placeholders
+with the same IDs.
+
+A placeholder after the title and body (role `slide.placeholder`, named in the
+Selection Pane by its type and index, such as "Body 2") edits, formats, moves,
+resizes, locks, restacks and undoes like a text box, with the size its layout
+gives its text, and shows "Click to add text" while empty. Thumbnails
+(`thumbnail.placeholder`), Present (`present.placeholder`), PNG and PDF export
+draw it, PPTX export writes it as a placeholder of its type and index, and PPTX
+import keeps the text of every title, body, subtitle and content placeholder
+on a slide. A driver can `replace_text`, `set_rect`, `restack` and apply the
+character and paragraph formatting edits to it.
+
 ### Rail and Slide Sorter menus
 
 Every visible slide thumbnail in the side rail and every tile in the Slide
@@ -371,7 +404,7 @@ person's selection (unless the selected slide itself is deleted or cut).
 | Duplicate Slide | inserts a copy right after this slide in one undo step; local activation selects it | fewer than 200 slides |
 | Delete Slide | removes this slide in one undo step | more than one slide |
 | Layout ▸ | applies the chosen layout preset to this slide in one undo step | no modal prompt or file dialog |
-| Reset Slide | restores this slide's title and body geometry to its preset in one undo step | no modal prompt or file dialog |
+| Reset Slide | puts every unlocked placeholder back where the slide's layout has it, clears their text-body overrides and shows the master's graphics again, in one undo step | no modal prompt or file dialog |
 | Hide Slide | hides this slide from Present and PDF export, or shows it again, in one undo step | no modal prompt or file dialog |
 | Move Up | moves this slide one place earlier in one undo step | not the first slide |
 | Move Down | moves this slide one place later in one undo step | not the last slide |
