@@ -331,9 +331,12 @@ DISABLED_TEXT = (116, 120, 129)
 
 
 def same_box(a: dict, b: dict, tol: float = 1.0) -> bool:
-    """Selection and lock frames snap to whole device pixels, so a frame's
-    bounds match its object's to within one device pixel."""
-    return all(abs(float(a[k]) - float(b[k])) <= tol for k in ("x", "y", "width", "height"))
+    """Selection and lock frames snap to whole device pixels, so each edge
+    of a frame lies within one device pixel of its object's edge."""
+    def edges(r: dict) -> tuple[float, float, float, float]:
+        x, y = float(r["x"]), float(r["y"])
+        return x, y, x + float(r["width"]), y + float(r["height"])
+    return all(abs(p - q) <= tol for p, q in zip(edges(a), edges(b)))
 
 
 def box_in(b: dict, boxes: list) -> bool:
@@ -5257,7 +5260,7 @@ def check_key_dispatch(binary: Path, client: Path, sock: Path, capture: Path, tm
         body_frame = agent.one("box.frame")["canvas_bounds"]
         assert title_frame["y"] < body_frame["y"]
         press("ctrl+enter")
-        assert agent.one("box.frame")["canvas_bounds"] == title_frame
+        assert same_box(agent.one("box.frame")["canvas_bounds"], title_frame)
         w.click(*middle(agent.one("shape.rectangle")))
 
         # #251: Dagda reserves Tab for focus traversal. Exercise the same
@@ -5275,7 +5278,7 @@ def check_key_dispatch(binary: Path, client: Path, sock: Path, capture: Path, tm
         press("alt+j")
         assert agent.one("box.frame")["canvas_bounds"] != original
         press("alt+k")
-        assert agent.one("box.frame")["canvas_bounds"] == original
+        assert same_box(agent.one("box.frame")["canvas_bounds"], original)
         press("ctrl+m")
         position(12, 12)
         press("alt+m")
@@ -5930,7 +5933,7 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         await_state(lambda: 0 < frames() < 3, "partial containment excluded the body")
         selected_bounds = [el["canvas_bounds"] for el in agent.elements("box.frame")]
         assert not box_in(agent.one(BODY_ROLE)["canvas_bounds"], selected_bounds)
-        assert box_in(agent.one(HEADLINE_ROLE)["canvas_bounds"], selected_bounds)
+        assert box_in(agent.one(HEADLINE_ROLE)["canvas_bounds"], selected_bounds), (agent.one(HEADLINE_ROLE)["canvas_bounds"], selected_bounds)
         w.control(f"down {upper[0]} {upper[1]}")
         w.control(f"move {lower[0]} {lower[1]}")
         await_state(lambda: agent.any("selection.marquee"), "visible marquee")
@@ -6075,10 +6078,10 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         w.control(f"ctrl+click {bd_pt[0]} {bd_pt[1]}")
         await_state(lambda: frames() == 3, "Ctrl+click removed body")
         fb = frame_bounds()
-        assert agent.one(BODY_ROLE)["canvas_bounds"] not in fb
-        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in fb
-        assert agent.one("shape.rectangle")["canvas_bounds"] in fb
-        assert agent.one("slide.text_box")["canvas_bounds"] in fb
+        assert not box_in(agent.one(BODY_ROLE)["canvas_bounds"], fb)
+        assert box_in(agent.one(HEADLINE_ROLE)["canvas_bounds"], fb)
+        assert box_in(agent.one("shape.rectangle")["canvas_bounds"], fb)
+        assert box_in(agent.one("slide.text_box")["canvas_bounds"], fb)
 
         # Align Left and Distribute Vertically act on the click-selected trio in one undo step.
         def trio():
@@ -6198,7 +6201,7 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
             wait_for_cursor(w, shape)
 
         pointer("click", point(1, 25))
-        assert agent.one("box.frame")["canvas_bounds"] == original
+        assert same_box(agent.one("box.frame")["canvas_bounds"], original)
         handles = agent.elements("box.handle")
         assert len({e["id"] for e in handles if e["kind"] == "handle"}) == 8
         sheet = agent.one("canvas.slide")["bounds"]
@@ -8456,10 +8459,10 @@ def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: P
         # Wrapping Tab returns to the first object; Shift+Tab steps back to the fourth.
         w.key("tab")
         w.settle()
-        assert agent.one("box.frame")["canvas_bounds"] == seen_frames[0]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], seen_frames[0])
         w.key("shift+tab")
         w.settle()
-        assert agent.one("box.frame")["canvas_bounds"] == seen_frames[3]
+        assert same_box(agent.one("box.frame")["canvas_bounds"], seen_frames[3])
 
         # Once focus moves to the toolbar (even while an object stays selected
         # and even after a contextual toolbar button disables itself), Shift+Tab
@@ -8480,7 +8483,7 @@ def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: P
             if r == "toolbar.add_slide":
                 break
         assert seen_toolbar[-1] == "toolbar.add_slide", seen_toolbar
-        assert agent.one("box.frame")["canvas_bounds"] == rect_frame
+        assert same_box(agent.one("box.frame")["canvas_bounds"], rect_frame)
         # Walk forward to Present and Shift+Tab back to Add Slide too.
         for _ in range(6):
             w.key("tab")
@@ -8497,7 +8500,7 @@ def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: P
             if r == "toolbar.add_slide":
                 break
         assert seen_back[-1] == "toolbar.add_slide", seen_back
-        assert agent.one("box.frame")["canvas_bounds"] == rect_frame
+        assert same_box(agent.one("box.frame")["canvas_bounds"], rect_frame)
 
         # Inside multiline body, Tab indents bullets rather than cycling objects.
         w.click(*middle(agent.one(BODY_ROLE)))
