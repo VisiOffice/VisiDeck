@@ -338,6 +338,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	}
 	append_line(&b, "F5 / Shift+F5", "Present from First / Current Slide")
 	append_line(&b, "B / W; Number, Enter", "Black / white; Jump to slide")
+	append_line(&b, "P", "Switch Presenter / Audience View (single display)")
 
 	strings.write_string(&b, "\nSlide Sorter:\n")
 	for bind in SORTER_KEY_BINDINGS {

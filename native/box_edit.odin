@@ -398,13 +398,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	}
 	if w.presenting {
 		if key == .Enter && mods == {} {
-			number := w.present.number
-			w.present.number = 0
-			if number > 0 && number <= w.doc.count {
-				w.present.slide = w.doc.order[number - 1]
-				w.present.at_end, w.present.blank = false, .None
-			}
-			return number != 0
+			return present_commit_number(w)
 		}
 		return present_key(data, key, mods, repeat)
 	}

@@ -492,7 +492,7 @@ file_attach_state: File_Attach
 file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	base := file_attach_state.canvas(user_data)
 	w := file_attach_state.window
-	w.file.menus_hidden = w.presenting || dialog_open(w)
+	w.file.menus_hidden = (w.presenting && w.present.in_editor_window) || dialog_open(w)
 	if !dialog_open(w) && file_message(w) == "" { return base }
 	n := copy(w.file.combined, base.elements)
 	n += file_prompt_elements(w, w.file.combined[n:])

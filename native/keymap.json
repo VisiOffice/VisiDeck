@@ -22,6 +22,7 @@
   {"keys": "f2", "action": "object.edit_text"},
   {"keys": "b", "action": "present.black"},
   {"keys": "w", "action": "present.white"},
+  {"keys": "p", "action": "present.swap_view"},
   {"keys": "enter", "action": "navigate.confirm"},
   {"keys": "f6", "action": "region.next"},
   {"keys": "shift-f6", "action": "region.previous"},

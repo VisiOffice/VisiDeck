@@ -28,6 +28,40 @@ canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) ->
 	return s
 }
 
+// set_styled_into projects deck formatting into an arbitrary window's styled
+// text tables (used by both the editor and multi-window Present views).
+set_styled_into :: proc(
+	doc: ^deck.Deck,
+	styled: []dagda.Styled_Text_Entry,
+	families: []sdlhost.Text_Family_Entry,
+	span_storage: [][dynamic]dagda.Text_Style_Span,
+	slot: int,
+	id: dagda.Object_Id,
+	f: deck.Formatting,
+	scale: f32,
+	override_size: f32 = 0,
+	length: int = 0,
+	keep_run_sizes := true,
+) {
+	if slot < 0 || slot >= len(styled) || slot >= len(families) || slot >= len(span_storage) {
+		return
+	}
+	spans := &span_storage[slot]
+	clear(spans)
+	if override_size > 0 && length > 0 {
+		append(spans, dagda.Text_Style_Span{0, length, {font_size = override_size}})
+	}
+	for run in f.runs {
+		st := canvas_character(run.style, scale, &doc.fonts)
+		if !keep_run_sizes {
+			st.font_size = nil
+		}
+		append(spans, dagda.Text_Style_Span{run.start, run.end, st})
+	}
+	families[slot] = {id = id, family = deck.font_name(&doc.fonts, doc.fonts.default_family)}
+	styled[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
+}
+
 // Each slot owns its projected spans for as long as the host borrows this frame.
 set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, scale:f32, size:f32=0, length:int=0) {
 	spans := &w.span_storage[slot]

@@ -25,6 +25,8 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 	host_args = make([dynamic]string, 0, len(args))
 	when TEST_ADD_SLIDE {
 		test_url_log_file = ""
+		test_displays_arg = ""
+		test_displays_file = ""
 	}
 	for i := 0; i < len(args); i += 1 {
 		value: ^string
@@ -40,6 +42,12 @@ parse_visideck_args :: proc(args: []string) -> (document, add_file, save_as_file
 			}
 			if args[i] == URL_LOG_FLAG {
 				value = &test_url_log_file
+			}
+			if args[i] == DISPLAYS_FLAG {
+				value = &test_displays_arg
+			}
+			if args[i] == DISPLAYS_FILE_FLAG {
+				value = &test_displays_file
 			}
 		}
 		if value == nil {
@@ -127,7 +135,7 @@ run :: proc() -> int {
 	}
 	if is_pptx(document) { window.saved_revision = 0 }
 	defer strings.builder_destroy(&window.bullet_edit_text)
-	defer bullet_layout_destroy(&window.present.bullets)
+	defer present_destroy(&window)
 	window_set_pdf_exporter(&window, export_pdf_document)
 	window_set_pptx_exporter(&window, export_pptx_document)
 	window_set_png_exporter(&window, export_slide_png_file)
@@ -150,6 +158,9 @@ run :: proc() -> int {
 		if test_url_log_file != "" {
 			window.help.open_url = log_test_url
 		}
+		if test_displays_arg != "" || test_displays_file != "" {
+			window.present.display_count_fn = test_display_count
+		}
 	}
 	if document != "" {
 		file_add_recent(&window, document)
@@ -162,7 +173,62 @@ run :: proc() -> int {
 			return run_with_add_trigger(app, opts, &window, add_file)
 		}
 	}
-	return sdlhost.run(app, opts)
+	return run_visideck_host(&window, app, opts)
+}
+
+Multi_Host_Context :: struct {
+	window: ^Window,
+	app:    sdlhost.App,
+	opts:   sdlhost.Run_Options,
+}
+
+// run_visideck_host runs VisiDeck on Dagda's multi-window host so Present can
+// open separate audience and presenter windows.
+//
+// Two Dagda v0.14.0 run_multi limitations require falling back to sdlhost.run:
+//   1. run_multi does not implement --snap, --tree, --final-frame, --script or
+//      --trace (needed by dagda verify and scripted runs).
+//   2. run_multi's multi_poll_control_stdin trims lines with strings.trim_space
+//      (deadlocking `text  ` and stripping trailing spaces from `text ...`),
+//      and multi_register_host_ops omits the `palette`/`palette-set` driver ops.
+//      So single-display --control-stdin test runs stay on sdlhost.run while
+//      real desktop runs (control_stdin == false) and multi-display test runs
+//      use sdlhost.run_multi.
+run_visideck_host :: proc(w: ^Window, app: sdlhost.App, opts: sdlhost.Run_Options) -> int {
+	if sdlhost.run_is_headless(opts) ||
+	   len(opts.script_path) > 0 ||
+	   len(opts.trace_path) > 0 ||
+	   len(opts.final_frame_dir) > 0 ||
+	   (opts.control_stdin && present_display_count(w) < 2) {
+		return sdlhost.run(app, opts)
+	}
+	ctx := Multi_Host_Context{
+		window = w,
+		app    = app,
+		opts   = opts,
+	}
+	mapp := sdlhost.Multi_App{
+		user_data          = &ctx,
+		last_window_policy = .Platform_Default,
+		on_start           = proc(ud: rawptr, session: ^sdlhost.Window_Session) -> bool {
+			c := (^Multi_Host_Context)(ud)
+			_ = present_display_count(c.window)
+			editor_app := c.app
+			if c.opts.width > 0 { editor_app.width = c.opts.width }
+			if c.opts.height > 0 { editor_app.height = c.opts.height }
+			id, _, ok := sdlhost.open_window(session, editor_app)
+			if !ok {
+				return false
+			}
+			c.window.editor_window_id = id
+			return true
+		},
+		on_window_closed   = proc(ud: rawptr, wid: sdlhost.Window_Id, remaining: int) {
+			c := (^Multi_Host_Context)(ud)
+			present_on_window_closed(c.window, sdlhost.current_window_session(), wid, remaining)
+		},
+	}
+	return sdlhost.run_multi(mapp, opts)
 }
 
 main :: proc() {

@@ -1,5 +1,7 @@
 // Present mode: the deck shown one slide at a time filling a 16:9 canvas,
-// with the editor's menus, toolbar and outline put away.
+// with the editor's menus, toolbar and outline put away, plus multi-window
+// Presenter View (audience window + presenter window with current slide,
+// next slide, speaker notes, elapsed timer and wall clock).
 //
 // A presentation starts on the first or selected slide and keeps its own place,
 // a slide ID, apart from the editor's selection. Forward past the last slide
@@ -28,18 +30,26 @@
 // centred grey text.
 package main
 
+import "core:c"
 import "core:fmt"
+import "core:strconv"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
+import sdl "vendor:sdl3"
 
 PRESENT_LABEL :: "Present"
 PRESENT_FIRST_LABEL :: "Present from First Slide"
+USE_PRESENTER_VIEW_LABEL :: "Use Presenter View"
 PREVIOUS_LABEL :: "Previous"
 NEXT_LABEL :: "Next"
 EXIT_LABEL :: "Exit"
 END_OF_SHOW_LABEL :: "End of slide show"
+END_OF_PRESENTATION_LABEL :: "End of presentation"
 END_POSITION_LABEL :: "End"
+
+ROLE_USE_PRESENTER_VIEW :: "view.use_presenter_view"
+ROLE_PRESENT_SWAP_VIEW :: "present.swap_view"
 
 ROLE_PRESENT_SLIDE :: "present.slide"
 ROLE_PRESENT_TITLE :: "present.title"
@@ -81,11 +91,58 @@ PRESENT_END_FONT_SIZE :: f32(28)
 
 PRESENT_END_COLOR :: dagda.Color{164, 170, 182, 255}
 
+PRESENTER_NOTES_MIN_PX :: f32(12)
+PRESENTER_NOTES_MAX_PX :: f32(40)
+PRESENTER_NOTES_DEFAULT_PX :: f32(18)
+PRESENTER_NOTES_STEP_PX :: f32(2)
+
 Present_Control :: enum {
 	Previous,
 	Next,
 	Exit,
 }
+
+Present_View :: enum {
+	Audience,
+	Presenter,
+}
+
+Presenter_Control :: enum {
+	Previous,
+	Next,
+	Black,
+	End_Show,
+	Timer_Pause,
+	Timer_Reset,
+	Notes_Smaller,
+	Notes_Larger,
+	Swap_View,
+}
+
+// Fixed view IDs for Presenter View elements when hosted inside the editor
+// window (single-display swap). In a dedicated presenter window, the window
+// uses its own clean ID namespace.
+PRES_ID_BG :: 0
+PRES_ID_TOPBAR :: 1
+PRES_ID_ELAPSED :: 2
+PRES_ID_CLOCK :: 3
+PRES_ID_POSITION :: 4
+PRES_ID_CURRENT_LABEL :: 5
+PRES_ID_CURRENT_BORDER :: 6
+PRES_ID_CURRENT_SHEET :: 7
+PRES_ID_CURRENT_TITLE :: 8
+PRES_ID_CURRENT_BODY :: 9
+PRES_ID_NEXT_LABEL :: 10
+PRES_ID_NEXT_BORDER :: 11
+PRES_ID_NEXT_SHEET :: 12
+PRES_ID_NEXT_TITLE :: 13
+PRES_ID_NEXT_BODY :: 14
+PRES_ID_NOTES_CARD :: 15
+PRES_ID_NOTES_LABEL :: 16
+PRES_ID_NOTES_SCROLL :: 17
+PRES_ID_NOTES_TEXT :: 18
+PRES_ID_CONTROLS_BASE :: 19
+PRESENTER_VIEW_ID_COUNT :: PRES_ID_CONTROLS_BASE + len(Presenter_Control)
 
 // The sheet, the title, the body, the position and the three controls.
 PRESENT_ELEMENT_COUNT :: 4 + len(Present_Control)
@@ -93,39 +150,289 @@ PRESENT_ELEMENT_COUNT :: 4 + len(Present_Control)
 Blank_Screen :: enum {None, Black, White}
 
 Presentation :: struct {
-	blank: Blank_Screen,
-	number: int,
+	blank:              Blank_Screen,
+	number:             int,
 	// The slide on screen. It is a slide ID, so it stays with its slide if
 	// the order changes while the deck is presented.
-	slide:            deck.Slide_Id,
+	slide:              deck.Slide_Id,
 	// True after stepping forward past the last slide ("End of slide show").
-	at_end:           bool,
+	at_end:             bool,
+	// True when the show runs inside the editor window (single-display mode);
+	// false when not presenting or when running in dedicated show windows.
+	in_editor_window:   bool,
+	// True when both dedicated audience and presenter windows are open.
+	two_window:         bool,
+	// Active view for single-window mode (or after audience display disconnect).
+	view:               Present_View,
+	// User preference for "Use Presenter View": nil means auto (enabled when
+	// two or more displays are connected).
+	use_presenter_pref: Maybe(bool),
+	// Cached display count so menus_sync never queries SDL per frame in the editor.
+	cached_displays:    int,
+	// Speaker notes text size in Presenter View (clamped 12..40 pt).
+	notes_font_px:      f32,
+	// Elapsed show timer state.
+	timer_running:      bool,
+	timer_paused:       bool,
+	timer_start_ms:     i64,
+	timer_accum_ms:     i64,
+	tick_timer:         sdlhost.Timer_Id,
+	last_shown_sec:     i64,
+	last_shown_min:     int,
+	// Dedicated multi-window show handles & state (nil when not in use).
+	closing_audience_id: sdlhost.Window_Id,
+	closing_presenter_id: sdlhost.Window_Id,
+	audience_id:        sdlhost.Window_Id,
+	presenter_id:       sdlhost.Window_Id,
+	audience:           ^Audience_Window_State,
+	presenter:          ^Presenter_Window_State,
 	// The presentation's elements, given IDs with the window's other view
 	// elements; see view_ids.
-	sheet_id:         dagda.Object_Id,
-	title_id:         dagda.Object_Id,
-	position_id:      dagda.Object_Id,
-	control_ids:      [Present_Control]dagda.Object_Id,
-	body_id:          dagda.Object_Id,
-	position_buf:     [32]u8,
-	bullets:          Bullet_Layout,
+	sheet_id:           dagda.Object_Id,
+	title_id:           dagda.Object_Id,
+	position_id:        dagda.Object_Id,
+	control_ids:        [Present_Control]dagda.Object_Id,
+	body_id:            dagda.Object_Id,
+	presenter_ids:      [PRESENTER_VIEW_ID_COUNT]dagda.Object_Id,
+	position_buf:       [32]u8,
+	elapsed_buf:        [32]u8,
+	clock_buf:          [16]u8,
+	notes_scroll_child: [1]dagda.Object_Id,
+	bullets:            Bullet_Layout,
+	next_bullets:       Bullet_Layout,
 	// The window's actual fullscreen state, from App.on_fullscreen.
-	fullscreen:       bool,
+	fullscreen:         bool,
 	// Fullscreen auto-hide control bar state.
-	controls_shown:   bool,
-	controls_hide_at: i64,
-	hide_timer: sdlhost.Timer_Id,
+	controls_shown:     bool,
+	controls_hide_at:   i64,
+	hide_timer:         sdlhost.Timer_Id,
 	// Optional monotonic millisecond clock for deterministic unit tests;
 	// nil uses the host clock.
-	clock:            proc() -> i64,
+	clock:              proc() -> i64,
+	// Optional display count provider for tests; nil queries SDL displays.
+	display_count_fn:   proc() -> int,
+	// Optional local wall clock provider for tests; nil queries SDL time.
+	wall_clock_fn:      proc() -> (hour, minute: int, ok: bool),
 	// Per-ID styles borrowed by sdlhost.App.label_styles; refreshed in
 	// present_canvas on every Present rebuild.
-	label_styles:     [2]dagda.Label_Style_Entry,
+	label_styles:       [2]dagda.Label_Style_Entry,
+}
+
+present_destroy :: proc(w: ^Window) {
+	present_free_show_windows(w)
+	bullet_layout_destroy(&w.present.bullets)
+	bullet_layout_destroy(&w.present.next_bullets)
 }
 
 present_now_ms :: proc(w: ^Window) -> i64 {
 	if w.present.clock != nil { return w.present.clock() }
 	return i64(sdlhost.host_now_ms())
+}
+
+// present_display_count queries how many displays are currently connected
+// and updates cached_displays. Called on startup, Present entry, toggle,
+// and on the 1-second presenter tick — never per editor frame.
+present_display_count :: proc(w: ^Window) -> int {
+	n := 1
+	if w.present.display_count_fn != nil {
+		n = max(1, w.present.display_count_fn())
+	} else if sdlhost.current_window_session() != nil {
+		count: c.int
+		displays := sdl.GetDisplays(&count)
+		if displays != nil {
+			sdl.free(displays)
+		}
+		n = max(1, int(count))
+	}
+	w.present.cached_displays = n
+	return n
+}
+
+// present_use_presenter_view reports the effective "Use Presenter View" setting.
+// Defaults to true when two or more displays are connected, false on one display,
+// unless the person toggled View > Use Presenter View.
+present_use_presenter_view :: proc(w: ^Window) -> bool {
+	if pref, explicit := w.present.use_presenter_pref.?; explicit {
+		return pref
+	}
+	return present_display_count(w) >= 2
+}
+
+// present_use_presenter_view_cached reads the effective setting without calling
+// into SDL, safe for per-frame menu sync in the editor.
+present_use_presenter_view_cached :: proc(w: ^Window) -> bool {
+	if pref, explicit := w.present.use_presenter_pref.?; explicit {
+		return pref
+	}
+	if w.present.cached_displays > 0 {
+		return w.present.cached_displays >= 2
+	}
+	if w.present.display_count_fn != nil {
+		return present_display_count(w) >= 2
+	}
+	return false
+}
+
+present_toggle_use_presenter_view :: proc(w: ^Window) -> bool {
+	w.present.use_presenter_pref = !present_use_presenter_view(w)
+	return true
+}
+
+present_wall_clock :: proc(w: ^Window) -> (hour, minute: int, ok: bool) {
+	if w.present.wall_clock_fn != nil {
+		return w.present.wall_clock_fn()
+	}
+	ticks: sdl.Time
+	if !sdl.GetCurrentTime(&ticks) {
+		return 0, 0, false
+	}
+	dt: sdl.DateTime
+	if !sdl.TimeToDateTime(ticks, &dt, true) {
+		return 0, 0, false
+	}
+	return int(dt.hour), int(dt.minute), true
+}
+
+// --- Show elapsed timer (driven by Dagda's host clock / set_interval) ---
+
+present_timer_start :: proc(w: ^Window) {
+	w.present.timer_accum_ms = 0
+	w.present.timer_start_ms = present_now_ms(w)
+	w.present.timer_paused = false
+	w.present.timer_running = true
+	w.present.last_shown_sec = -1
+	w.present.last_shown_min = -1
+}
+
+present_elapsed_ms :: proc(w: ^Window) -> i64 {
+	if !w.presenting {
+		return 0
+	}
+	total := w.present.timer_accum_ms
+	if w.present.timer_running && !w.present.timer_paused {
+		now := present_now_ms(w)
+		if now > w.present.timer_start_ms {
+			total += now - w.present.timer_start_ms
+		}
+	}
+	return max(i64(0), total)
+}
+
+present_timer_toggle_pause :: proc(w: ^Window) -> bool {
+	if !w.presenting {
+		return false
+	}
+	if !w.present.timer_paused {
+		w.present.timer_accum_ms = present_elapsed_ms(w)
+		w.present.timer_paused = true
+		w.present.timer_running = false
+	} else {
+		w.present.timer_start_ms = present_now_ms(w)
+		w.present.timer_paused = false
+		w.present.timer_running = true
+	}
+	present_notify_siblings(w)
+	return true
+}
+
+present_timer_reset :: proc(w: ^Window) -> bool {
+	if !w.presenting {
+		return false
+	}
+	w.present.timer_accum_ms = 0
+	w.present.timer_start_ms = present_now_ms(w)
+	w.present.last_shown_sec = -1
+	present_notify_siblings(w)
+	return true
+}
+
+present_format_elapsed :: proc(ms: i64, buf: []u8) -> string {
+	total_sec := max(i64(0), ms / 1000)
+	hours := total_sec / 3600
+	mins := (total_sec % 3600) / 60
+	secs := total_sec % 60
+	return fmt.bprintf(buf, "%02d:%02d:%02d", hours, mins, secs)
+}
+
+present_format_clock :: proc(hour, minute: int, ok: bool, buf: []u8) -> string {
+	if !ok {
+		return "--:--"
+	}
+	return fmt.bprintf(buf, "%02d:%02d", clamp(hour, 0, 23), clamp(minute, 0, 59))
+}
+
+present_notes_font_px :: proc(w: ^Window) -> f32 {
+	if w.present.notes_font_px < PRESENTER_NOTES_MIN_PX {
+		w.present.notes_font_px = PRESENTER_NOTES_DEFAULT_PX
+	}
+	return clamp(w.present.notes_font_px, PRESENTER_NOTES_MIN_PX, PRESENTER_NOTES_MAX_PX)
+}
+
+present_notes_smaller :: proc(w: ^Window) -> bool {
+	if !w.presenting { return false }
+	cur := present_notes_font_px(w)
+	next := max(PRESENTER_NOTES_MIN_PX, cur - PRESENTER_NOTES_STEP_PX)
+	if next == cur { return false }
+	w.present.notes_font_px = next
+	return true
+}
+
+present_notes_larger :: proc(w: ^Window) -> bool {
+	if !w.presenting { return false }
+	cur := present_notes_font_px(w)
+	next := min(PRESENTER_NOTES_MAX_PX, cur + PRESENTER_NOTES_STEP_PX)
+	if next == cur { return false }
+	w.present.notes_font_px = next
+	return true
+}
+
+// present_tick_check reports whether the presenter display should redraw on
+// this 1-second timer tick (at most once a second when elapsed seconds or
+// local clock minute changes, or if a display disconnect occurred).
+present_tick_check :: proc(w: ^Window) -> bool {
+	if !w.presenting {
+		return false
+	}
+	if w.present.two_window && present_display_count(w) < 2 {
+		present_handle_display_removed(w)
+		return true
+	}
+	sec := present_elapsed_ms(w) / 1000
+	h, m, ok := present_wall_clock(w)
+	min_key := ok ? (h * 60 + m) : -2
+	changed := sec != w.present.last_shown_sec || min_key != w.present.last_shown_min
+	if changed {
+		w.present.last_shown_sec = sec
+		w.present.last_shown_min = min_key
+	}
+	return changed
+}
+
+present_single_tick_fired :: proc(data: rawptr, id: sdlhost.Timer_Id) -> bool {
+	w := (^Window)(data)
+	if w.present.tick_timer != id {
+		return false
+	}
+	if !w.presenting || !w.present.in_editor_window || w.present.view != .Presenter {
+		sdlhost.cancel_timer(id)
+		w.present.tick_timer = 0
+		return false
+	}
+	return present_tick_check(w)
+}
+
+present_single_tick_start :: proc(w: ^Window) {
+	if w.present.clock != nil || w.present.tick_timer != 0 {
+		return
+	}
+	w.present.tick_timer = sdlhost.set_interval(1000, present_single_tick_fired, w)
+}
+
+present_single_tick_stop :: proc(w: ^Window) {
+	if w.present.tick_timer != 0 {
+		sdlhost.cancel_timer(w.present.tick_timer)
+		w.present.tick_timer = 0
+	}
 }
 
 present_timer_fired :: proc(data: rawptr, id: sdlhost.Timer_Id) -> bool {
@@ -157,7 +464,7 @@ present_show_controls :: proc(w: ^Window) {
 }
 
 present_controls_visible :: proc(w: ^Window) -> bool {
-	if !w.presenting {
+	if !w.presenting || !w.present.in_editor_window || w.present.view != .Audience {
 		return false
 	}
 	if !w.present.fullscreen {
@@ -179,7 +486,7 @@ present_controls_visible :: proc(w: ^Window) -> bool {
 // reports no target and zero point, so it does not wake the bar.
 present_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	w := (^Window)(user_data)
-	if !w.presenting || !w.present.fullscreen {
+	if !w.presenting || !w.present.in_editor_window || w.present.view != .Audience || !w.present.fullscreen {
 		return
 	}
 	if !ev.has_target && ev.point == {} {
@@ -193,7 +500,7 @@ present_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 // or after leaving Present (or full screen).
 present_pointer_shape :: proc(user_data: rawptr, _: sdlhost.Hover_Event) -> sdlhost.Pointer_Shape {
 	w := (^Window)(user_data)
-	if w.presenting && w.present.fullscreen && !present_controls_visible(w) {
+	if w.presenting && w.present.in_editor_window && w.present.view == .Audience && w.present.fullscreen && !present_controls_visible(w) {
 		return .Hidden
 	}
 	return .Auto
@@ -216,8 +523,44 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
+	if w.present.notes_font_px < PRESENTER_NOTES_MIN_PX {
+		w.present.notes_font_px = PRESENTER_NOTES_DEFAULT_PX
+	}
 	for &style in w.label_styles { style = {} }
 	present_timer_cancel(w)
+	present_single_tick_stop(w)
+	present_timer_start(w)
+
+	displays := present_display_count(w)
+	want_presenter := present_use_presenter_view(w)
+	if displays >= 2 && want_presenter {
+		if sess := sdlhost.current_window_session(); sess != nil {
+			w.present.in_editor_window = false
+			w.present.two_window = true
+			w.present.view = .Presenter
+			if present_open_two_windows(w, sess) {
+				return true
+			}
+			// Fallback to single-window if opening windows failed.
+		} else {
+			// Headless unit test without a Window_Session: still record
+			// two-window show state so unit tests can exercise it directly.
+			w.present.in_editor_window = false
+			w.present.two_window = true
+			w.present.view = .Presenter
+			return true
+		}
+	}
+
+	// Single-display mode (or "Use Presenter View" turned off).
+	w.present.in_editor_window = true
+	w.present.two_window = false
+	if displays < 2 && want_presenter {
+		w.present.view = .Presenter
+		present_single_tick_start(w)
+	} else {
+		w.present.view = .Audience
+	}
 	present_request_fullscreen(w, true)
 	return true
 }
@@ -230,19 +573,172 @@ present_exit :: proc(w: ^Window) -> bool {
 	if !w.presenting {
 		return false
 	}
+	was_in_editor := w.present.in_editor_window
 	if _, _, found := slide_position(w, w.present.slide); found {
 		w.selected = w.present.slide
 	}
 	w.presenting = false
+	w.present.in_editor_window = false
+	w.present.two_window = false
+	w.present.view = .Audience
 	w.present.slide = 0
 	w.present.at_end = false
+	w.present.blank = .None
+	w.present.number = 0
+	w.present.timer_running = false
+	w.present.timer_paused = false
 	w.present.controls_shown = false
 	w.present.controls_hide_at = 0
 	w.present.label_styles = {}
 	for &style in w.label_styles { style = {} }
 	present_timer_cancel(w)
-	present_request_fullscreen(w, false)
+	present_single_tick_stop(w)
+	if was_in_editor {
+		present_request_fullscreen(w, false)
+	} else {
+		sess := sdlhost.current_window_session()
+		present_close_show_windows(w, sess)
+		if sess != nil && w.editor_window_id != 0 {
+			_ = sdlhost.focus_window(sess, w.editor_window_id)
+		}
+		if w.file.handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.file.handle)
+		}
+	}
 	return true
+}
+
+// present_swap_view switches a single-display show between Audience View and
+// Presenter View. No-op when not presenting or while two windows are open.
+present_swap_view :: proc(w: ^Window) -> bool {
+	if !w.presenting || w.present.two_window {
+		return false
+	}
+	if w.present.view == .Audience {
+		w.present.view = .Presenter
+		if w.present.in_editor_window {
+			present_timer_cancel(w)
+			present_single_tick_start(w)
+		}
+	} else {
+		w.present.view = .Audience
+		if w.present.in_editor_window {
+			present_single_tick_stop(w)
+		}
+	}
+	w.present.last_shown_sec = -1
+	w.present.last_shown_min = -1
+	return true
+}
+
+// present_handle_display_removed transitions a running two-window show cleanly
+// into a single-display show on the remaining window without losing slide
+// position, elapsed time, or blank state.
+present_handle_display_removed :: proc(w: ^Window) -> bool {
+	if !w.presenting || !w.present.two_window {
+		return false
+	}
+	w.present.two_window = false
+	w.present.view = .Presenter
+	sess := sdlhost.current_window_session()
+	if sess != nil && w.present.audience_id != 0 {
+		aud_id := w.present.audience_id
+		w.present.audience_id = 0
+		w.present.closing_audience_id = aud_id
+		_ = sdlhost.close_window(sess, aud_id, force = true)
+	} else {
+		w.present.audience_id = 0
+		if w.present.audience != nil {
+			audience_window_destroy(w.present.audience)
+			w.present.audience = nil
+		}
+	}
+	if sess != nil && w.present.presenter_id != 0 {
+		_ = sdlhost.focus_window(sess, w.present.presenter_id)
+		if w.present.presenter != nil && w.present.presenter.rebuild_handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.present.presenter.rebuild_handle)
+		}
+	}
+	return true
+}
+
+present_handle_audience_closed :: proc(w: ^Window, session: ^sdlhost.Window_Session) {
+	w.present.audience_id = 0
+	if w.present.audience != nil {
+		audience_window_destroy(w.present.audience)
+		w.present.audience = nil
+	}
+	if !w.presenting {
+		return
+	}
+	w.present.two_window = false
+	w.present.view = .Presenter
+	if session != nil && w.present.presenter_id != 0 {
+		_ = sdlhost.focus_window(session, w.present.presenter_id)
+		if w.present.presenter != nil && w.present.presenter.rebuild_handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.present.presenter.rebuild_handle)
+		}
+	}
+}
+
+present_on_window_closed :: proc(w: ^Window, session: ^sdlhost.Window_Session, wid: sdlhost.Window_Id, remaining: int) {
+	_ = remaining
+	if wid == w.editor_window_id {
+		w.editor_window_id = 0
+		if w.presenting && !w.present.in_editor_window {
+			w.presenting = false
+			w.present.two_window = false
+			present_close_show_windows(w, session)
+		}
+		return
+	}
+	if wid != 0 && wid == w.present.closing_audience_id {
+		w.present.closing_audience_id = 0
+		if w.present.audience != nil {
+			audience_window_destroy(w.present.audience)
+			w.present.audience = nil
+		}
+		return
+	}
+	if wid != 0 && wid == w.present.closing_presenter_id {
+		w.present.closing_presenter_id = 0
+		if w.present.presenter != nil {
+			presenter_window_destroy(w.present.presenter)
+			w.present.presenter = nil
+		}
+		return
+	}
+	if wid == w.present.audience_id {
+		present_handle_audience_closed(w, session)
+		return
+	}
+	if wid == w.present.presenter_id {
+		w.present.presenter_id = 0
+		if w.present.presenter != nil {
+			presenter_window_destroy(w.present.presenter)
+			w.present.presenter = nil
+		}
+		if w.presenting {
+			_ = present_exit(w)
+		}
+	}
+}
+
+present_notify_siblings :: proc(w: ^Window) {
+	if !w.presenting || w.present.in_editor_window {
+		return
+	}
+	cur := sdlhost.current_window_id()
+	if w.present.audience != nil && w.present.audience_id != 0 && w.present.audience_id != cur {
+		if w.present.audience.rebuild_handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.present.audience.rebuild_handle)
+		}
+	}
+	if w.present.presenter != nil && w.present.presenter_id != 0 && w.present.presenter_id != cur {
+		if w.present.presenter.rebuild_handle.id != 0 {
+			_ = sdlhost.request_rebuild(w.present.presenter.rebuild_handle)
+		}
+	}
 }
 
 // Present asks for borderless fullscreen on the window's current display
@@ -292,6 +788,46 @@ present_first_shown :: proc(doc: ^deck.Deck) -> (slide: deck.Slide_Id, ok: bool)
 	return order[at], true
 }
 
+present_toggle_blank :: proc(w: ^Window, blank: Blank_Screen) -> bool {
+	if !w.presenting {
+		return false
+	}
+	w.present.blank = w.present.blank == blank ? .None : blank
+	w.present.number = 0
+	present_notify_siblings(w)
+	return true
+}
+
+present_push_digit :: proc(w: ^Window, arg: string) -> bool {
+	if !w.presenting {
+		return false
+	}
+	digit, ok := strconv.parse_int(arg)
+	if !ok || len(arg) != 1 || digit < 0 || digit > 9 {
+		return false
+	}
+	w.present.number = min(deck.MAX_SLIDES + 1, 10 * w.present.number + digit)
+	present_notify_siblings(w)
+	return true
+}
+
+present_commit_number :: proc(w: ^Window) -> bool {
+	if !w.presenting {
+		return false
+	}
+	number := w.present.number
+	w.present.number = 0
+	if number > 0 && number <= w.doc.count {
+		w.present.slide = w.doc.order[number - 1]
+		w.present.at_end, w.present.blank = false, .None
+	}
+	if number != 0 {
+		present_notify_siblings(w)
+		return true
+	}
+	return false
+}
+
 // present_jump moves the presentation to the first (to_end = false) or
 // last shown slide.
 present_jump :: proc(w: ^Window, to_end: bool) -> bool {
@@ -309,6 +845,7 @@ present_jump :: proc(w: ^Window, to_end: bool) -> bool {
 	order, _ := deck.slide_order(w.doc)
 	w.present.slide = order[to]
 	w.present.at_end = false
+	present_notify_siblings(w)
 	return true
 }
 
@@ -323,6 +860,25 @@ present_place :: proc(w: ^Window) -> (index: int, count: int) {
 		index = 0
 	}
 	return
+}
+
+// present_next_slide returns the slide Next shows after the current one:
+// the next slide that is not hidden. has_next is false when Next ends the
+// show.
+present_next_slide :: proc(w: ^Window) -> (slide: deck.Slide_Id, has_next: bool) {
+	if !w.presenting || w.present.at_end {
+		return 0, false
+	}
+	index, count := present_place(w)
+	if count == 0 {
+		return 0, false
+	}
+	to, found := present_shown(w.doc, index + 1, 1)
+	if !found {
+		return 0, false
+	}
+	order, _ := deck.slide_order(w.doc)
+	return order[to], true
 }
 
 present_control_available :: proc(w: ^Window, control: Present_Control) -> bool {
@@ -365,6 +921,7 @@ present_step :: proc(w: ^Window, step: int) -> bool {
 			}
 			w.present.at_end = false
 			w.present.slide = order[last]
+			present_notify_siblings(w)
 			return true
 		}
 		return false
@@ -378,9 +935,11 @@ present_step :: proc(w: ^Window, step: int) -> bool {
 			return false
 		}
 		w.present.at_end = true
+		present_notify_siblings(w)
 		return true
 	}
 	w.present.slide = order[to]
+	present_notify_siblings(w)
 	return true
 }
 
@@ -407,10 +966,56 @@ present_key :: proc(user_data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods,
 	return false
 }
 
-// present_action handles Previous, Next and Exit. Like the toolbar, the
-// presentation is the person's view: a driver's activation changes
-// nothing. handled is false for any other ID.
+// present_handle_action is the shared show action dispatcher used by the
+// editor window (single-display Present), the dedicated audience window, and
+// the dedicated presenter window so every show shortcut acts once on both.
+present_handle_action :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
+	if !w.presenting || inv.origin == .Driver {
+		return false
+	}
+	switch inv.name {
+	case "navigate.left":
+		return !inv.repeat && present_step(w, -1)
+	case "navigate.right":
+		return !inv.repeat && present_step(w, +1)
+	case "navigate.page_up":
+		return !inv.repeat && present_step(w, -1)
+	case "navigate.page_down":
+		return !inv.repeat && present_step(w, +1)
+	case "navigate.advance":
+		return !inv.repeat && present_step(w, +1)
+	case "navigate.first":
+		return !inv.repeat && present_jump(w, false)
+	case "navigate.last":
+		return !inv.repeat && present_jump(w, true)
+	case "navigate.cancel":
+		return !inv.repeat && present_exit(w)
+	case "navigate.confirm":
+		return !inv.repeat && present_commit_number(w)
+	case "present.black":
+		return !inv.repeat && present_toggle_blank(w, .Black)
+	case "present.white":
+		return !inv.repeat && present_toggle_blank(w, .White)
+	case "present.digit":
+		return !inv.repeat && present_push_digit(w, inv.arg)
+	case "present.jump":
+		return present_commit_number(w)
+	case ROLE_PRESENT_SWAP_VIEW:
+		return !inv.repeat && present_swap_view(w)
+	}
+	return false
+}
+
+// present_action handles Previous, Next and Exit (audience bar) and Presenter
+// View controls when hosted in the editor window. Like the toolbar, the
+// presentation is the person's view: a driver's activation changes nothing.
+// handled is false for any other ID.
 present_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if w.presenting && w.present.in_editor_window && w.present.view == .Presenter {
+		if p_changed, p_handled := presenter_control_action(w, id, w.present.presenter_ids[:], origin); p_handled {
+			return p_changed, true
+		}
+	}
 	if id == w.present.position_id {
 		if origin == .Local && w.present.fullscreen && w.present.controls_shown {
 			present_show_controls(w)
@@ -474,6 +1079,33 @@ Present_Slide_Target :: struct {
 	window:          ^Window,
 	bullets:         ^Bullet_Layout,
 	picture_views:   ^Picture_Views,
+	// Where the slide is drawn; zero means PRESENT_SHEET. Presenter View
+	// draws its current and next slides on smaller sheets: fonts and the
+	// default placeholder boxes scale with the sheet, and clip keeps every
+	// element inside it.
+	sheet:           dagda.Rect,
+	clip:            bool,
+	// Roles for the slide's own elements; an empty role keeps Present's.
+	roles:           Present_Slide_Roles,
+	// Set by present_slide_elements: one past the last label style and
+	// styled text slot it wrote.
+	styles_used:     int,
+}
+
+Present_Slide_Roles :: struct {
+	sheet, title, body, text_box, shape_text, placeholder: string,
+}
+
+// present_scale_rect maps a rectangle laid out on PRESENT_SHEET onto sheet.
+present_scale_rect :: proc(src: dagda.Rect, sheet: dagda.Rect) -> dagda.Rect {
+	sx := sheet.width / PRESENT_SHEET.width
+	sy := sheet.height / PRESENT_SHEET.height
+	return {
+		x      = sheet.x + (src.x - PRESENT_SHEET.x) * sx,
+		y      = sheet.y + (src.y - PRESENT_SHEET.y) * sy,
+		width  = src.width * sx,
+		height = src.height * sy,
+	}
 }
 
 @(private = "file")
@@ -498,7 +1130,16 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	if s == nil {
 		return 0, false
 	}
-	sheet := PRESENT_SHEET
+	sheet := target.sheet.width > 0 ? target.sheet : PRESENT_SHEET
+	scale := sheet.width / PRESENT_SHEET.width
+	clip := target.clip
+	slide_roles := Present_Slide_Roles{ROLE_PRESENT_SLIDE, ROLE_PRESENT_TITLE, ROLE_PRESENT_BODY, "present.text_box", "present.shape_text", "present.placeholder"}
+	if target.roles.sheet != "" { slide_roles.sheet = target.roles.sheet }
+	if target.roles.title != "" { slide_roles.title = target.roles.title }
+	if target.roles.body != "" { slide_roles.body = target.roles.body }
+	if target.roles.text_box != "" { slide_roles.text_box = target.roles.text_box }
+	if target.roles.shape_text != "" { slide_roles.shape_text = target.roles.shape_text }
+	if target.roles.placeholder != "" { slide_roles.placeholder = target.roles.placeholder }
 	colors := deck.palette(doc.theme)
 	emu_scale := sheet.width / deck.SLIDE_WIDTH_EMU
 	text_scale := sheet.width / 960
@@ -506,7 +1147,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 
 	n := 0
 	target.graphics[deck.MAX_SLIDE_SHAPES] = {id = target.sheet_id, fill = colors.background}
-	target.elements[n] = {info = {id = target.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Rectangle, bounds = sheet}
+	target.elements[n] = {info = {id = target.sheet_id, role = slide_roles.sheet}, kind = .Rectangle, bounds = sheet}
 	n += 1
 
 	first_layer := n
@@ -514,6 +1155,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	for sh, i in s.shapes {
 		bounds := deck.slide_bounds(sh.rect, sheet)
+		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
 		g := sdlhost.Graphic{
 			id            = sh.id,
@@ -528,6 +1170,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			pic := deck.picture_by_hash(doc, sh.image)
 			visible := deck.visible_picture_rect(sh.rect)
 			bounds = deck.slide_bounds(visible, sheet)
+			if clip { bounds = thumbnail_clip(bounds, sheet) }
 			target.elements[n].bounds = bounds
 			source: sdlhost.Image_Source
 			was_pending := pic != nil && pic.validation == .Pending
@@ -565,6 +1208,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			box_idx += 1
 			px := max(4, f32(deck.shape_text_points(&sh)) * text_scale)
 			area := deck.slide_bounds(deck.shape_text_rect(doc, s, &sh, sh.rect), sheet)
+			if clip { area = thumbnail_clip(area, sheet) }
 			text := string(sh.text.text)
 			bounds, valign := shape_text_bounds(target.window, area, shape_text_valign(doc, s, &sh), text, px, false)
 			target.label_styles[at] = {id = id, style = {box = .None, color = deck.shape_text_color(doc, s, &sh), font_size = px, valign = valign, align = .Center, inset = 0}}
@@ -572,7 +1216,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			if at < len(target.align_storage) {
 				target.styled_texts[at].paragraph_aligns = shape_text_aligns(sh.text.format, text, &target.align_storage[at])
 			}
-			target.elements[n] = {info = {id = id, role = "present.shape_text"}, kind = .Label, text = text, bounds = bounds}
+			target.elements[n] = {info = {id = id, role = slide_roles.shape_text}, kind = .Label, text = text, bounds = bounds}
 			n += 1
 			labels += 1
 		}
@@ -583,31 +1227,34 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		style = {
 			box       = .None,
 			color     = colors.title,
-			font_size = PRESENT_TITLE_FONT_SIZE,
+			font_size = PRESENT_TITLE_FONT_SIZE * scale,
 			align     = .Left,
 			valign    = .Middle,
 		},
 	}
 	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale)
-	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, PRESENT_TITLE)
-	target.elements[n] = {info = {id = target.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
+	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, present_scale_rect(PRESENT_TITLE, sheet))
+	if clip { title_bounds = thumbnail_clip(title_bounds, sheet) }
+	target.elements[n] = {info = {id = target.title_id, role = slide_roles.title}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
 	n += 1
 
-	body_bounds := deck.project_box(deck.body_field(s).rect, deck.DEFAULT_BODY_RECT, sheet, PRESENT_BODY)
-	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_bounds.width, deck.body_field(s).format)
+	body_bounds := deck.project_box(deck.body_field(s).rect, deck.DEFAULT_BODY_RECT, sheet, present_scale_rect(PRESENT_BODY, sheet))
+	// Bullets wrap as they do at full size; the label scales with the sheet.
+	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_bounds.width / scale, deck.body_field(s).format)
+	if clip { body_bounds = thumbnail_clip(body_bounds, sheet) }
 	body_format := target.bullets.transformed ? target.bullets.format : deck.body_field(s).format
 	target.label_styles[1] = {
 		id = target.body_id,
 		style = {
 			box       = .None,
 			color     = colors.body,
-			font_size = PRESENT_BODY_FONT_SIZE,
+			font_size = PRESENT_BODY_FONT_SIZE * scale,
 			align     = .Left,
 			valign    = .Top,
 		},
 	}
 	present_set_styled(target, 1, target.body_id, body_format, text_scale)
-	target.elements[n] = {info = {id = target.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body_label, bounds = body_bounds}
+	target.elements[n] = {info = {id = target.body_id, role = slide_roles.body}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
 
 	it := 0
@@ -615,6 +1262,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		f := t.field
 		id := f.info.id ~ target.box_mask
 		bounds := deck.slide_bounds(f.rect, sheet)
+		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		at := target.box_style_start + box_idx
 		box_idx += 1
 		target.label_styles[at] = {
@@ -628,7 +1276,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			},
 		}
 		present_set_styled(target, at, id, f.format, text_scale)
-		target.elements[n] = {info = {id = id, role = t.box != nil ? "present.text_box" : "present.placeholder"}, kind = .Label, text = string(f.text), bounds = bounds}
+		target.elements[n] = {info = {id = id, role = t.box != nil ? slide_roles.text_box : slide_roles.placeholder}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
 	}
 
@@ -666,113 +1314,225 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		}
 	}
 	copy(target.elements[first_layer:], ordered[:k])
+	target.styles_used = target.box_style_start + box_idx
 	return first_layer + k, corrupt_picture
 }
 
-// present_canvas describes the presentation: a 16:9 canvas filled by the
-// slide (or the "End of slide show" screen), plus the compact corner control
-// bar when windowed or while pointer motion keeps it visible in full screen.
-present_canvas :: proc(w: ^Window) -> dagda.Canvas {
+
+// build_audience_canvas describes what the audience sees into target's
+// buffers: a 16:9 canvas filled by the slide (or the blank or "End of slide
+// show" screen), plus the compact corner control bar when show_controls.
+// target names the buffers, element IDs and masks; its slide is the show's.
+// Present in the editor window and the dedicated audience window both draw
+// through it, so they show the same thing.
+build_audience_canvas :: proc(
+	w: ^Window,
+	target: ^Present_Slide_Target,
+	position_id: dagda.Object_Id,
+	control_ids: [Present_Control]dagda.Object_Id,
+	position_buf: []u8,
+	show_controls: bool,
+) -> dagda.Canvas {
 	index, count := present_place(w)
 	if w.present.blank != .None {
 		color: dagda.Color = w.present.blank == .White ? {255,255,255,255} : {0,0,0,255}
-		w.shapes.graphics[0] = {id=w.present.sheet_id, fill=color}
-		w.elements[0] = {info={id=w.present.sheet_id, role="present.blank"}, kind=.Rectangle, bounds=PRESENT_SHEET}
-		return {size=PRESENT_CANVAS_SIZE, elements=w.elements[:1]}
+		target.graphics[0] = {id=target.sheet_id, fill=color}
+		target.elements[0] = {info={id=target.sheet_id, role="present.blank"}, kind=.Rectangle, bounds=PRESENT_SHEET}
+		return {size=PRESENT_CANVAS_SIZE, elements=target.elements[:1]}
 	}
 	n := 0
 	if w.present.at_end {
-		w.present.label_styles = {
-			{
-				id = w.present.title_id,
-				style = {
-					box       = .None,
-					color     = PRESENT_END_COLOR,
-					font_size = PRESENT_END_FONT_SIZE,
-					align     = .Center,
-					valign    = .Middle,
-				},
+		target.label_styles[0] = {
+			id = target.title_id,
+			style = {
+				box       = .None,
+				color     = PRESENT_END_COLOR,
+				font_size = PRESENT_END_FONT_SIZE,
+				align     = .Center,
+				valign    = .Middle,
 			},
-			{},
 		}
-		w.shapes.graphics[0] = {id = w.present.sheet_id, fill = {0, 0, 0, 255}}
-		w.elements[n] = {
-			info   = {id = w.present.sheet_id, role = ROLE_PRESENT_END_BG},
+		target.label_styles[1] = {}
+		target.graphics[0] = {id = target.sheet_id, fill = {0, 0, 0, 255}}
+		target.elements[n] = {
+			info   = {id = target.sheet_id, role = ROLE_PRESENT_END_BG},
 			kind   = .Rectangle,
 			bounds = PRESENT_SHEET,
 		}
 		n += 1
-		w.elements[n] = {
-			info   = {id = w.present.title_id, role = ROLE_PRESENT_END},
+		target.elements[n] = {
+			info   = {id = target.title_id, role = ROLE_PRESENT_END},
 			kind   = .Label,
 			text   = END_OF_SHOW_LABEL,
 			bounds = PRESENT_END,
 		}
 		n += 1
 	} else {
-		target := Present_Slide_Target{
-			doc             = w.doc,
-			slide           = w.present.slide,
-			sheet_id        = w.present.sheet_id,
-			title_id        = w.present.title_id,
-			body_id         = w.present.body_id,
-			box_mask        = w.thumbs.mask,
-			text_mask       = w.shape_text.mask,
-			align_storage   = w.shape_text.aligns[:],
-			window          = w,
-			picture_scale   = 1,
-			box_style_start = THUMB_STYLES_START + 2 * OUTLINE_PAGE_SIZE,
-			elements        = w.elements,
-			graphics        = w.shapes.graphics,
-			images          = w.shapes.images,
-			label_styles    = w.label_styles,
-			styled_texts    = w.format.styled,
-			text_families   = w.format.families,
-			span_storage    = w.span_storage[:],
-			bullets         = &w.present.bullets,
-			picture_views   = w.shapes.picture_views,
-		}
+		target.doc = w.doc
+		target.slide = w.present.slide
 		corrupt: bool
-		n, corrupt = present_slide_elements(&target)
+		n, corrupt = present_slide_elements(target)
 		if corrupt {
 			file_set_message(w, CORRUPT_PICTURE_MESSAGE)
 		}
-		w.present.label_styles[0] = w.label_styles[0]
-		w.present.label_styles[1] = w.label_styles[1]
 	}
-	w.label_styles[0] = w.present.label_styles[0]
-	w.label_styles[1] = w.present.label_styles[1]
-	w.label_styles[2] = {}
-	if present_controls_visible(w) && w.present.number == 0 {
-		position := w.present.at_end ? END_POSITION_LABEL : fmt.bprintf(w.present.position_buf[:], "%d of %d", index + 1, count)
-		w.elements[n] = {
-			info   = {id = w.present.control_ids[.Previous], role = ROLE_PRESENT_PREVIOUS},
+	if show_controls && w.present.number == 0 {
+		position := w.present.at_end ? END_POSITION_LABEL : fmt.bprintf(position_buf, "%d of %d", index + 1, count)
+		target.elements[n] = {
+			info   = {id = control_ids[.Previous], role = ROLE_PRESENT_PREVIOUS},
 			kind   = .Button,
 			text   = PREVIOUS_LABEL,
 			bounds = PRESENT_PREVIOUS,
 		}
 		n += 1
-		w.elements[n] = {
-			info   = {id = w.present.position_id, role = ROLE_PRESENT_POSITION},
+		target.elements[n] = {
+			info   = {id = position_id, role = ROLE_PRESENT_POSITION},
 			kind   = .Button,
 			text   = position,
 			bounds = PRESENT_POSITION,
 		}
 		n += 1
-		w.elements[n] = {
-			info   = {id = w.present.control_ids[.Next], role = ROLE_PRESENT_NEXT},
+		target.elements[n] = {
+			info   = {id = control_ids[.Next], role = ROLE_PRESENT_NEXT},
 			kind   = .Button,
 			text   = NEXT_LABEL,
 			bounds = PRESENT_NEXT,
 		}
 		n += 1
-		w.elements[n] = {
-			info   = {id = w.present.control_ids[.Exit], role = ROLE_PRESENT_EXIT},
+		target.elements[n] = {
+			info   = {id = control_ids[.Exit], role = ROLE_PRESENT_EXIT},
 			kind   = .Button,
 			text   = EXIT_LABEL,
 			bounds = PRESENT_EXIT,
 		}
 		n += 1
 	}
-	return {size = PRESENT_CANVAS_SIZE, elements = w.elements[:n]}
+	return {size = PRESENT_CANVAS_SIZE, elements = target.elements[:n]}
+}
+
+// present_canvas describes the presentation inside the editor window: the
+// audience view (the default on one display) or Presenter View after P.
+present_canvas :: proc(w: ^Window) -> dagda.Canvas {
+	if w.present.view == .Presenter {
+		return presenter_canvas_in_editor(w)
+	}
+	target := Present_Slide_Target{
+		sheet_id        = w.present.sheet_id,
+		title_id        = w.present.title_id,
+		body_id         = w.present.body_id,
+		box_mask        = w.thumbs.mask,
+		text_mask       = w.shape_text.mask,
+		align_storage   = w.shape_text.aligns[:],
+		window          = w,
+		picture_scale   = 1,
+		box_style_start = THUMB_STYLES_START + 2 * OUTLINE_PAGE_SIZE,
+		elements        = w.elements,
+		graphics        = w.shapes.graphics,
+		images          = w.shapes.images,
+		label_styles    = w.label_styles,
+		styled_texts    = w.format.styled,
+		text_families   = w.format.families,
+		span_storage    = w.span_storage[:],
+		bullets         = &w.present.bullets,
+		picture_views   = w.shapes.picture_views,
+	}
+	canvas := build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, w.present.position_buf[:], present_controls_visible(w))
+	if w.present.blank == .None {
+		w.present.label_styles[0] = w.label_styles[0]
+		w.present.label_styles[1] = w.label_styles[1]
+		w.label_styles[2] = {}
+	}
+	return canvas
+}
+
+// Show_Canvas_Target is a set of per-window buffers that Presenter View
+// fills from the front: its own chrome and two slides drawn by
+// present_slide_elements, each slide in its own run of slots.
+Show_Canvas_Target :: struct {
+	window:        ^Window,
+	elements:      []dagda.Canvas_Element,
+	graphics:      []sdlhost.Graphic,
+	images:        []sdlhost.Image_Source,
+	label_styles:  []dagda.Label_Style_Entry,
+	styled:        []dagda.Styled_Text_Entry,
+	families:      []sdlhost.Text_Family_Entry,
+	span_storage:  [][dynamic]dagda.Text_Style_Span,
+	aligns:        [][dynamic]dagda.Text_Paragraph_Align,
+	picture_views: ^Picture_Views,
+	bullets:       ^Bullet_Layout,
+	box_mask:      dagda.Object_Id,
+	text_mask:     dagda.Object_Id,
+	elem_used:     int,
+	gfx_used:      int,
+	style_used:    int,
+	styled_used:   int,
+}
+
+// show_render_slide draws slide onto sheet through present_slide_elements,
+// clipped to the sheet, in the next free slots of t. It draws nothing when
+// t has no room for a whole slide.
+show_render_slide :: proc(
+	t: ^Show_Canvas_Target,
+	slide: deck.Slide_Id,
+	sheet: dagda.Rect,
+	sheet_id, title_id, body_id: dagda.Object_Id,
+	roles: Present_Slide_Roles,
+	bullets: ^Bullet_Layout,
+) {
+	w := t.window
+	s := deck.slide_by_id(w.doc, slide)
+	if s == nil {
+		return
+	}
+	// The slots one slide can take: its layers (and each shape's text) as
+	// elements and styles, and one graphic per shape plus the sheet.
+	need_elements := 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
+	need_styles := 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
+	need_graphics := deck.MAX_SLIDE_SHAPES + 1
+	if t.elem_used + need_elements > len(t.elements) ||
+	   t.gfx_used + need_graphics > len(t.graphics) ||
+	   t.gfx_used + deck.MAX_SLIDE_SHAPES > len(t.images) ||
+	   t.style_used + need_styles > len(t.label_styles) ||
+	   t.styled_used + need_styles > len(t.styled) ||
+	   t.styled_used + need_styles > len(t.families) ||
+	   t.styled_used + need_styles > len(t.span_storage) {
+		return
+	}
+	aligns: [][dynamic]dagda.Text_Paragraph_Align
+	if t.styled_used < len(t.aligns) {
+		aligns = t.aligns[t.styled_used:]
+	}
+	target := Present_Slide_Target{
+		doc             = w.doc,
+		slide           = slide,
+		sheet_id        = sheet_id,
+		title_id        = title_id,
+		body_id         = body_id,
+		box_mask        = t.box_mask,
+		text_mask       = t.text_mask,
+		align_storage   = aligns,
+		window          = w,
+		picture_scale   = 1,
+		box_style_start = 2,
+		elements        = t.elements[t.elem_used:],
+		graphics        = t.graphics[t.gfx_used:t.gfx_used + need_graphics],
+		images          = t.images[t.gfx_used:t.gfx_used + deck.MAX_SLIDE_SHAPES],
+		label_styles    = t.label_styles[t.style_used:],
+		styled_texts    = t.styled[t.styled_used:],
+		text_families   = t.families[t.styled_used:],
+		span_storage    = t.span_storage[t.styled_used:],
+		bullets         = bullets,
+		picture_views   = t.picture_views,
+		sheet           = sheet,
+		clip            = true,
+		roles           = roles,
+	}
+	n, corrupt := present_slide_elements(&target)
+	if corrupt {
+		file_set_message(w, CORRUPT_PICTURE_MESSAGE)
+	}
+	t.elem_used += n
+	t.gfx_used += need_graphics
+	t.style_used += target.styles_used
+	t.styled_used += target.styles_used
 }

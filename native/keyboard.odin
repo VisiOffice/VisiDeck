@@ -34,7 +34,7 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump }
+Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump, Swap_Presenter_View }
 EXTRA_NAMES := [Extra_Action]string{
 	.Copy_Format           = "edit.copy_format",
 	.Paste_Format          = "edit.paste_format",
@@ -61,6 +61,7 @@ EXTRA_NAMES := [Extra_Action]string{
 	.White                 = "present.white",
 	.Digit                 = "present.digit",
 	.Jump                  = "present.jump",
+	.Swap_Presenter_View   = ROLE_PRESENT_SWAP_VIEW,
 }
 EXTRA_LABELS := [Extra_Action]string{
 	.Copy_Format           = "Copy Formatting",
@@ -88,6 +89,7 @@ EXTRA_LABELS := [Extra_Action]string{
 	.White                 = "White screen",
 	.Digit                 = "Enter slide number",
 	.Jump                  = "Go to numbered slide",
+	.Swap_Presenter_View   = "Switch Presenter / Audience View",
 }
 
 MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + MAX_LAYOUT_CHOICES + 2
@@ -311,6 +313,8 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor && selection_pane_has_focus(w) && selection_pane_active_object(w) != 0
 		} else if op < .Black {
 			active = editor && !w.sorter.active
+		} else if op == .Swap_Presenter_View {
+			active = w.presenting && !w.present.two_window
 		} else {
 			active = w.presenting
 		}
@@ -458,7 +462,12 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	w := (^Window)(data)
 	// Present is the person's view. As with its on-screen controls, driver
 	// edit actions cannot advance, blank or exit the running show.
-	if w.presenting && inv.origin == .Driver { return false }
+	if w.presenting {
+		if present_handle_action(w, inv) {
+			return true
+		}
+		return inv.origin != .Driver && aux_perform(w, inv)
+	}
 	if inv.source == .Control && inv.origin == .Local && is_chrome_control(w, inv.control) {
 		w.keyboard.canvas_active = false
 	}
@@ -549,24 +558,13 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			}
 			return true
 		case .Black, .White:
-			if inv.repeat { return false }
-			blank := op == .Black ? Blank_Screen.Black : Blank_Screen.White
-			w.present.blank = w.present.blank == blank ? .None : blank
-			w.present.number = 0
-			return true
+			return !inv.repeat && present_toggle_blank(w, op == .Black ? .Black : .White)
 		case .Digit:
-			digit, ok := strconv.parse_int(inv.arg)
-			if inv.repeat || !ok || len(inv.arg) != 1 || digit < 0 || digit > 9 { return false }
-			w.present.number = min(deck.MAX_SLIDES+1, 10*w.present.number + digit)
-			return true
+			return !inv.repeat && present_push_digit(w, inv.arg)
 		case .Jump:
-			number := w.present.number
-			w.present.number = 0
-			if number > 0 && number <= w.doc.count {
-				w.present.slide = w.doc.order[number-1]
-				w.present.at_end, w.present.blank = false, .None
-			}
-			return number != 0
+			return present_commit_number(w)
+		case .Swap_Presenter_View:
+			return !inv.repeat && present_swap_view(w)
 		}
 	}
 	return aux_perform(w,inv)
@@ -617,6 +615,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Toggle_Selection_Pane: return 'e'
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
+	case .Use_Presenter_View:    return 'u'
 	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
 	case .Grid_Guides:           return 'g'
 	case .Show_Grid:             return 'g'
@@ -842,6 +841,9 @@ palette_sync_info :: proc(w: ^Window) {
 			reason = "Select a text box or placeholder first"
 		} else if op == .Change_Picture || op == .Save_As_Picture {
 			reason = "Select a picture first"
+		} else if op == .Swap_Presenter_View {
+			cat = "Present"
+			reason = "Available in single-display Present mode"
 		} else if op >= .Black {
 			cat = "Present"
 			reason = "Available in Present mode"
