@@ -1163,6 +1163,136 @@ class MoveSlide(FourSlides):
 SAVE_ROLE, SAVE_STATUS_ROLE = "deck.save", "deck.save_status"
 
 
+def _v10_skip_bg(raw: bytes, p: int) -> int:
+    kind = raw[p]
+    p += 1
+    if kind == 1:
+        return p + 8
+    if kind == 2:
+        return p + 41
+    assert kind == 0, kind
+    return p
+
+
+def _v10_skip_hf(raw: bytes, p: int) -> int:
+    p += 2
+    dlen, = struct.unpack_from("<H", raw, p)
+    p += 2 + dlen
+    flen, = struct.unpack_from("<H", raw, p)
+    return p + 2 + flen
+
+
+def _v10_skip_body_props(raw: bytes, p: int) -> int:
+    flags = raw[p]
+    p += 1
+    return p + 16 if (flags & 4) else p
+
+
+def _v10_skip_para_style(raw: bytes, p: int) -> int:
+    mask = raw[p]
+    p += 1
+    if mask & 1:
+        p += 1
+    if mask & 2:
+        bk = raw[p]
+        p += 1
+        if bk == 2:
+            p += 4
+    if mask & 4:
+        p += 1
+    if mask & 8:
+        p += 4
+    if mask & 16:
+        p += 4
+    if mask & 32:
+        p += 2
+    if mask & 64:
+        p += 4
+    return p
+
+
+def _v10_skip_formatting(raw: bytes, p: int) -> int:
+    runs, paras = struct.unpack_from("<II", raw, p)
+    p += 8 + runs * 24
+    for _ in range(paras):
+        p += 4
+        p = _v10_skip_para_style(raw, p)
+    return p
+
+
+def _v10_skip_ext(raw: bytes, p: int) -> int:
+    blen, = struct.unpack_from("<I", raw, p)
+    return p + 4 + blen
+
+
+def _v10_sections(raw: bytes) -> dict[bytes, bytes]:
+    sections: dict[bytes, bytes] = {}
+    at, end = 16, len(raw) - 4
+    while at < end:
+        tag = raw[at:at + 4]
+        length, = struct.unpack_from("<I", raw, at + 4)
+        sections[tag] = raw[at + 8:at + 8 + length]
+        at += 8 + length
+    assert at == end and b"MSTR" in sections and b"SLDS" in sections
+    return sections
+
+
+def _v10_first_body_rect(raw: bytes) -> tuple[int, int, int, int]:
+    slds = _v10_sections(raw)[b"SLDS"]
+    _slide, _layout_id, sflags = struct.unpack_from("<QQB", slds, 0)
+    p = _v10_skip_bg(slds, 17)
+    if sflags & 4:
+        p = _v10_skip_hf(slds, p)
+    _notes_id, nlen = struct.unpack_from("<QI", slds, p)
+    p += 12 + nlen
+    if sflags & 8:
+        p = _v10_skip_formatting(slds, p)
+    obj_count, = struct.unpack_from("<H", slds, p)
+    p += 2
+    for _ in range(obj_count):
+        tag = slds[p]
+        p += 1
+        if tag == 0:
+            _oid, pkind, pflags, _pidx = struct.unpack_from("<QBBI", slds, p)
+            p += 14
+            rect = None
+            if pflags & 2:
+                rect = struct.unpack_from("<4i", slds, p)
+                p += 16
+            p = _v10_skip_body_props(slds, p)
+            if pflags & 8:
+                p += 32
+            tlen, = struct.unpack_from("<I", slds, p)
+            p += 4 + tlen
+            if pflags & 4:
+                p = _v10_skip_formatting(slds, p)
+            if pflags & 16:
+                p = _v10_skip_ext(slds, p)
+            if pkind in (1, 2) and rect is not None:
+                return rect
+        elif tag == 1:
+            _oid, skind, shflags, _le = struct.unpack_from("<QBBB", slds, p)
+            p += 51 + (32 if skind == 3 else 0)
+            if shflags & 2:
+                p = _v10_skip_body_props(slds, p + 2)
+                tlen, = struct.unpack_from("<I", slds, p)
+                p += 4 + tlen
+                if shflags & 4:
+                    p = _v10_skip_formatting(slds, p)
+            if shflags & 8:
+                p = _v10_skip_ext(slds, p)
+        elif tag == 2:
+            _oid, tbflags = struct.unpack_from("<QB", slds, p)
+            p = _v10_skip_body_props(slds, p + 27)
+            tlen, = struct.unpack_from("<I", slds, p)
+            p += 4 + tlen
+            if tbflags & 2:
+                p = _v10_skip_formatting(slds, p)
+            if tbflags & 4:
+                p = _v10_skip_ext(slds, p)
+    raise AssertionError("no explicit body rect found in v10 slide 0")
+
+
 def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int, str]]]:
     """The format version, and (slide ID, title ID, title, body ID, body) in
     file order, checksum verified. A version 1 document has no bodies:
@@ -1170,6 +1300,78 @@ def read_document_fields(path: Path) -> tuple[int, list[tuple[int, int, str, int
     raw = path.read_bytes()
     assert raw[:8] == b"VISIDECK" and zlib.crc32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0], "not a valid document"
     version, count = struct.unpack_from("<II", raw, 8)
+    if version == 10:
+        sections = _v10_sections(raw)
+        slds = sections[b"SLDS"]
+        p, slides = 0, []
+        for _ in range(count):
+            slide, _layout_id, sflags = struct.unpack_from("<QQB", slds, p)
+            p += 17
+            p = _v10_skip_bg(slds, p)
+            if sflags & 4:
+                p = _v10_skip_hf(slds, p)
+            notes_id, nlen = struct.unpack_from("<QI", slds, p)
+            assert notes_id
+            p += 12 + nlen
+            if sflags & 8:
+                p = _v10_skip_formatting(slds, p)
+            obj_count, = struct.unpack_from("<H", slds, p)
+            p += 2
+            title, title_text, body, body_text = 0, "", 0, ""
+            for _ in range(obj_count):
+                tag = slds[p]
+                p += 1
+                if tag == 0:
+                    oid, pkind, pflags, pidx = struct.unpack_from("<QBBI", slds, p)
+                    p += 14
+                    if pflags & 2:
+                        p += 16
+                    p = _v10_skip_body_props(slds, p)
+                    if pflags & 8:
+                        p += 32
+                    tlen, = struct.unpack_from("<I", slds, p)
+                    p += 4
+                    text = slds[p:p + tlen].decode("utf-8")
+                    p += tlen
+                    if pflags & 4:
+                        p = _v10_skip_formatting(slds, p)
+                    if pflags & 16:
+                        p = _v10_skip_ext(slds, p)
+                    if pkind == 0 and (title == 0 or pidx == 0):
+                        title, title_text = oid, text
+                    elif pkind in (1, 2) and (body == 0 or pidx == 1):
+                        body, body_text = oid, text
+                elif tag == 1:
+                    _oid, skind, shflags, _le = struct.unpack_from("<QBBB", slds, p)
+                    p += 51
+                    if skind == 3:
+                        p += 32
+                    if shflags & 2:
+                        p += 2
+                        p = _v10_skip_body_props(slds, p)
+                        tlen, = struct.unpack_from("<I", slds, p)
+                        p += 4 + tlen
+                        if shflags & 4:
+                            p = _v10_skip_formatting(slds, p)
+                    if shflags & 8:
+                        p = _v10_skip_ext(slds, p)
+                elif tag == 2:
+                    _oid, tbflags = struct.unpack_from("<QB", slds, p)
+                    p += 27
+                    p = _v10_skip_body_props(slds, p)
+                    tlen, = struct.unpack_from("<I", slds, p)
+                    p += 4 + tlen
+                    if tbflags & 2:
+                        p = _v10_skip_formatting(slds, p)
+                    if tbflags & 4:
+                        p = _v10_skip_ext(slds, p)
+                else:
+                    raise AssertionError(f"unknown v10 object tag {tag}")
+            if sflags & 16:
+                p = _v10_skip_ext(slds, p)
+            slides.append((slide, title, title_text, body, body_text))
+        assert p == len(slds)
+        return version, slides
     assert version in (1, 2, 3, 4, 5, 6, 7, 8, 9), version
     at, slides = 16, []
     for _ in range(count):
@@ -1454,7 +1656,7 @@ class SixSlides:
         while agent.one(SAVE_STATUS_ROLE)["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one(SAVE_STATUS_ROLE)
             time.sleep(0.01)
-        assert read_document_fields(path) == (9, self.MOVED), read_document_fields(path)
+        assert read_document_fields(path) == (10, self.MOVED), read_document_fields(path)
         assert sorted(p.name for p in path.parent.iterdir()) == [path.name]
         print("[six slides] opened the six-slide project update: six rows on screen in the stated order; the sixth slide (9, 'Next steps') selected from its row and moved with three clicks on Move Up and one on Move Down to fourth place; Save wrote slides [1, 11, 3, 9, 5, 7] with every slide, title and body ID, title and body as stated")
 
@@ -1462,7 +1664,7 @@ class SixSlides:
         on_disk = path.read_bytes()
         self.shows("reopened", self.MOVED, self.MOVED[0][2])
         assert self.agent.status()[1] == 0
-        assert read_document_fields(path) == (9, self.MOVED) and path.read_bytes() == on_disk
+        assert read_document_fields(path) == (10, self.MOVED) and path.read_bytes() == on_disk
         print("[six slides] a fresh process opened the saved file: titles [2, 12, 4, 10, 6, 8] in that order, each reading as saved; the file's six bodies and body IDs are byte for byte as stated")
 
 
@@ -2320,7 +2522,7 @@ class Duplicate(AddButton):
         while agent.one("deck.save_status")["text"] != "Saved":
             assert time.monotonic() < deadline, agent.one("deck.save_status")
             time.sleep(0.01)
-        assert read_document_fields(path) == (9, self.saved()), read_document_fields(path)
+        assert read_document_fields(path) == (10, self.saved()), read_document_fields(path)
         print("[duplicate] Save wrote eight slides [1, 11, 13, 3, 15, 5, 7, 9]: each copy after its source, both copies and both sources with their own slide, title and body IDs, titles and bodies as stated")
 
     def reopened(self, path: Path) -> None:
@@ -3590,7 +3792,7 @@ def check_multiline_document(binary: Path, client: Path, sock: Path, capture: Pa
         for role in ("deck.move_up", "deck.save"):
             assert agent.call("invoke", str(agent.one(role)["id"]), "activate")[0] == 0
         version, records = read_document_fields(path)
-        assert version == 9 and [s[0] for s in records] == [5, 3, 7, 1]
+        assert version == 10 and [s[0] for s in records] == [5, 3, 7, 1]
         assert records[2] == (7, 8, "Quatrième", body_id, expected)
         assert w.quit() == 0
     finally:
@@ -3757,7 +3959,7 @@ def check_bullet_presentation(normal: Path, client: Path, sock: Path, capture: P
         w.key("ctrl+s")
         w.settle()
         version, records = read_document_fields(path)
-        assert version == 9 and next(row[4] for row in records if row[3] == body["id"]) == raw
+        assert version == 10 and next(row[4] for row in records if row[3] == body["id"]) == raw
         assert w.quit() == 0
     finally:
         w.close()
@@ -4358,7 +4560,7 @@ def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
         w.key("ctrl+s")
         w.settle()
         saved = doc.read_bytes()
-        assert struct.unpack_from("<I", saved, 8)[0] == 9 and saved[-5] == 1
+        assert struct.unpack_from("<I", saved, 8)[0] == 10 and _v10_sections(saved)[b"MSTR"][10] == 1
         assert w.quit() == 0
         w = Window(binary, sock, capture, doc, save_as_file=choice)
         check_editor("Office Dark")
@@ -4594,7 +4796,7 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
             w.key("ctrl+s")
             w.settle()
             assert w.quit() == 0
-            assert struct.unpack_from("<I", doc.read_bytes(), 8)[0] == 9
+            assert struct.unpack_from("<I", doc.read_bytes(), 8)[0] == 10
             w = Window(binary, sock, capture, doc, save_as_file=chooser)
             canvas_pixels(SLIDE_ROLE, background)
             canvas_pixels("thumbnail.background", background)
@@ -5684,11 +5886,7 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
             close_to(after_pdf[1] - before_pdf[1], (final["y"] - original["y"]) * 540 / slide_after["height"])
 
         # The body transform in PowerPoint uses the exact saved EMU integers.
-        data = doc.read_bytes()
-        title_len, = struct.unpack_from("<I", data, 32)
-        body_at = 36 + title_len
-        body_len, = struct.unpack_from("<I", data, body_at + 8)
-        saved_rect = struct.unpack_from("<4i", data, body_at + 12 + body_len + 16)
+        saved_rect = _v10_first_body_rect(doc.read_bytes())
         pptx = tmp / "drag.pptx"
         choice.write_text(str(pptx))
         click_command(w, agent, agent.one("deck.export_pptx"))

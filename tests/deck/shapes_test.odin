@@ -11,8 +11,8 @@ shape_order_geometry_and_per_author_undo :: proc(t: ^testing.T) {
 	setup(t, &f)
 	defer deck.destroy(&f.d)
 	d, slide := &f.d, f.slides[0]
-	base := deck.Shape{kind = .Rectangle, rect = {10, 20, 500, 800}, fill = {20, 30, 50, 255},
-	                   outline = {0, 0, 0, 255}, outline_width = 12, corner_radius = 25}
+	base := deck.Shape{kind = .Rectangle, rect = {10, 20, 500, 800}, fill = deck.color_from_rgba({20, 30, 50, 255}),
+	                   outline = deck.color_from_rgba({0, 0, 0, 255}), outline_width = 12, corner_radius = 25}
 	id, err := deck.insert_shape(d, slide, base, PERSON)
 	testing.expect_value(t, err, deck.Error.None)
 	other := deck.Actor{author = 91}
@@ -95,23 +95,26 @@ shape_free_v3_opens_with_layout_and_notes :: proc(t: ^testing.T) {
 	setup(t, &f)
 	defer deck.destroy(&f.d)
 	s := deck.slide_by_id(&f.d, f.slides[0])
-	_ = deck.commit(&f.d, {id = s.notes.info.id}, "speaker notes", PERSON)
-	data, err := deck.save(&f.d)
-	defer delete(data)
-	testing.expect_value(t, err, deck.Codec_Error.None)
-	// v3 has the same records through notes, followed immediately by the next slide.
-	v3 := make([]u8, len(data)-5*f.d.count-1)
+	// Build a valid v3 document by hand with speaker notes on slide 0.
+	v2 := build_doc_v2({{1, 2, FIRST, max(u64), ""}, {3, 4, SECOND, max(u64) - 1, ""}})
+	defer delete(v2)
+	v9 := scenario.default_v9(v2, {0, 1}, true)
+	defer delete(v9)
+	notes_str := "speaker notes"
+	v3 := make([]u8, len(v9) - 1 - 2 * 5 + len(notes_str))
 	defer delete(v3)
-	at, dst := 16, copy(v3[:16], data[:16])
+	copy(v3[:16], v9[:16])
 	deck.put_u32(v3, 8, 3)
-	for id in f.d.order[:f.d.count] {
-		slide := deck.slide_by_id(&f.d, id)
-		n := deck.FORMAT_SLIDE_FIXED_SIZE - 5 + len(slide.title.text) + len(slide.body.text) + len(slide.notes.text)
-		dst += copy(v3[dst:], data[at:][:n])
-		at += n+5
-	}
+	s0_notes_len_at := deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE_2 + len(FIRST) + 40
+	copy(v3[16:s0_notes_len_at], v9[16:s0_notes_len_at])
+	deck.put_u32(v3, s0_notes_len_at, u32(len(notes_str)))
+	copy(v3[s0_notes_len_at + 4:], notes_str)
+	s1_v9 := s0_notes_len_at + 4 + 5
+	s1_len := len(v9) - 1 - 4 - 5 - s1_v9
+	copy(v3[s0_notes_len_at + 4 + len(notes_str):], v9[s1_v9:][:s1_len])
 	scenario.reseal(v3)
 	testing.expect_value(t, deck.load(&f.d, v3), deck.Codec_Error.None)
+	s = deck.slide_by_id(&f.d, f.slides[0])
 	testing.expect_value(t, string(s.notes.text), "speaker notes")
 	testing.expect_value(t, s.title.rect, deck.layout_placement(.Title_Slide).title)
 	testing.expect_value(t, len(s.shapes), 0)
@@ -176,7 +179,7 @@ picture_fill_is_one_geometry_edit_in_v8 :: proc(t: ^testing.T) {
 	bytes, e := deck.save(d)
 	defer delete(bytes)
 	testing.expect_value(t, e, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(bytes, 8), u32(9))
+	testing.expect_value(t, deck.get_u32(bytes, 8), u32(deck.FORMAT_VERSION))
 	testing.expect_value(t, deck.load(d, bytes), deck.Codec_Error.None)
 	_, sh, _ = deck.find_shape(d, id)
 	testing.expect_value(t, sh.rect, expected)
@@ -202,7 +205,7 @@ deferred_picture_decode_guards_saves_and_keeps_load_atomic :: proc(t: ^testing.T
 	if !testing.expect_value(t, save_err, deck.Codec_Error.None) { return }
 
 	// The document still hashes correctly, but the image no longer decodes.
-	payload := data[len(data)-5-len(png):][:len(png)]
+	payload := data[len(data)-4-len(png):][:len(png)]
 	payload[12] = 'X' // replace IHDR
 	scenario.reseal(data)
 	rev := f.d.revision

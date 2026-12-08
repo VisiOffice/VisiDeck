@@ -51,7 +51,7 @@ SAVED_ORDER :: [COUNT]int{0, 5, 1, 2, 3, 4}
 // The title the added slides start with, before they are renamed.
 PLACEHOLDER :: "Untitled slide"
 
-MAX_DOCUMENT :: 1024
+MAX_DOCUMENT :: 2048
 
 Outcome :: enum i32 {
 	Passed,
@@ -164,10 +164,13 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v9(FIXTURE, {0, 5, 1, 2, 3, 4}, true)
+	expected := codec_scenario.default_v10(FIXTURE, {0, 5, 1, 2, 3, 4}, true)
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ
+	}
+	if outcome := holds_expected(doc[:n]); outcome != .Passed {
+		return outcome
 	}
 	return holds_expected(FIXTURE)
 }

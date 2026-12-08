@@ -169,7 +169,7 @@ test_body_survives_reorder_and_reopen :: proc(t: ^testing.T) {
 		{1, 2, FIRST, max(u64), ""},
 	})
 	defer delete(want)
-	expected := scenario.default_v9(want, {1, 2, 0}, true)
+	expected := scenario.default_v10(want, {1, 2, 0}, true)
 	defer delete(expected)
 	testing.expect_value(t, string(data), string(expected))
 
@@ -273,14 +273,14 @@ test_bad_version_2_documents_are_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_document_size_counts_bodies :: proc(t: ^testing.T) {
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 49) + 1 + 4
+	overhead := deck.FORMAT_HEADER_SIZE + deck.v10_default_mstr_section_size() + 8 + deck.FORMAT_CHECKSUM_SIZE + 2 * deck.FORMAT_V10_SLIDE_FIXED_SIZE
 	size, err := deck.document_size({3, 4}, bodies = {10, 0})
 	testing.expect_value(t, err, deck.Codec_Error.None)
-	testing.expect_value(t, size, OVERHEAD + 17)
+	testing.expect_value(t, size, overhead + 17)
 	_, err = deck.document_size({3, 4}, bodies = {10})
 	testing.expect_value(t, err, deck.Codec_Error.Unsupported_Slide_Count)
 	_, err = deck.document_size({3, 4}, bodies = {0, int(max(u32)) + 1})
 	testing.expect_value(t, err, deck.Codec_Error.Text_Too_Long)
-	_, err = deck.document_size({3, 4}, OVERHEAD + 16, {10, 0})
+	_, err = deck.document_size({3, 4}, overhead + 16, {10, 0})
 	testing.expect_value(t, err, deck.Codec_Error.Document_Too_Large)
 }

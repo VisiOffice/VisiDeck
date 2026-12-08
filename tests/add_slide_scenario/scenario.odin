@@ -39,7 +39,7 @@ EXPECTED_SLIDES :: [EXPECTED_COUNT]deck.Slide_Id{5, 3, 1, 7}
 EXPECTED_TITLES :: [EXPECTED_COUNT]dagda.Object_Id{6, 4, 2, 8}
 EXPECTED_TEXTS :: [EXPECTED_COUNT]string{THIRD_RENAMED, PENDING_RENAME, codec_scenario.FIRST, FOURTH_ADDED}
 
-MAX_DOCUMENT :: 512
+MAX_DOCUMENT :: 2048
 
 Outcome :: enum i32 {
 	Passed,
@@ -148,7 +148,7 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v9(FIXTURE, {2, 0, 1, 3})
+	expected := codec_scenario.default_v10(FIXTURE, {2, 0, 1, 3})
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ

@@ -18,39 +18,39 @@ test_parse_html_paste_browser_and_word_processor_samples :: proc(t: ^testing.T) 
 	testing.expect(t, parse_html_paste(firefox, true, &buf, &runs))
 	testing.expect_value(t, strings.to_string(buf), "First bold & italic\nunder link\n- One\n- Two")
 	testing.expect_value(t, len(runs), 4)
-	testing.expect_value(t, runs[0], deck.Run{6, 10, {bits = deck.BOLD}})
-	testing.expect_value(t, runs[1], deck.Run{13, 19, {bits = deck.ITALIC}})
-	testing.expect_value(t, runs[2], deck.Run{20, 25, {bits = deck.UNDERLINE}})
-	testing.expect_value(t, runs[3], deck.Run{33, 36, {bits = deck.BOLD}})
+	testing.expect_value(t, runs[0], deck.Run{6, 10, {bits = deck.BOLD, bits_mask = deck.BOLD}})
+	testing.expect_value(t, runs[1], deck.Run{13, 19, {bits = deck.ITALIC, bits_mask = deck.ITALIC}})
+	testing.expect_value(t, runs[2], deck.Run{20, 25, {bits = deck.UNDERLINE, bits_mask = deck.UNDERLINE}})
+	testing.expect_value(t, runs[3], deck.Run{33, 36, {bits = deck.BOLD, bits_mask = deck.BOLD}})
 
 	// 2. Chromium / CF_HTML fragment with inline CSS weights, font/colour noise, and skipped <style>/<script>.
 	chromium := `<html><head><style>b{color:red}</style><script>bad()</script><title>Ignore</title></head><body><!--StartFragment--><span style="color:rgb(32,33,36);font-family:Arial;font-size:16px">Hello <span style="font-weight:700">strong</span> <span style="font-style:italic;text-decoration:underline">both</span></span><!--EndFragment--></body></html>`
 	testing.expect(t, parse_html_paste(chromium, true, &buf, &runs))
 	testing.expect_value(t, strings.to_string(buf), "Hello strong both")
 	testing.expect_value(t, len(runs), 2)
-	testing.expect_value(t, runs[0], deck.Run{6, 12, {bits = deck.BOLD}})
-	testing.expect_value(t, runs[1], deck.Run{13, 17, {bits = deck.ITALIC | deck.UNDERLINE}})
+	testing.expect_value(t, runs[0], deck.Run{6, 12, {bits = deck.BOLD, bits_mask = deck.BOLD}})
+	testing.expect_value(t, runs[1], deck.Run{13, 17, {bits = deck.ITALIC | deck.UNDERLINE, bits_mask = deck.ITALIC | deck.UNDERLINE}})
 
 	// 3. Google Docs outer <b style="font-weight:normal;"> wrapper does not make plain text bold.
 	gdocs := `<b id="docs-internal-guid-1" style="font-weight:normal;"><span style="font-size:18pt;">Plain </span><span style="font-weight:700;color:#112233;">Heavy</span></b>`
 	testing.expect(t, parse_html_paste(gdocs, true, &buf, &runs))
 	testing.expect_value(t, strings.to_string(buf), "Plain Heavy")
 	testing.expect_value(t, len(runs), 1)
-	testing.expect_value(t, runs[0], deck.Run{6, 11, {bits = deck.BOLD}})
+	testing.expect_value(t, runs[0], deck.Run{6, 11, {bits = deck.BOLD, bits_mask = deck.BOLD}})
 
 	// 4. LibreOffice Writer multi-paragraph + table + tabs in <pre>.
 	lo := `<!DOCTYPE html><html><head><meta charset="utf-8"><style>p{margin:0}</style></head><body><p>Alpha <b><i>BI</i></b></p><table><tr><td>C1</td><td><u>C2</u></td></tr></table><pre>a` + "\t" + `b</pre></body></html>`
 	testing.expect(t, parse_html_paste(lo, true, &buf, &runs))
 	testing.expect_value(t, strings.to_string(buf), "Alpha BI\nC1 C2\na  b")
 	testing.expect_value(t, len(runs), 2)
-	testing.expect_value(t, runs[0], deck.Run{6, 8, {bits = deck.BOLD | deck.ITALIC}})
-	testing.expect_value(t, runs[1], deck.Run{12, 14, {bits = deck.UNDERLINE}})
+	testing.expect_value(t, runs[0], deck.Run{6, 8, {bits = deck.BOLD | deck.ITALIC, bits_mask = deck.BOLD | deck.ITALIC}})
+	testing.expect_value(t, runs[1], deck.Run{12, 14, {bits = deck.UNDERLINE, bits_mask = deck.UNDERLINE}})
 
 	// 5. Single-line mode (title): collapses line breaks to spaces and omits bullet prefixes.
 	testing.expect(t, parse_html_paste(`<p><b>Top</b></p><ul><li>Sub</li></ul>`, false, &buf, &runs))
 	testing.expect_value(t, strings.to_string(buf), "Top Sub")
 	testing.expect_value(t, len(runs), 1)
-	testing.expect_value(t, runs[0], deck.Run{0, 3, {bits = deck.BOLD}})
+	testing.expect_value(t, runs[0], deck.Run{0, 3, {bits = deck.BOLD, bits_mask = deck.BOLD}})
 
 	// 6. Invalid UTF-8 or empty/style-only HTML returns false so caller falls back to plain text.
 	testing.expect(t, !parse_html_paste("\xff\xfe", true, &buf, &runs))
@@ -159,10 +159,10 @@ test_paste_plain_and_html_commit_one_undo_step_across_fields :: proc(t: ^testing
 	// Pre-existing "Intro: " keeps its bold+red style; pasted HTML runs keep only B/I/U.
 	testing.expect_value(t, deck.character_at(body_field.format, 0).bits, deck.BOLD)
 	testing.expect(t, deck.character_at(body_field.format, 0).ink != 0)
-	testing.expect_value(t, deck.character_at(body_field.format, 7), deck.Character{bits = deck.BOLD})
+	testing.expect_value(t, deck.character_at(body_field.format, 7), deck.Character{bits = deck.BOLD, bits_mask = deck.BOLD})
 	testing.expect_value(t, deck.character_at(body_field.format, 10), deck.Character{})
-	testing.expect_value(t, deck.character_at(body_field.format, 11), deck.Character{bits = deck.ITALIC})
-	testing.expect_value(t, deck.character_at(body_field.format, 17), deck.Character{bits = deck.UNDERLINE})
+	testing.expect_value(t, deck.character_at(body_field.format, 11), deck.Character{bits = deck.ITALIC, bits_mask = deck.ITALIC})
+	testing.expect_value(t, deck.character_at(body_field.format, 17), deck.Character{bits = deck.UNDERLINE, bits_mask = deck.UNDERLINE})
 	// Dropped colour/size/family remain zero across the pasted range.
 	for run in body_field.format.runs {
 		if run.start < 7 { continue }

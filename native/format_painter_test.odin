@@ -120,22 +120,22 @@ test_format_painter_object_to_object_and_cross_kind :: proc(t: ^testing.T) {
 
 	rect1, err1 := deck.insert_shape(w.doc, s.id, {
 		kind = .Rectangle, rect = {1_000_000, 1_000_000, 2_000_000, 1_000_000},
-		fill = {220, 40, 60, 255}, outline = {10, 20, 30, 255}, outline_width = 45_000, corner_radius = 180_000,
+		fill = deck.color_from_rgba({220, 40, 60, 255}), outline = deck.color_from_rgba({10, 20, 30, 255}), outline_width = 45_000, corner_radius = 180_000,
 	}, PERSON)
 	testing.expect_value(t, err1, deck.Error.None)
 	rect2, err2 := deck.insert_shape(w.doc, s.id, {
 		kind = .Rectangle, rect = {4_000_000, 1_000_000, 2_500_000, 1_200_000},
-		fill = {20, 180, 90, 255}, outline = {200, 200, 200, 255}, outline_width = 12_700, corner_radius = 0,
+		fill = deck.color_from_rgba({20, 180, 90, 255}), outline = deck.color_from_rgba({200, 200, 200, 255}), outline_width = 12_700, corner_radius = 0,
 	}, PERSON)
 	testing.expect_value(t, err2, deck.Error.None)
 	line1, err3 := deck.insert_shape(w.doc, s.id, {
 		kind = .Line, rect = {1_000_000, 3_000_000, 2_000_000, 500_000},
-		fill = {0, 0, 0, 0}, outline = {90, 90, 90, 255}, outline_width = 19_050, line_ends = 12,
+		fill = deck.color_transparent(), outline = deck.color_from_rgba({90, 90, 90, 255}), outline_width = 19_050, line_ends = 12,
 	}, PERSON)
 	testing.expect_value(t, err3, deck.Error.None)
 	ellipse1, err4 := deck.insert_shape(w.doc, s.id, {
 		kind = .Ellipse, rect = {4_000_000, 3_000_000, 2_000_000, 1_000_000},
-		fill = {80, 90, 200, 255}, outline = {10, 10, 10, 255}, outline_width = 12_700,
+		fill = deck.color_from_rgba({80, 90, 200, 255}), outline = deck.color_from_rgba({10, 10, 10, 255}), outline_width = 12_700,
 	}, PERSON)
 	testing.expect_value(t, err4, deck.Error.None)
 	box1, err5 := deck.insert_text_box(w.doc, s.id, {1_000_000, 4_500_000, 3_000_000, 800_000}, PERSON, nil, 18)
@@ -160,15 +160,15 @@ test_format_painter_object_to_object_and_cross_kind :: proc(t: ^testing.T) {
 	testing.expect_value(t, w.painter.mode, Painter_Mode.Off)
 	testing.expect_value(t, deck.history_len(w.doc), before_hist + 1)
 	_, sh2, _ := deck.find_shape(w.doc, rect2)
-	testing.expect_value(t, sh2.fill, dagda.Color{220, 40, 60, 255})
-	testing.expect_value(t, sh2.outline, dagda.Color{10, 20, 30, 255})
+	testing.expect_value(t, sh2.fill, deck.color_from_rgba({220, 40, 60, 255}))
+	testing.expect_value(t, sh2.outline, deck.color_from_rgba({10, 20, 30, 255}))
 	testing.expect_value(t, sh2.outline_width, i32(45_000))
 	testing.expect_value(t, sh2.corner_radius, i32(180_000))
 	testing.expect_value(t, sh2.rect, deck.Box_Rect{4_000_000, 1_000_000, 2_500_000, 1_200_000})
 	// Undo reverses in one step.
 	testing.expect(t, undo_for_author(w, PERSON))
 	_, sh2, _ = deck.find_shape(w.doc, rect2)
-	testing.expect_value(t, sh2.fill, dagda.Color{20, 180, 90, 255})
+	testing.expect_value(t, sh2.fill, deck.color_from_rgba({20, 180, 90, 255}))
 
 	// 2. Line -> Ellipse copies outline and outline_width without clobbering Ellipse fill.
 	select_frame(w, line1)
@@ -176,8 +176,8 @@ test_format_painter_object_to_object_and_cross_kind :: proc(t: ^testing.T) {
 	select_frame(w, ellipse1)
 	testing.expect(t, painter_paste(w, PERSON))
 	_, el, _ := deck.find_shape(w.doc, ellipse1)
-	testing.expect_value(t, el.fill, dagda.Color{80, 90, 200, 255})
-	testing.expect_value(t, el.outline, dagda.Color{90, 90, 90, 255})
+	testing.expect_value(t, el.fill, deck.color_from_rgba({80, 90, 200, 255}))
+	testing.expect_value(t, el.outline, deck.color_from_rgba({90, 90, 90, 255}))
 	testing.expect_value(t, el.outline_width, i32(19_050))
 
 	// 3. Text box -> Text box (border click) copies whole text formatting in one undo step.
@@ -215,11 +215,11 @@ test_format_painter_object_to_object_and_cross_kind :: proc(t: ^testing.T) {
 	select_frame(w, rect2)
 	testing.expect(t, painter_paste(w, PERSON))
 	_, sh2, _ = deck.find_shape(w.doc, rect2)
-	testing.expect_value(t, sh2.fill, dagda.Color{180, 50, 10, 255})
+	testing.expect_value(t, sh2.fill, deck.color_from_rgba({180, 50, 10, 255}))
 	select_frame(w, line1)
 	testing.expect(t, painter_paste(w, PERSON))
 	_, ln1, _ := deck.find_shape(w.doc, line1)
-	testing.expect_value(t, ln1.outline, dagda.Color{180, 50, 10, 255})
+	testing.expect_value(t, ln1.outline, deck.color_from_rgba({180, 50, 10, 255}))
 }
 
 @(test)
@@ -236,7 +236,7 @@ test_format_painter_sticky_mode_escape_and_cross_slide :: proc(t: ^testing.T) {
 	s2 := order[1]
 	r_src, _ := deck.insert_shape(w.doc, s1, {
 		kind = .Rectangle, rect = {1_000_000, 1_000_000, 1_500_000, 1_000_000},
-		fill = {12, 34, 56, 255}, outline = {78, 90, 12, 255}, outline_width = 30_000,
+		fill = deck.color_from_rgba({12, 34, 56, 255}), outline = deck.color_from_rgba({78, 90, 12, 255}), outline_width = 30_000,
 	}, PERSON)
 	r_dst1, _ := deck.insert_shape(w.doc, s1, default_shape(.Rectangle, w.doc.theme), PERSON)
 	r_dst2, _ := deck.insert_shape(w.doc, s2, default_shape(.Ellipse, w.doc.theme), PERSON)
@@ -264,7 +264,7 @@ test_format_painter_sticky_mode_escape_and_cross_slide :: proc(t: ^testing.T) {
 	_ = window_pointer(w, {phase = .Release, has_target = true, target_id = r_dst1, point = {500, 200}, region = .Interior})
 	testing.expect_value(t, w.painter.mode, Painter_Mode.Sticky)
 	_, d1, _ := deck.find_shape(w.doc, r_dst1)
-	testing.expect_value(t, d1.fill, dagda.Color{12, 34, 56, 255})
+	testing.expect_value(t, d1.fill, deck.color_from_rgba({12, 34, 56, 255}))
 
 	// Switch to slide 2 via thumbnail click: stays Sticky, then paint r_dst2!
 	_ = window_canvas(w)
@@ -276,7 +276,7 @@ test_format_painter_sticky_mode_escape_and_cross_slide :: proc(t: ^testing.T) {
 	_ = window_pointer(w, {phase = .Release, has_target = true, target_id = r_dst2, point = {500, 200}, region = .Interior})
 	testing.expect_value(t, w.painter.mode, Painter_Mode.Sticky)
 	_, d2, _ := deck.find_shape(w.doc, r_dst2)
-	testing.expect_value(t, d2.fill, dagda.Color{12, 34, 56, 255})
+	testing.expect_value(t, d2.fill, deck.color_from_rgba({12, 34, 56, 255}))
 
 	// Escape turns off Sticky mode.
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))
@@ -294,7 +294,7 @@ test_format_painter_shortcuts_driver_and_multi_select :: proc(t: ^testing.T) {
 
 	r_src, _ := deck.insert_shape(w.doc, s.id, {
 		kind = .Rectangle, rect = {1_000_000, 1_000_000, 1_500_000, 1_000_000},
-		fill = {5, 160, 120, 255}, outline = {30, 30, 30, 255}, outline_width = 25_000,
+		fill = deck.color_from_rgba({5, 160, 120, 255}), outline = deck.color_from_rgba({30, 30, 30, 255}), outline_width = 25_000,
 	}, PERSON)
 	r_a, _ := deck.insert_shape(w.doc, s.id, default_shape(.Rectangle, w.doc.theme), PERSON)
 	r_b, _ := deck.insert_shape(w.doc, s.id, default_shape(.Ellipse, w.doc.theme), PERSON)
@@ -312,15 +312,15 @@ test_format_painter_shortcuts_driver_and_multi_select :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(w.doc), before_hist + 1)
 	_, sa, _ := deck.find_shape(w.doc, r_a)
 	_, sb, _ := deck.find_shape(w.doc, r_b)
-	testing.expect_value(t, sa.fill, dagda.Color{5, 160, 120, 255})
-	testing.expect_value(t, sb.fill, dagda.Color{5, 160, 120, 255})
+	testing.expect_value(t, sa.fill, deck.color_from_rgba({5, 160, 120, 255}))
+	testing.expect_value(t, sb.fill, deck.color_from_rgba({5, 160, 120, 255}))
 
 	// One undo reverts both objects.
 	testing.expect(t, undo_for_author(w, AGENT))
 	_, sa, _ = deck.find_shape(w.doc, r_a)
 	_, sb, _ = deck.find_shape(w.doc, r_b)
-	testing.expect(t, sa.fill != dagda.Color{5, 160, 120, 255})
-	testing.expect(t, sb.fill != dagda.Color{5, 160, 120, 255})
+	testing.expect(t, sa.fill != deck.color_from_rgba({5, 160, 120, 255}))
+	testing.expect(t, sb.fill != deck.color_from_rgba({5, 160, 120, 255}))
 }
 
 @(test)

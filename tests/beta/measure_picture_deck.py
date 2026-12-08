@@ -111,7 +111,7 @@ class MemorySampler:
 
 
 def parse_vdeck_full(path: Path) -> dict:
-    """Verify CRC-32 and parse all slides, text fields, picture refs, and assets from the v7 fixture or its v8/v9 save."""
+    """Verify CRC-32 and parse all slides, text fields, picture refs, and assets from a v7-v10 document."""
     raw = path.read_bytes()
     if len(raw) < 21 or raw[:8] != b"VISIDECK":
         raise AssertionError(f"{path}: invalid magic")
@@ -120,6 +120,122 @@ def parse_vdeck_full(path: Path) -> dict:
     if stored_crc != actual_crc:
         raise AssertionError(f"{path}: CRC mismatch (stored={stored_crc:#x}, actual={actual_crc:#x})")
     version, count = struct.unpack_from("<II", raw, 8)
+    if version == 10:
+        sections: dict[bytes, bytes] = {}
+        at, end = 16, len(raw) - 4
+        while at < end:
+            tag = raw[at : at + 4]
+            (slen,) = struct.unpack_from("<I", raw, at + 4)
+            sections[tag] = raw[at + 8 : at + 8 + slen]
+            at += 8 + slen
+        if at != end or b"MSTR" not in sections or b"SLDS" not in sections:
+            raise AssertionError(f"{path}: malformed v10 sections")
+        theme = sections[b"MSTR"][10] if len(sections[b"MSTR"]) > 10 else 0
+        slds = sections[b"SLDS"]
+        p = 0
+        slides = []
+        for _ in range(count):
+            slide_id, layout_id, sflags = struct.unpack_from("<QQB", slds, p)
+            p += 17
+            p = host._v10_skip_bg(slds, p)
+            if sflags & 4:
+                p = host._v10_skip_hf(slds, p)
+            notes_id, nlen = struct.unpack_from("<QI", slds, p)
+            p += 12
+            notes = slds[p : p + nlen].decode("utf-8")
+            p += nlen
+            if sflags & 8:
+                p = host._v10_skip_formatting(slds, p)
+            (obj_count,) = struct.unpack_from("<H", slds, p)
+            p += 2
+            title_id, title, body_id, body = 0, "", 0, ""
+            pic_hashes = []
+            for _ in range(obj_count):
+                tag = slds[p]
+                p += 1
+                if tag == 0:
+                    oid, pkind, pflags, pidx = struct.unpack_from("<QBBI", slds, p)
+                    p += 14
+                    if pflags & 2:
+                        p += 16
+                    p = host._v10_skip_body_props(slds, p)
+                    if pflags & 8:
+                        pic_hashes.append(slds[p : p + 32].hex())
+                        p += 32
+                    (tlen,) = struct.unpack_from("<I", slds, p)
+                    p += 4
+                    text = slds[p : p + tlen].decode("utf-8")
+                    p += tlen
+                    if pflags & 4:
+                        p = host._v10_skip_formatting(slds, p)
+                    if pflags & 16:
+                        p = host._v10_skip_ext(slds, p)
+                    if pkind == 0 and (title_id == 0 or pidx == 0):
+                        title_id, title = oid, text
+                    elif pkind in (1, 2) and (body_id == 0 or pidx == 1):
+                        body_id, body = oid, text
+                elif tag == 1:
+                    _oid, skind, shflags, _le = struct.unpack_from("<QBBB", slds, p)
+                    p += 51
+                    if skind == 3:
+                        pic_hashes.append(slds[p : p + 32].hex())
+                        p += 32
+                    if shflags & 2:
+                        p += 2
+                        p = host._v10_skip_body_props(slds, p)
+                        (tlen,) = struct.unpack_from("<I", slds, p)
+                        p += 4 + tlen
+                        if shflags & 4:
+                            p = host._v10_skip_formatting(slds, p)
+                    if shflags & 8:
+                        p = host._v10_skip_ext(slds, p)
+                elif tag == 2:
+                    _oid, tbflags = struct.unpack_from("<QB", slds, p)
+                    p += 27
+                    p = host._v10_skip_body_props(slds, p)
+                    (tlen,) = struct.unpack_from("<I", slds, p)
+                    p += 4 + tlen
+                    if tbflags & 2:
+                        p = host._v10_skip_formatting(slds, p)
+                    if tbflags & 4:
+                        p = host._v10_skip_ext(slds, p)
+                else:
+                    raise AssertionError(f"{path}: unknown v10 object tag {tag}")
+            if sflags & 16:
+                p = host._v10_skip_ext(slds, p)
+            slides.append({
+                "slide_id": slide_id,
+                "title_id": title_id,
+                "title": title,
+                "body_id": body_id,
+                "body": body,
+                "notes_id": notes_id,
+                "notes": notes,
+                "layout": layout_id,
+                "picture_hashes": pic_hashes,
+            })
+        if p != len(slds):
+            raise AssertionError(f"{path}: trailing bytes in SLDS ({p} != {len(slds)})")
+        assets: dict[str, int] = {}
+        if b"ASET" in sections:
+            aset = sections[b"ASET"]
+            ap = 0
+            while ap < len(aset):
+                h = aset[ap : ap + 32]
+                (alen,) = struct.unpack_from("<I", aset, ap + 32)
+                ap += 36
+                payload = aset[ap : ap + alen]
+                ap += alen
+                if hashlib.sha256(payload).digest() != h:
+                    raise AssertionError(f"{path}: corrupted asset hash {h.hex()}")
+                assets[h.hex()] = alen
+        return {
+            "bytes": len(raw),
+            "version": version,
+            "theme": theme,
+            "slides": slides,
+            "assets": assets,
+        }
     if version not in (7, 8, 9):
         raise AssertionError(f"{path}: unsupported format v{version}")
     at = 16

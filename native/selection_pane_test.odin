@@ -35,7 +35,7 @@ test_selection_pane_object_display_names_and_stability :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 
-	testing.expect_value(t, deck.FORMAT_VERSION, u32(9))
+	testing.expect_value(t, deck.FORMAT_VERSION, u32(10))
 
 	s := deck.slide_by_id(&f.doc, w.selected)
 	rect1, r1err := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)

@@ -4,19 +4,19 @@ import "core:hash"
 import "core:testing"
 import "dagda:dagda"
 import deck "../../deck"
+import scenario "../codec_scenario"
 
 @(test)
 test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	f: Fixture
 	setup(t, &f)
 	defer deck.destroy(&f.d)
-	plain, err := deck.save(&f.d)
+	plain := scenario.default_v9(scenario.GOLDEN[:], {1, 0}, true)
 	defer delete(plain)
-	testing.expect_value(t, err, deck.Codec_Error.None)
 	deck.put_u32(plain, 8, 6)
 	deck.put_u32(plain, len(plain) - 4, hash.crc32(plain[:len(plain) - 4]))
 	testing.expect_value(t, deck.load(&f.d, plain), deck.Codec_Error.None)
-	s := deck.slide_by_id(&f.d, f.slides[0])
+	s := deck.slide_by_id(&f.d, f.d.order[0])
 	for field in ([3]^deck.Field{&s.title, &s.body, &s.notes}) {
 		testing.expect_value(t, len(field.format.runs), 0)
 		testing.expect_value(t, len(field.format.aligns), 0)
@@ -38,7 +38,7 @@ test_v6_migration_and_styled_v7_round_trip :: proc(t: ^testing.T) {
 	data, saved := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, saved, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(9))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(deck.FORMAT_VERSION))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	again, _ := deck.save(&f.d)
 	defer delete(again)
@@ -83,10 +83,19 @@ test_corrupt_style_table_is_rejected_before_recovery_or_open :: proc(t: ^testing
 	data, err := deck.save(&d)
 	testing.expect_value(t, err, deck.Codec_Error.None)
 	defer delete(data)
-	slides, _, parsed := deck.parse(data)
+	doc, parsed := deck.prepare_load(data)
 	testing.expect_value(t, parsed, deck.Codec_Error.None)
-	table := slides[0].formats[0]
-	deck.put_u32(table, 12, 4) // End in the middle of é, with a valid document checksum.
+	// Locate the run (start=0, end=5) inside SLDS and corrupt end to 4 (mid-grapheme of é).
+	patched := false
+	for i := 0; i + 16 <= len(doc.v10.slds); i += 1 {
+		if deck.get_u32(doc.v10.slds, i) == 1 && deck.get_u32(doc.v10.slds, i + 4) == 0 &&
+		   deck.get_u32(doc.v10.slds, i + 8) == 0 && deck.get_u32(doc.v10.slds, i + 12) == 5 {
+			deck.put_u32(doc.v10.slds, i + 12, 4)
+			patched = true
+			break
+		}
+	}
+	testing.expect(t, patched)
 	deck.put_u32(data, len(data)-4, hash.crc32(data[:len(data)-4]))
 	_, _, invalid := deck.parse(data)
 	testing.expect_value(t, invalid, deck.Codec_Error.Corrupt)
@@ -106,8 +115,8 @@ test_v8_box_defaults_and_v9_appearance_round_trip :: proc(t:^testing.T) {
 	s:=deck.slide_by_id(&d,d.order[0])
 	b:=&s.boxes[0]
 	f:=&b.field
-	testing.expect_value(t,b.default_points,u16(14))
-	testing.expect_value(t,deck.character_at(f.format,0),deck.Character{bits=deck.ITALIC})
+	testing.expect_value(t,b.default_size,u16(1400))
+	testing.expect_value(t,deck.character_at(f.format,0),deck.Character{bits=deck.ITALIC,bits_mask=deck.ITALIC})
 	target:=dagda.Action_Target{f.info.id,f.revision}
 	testing.expect_value(t,deck.edit_family(&d,target,0,6,"Liberation Serif",PERSON,false).err,deck.Error.None)
 	testing.expect_value(t,d.fonts.count,u8(0))
@@ -125,20 +134,22 @@ test_v8_box_defaults_and_v9_appearance_round_trip :: proc(t:^testing.T) {
 	data,err:=deck.save(&d)
 	defer delete(data)
 	if !testing.expect_value(t,err,deck.Codec_Error.None) { return }
-	testing.expect_value(t,deck.get_u32(data,8),u32(9))
+	testing.expect_value(t,deck.get_u32(data,8),u32(deck.FORMAT_VERSION))
 	if !testing.expect_value(t,deck.load(&d,data),deck.Codec_Error.None) { return }
 	field:=&deck.slide_by_id(&d,d.order[0]).boxes[0].field
 	style:=deck.character_at(field.format,0)
-	testing.expect_value(t,style,deck.Character{bits=deck.ITALIC,family=1,size=4000,ink=0x01ffffff})
+	testing.expect_value(t,style,deck.Character{bits=deck.ITALIC,bits_mask=deck.ITALIC,family=1,size=4000,ink=0x01ffffff})
 	testing.expect_value(t,deck.font_name(&d.fonts,style.family),"Liberation Serif")
 	testing.expect_value(t,deck.font_name(&d.fonts,d.fonts.default_family),"DejaVu Sans")
 	again,e:=deck.save(&d)
 	defer delete(again)
 	testing.expect_value(t,e,deck.Codec_Error.None)
 	testing.expect_value(t,string(again),string(data))
-	// A valid checksum must not mask an out-of-range default font.
-	table_len:=int(deck.get_u32(data,len(data)-9))
-	data[len(data)-9-table_len+1]=255
+	// A valid checksum must not mask an out-of-range default font in FONT.
+	prep, perr := deck.prepare_load(data)
+	testing.expect_value(t, perr, deck.Codec_Error.None)
+	testing.expect(t, prep.v10.has_font && len(prep.v10.font) >= 2)
+	prep.v10.font[1] = 255
 	deck.put_u32(data,len(data)-4,hash.crc32(data[:len(data)-4]))
 	revision:=d.revision
 	testing.expect_value(t,deck.load(&d,data),deck.Codec_Error.Corrupt)

@@ -307,7 +307,7 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 	defer delete(four_v2)
 	for doc, n in ([2][]u8{three, four}) {
 		order_of_notes := [4]int{0,1,2,3}
-		want := scenario.default_v9(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
+		want := scenario.default_v10(n == 0 ? three_v2 : four_v2, order_of_notes[:3+n])
 		defer delete(want)
 		d: deck.Deck
 		testing.expect_value(t, deck.load(&d, doc), deck.Codec_Error.None)
@@ -341,13 +341,14 @@ test_three_and_four_slides_round_trip :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths)
 		return {size, err}
 	}
-	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{len(three_v2)+3*49+1, .None})
-	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{len(four_v2)+4*49+1, .None})
+	base_overhead := deck.FORMAT_HEADER_SIZE + deck.v10_default_mstr_section_size() + 8 + deck.FORMAT_CHECKSUM_SIZE
+	testing.expect_value(t, size_of_slides({4, 18, 0}), Size{base_overhead + 3 * deck.FORMAT_V10_SLIDE_FIXED_SIZE + 4 + 18, .None})
+	testing.expect_value(t, size_of_slides({4, 18, 0, 4}), Size{base_overhead + 4 * deck.FORMAT_V10_SLIDE_FIXED_SIZE + 4 + 18 + 4, .None})
 	testing.expect_value(t, size_of_slides(nil), Size{0, .Unsupported_Slide_Count})
 	too_many: [deck.MAX_SLIDES + 1]int
 	testing.expect_value(t, size_of_slides(too_many[:]), Size{0, .Unsupported_Slide_Count})
 	full: [deck.MAX_SLIDES]int
-	testing.expect_value(t, size_of_slides(full[:]), Size{deck.FORMAT_HEADER_SIZE + deck.MAX_SLIDES * deck.FORMAT_SLIDE_FIXED_SIZE + deck.FORMAT_THEME_SIZE + deck.FORMAT_CHECKSUM_SIZE, .None})
+	testing.expect_value(t, size_of_slides(full[:]), Size{base_overhead + deck.MAX_SLIDES * deck.FORMAT_V10_SLIDE_FIXED_SIZE, .None})
 }
 
 @(test)

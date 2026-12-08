@@ -189,8 +189,8 @@ generate :: proc(photo_path, vdeck_path, pdf_path, pdf_notes_path, pptx_path: st
 		callout := deck.Shape{
 			kind          = .Rectangle,
 			rect          = {6_400_000, 2_250_000, 4_200_000, 1_500_000},
-			fill          = {32, 135, 162, 255},
-			outline       = {16, 88, 111, 255},
+			fill          = deck.color_from_rgba({32, 135, 162, 255}),
+			outline       = deck.color_from_rgba({16, 88, 111, 255}),
 			outline_width = 28_575,
 			corner_radius = 152_400,
 		}
@@ -209,8 +209,8 @@ generate :: proc(photo_path, vdeck_path, pdf_path, pdf_notes_path, pptx_path: st
 		badge := deck.Shape{
 			kind          = .Ellipse,
 			rect          = {7_050_000, 4_350_000, 1_750_000, 1_250_000},
-			fill          = {230, 155, 65, 255},
-			outline       = {120, 70, 20, 255},
+			fill          = deck.color_from_rgba({230, 155, 65, 255}),
+			outline       = deck.color_from_rgba({120, 70, 20, 255}),
 			outline_width = 28_575,
 		}
 		_, _ = deck.insert_shape(&d, sid, badge, ACTOR)
@@ -218,7 +218,7 @@ generate :: proc(photo_path, vdeck_path, pdf_path, pdf_notes_path, pptx_path: st
 		connector := deck.Shape{
 			kind          = .Line,
 			rect          = {8_950_000, 4_650_000, 2_100_000, 650_000},
-			outline       = {9, 103, 134, 255},
+			outline       = deck.color_from_rgba({9, 103, 134, 255}),
 			outline_width = 38_100,
 			line_ends     = 12,
 		}

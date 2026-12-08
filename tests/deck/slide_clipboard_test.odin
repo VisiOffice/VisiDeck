@@ -33,7 +33,7 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 	// Moved title rect, rectangle shape, picture, and independent formatted text box.
 	moved_rect := deck.Box_Rect{700_000, 500_000, 6_000_000, 1_100_000}
 	testing.expect(t, deck.set_box_rect(&src, {s.title.info.id, s.title.revision}, moved_rect, PERSON).changed)
-	rect_id, rerr := deck.insert_shape(&src, s.id, {kind = .Rectangle, rect = {200_000, 2_000_000, 2_000_000, 1_200_000}, fill = {20, 90, 180, 255}}, PERSON)
+	rect_id, rerr := deck.insert_shape(&src, s.id, {kind = .Rectangle, rect = {200_000, 2_000_000, 2_000_000, 1_200_000}, fill = deck.color_from_rgba({20, 90, 180, 255})}, PERSON)
 	testing.expect_value(t, rerr, deck.Error.None)
 	pic_id, perr := deck.insert_shape(&src, s.id, {kind = .Picture, rect = {3_000_000, 2_000_000, 1_600_000, 800_000}}, PERSON, png)
 	testing.expect_value(t, perr, deck.Error.None)
@@ -84,7 +84,7 @@ copy_and_paste_slide_across_decks_preserves_content_and_undoes :: proc(t: ^testi
 
 	testing.expect_value(t, len(ps.shapes), 2)
 	testing.expect_value(t, ps.shapes[0].kind, deck.Shape_Kind.Rectangle)
-	testing.expect_value(t, ps.shapes[0].fill, dagda.Color{20, 90, 180, 255})
+	testing.expect_value(t, ps.shapes[0].fill, deck.color_from_rgba({20, 90, 180, 255}))
 	testing.expect(t, ps.shapes[0].id != rect_id)
 	testing.expect_value(t, ps.shapes[1].kind, deck.Shape_Kind.Picture)
 	testing.expect(t, ps.shapes[1].id != pic_id)

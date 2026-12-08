@@ -398,7 +398,7 @@ test_slide_copy_cut_paste_between_two_windows :: proc(t: ^testing.T) {
 	testing.expect(t, deck.edit_family(&f1.doc, {s2.title.info.id, s2.title.revision}, 0, 6, "Georgia", PERSON).changed)
 	testing.expect(t, deck.commit(&f1.doc, {s2.body.info.id, s2.body.revision}, "Shared body", PERSON).changed)
 	testing.expect(t, deck.commit(&f1.doc, {s2.notes.info.id, s2.notes.revision}, "Shared note", PERSON).changed)
-	_, rerr := deck.insert_shape(&f1.doc, s2.id, {kind = .Rectangle, rect = {300_000, 2_000_000, 1_500_000, 900_000}, fill = {40, 110, 200, 255}}, PERSON)
+	_, rerr := deck.insert_shape(&f1.doc, s2.id, {kind = .Rectangle, rect = {300_000, 2_000_000, 1_500_000, 900_000}, fill = deck.color_from_rgba({40, 110, 200, 255})}, PERSON)
 	testing.expect_value(t, rerr, deck.Error.None)
 	_, perr := deck.insert_shape(&f1.doc, s2.id, {kind = .Picture, rect = {2_500_000, 2_000_000, 1_600_000, 800_000}}, PERSON, png)
 	testing.expect_value(t, perr, deck.Error.None)

@@ -353,10 +353,10 @@ test_object_context_menu_actions_undo_targeting_and_id_stability :: proc(t: ^tes
 	testing.expect_value(t, w.box.selected, rect_id)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	_, sh, _ := deck.find_shape(&f.doc, rect_id)
-	testing.expect_value(t, sh.fill, dagda.Color{})
+	testing.expect_value(t, sh.fill, deck.color_transparent())
 	testing.expect(t, undo_for_author(w, PERSON))
 	_, sh, _ = deck.find_shape(&f.doc, rect_id)
-	testing.expect(t, sh.fill.a != 0)
+	testing.expect(t, sh.fill.kind == .Direct && sh.fill.rgba.a != 0)
 }
 
 @(test)

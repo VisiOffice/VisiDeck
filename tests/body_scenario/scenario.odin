@@ -32,7 +32,7 @@ EXPECTED_BODIES :: [deck.SLIDE_COUNT]dagda.Object_Id{dagda.Object_Id(max(u64) - 
 EXPECTED_TITLE_TEXTS :: [deck.SLIDE_COUNT]string{TITLE, codec_scenario.EDITED}
 EXPECTED_BODY_TEXTS :: [deck.SLIDE_COUNT]string{BODY, ""}
 
-MAX_DOCUMENT :: 512
+MAX_DOCUMENT :: 2048
 
 Outcome :: enum i32 {
 	Passed,
@@ -166,10 +166,13 @@ run :: proc() -> Outcome {
 	if built != .Passed {
 		return built
 	}
-	expected := codec_scenario.default_v9(FIXTURE, {1, 0})
+	expected := codec_scenario.default_v10(FIXTURE, {1, 0})
 	defer delete(expected)
 	if string(doc[:n]) != string(expected) {
 		return .Saved_Bytes_Differ
+	}
+	if outcome := holds_expected(doc[:n]); outcome != .Passed {
+		return outcome
 	}
 	return holds_expected(FIXTURE)
 }

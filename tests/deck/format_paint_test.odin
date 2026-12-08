@@ -78,11 +78,11 @@ test_paint_format_character_alignment_and_single_undo :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.font_name(&d.fonts, after_ink.family), "Liberation Serif")
 	testing.expect_value(t, after_ink.ink, deck.ink_value({20, 150, 40, 255}))
 
-	// Format version stays v9 on save/load round-trip.
+	// Format version is v10 on save/load round-trip.
 	saved, cerr := deck.save(&d)
 	defer delete(saved)
 	testing.expect_value(t, cerr, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(saved, 8), u32(9))
+	testing.expect_value(t, deck.get_u32(saved, 8), u32(deck.FORMAT_VERSION))
 }
 
 @(test)
@@ -165,13 +165,13 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	testing.expect(t, deck.commit(&d, {s.body.info.id, s.body.revision}, "Item", PERSON).changed)
 	sh_id, sh_err := deck.insert_shape(&d, s.id, {
 		kind = .Rectangle, rect = deck.DEFAULT_TITLE_RECT,
-		fill = {10, 20, 30, 255}, outline = {40, 50, 60, 255}, outline_width = 12700, corner_radius = 50000,
+		fill = deck.color_from_rgba({10, 20, 30, 255}), outline = deck.color_from_rgba({40, 50, 60, 255}), outline_width = 12700, corner_radius = 50000,
 	}, PERSON)
 	testing.expect_value(t, sh_err, deck.Error.None)
 	_, sh, _ := deck.find_shape(&d, sh_id)
 	after_sh := sh^
-	after_sh.fill = {200, 100, 50, 255}
-	after_sh.outline = {10, 10, 10, 255}
+	after_sh.fill = deck.color_from_rgba({200, 100, 50, 255})
+	after_sh.outline = deck.color_from_rgba({10, 10, 10, 255})
 	after_sh.outline_width = 38100
 
 	items := [2]deck.Group_Paint_Item{
@@ -195,7 +195,7 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.history_len(&d), before_hist + 1)
 
 	_, sh, _ = deck.find_shape(&d, sh_id)
-	testing.expect_value(t, sh.fill, dagda.Color{200, 100, 50, 255})
+	testing.expect_value(t, sh.fill, deck.color_from_rgba({200, 100, 50, 255}))
 	testing.expect_value(t, sh.outline_width, i32(38100))
 	testing.expect_value(t, string(s.body.text), "  - Item")
 	testing.expect_value(t, deck.character_at(s.body.format, 4).bits, deck.BOLD)
@@ -204,7 +204,7 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	// One undo reverts both shape and body.
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 	_, sh, _ = deck.find_shape(&d, sh_id)
-	testing.expect_value(t, sh.fill, dagda.Color{10, 20, 30, 255})
+	testing.expect_value(t, sh.fill, deck.color_from_rgba({10, 20, 30, 255}))
 	testing.expect_value(t, sh.outline_width, i32(12700))
 	testing.expect_value(t, string(s.body.text), "Item")
 	testing.expect_value(t, deck.character_at(s.body.format, 0).bits, u8(0))
@@ -212,6 +212,6 @@ test_group_paint_mixed_objects_single_undo :: proc(t: ^testing.T) {
 	// Redo reapplies both.
 	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
 	_, sh, _ = deck.find_shape(&d, sh_id)
-	testing.expect_value(t, sh.fill, dagda.Color{200, 100, 50, 255})
+	testing.expect_value(t, sh.fill, deck.color_from_rgba({200, 100, 50, 255}))
 	testing.expect_value(t, string(s.body.text), "  - Item")
 }

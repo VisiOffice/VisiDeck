@@ -34,7 +34,7 @@ box_move_resize_history_and_save :: proc(t: ^testing.T) {
 	data, err := deck.save(&f.d)
 	defer delete(data)
 	testing.expect_value(t, err, deck.Codec_Error.None)
-	testing.expect_value(t, deck.get_u32(data, 8), u32(9))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(deck.FORMAT_VERSION))
 	testing.expect_value(t, deck.load(&f.d, data), deck.Codec_Error.None)
 	loaded := body_of(t, &f.d, body.slide)
 	testing.expect_value(t, loaded.rect, moved)
@@ -85,15 +85,30 @@ invalid_v3_layout_or_notes_leave_open_document_intact :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.d)
 	notes, _ := deck.find_notes(&f.d, f.slides[0])
 	edit(t, &f.d, notes.object.id, "A", PERSON)
-	data, err := deck.save(&f.d)
-	defer delete(data)
-	testing.expect_value(t, err, deck.Codec_Error.None)
-	// The first record has a nonempty title, empty body, and one byte of notes.
+	// Build a valid v3 document by hand from a v2 baseline, with 1 byte of notes ("A").
+	v2 := build_doc_v2({{1, 2, FIRST, max(u64), ""}, {3, 4, SECOND, max(u64) - 1, ""}})
+	defer delete(v2)
+	v9 := scenario.default_v9(v2, {0, 1}, true)
+	defer delete(v9)
+	// Insert "A" as slide 0's notes into a v3 document.
+	v3 := make([]u8, len(v9) - 1 - 2 * 5 + 1)
+	defer delete(v3)
+	copy(v3[:16], v9[:16])
+	deck.put_u32(v3, 8, 3)
 	layout := deck.FORMAT_HEADER_SIZE + deck.FORMAT_SLIDE_FIXED_SIZE_2 + len(FIRST)
-	bad := make([]u8, len(data))
+	// Slide 0: up to notes length (layout + 40), then len=1, "A".
+	copy(v3[16:layout+40], v9[16:layout+40])
+	deck.put_u32(v3, layout + 40, 1)
+	v3[layout + 44] = 'A'
+	// Slide 1 starts in v9 after slide 0's notes(0) + layout(1) + shapes(4) = layout + 44 + 5.
+	s1_v9 := layout + 44 + 5
+	s1_len := len(v9) - 1 - 4 - 5 - s1_v9
+	copy(v3[layout + 45:], v9[s1_v9:][:s1_len])
+	scenario.reseal(v3)
+	bad := make([]u8, len(v3))
 	defer delete(bad)
 	for want in ([]deck.Codec_Error{.Corrupt, .Duplicate_Id, .Invalid_Text}) {
-		copy(bad, data)
+		copy(bad, v3)
 		#partial switch want {
 		case .Corrupt:       deck.put_u32(bad, layout + 8, 0) // zero title width
 		case .Duplicate_Id:  deck.put_u64(bad, layout + 32, u64(f.first))

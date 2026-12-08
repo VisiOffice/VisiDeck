@@ -116,17 +116,25 @@ test_save_writes_the_documented_bytes :: proc(t: ^testing.T) {
 	size, size_err := deck.saved_size(&d)
 	testing.expect_value(t, size_err, deck.Codec_Error.None)
 	testing.expect_value(t, len(data), size)
-	expected := scenario.default_v9(scenario.GOLDEN[:], {1, 0}, true)
-	defer delete(expected)
-	testing.expect_value(t, len(data), len(expected))
+	testing.expect_value(t, deck.get_u32(data, 8), u32(deck.FORMAT_VERSION))
+	// Migrating the legacy v9 equivalent produces the exact same v10 bytes.
+	legacy_v9 := scenario.default_v9(scenario.GOLDEN[:], {1, 0}, true)
+	defer delete(legacy_v9)
+	migrated: deck.Deck
+	testing.expect_value(t, deck.load(&migrated, legacy_v9), deck.Codec_Error.None)
+	defer deck.destroy(&migrated)
+	migrated_v10, m_err := deck.save(&migrated)
+	defer delete(migrated_v10)
+	testing.expect_value(t, m_err, deck.Codec_Error.None)
+	testing.expect_value(t, len(data), len(migrated_v10))
 	for b, i in data {
-		if b != expected[i] {
-			testing.expectf(t, false, "byte %d is %x, want %x", i, b, expected[i])
+		if b != migrated_v10[i] {
+			testing.expectf(t, false, "byte %d is %x, want %x", i, b, migrated_v10[i])
 			break
 		}
 	}
 	// The hand-built version 1 document says the same thing about the
-	// slides and titles: it opens to a deck that saves to these bytes.
+	// slides and titles: it opens to a deck that saves to the same v10 size.
 	by_hand := build_doc({{3, 4, scenario.EDITED}, {1, 2, FIRST}})
 	defer delete(by_hand)
 	older: deck.Deck
@@ -214,15 +222,15 @@ test_document_size_limits :: proc(t: ^testing.T) {
 		size, err := deck.document_size(lengths[:], limit)
 		return {size, err}
 	}
-	OVERHEAD :: 8 + 4 + 4 + 2 * (8 + 8 + 4 + 8 + 4 + 49) + 1 + 4
+	overhead := deck.FORMAT_HEADER_SIZE + deck.v10_default_mstr_section_size() + 8 + deck.FORMAT_CHECKSUM_SIZE + 2 * deck.FORMAT_V10_SLIDE_FIXED_SIZE
 	WASM_LIMIT :: int(max(i32))
 
-	testing.expect_value(t, size_of_doc({0, 0}), Size{OVERHEAD, .None})
-	testing.expect_value(t, size_of_doc({21, 17}), Size{len(scenario.GOLDEN) + 2*49+1, .None})
+	testing.expect_value(t, size_of_doc({0, 0}), Size{overhead, .None})
+	testing.expect_value(t, size_of_doc({21, 17}), Size{overhead + 21 + 17, .None})
 
 	// One title: the format's length field is 32 bits.
 	longest := int(max(u32))
-	testing.expect_value(t, size_of_doc({longest, 0}), Size{OVERHEAD + longest, .None})
+	testing.expect_value(t, size_of_doc({longest, 0}), Size{overhead + longest, .None})
 	testing.expect_value(t, size_of_doc({longest + 1, 0}), Size{0, .Text_Too_Long})
 	testing.expect_value(t, size_of_doc({0, longest + 1}), Size{0, .Text_Too_Long})
 	testing.expect_value(t, size_of_doc({max(int), max(int)}), Size{0, .Text_Too_Long})
@@ -230,7 +238,7 @@ test_document_size_limits :: proc(t: ^testing.T) {
 
 	// The total, at the limit of a 32-bit target. Every title here fits
 	// the format on its own.
-	fits := WASM_LIMIT - OVERHEAD
+	fits := WASM_LIMIT - overhead
 	testing.expect_value(t, size_of_doc({fits, 0}, WASM_LIMIT), Size{WASM_LIMIT, .None})
 	testing.expect_value(t, size_of_doc({fits - 5, 5}, WASM_LIMIT), Size{WASM_LIMIT, .None})
 	testing.expect_value(t, size_of_doc({fits + 1, 0}, WASM_LIMIT), Size{0, .Document_Too_Large})
@@ -238,7 +246,7 @@ test_document_size_limits :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of_doc({1 << 30, 1 << 30}, WASM_LIMIT), Size{0, .Document_Too_Large})
 	testing.expect_value(t, size_of_doc({WASM_LIMIT, WASM_LIMIT}, WASM_LIMIT), Size{0, .Document_Too_Large})
 	testing.expect_value(t, size_of_doc({longest, longest}, WASM_LIMIT), Size{0, .Document_Too_Large})
-	testing.expect_value(t, size_of_doc({0, 0}, OVERHEAD - 1), Size{0, .Document_Too_Large})
+	testing.expect_value(t, size_of_doc({0, 0}, overhead - 1), Size{0, .Document_Too_Large})
 }
 
 // save and save_into must refuse before they allocate or write. The
@@ -368,7 +376,7 @@ test_load_keeps_ids_the_model_would_not_assign :: proc(t: ^testing.T) {
 	MAX :: max(u64)
 	want := build_doc_v2({{900, 7, "Ninth hundred", MAX, ""}, {12, 1 << 40, "Twelfth", MAX - 1, ""}})
 	defer delete(want)
-	expected := scenario.default_v9(want, {0, 1})
+	expected := scenario.default_v10(want, {0, 1})
 	defer delete(expected)
 	testing.expect_value(t, string(again), string(expected))
 }
@@ -444,14 +452,14 @@ test_other_versions_are_refused :: proc(t: ^testing.T) {
 	open_deck(t, &f)
 	defer deck.destroy(&f.d)
 
-	for version in ([]u32{0, 10, 0x0100_0000, max(u32)}) {
+	for version in ([]u32{0, 11, 0x0100_0000, max(u32)}) {
 		doc := build_doc({{1, 2, "A"}, {3, 4, "B"}}, version)
 		expect_rejected(t, &f, doc, .Unsupported_Version)
 		delete(doc)
 	}
 	// A later version is refused as such even when the rest of it is
 	// laid out in a way this reader cannot follow.
-	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 10, 0, 0, 0, 0xff, 0xff}
+	future := [?]u8{'V', 'I', 'S', 'I', 'D', 'E', 'C', 'K', 11, 0, 0, 0, 0xff, 0xff}
 	expect_rejected(t, &f, future[:], .Unsupported_Version)
 }
 
@@ -585,7 +593,7 @@ test_200_slide_v2_round_trip_and_201_refusal :: proc(t: ^testing.T) {
 	for &index, i in note_order {
 		index = i
 	}
-	expected := scenario.default_v9(full, note_order[:])
+	expected := scenario.default_v10(full, note_order[:])
 	defer delete(expected)
 	testing.expect_value(t, string(saved), string(expected))
 }

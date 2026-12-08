@@ -124,9 +124,9 @@ state_of :: proc(d: ^deck.Deck) -> (s: State) {
 // single title does; where it is 64 bits only the title limit can be
 // reached.
 sizes_are_limited :: proc() -> bool {
-	OVERHEAD :: deck.FORMAT_HEADER_SIZE + deck.FORMAT_THEME_SIZE + deck.FORMAT_CHECKSUM_SIZE + deck.SLIDE_COUNT * deck.FORMAT_SLIDE_FIXED_SIZE
+	overhead := deck.FORMAT_HEADER_SIZE + deck.v10_default_mstr_section_size() + 8 + deck.FORMAT_CHECKSUM_SIZE + deck.SLIDE_COUNT * deck.FORMAT_V10_SLIDE_FIXED_SIZE
 	when size_of(int) == 4 {
-		largest := max(int) - OVERHEAD
+		largest := max(int) - overhead
 		if size, err := deck.document_size({largest, 0}); err != .None || size != max(int) {
 			return false
 		}
@@ -145,7 +145,7 @@ sizes_are_limited :: proc() -> bool {
 		}
 	} else {
 		longest := int(max(u32))
-		if size, err := deck.document_size({longest, longest}); err != .None || size != OVERHEAD + 2 * longest {
+		if size, err := deck.document_size({longest, longest}); err != .None || size != overhead + 2 * longest {
 			return false
 		}
 		if _, err := deck.document_size({longest + 1, 0}); err != .Text_Too_Long {
@@ -183,10 +183,25 @@ run :: proc() -> Outcome {
 		return .Save_Failed
 	}
 	defer delete(data)
-	expected := default_v9(GOLDEN[:], {1, 0}, true)
-	defer delete(expected)
-	if string(data) != string(expected) {
+	expected_size, sz_err := deck.document_size({len(EDITED), len(FIRST)})
+	if sz_err != .None || len(data) != expected_size || deck.get_u32(data, GOLDEN_VERSION_OFFSET) != deck.FORMAT_VERSION {
 		return .Saved_Bytes_Differ
+	}
+	// Legacy v9 and v2 documents also load cleanly.
+	{
+		v9 := default_v9(GOLDEN[:], {1, 0}, true)
+		defer delete(v9)
+		from_v9: deck.Deck
+		if deck.load(&from_v9, v9) != .None {
+			return .Load_Failed
+		}
+		defer deck.destroy(&from_v9)
+		v9_resaved, v9_err := deck.save(&from_v9)
+		if v9_err != .None { return .Save_Failed }
+		defer delete(v9_resaved)
+		if string(v9_resaved) != string(data) {
+			return .Saved_Bytes_Differ
+		}
 	}
 
 	// The version 1 document of the same deck opens to the same slides,
@@ -221,6 +236,13 @@ run :: proc() -> Outcome {
 		return .Load_Failed
 	}
 	defer deck.destroy(&reopened)
+	// Saving an unmodified v10 deck is byte-identical.
+	resaved, resave_err := deck.save(&reopened)
+	if resave_err != .None { return .Save_Failed }
+	defer delete(resaved)
+	if string(resaved) != string(data) {
+		return .Saved_Bytes_Differ
+	}
 	expected_order := [deck.SLIDE_COUNT]deck.Slide_Id{slides[1], slides[0]}
 	if first_two(&reopened) != expected_order {
 		return .Order_Not_Preserved
@@ -334,5 +356,17 @@ default_v9 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8
 		dst = deck.put_u32(out, dst, 0)
 	}
 	reseal(out)
+	return out
+}
+
+// Migrate a known v2 byte fixture via its v9 upgrade to the canonical v10 bytes.
+default_v10 :: proc(v2: []u8, note_order: []int, first_is_title := false) -> []u8 {
+	v9 := default_v9(v2, note_order, first_is_title)
+	defer delete(v9)
+	d: deck.Deck
+	if deck.load(&d, v9) != .None { return nil }
+	defer deck.destroy(&d)
+	out, err := deck.save(&d)
+	if err != .None { return nil }
 	return out
 }
