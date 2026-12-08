@@ -9773,6 +9773,194 @@ def check_insert_symbol(binary: Path, client: Path, sock: Path, capture_dir: Pat
         w2.close()
 
 
+def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #62: Escape ends text editing and frame-selects the box; second Escape
+    clears selection; speaker notes returns to canvas; dialogs/menus/palette/IME win first."""
+    w = Window(binary, sock, capture_dir)
+    try:
+        agent = Agent(client, sock)
+
+        def raw(op: str, **fields):
+            code, reply = agent.call("raw", json.dumps({"op": op, **fields}))
+            assert code == 0 and reply.get("ok"), reply
+            return reply
+
+        def focus_info():
+            res = raw("focus")
+            path = res.get("path") or []
+            return path[0] if res.get("focused") and path else None
+
+        def focused_role() -> str:
+            info = focus_info()
+            return info["role"] if info else ""
+
+        def frames() -> list:
+            return agent.any("box.frame")
+
+        def await_state(pred, label: str, timeout: float = 3.0) -> None:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if pred():
+                    return
+                time.sleep(0.02)
+            assert pred(), f"timed out waiting for: {label}"
+
+        hl_el = agent.one(HEADLINE_ROLE)
+        bd_el = agent.one(BODY_ROLE)
+        hl_pt = (int(hl_el["bounds"]["x"] + 28), int(hl_el["bounds"]["y"] + hl_el["bounds"]["height"] * 0.5))
+        bd_pt = (int(bd_el["bounds"]["x"] + 24), int(bd_el["bounds"]["y"] + 24))
+
+        # 1. Type into title, press Esc -> frame-selected, arrow nudges, text & undo unchanged;
+        #    second Esc clears selection without changing undo history.
+        w.click(*hl_pt)
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "title focused")
+        w.key("end")
+        w.text("!")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!", "typed into title")
+        status_before = agent.status()
+        hl_before = agent.one(HEADLINE_ROLE)["canvas_bounds"]
+
+        w.key("escape")
+        await_state(lambda: focused_role() == "" and len(frames()) == 1, "first Esc blurred title and selected box")
+        assert len(agent.any("box.handle")) == 8, "expected 8 resize handles"
+        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] == frames()[0]["canvas_bounds"]
+        assert agent.status() == status_before, f"Esc must not change revision/undo: {agent.status()} vs {status_before}"
+
+        w.key("right")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["canvas_bounds"]["x"] > hl_before["x"], "Right arrow nudged title box")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!", "arrow key must not change title text"
+        w.text("Q")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!", "typing after Esc must not edit title"
+
+        status_before_clear = agent.status()
+        w.key("escape")
+        await_state(lambda: len(frames()) == 0, "second Esc cleared selection")
+        assert agent.status() == status_before_clear, "second Esc must not change revision/undo"
+
+        # 2. Empty body placeholder: click inside -> Esc frame-selects -> arrow nudges -> Esc clears.
+        w.click(*bd_pt)
+        await_state(lambda: focused_role() == BODY_ROLE, "body placeholder focused")
+        bd_before = agent.one(BODY_ROLE)["canvas_bounds"]
+        w.key("escape")
+        await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc selected body placeholder")
+        assert agent.one(BODY_ROLE)["canvas_bounds"] == frames()[0]["canvas_bounds"]
+        w.key("right")
+        await_state(lambda: agent.one(BODY_ROLE)["canvas_bounds"]["x"] > bd_before["x"], "arrow nudged body")
+        w.key("escape")
+        await_state(lambda: len(frames()) == 0, "second Esc deselected body")
+
+        # 3. Independent text box: type -> Esc frame-selects -> Ctrl/Shift+click multi-selects ->
+        #    re-enter edit -> Esc -> Delete removes it.
+        click_command(w, agent, agent.one("insert.text_box"))
+        sheet = agent.one(SLIDE_ROLE)["bounds"]
+        tb_x = int(sheet["x"] + sheet["width"] * 0.72)
+        tb_y = int(sheet["y"] + sheet["height"] * 0.72)
+        w.click(tb_x, tb_y)
+        await_state(lambda: agent.any("slide.text_box"), "text box inserted")
+        tb_el = agent.one("slide.text_box")
+        tb_pt = tuple(int(v) for v in middle(tb_el))
+        w.click(*tb_pt)
+        await_state(lambda: focused_role() == "slide.text_box", "text box focused")
+        w.text("Note")
+        await_state(lambda: agent.one("slide.text_box")["text"] == "Note", "typed in text box")
+        w.key("escape")
+        await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc selected text box")
+        assert agent.one("slide.text_box")["canvas_bounds"] == frames()[0]["canvas_bounds"]
+
+        # Ctrl+click title and Shift+click body still multi-select after Esc.
+        hl_now = agent.one(HEADLINE_ROLE)
+        bd_now = agent.one(BODY_ROLE)
+        hl_now_pt = (int(hl_now["bounds"]["x"] + 28), int(hl_now["bounds"]["y"] + hl_now["bounds"]["height"] * 0.5))
+        bd_now_pt = (int(bd_now["bounds"]["x"] + 24), int(bd_now["bounds"]["y"] + 24))
+        w.control(f"ctrl+click {hl_now_pt[0]} {hl_now_pt[1]}")
+        await_state(lambda: len(frames()) == 2, "Ctrl+click added title after Esc")
+        w.control(f"shift+click {bd_now_pt[0]} {bd_now_pt[1]}")
+        await_state(lambda: len(frames()) == 3, "Shift+click added body after Esc")
+
+        # Re-enter text box edit, Esc to frame-select it alone, Delete removes it.
+        w.click(*tb_pt)
+        await_state(lambda: focused_role() == "slide.text_box", "text box refocused")
+        w.key("escape")
+        await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc selected text box alone")
+        w.key("delete")
+        await_state(lambda: not agent.any("slide.text_box"), "Delete removed frame-selected text box")
+
+        # 4. Speaker notes: Esc leaves notes and returns focus to slide canvas with nothing selected.
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        await_state(lambda: agent.any(NOTES_ROLE), "notes opened")
+        notes_pt = tuple(int(v) for v in middle(agent.one(NOTES_ROLE)))
+        w.click(*notes_pt)
+        await_state(lambda: focused_role() == NOTES_ROLE, "notes focused")
+        w.text("Speak slowly")
+        await_state(lambda: agent.one(NOTES_ROLE)["text"] == "Speak slowly", "typed in notes")
+        notes_status = agent.status()
+        w.key("escape")
+        await_state(lambda: focused_role() == "", "Esc left speaker notes")
+        assert len(frames()) == 0, "Esc in speaker notes must leave nothing selected"
+        assert agent.status() == notes_status, "Esc in notes must not change revision/undo"
+        # Canvas has keyboard focus: Tab selects the first visible slide object.
+        w.key("tab")
+        await_state(lambda: len(frames()) == 1, "Tab after Esc from notes cycled canvas object")
+        w.key("escape")
+        await_state(lambda: len(frames()) == 0, "Esc cleared canvas selection")
+        click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
+        await_state(lambda: not agent.any(NOTES_ROLE), "notes closed")
+
+        # 5. Higher-priority Escape consumers still win while editing text:
+        #    (a) Menu bar, (b) Insert > Symbol dialog (from search field), (c) Command palette, (d) IME preedit.
+        hl_now = agent.one(HEADLINE_ROLE)
+        hl_now_pt = (int(hl_now["bounds"]["x"] + 28), int(hl_now["bounds"]["y"] + hl_now["bounds"]["height"] * 0.5))
+        w.click(*hl_now_pt)
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "title refocused for priority checks")
+        w.key("end")
+
+        # (a) Open File menu -> Esc closes menu only, caret stays in title.
+        open_menu(w, agent, "File")
+        assert open_items(agent), "File menu opened"
+        w.key("escape")
+        await_state(lambda: not open_items(agent), "Esc closed File menu")
+        assert focused_role() == HEADLINE_ROLE and len(frames()) == 0
+        w.text("A")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"].endswith("!A"), "caret stayed in title after menu Esc")
+
+        # (b) Open Insert > Symbol… -> Esc from search field closes dialog only, caret returns to title.
+        open_menu(w, agent, "Insert")
+        sym_item = next(el for el in open_items(agent) if el["role"] == "insert.symbol")
+        w.click(*middle(sym_item))
+        await_state(lambda: agent.any("symbol.panel") and focused_role() == "symbol.search", "symbol picker opened")
+        w.key("escape")
+        await_state(lambda: not agent.any("symbol.panel") and focused_role() == HEADLINE_ROLE, "Esc from symbol search closed dialog and restored title")
+        assert len(frames()) == 0
+        w.text("B")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"].endswith("!AB"), "caret stayed in title after dialog Esc")
+
+        # (c) Open Command Palette -> Esc closes palette only, caret stays in title.
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.key("escape")
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "Esc closed command palette and kept title focus")
+        assert len(frames()) == 0
+        w.text("C")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"].endswith("!ABC"), "caret stayed in title after palette Esc")
+
+        # (d) Active IME composition -> first Esc cancels composition only; second Esc ends editing and selects box.
+        w.preedit("ka")
+        w.settle()
+        w.key("escape")
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE and len(frames()) == 0, "Esc during IME must cancel composition only"
+        w.text("D")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"].endswith("!ABCD"), "caret stayed in title after IME Esc")
+        w.key("escape")
+        await_state(lambda: focused_role() == "" and len(frames()) == 1, "Esc after IME cancelled ended editing and selected box")
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[escape] text editing exit -> frame-select -> nudge/Delete/multi-select -> second Esc clear, notes -> canvas, and menu/dialog/palette/IME precedence passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -10003,6 +10191,7 @@ def main() -> int:
         check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
         check_selection_pane(binary, client, sock, capture_dir, tmp)
         check_insert_symbol(binary, client, sock, capture_dir, tmp)
+        check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

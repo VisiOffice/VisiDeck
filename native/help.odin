@@ -321,6 +321,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	for bind in BOX_KEY_BINDINGS {
 		append_line(&b, bind.name, bind.desc)
 	}
+	append_line(&b, "Esc", "End text editing and select box; press again to deselect")
 	append_line(&b, "Tab / Shift+Tab", "Cycle slide objects (canvas)")
 	append_line(&b, "F6 / Shift+F6", "Cycle editor regions (canvas, notes, selection pane, rail)")
 	append_line(&b, "Alt+Up / Alt+Down", "Reorder focused object in Selection Pane")

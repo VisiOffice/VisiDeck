@@ -104,7 +104,12 @@ until it has checked and written its recovery copy.
   Backspace and Delete remove a character or the selection.
 - Ctrl+Z undoes the desktop author's most recent change, whether a person or a
   local agent made it.
-- Escape cancels a composition.
+- Escape cancels an active IME composition. When not composing and no dialog,
+  menu, popup, command palette, Format Painter or placement mode is open, Escape
+  ends text editing in a title, body, placeholder or text box and frame-selects
+  that box (so arrow keys nudge it and Delete removes a text box); a second
+  Escape clears the selection. In speaker notes, Escape leaves the notes field
+  and returns keyboard focus to the slide canvas with nothing selected.
 - A click in the field being composed cancels the composition and places the
   caret. A click in another field leaves the composition where it is.
 
@@ -532,9 +537,9 @@ caret, the command is disabled and the command palette explains why.
   typing filters immediately and **Enter** inserts the selected match. **Tab**
   steps through the category bar (**Left**/**Right** arrows), the symbol grid
   (**Left**/**Right**/**Up**/**Down**/**Home**/**End**/**Page Up**/**Page Down**,
-  **Enter** to insert), **Insert**, and **Cancel**. **Escape** from any button
-  or the grid closes the picker without changing the deck and restores the
-  previous text selection.
+  **Enter** to insert), **Insert**, and **Cancel**. **Escape** from the search
+  field, any button or the grid closes the picker without changing the deck and
+  restores the previous text selection.
 - **Insertion and undo.** Inserting replaces any selection at the caret,
   inherits the caret position's formatting (or pending typing style), and
   commits as one undo step (`Ctrl+Z`).
