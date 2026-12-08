@@ -413,7 +413,6 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		w.box.drag = {}
 		w.box.ending_edit = 0
 		w.thumbs.navigating = false
-		w.selection_pane.focused = false
 		w.keyboard.canvas_active = true
 		w.box.selected = field.object.role == deck.ROLE_NOTES ? 0 : field.object.id
 		if !sdlhost.blur_text_focus() {
