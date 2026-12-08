@@ -208,12 +208,13 @@ SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
+TEXT_CHECKS_START :: len(deck.Theme) + 1 + len(LAYOUT_PRESETS)
 
 // The host borrows these arrays for the run. Only visible rows have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	clipboard_ids: [4]dagda.Object_Id,
-	checks: [len(deck.Theme)+1+len(LAYOUT_PRESETS)]dagda.Menu_Check,
+	checks: [TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP]dagda.Menu_Check,
 	bar:        [len(Menu)]sdlhost.Menu,
 	bar_items:  [len(Command)]sdlhost.Menu_Item,
 	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
@@ -603,6 +604,9 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 	}
 	if slide_changed, slide_handled := slide_menu_action(w, id, origin); slide_handled {
 		return slide_changed, true
+	}
+	if text_changed, text_handled := text_menu_action(w, id, origin); text_handled {
+		return text_changed, true
 	}
 	if obj_changed, obj_handled := object_menu_action(w, id, origin); obj_handled {
 		return obj_changed, true

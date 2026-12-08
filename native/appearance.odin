@@ -115,6 +115,88 @@ appearance_value :: proc(w: ^Window, k: Appearance) -> (value: deck.Character, m
 	return
 }
 
+appearance_font_names :: proc(w: ^Window, out: []string) -> (n: int) {
+	add :: proc(out: []string, n: ^int, name: string) {
+		if n^ >= len(out) { return }
+		for existing in out[:n^] { if existing == name { return } }
+		out[n^] = name
+		n^ += 1
+	}
+	add(out, &n, "Default")
+	for name in FAMILIES { add(out, &n, name) }
+	for i in 0 ..< w.doc.fonts.count { add(out, &n, deck.font_name(&w.doc.fonts, i + 1)) }
+	return
+}
+
+appearance_current_text_family :: proc(w: ^Window) -> (value: string, mixed: bool) {
+	c: deck.Character
+	c, mixed = appearance_value(w, .Family)
+	value = "Default"
+	if c.family != 0 { value = deck.font_name(&w.doc.fonts, c.family) }
+	if w.format.typing != nil {
+		value = w.appearance.pending_family.? or_else value
+		if value == "" { value = "Default" }
+	}
+	return
+}
+
+appearance_current_text_size :: proc(w: ^Window, buf: []u8) -> (value: string, mixed: bool) {
+	c: deck.Character
+	c, mixed = appearance_value(w, .Size)
+	value = "Default"
+	if c.size != 0 {
+		value = c.size % 100 == 0 ? fmt.bprintf(buf, "%d", c.size / 100) : fmt.bprintf(buf, "%.2f", f32(c.size) / 100)
+	}
+	return
+}
+
+appearance_current_text_color :: proc(w: ^Window) -> (color: dagda.Color, mixed: bool) {
+	c: deck.Character
+	c, mixed = appearance_value(w, .Text)
+	p := deck.palette(w.doc.theme)
+	base := p.body
+	if f, _, _ := appearance_selection(w); f != nil && f.info.role == deck.ROLE_TITLE { base = p.title }
+	color = deck.ink_color(c.ink, base)
+	return
+}
+
+appearance_apply_text_family :: proc(w: ^Window, name: string, actor: deck.Actor) -> bool {
+	f, lo, hi := format_selection(w)
+	if f == nil { return false }
+	if lo == hi {
+		w.appearance.pending_family = name
+		w.format.typing = caret_character(w, f, lo)
+		return true
+	}
+	return deck.edit_family(w.doc, {f.info.id, f.revision}, lo, hi, name, actor).changed
+}
+
+appearance_apply_text_size :: proc(w: ^Window, name: string, actor: deck.Actor) -> bool {
+	f, lo, hi := format_selection(w)
+	if f == nil { return false }
+	size, _ := deck.parse_points(name)
+	if lo == hi {
+		c := caret_character(w, f, lo)
+		c.size = size
+		w.format.typing = c
+		return true
+	}
+	return deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Size, value = {size = size}}, actor).changed
+}
+
+appearance_apply_text_color :: proc(w: ^Window, color: dagda.Color, actor: deck.Actor) -> bool {
+	f, lo, hi := format_selection(w)
+	if f == nil { return false }
+	ink := deck.ink_value(color)
+	if lo == hi {
+		c := caret_character(w, f, lo)
+		c.ink = ink
+		w.format.typing = c
+		return true
+	}
+	return deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Ink, value = {ink = ink}}, actor).changed
+}
+
 appearance_options :: proc(w: ^Window, k: Appearance, slot: int, current: string, mixed: bool) {
 	a := &w.appearance
 	opts := &a.options[slot]
@@ -125,12 +207,13 @@ appearance_options :: proc(w: ^Window, k: Appearance, slot: int, current: string
 		n^ += 1
 	}
 	ids := a.ids[7 + slot * OPTION_CAP:][:OPTION_CAP]
-	add(opts, &n, ids, "Default")
 	if k == .Size {
+		add(opts, &n, ids, "Default")
 		for text in SIZES { add(opts, &n, ids, text) }
 	} else {
-		for name in FAMILIES { add(opts, &n, ids, name) }
-		for i in 0 ..< w.doc.fonts.count { add(opts, &n, ids, deck.font_name(&w.doc.fonts, i + 1)) }
+		names: [OPTION_CAP]string
+		count := appearance_font_names(w, names[:])
+		for name in names[:count] { add(opts, &n, ids, name) }
 	}
 	selected: Maybe(dagda.Object_Id)
 	if !mixed { for o in opts[:n] { if o.text == current { selected = o.info.id; break } } }

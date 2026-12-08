@@ -146,6 +146,36 @@ OBJECT_COLOR_CHOICES :: 9
 OBJECT_TOP_CAP :: 13
 OBJECT_CONTROLS_MAX :: 13
 SLIDE_MENU_ITEMS :: 8
+TEXT_SUBMENU_COUNT :: 3 // Font, Size, Text Color
+TEXT_TOP_CAP :: 14
+TEXT_FONT_CHOICES :: OPTION_CAP
+TEXT_SIZE_CHOICES :: 1 + len(SIZES)
+TEXT_COLOR_CHOICES :: 8
+TEXT_CONTROLS_MAX :: 11
+TEXT_MENU_CHECKS_CAP :: 4 + TEXT_FONT_CHOICES + TEXT_SIZE_CHOICES + TEXT_COLOR_CHOICES
+
+SLIDE_MENU_ROW :: 2*OUTLINE_PAGE_SIZE
+TEXT_MENU_ROW :: 2*OUTLINE_PAGE_SIZE + 1
+OBJECT_MENU_ROW_START :: 2*OUTLINE_PAGE_SIZE + 2
+OBJECT_SUBMENU_BASE :: 2 + TEXT_SUBMENU_COUNT
+
+Text_Menu_Action :: enum {
+	None,
+	Cut,
+	Copy,
+	Paste,
+	Paste_Plain,
+	Select_All,
+	Bold,
+	Italic,
+	Underline,
+	Bullets,
+	Increase_Indent,
+	Decrease_Indent,
+	Font_Menu,
+	Size_Menu,
+	Color_Menu,
+}
 
 Slide_Menu_Action :: enum {
 	Paste,
@@ -203,12 +233,23 @@ Object_Menu_Slot :: struct {
 }
 
 Object_Menus :: struct {
-	rows:        [2*OUTLINE_PAGE_SIZE+1+deck.MAX_LAYERS]sdlhost.Context_Menu,
+	rows:            [OBJECT_MENU_ROW_START+deck.MAX_LAYERS]sdlhost.Context_Menu,
 	// Entry 0 holds Slide > Layout, entry 1 binds the slide context menu's Layout
-	// item to that same items slice, and entries 2.. hold packed per-object submenus.
-	submenus:    [2+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
-	slots:       [deck.MAX_LAYERS]Object_Menu_Slot,
-	slide_items: [SLIDE_MENU_ITEMS]sdlhost.Menu_Item,
+	// item to that same items slice, entries 2..4 hold the focused text field's
+	// Font/Size/Text Color submenus, and entries 5.. hold packed per-object submenus.
+	submenus:        [OBJECT_SUBMENU_BASE+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
+	slots:           [deck.MAX_LAYERS]Object_Menu_Slot,
+	slide_items:     [SLIDE_MENU_ITEMS]sdlhost.Menu_Item,
+	text_target:     dagda.Object_Id,
+	text_field_id:   dagda.Object_Id,
+	text_top_count:  int,
+	text_top:        [TEXT_TOP_CAP]sdlhost.Menu_Item,
+	text_top_ops:    [TEXT_TOP_CAP]Text_Menu_Action,
+	text_item_ids:   [Text_Menu_Action]dagda.Object_Id,
+	text_font_sub:   [TEXT_FONT_CHOICES]sdlhost.Menu_Item,
+	text_font_count: int,
+	text_size_sub:   [TEXT_SIZE_CHOICES]sdlhost.Menu_Item,
+	text_color_sub:  [TEXT_COLOR_CHOICES]sdlhost.Menu_Item,
 }
 
 slide_has_visible_objects :: proc(s: ^deck.Slide) -> bool {
@@ -253,7 +294,7 @@ slide_menu_sync :: proc(w: ^Window) {
 		item_id = objs.slide_items[int(Slide_Menu_Action.Layout_Menu)].info.id,
 		items   = w.slide_layout.submenus[0].items,
 	}
-	w.menus.rows[2*OUTLINE_PAGE_SIZE] = {target_id = w.slide_id, items = objs.slide_items[:]}
+	w.menus.rows[SLIDE_MENU_ROW] = {target_id = w.slide_id, items = objs.slide_items[:]}
 }
 
 slide_menu_run :: proc(w: ^Window, op: Slide_Menu_Action, origin: sdlhost.Action_Origin) -> bool {
@@ -296,11 +337,220 @@ slide_menu_run :: proc(w: ^Window, op: Slide_Menu_Action, origin: sdlhost.Action
 
 slide_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
 	if id == 0 || w.menus.objects == nil { return false, false }
-	if w.menus.rows[2*OUTLINE_PAGE_SIZE].target_id == 0 { return false, false }
+	if w.menus.rows[SLIDE_MENU_ROW].target_id == 0 { return false, false }
 	for item, i in w.menus.objects.slide_items {
 		if i == int(Slide_Menu_Action.Layout_Menu) { continue }
 		if item.info.id == id {
 			return slide_menu_run(w, Slide_Menu_Action(i), origin), true
+		}
+	}
+	return false, false
+}
+
+text_menu_available :: proc(w: ^Window, op: Text_Menu_Action) -> bool {
+	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
+	objs := w.menus.objects
+	if objs == nil || objs.text_target == 0 { return false }
+	f, _, _ := format_selection(w)
+	if f == nil || f.info.id != objs.text_field_id { return false }
+	switch op {
+	case .None:
+		return false
+	case .Cut, .Copy, .Paste, .Paste_Plain, .Select_All:
+		state := sdlhost.current_text_command_state()
+		if !state.has_field || state.field_id != objs.text_target || state.composing {
+			return false
+		}
+		#partial switch op {
+		case .Cut, .Copy:          return state.has_selection
+		case .Paste, .Paste_Plain: return state.has_clipboard
+		case .Select_All:          return state.has_text
+		}
+		return false
+	case .Bold, .Italic, .Underline, .Font_Menu, .Size_Menu, .Color_Menu:
+		return true
+	case .Bullets, .Increase_Indent:
+		lf, _, _ := list_selection(w)
+		return lf != nil
+	case .Decrease_Indent:
+		lf, lo, hi := list_selection(w)
+		if lf == nil { return false }
+		_, indented := list_state(string(lf.text), lo, hi)
+		return indented
+	}
+	return false
+}
+
+text_menu_sync :: proc(w: ^Window) {
+	objs := w.menus.objects
+	objs.text_target = 0
+	objs.text_field_id = 0
+	objs.text_top_count = 0
+	objs.text_font_count = 0
+	for &op in objs.text_top_ops { op = .None }
+	for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
+	if w.sorter.active || w.presenting || w.file.prompt != .None {
+		return
+	}
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil {
+		return
+	}
+	f, _, _ := format_selection(w)
+	if f == nil {
+		return
+	}
+	target: dagda.Object_Id
+	if f.info.role == deck.ROLE_NOTES {
+		if !w.notes_shown { return }
+		target = f.info.id
+	} else {
+		if deck.layer_index(s, f.info.id) < 0 || !deck.layer_visible(s, f.info.id) { return }
+		target = w.format.selection.id
+	}
+	if target == 0 {
+		return
+	}
+	objs.text_target = target
+	objs.text_field_id = f.info.id
+
+	n := 0
+	add_text :: proc(objs: ^Object_Menus, n: ^int, op: Text_Menu_Action, role, text: string, enabled: bool) -> dagda.Object_Id {
+		id := objs.text_item_ids[op]
+		objs.text_top[n^] = {info = {id = id, role = role}, text = text, enabled = enabled}
+		objs.text_top_ops[n^] = op
+		n^ += 1
+		return id
+	}
+
+	add_text(objs, &n, .Cut, "text.cut", "Cut", text_menu_available(w, .Cut))
+	add_text(objs, &n, .Copy, "text.copy", "Copy", text_menu_available(w, .Copy))
+	add_text(objs, &n, .Paste, "text.paste", "Paste", text_menu_available(w, .Paste))
+	add_text(objs, &n, .Paste_Plain, "text.paste_plain", "Paste as Plain Text", text_menu_available(w, .Paste_Plain))
+	add_text(objs, &n, .Select_All, "text.select_all", "Select All", text_menu_available(w, .Select_All))
+	bold_id := add_text(objs, &n, .Bold, "text.bold", "Bold", text_menu_available(w, .Bold))
+	italic_id := add_text(objs, &n, .Italic, "text.italic", "Italic", text_menu_available(w, .Italic))
+	underline_id := add_text(objs, &n, .Underline, "text.underline", "Underline", text_menu_available(w, .Underline))
+
+	has_bullets := f.info.role == deck.ROLE_BODY
+	bullets_id: dagda.Object_Id
+	if has_bullets {
+		bullets_id = add_text(objs, &n, .Bullets, "text.bullets", "Bullets", text_menu_available(w, .Bullets))
+		add_text(objs, &n, .Increase_Indent, "text.increase_indent", "Increase Indent", text_menu_available(w, .Increase_Indent))
+		add_text(objs, &n, .Decrease_Indent, "text.decrease_indent", "Decrease Indent", text_menu_available(w, .Decrease_Indent))
+	}
+
+	font_ok := text_menu_available(w, .Font_Menu)
+	size_ok := text_menu_available(w, .Size_Menu)
+	color_ok := text_menu_available(w, .Color_Menu)
+	font_id := add_text(objs, &n, .Font_Menu, "text.font_menu", "Font", font_ok)
+	size_id := add_text(objs, &n, .Size_Menu, "text.size_menu", "Size", size_ok)
+	color_id := add_text(objs, &n, .Color_Menu, "text.color_menu", "Text Color", color_ok)
+	objs.text_top_count = n
+
+	chk_idx := TEXT_CHECKS_START
+	set_check :: proc(w: ^Window, idx: ^int, id: dagda.Object_Id, checked: bool) {
+		if id == 0 || idx^ >= len(w.menus.checks) { return }
+		w.menus.checks[idx^] = {id = id, checked = checked}
+		idx^ += 1
+	}
+	set_check(w, &chk_idx, bold_id, format_button_state(w, deck.BOLD) == .On)
+	set_check(w, &chk_idx, italic_id, format_button_state(w, deck.ITALIC) == .On)
+	set_check(w, &chk_idx, underline_id, format_button_state(w, deck.UNDERLINE) == .On)
+	if has_bullets {
+		bstate := dagda.Toggle_State.Off
+		if lf, lo, hi := list_selection(w); lf != nil {
+			bstate, _ = list_state(string(lf.text), lo, hi)
+		}
+		set_check(w, &chk_idx, bullets_id, bstate == .On)
+	}
+
+	// Font submenu: matches Format > Font Family choices.
+	font_names: [TEXT_FONT_CHOICES]string
+	font_count := appearance_font_names(w, font_names[:])
+	cur_family, family_mixed := appearance_current_text_family(w)
+	for i in 0 ..< font_count {
+		object_menu_set_item(&objs.text_font_sub[i], "text.font", font_names[i], font_ok)
+		set_check(w, &chk_idx, objs.text_font_sub[i].info.id, !family_mixed && font_names[i] == cur_family)
+	}
+	objs.text_font_count = font_count
+
+	// Size submenu: matches Format > Point Size choices.
+	size_buf: [32]u8
+	cur_size, size_mixed := appearance_current_text_size(w, size_buf[:])
+	object_menu_set_item(&objs.text_size_sub[0], "text.size", "Default", size_ok)
+	set_check(w, &chk_idx, objs.text_size_sub[0].info.id, !size_mixed && cur_size == "Default")
+	for sz, i in SIZES {
+		object_menu_set_item(&objs.text_size_sub[1 + i], "text.size", sz, size_ok)
+		set_check(w, &chk_idx, objs.text_size_sub[1 + i].info.id, !size_mixed && cur_size == sz)
+	}
+
+	// Text Color submenu: matches Format > Text Colour swatches.
+	colors, color_names, color_count := appearance_swatch_palette(w.doc.theme, .Text)
+	cur_color, color_mixed := appearance_current_text_color(w)
+	matched_color := false
+	for i in 0 ..< min(color_count, TEXT_COLOR_CHOICES) {
+		object_menu_set_item(&objs.text_color_sub[i], "text.color", color_names[i], color_ok)
+		is_cur := !color_mixed && !matched_color && colors[i] == cur_color
+		if is_cur { matched_color = true }
+		set_check(w, &chk_idx, objs.text_color_sub[i].info.id, is_cur)
+	}
+
+	objs.submenus[2] = {item_id = font_id, items = objs.text_font_sub[:font_count]}
+	objs.submenus[3] = {item_id = size_id, items = objs.text_size_sub[:]}
+	objs.submenus[4] = {item_id = color_id, items = objs.text_color_sub[:min(color_count, TEXT_COLOR_CHOICES)]}
+	w.menus.rows[TEXT_MENU_ROW] = {target_id = target, items = objs.text_top[:objs.text_top_count]}
+}
+
+text_menu_run :: proc(w: ^Window, op: Text_Menu_Action, origin: sdlhost.Action_Origin) -> bool {
+	if !text_menu_available(w, op) { return false }
+	switch op {
+	case .None, .Font_Menu, .Size_Menu, .Color_Menu:
+		return false
+	case .Cut:             return sdlhost.invoke_text_command(.Cut)
+	case .Copy:            return sdlhost.invoke_text_command(.Copy)
+	case .Paste:           return sdlhost.invoke_text_command(.Paste)
+	case .Paste_Plain:     return paste_plain_text(w)
+	case .Select_All:      return sdlhost.invoke_text_command(.Select_All)
+	case .Bold:            return command_run(w, .Bold, origin)
+	case .Italic:          return command_run(w, .Italic, origin)
+	case .Underline:       return command_run(w, .Underline, origin)
+	case .Bullets:         return command_run(w, .Bullets, origin)
+	case .Increase_Indent: return command_run(w, .Increase_Indent, origin)
+	case .Decrease_Indent: return command_run(w, .Decrease_Indent, origin)
+	}
+	return false
+}
+
+text_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if id == 0 || w.menus.objects == nil { return false, false }
+	objs := w.menus.objects
+	if objs.text_target == 0 { return false, false }
+	for item, i in objs.text_top[:objs.text_top_count] {
+		if item.info.id == id {
+			return text_menu_run(w, objs.text_top_ops[i], origin), true
+		}
+	}
+	actor := action_actor(origin)
+	for item in objs.text_font_sub[:objs.text_font_count] {
+		if item.info.id == id {
+			if !text_menu_available(w, .Font_Menu) { return false, true }
+			name := item.text == "Default" ? "" : item.text
+			return appearance_apply_text_family(w, name, actor), true
+		}
+	}
+	for item in objs.text_size_sub {
+		if item.info.id == id {
+			if !text_menu_available(w, .Size_Menu) { return false, true }
+			name := item.text == "Default" ? "" : item.text
+			return appearance_apply_text_size(w, name, actor), true
+		}
+	}
+	colors, _, color_count := appearance_swatch_palette(w.doc.theme, .Text)
+	for item, i in objs.text_color_sub[:min(color_count, TEXT_COLOR_CHOICES)] {
+		if item.info.id == id {
+			if !text_menu_available(w, .Color_Menu) { return false, true }
+			return appearance_apply_text_color(w, colors[i], actor), true
 		}
 	}
 	return false, false
@@ -444,15 +694,20 @@ object_menu_sync :: proc(w: ^Window) {
 	objs.submenus[0] = w.slide_layout.submenus[0]
 	for &sub in objs.submenus[1:] { sub = {} }
 	if w.sorter.active || w.presenting {
+		objs.text_target, objs.text_field_id, objs.text_top_count, objs.text_font_count = 0, 0, 0, 0
+		for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
 		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
 		return
 	}
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil {
+		objs.text_target, objs.text_field_id, objs.text_top_count, objs.text_font_count = 0, 0, 0, 0
+		for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
 		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
 		return
 	}
 	slide_menu_sync(w)
+	text_menu_sync(w)
 	// Release slots whose owner is no longer a visible layer on this slide,
 	// keeping every surviving object in its existing slot so item IDs stay stable.
 	for &slot in objs.slots {
@@ -520,10 +775,16 @@ object_menu_sync :: proc(w: ^Window) {
 		object_menu_set_item(&slot.align_sub[1], "object.middle_on_slide", "Middle on Slide", object_menu_available(w, id, .Middle_On_Slide))
 
 		target := id == s.title.info.id ? headline_id(w, id) : id
-		w.menus.rows[2*OUTLINE_PAGE_SIZE+1+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
+		if target == objs.text_target {
+			// While this field is text-focused, its context menu is the text
+			// editing menu in TEXT_MENU_ROW. Keep its slot allocated so its
+			// object-menu item IDs stay stable when text focus leaves.
+			continue
+		}
+		w.menus.rows[OBJECT_MENU_ROW_START+row_idx] = {target_id = target, items = slot.top[:slot.top_count]}
 		row_idx += 1
 
-		base := 2 + block * OBJECT_SUBMENU_COUNT
+		base := OBJECT_SUBMENU_BASE + block * OBJECT_SUBMENU_COUNT
 		block += 1
 		objs.submenus[base + 0] = {item_id = front_id, items = slot.front_sub[:]}
 		objs.submenus[base + 1] = {item_id = back_id, items = slot.back_sub[:]}
@@ -667,6 +928,13 @@ object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dag
 	for &item in w.menus.objects.slide_items {
 		keep(&item.info.id, used)
 	}
+	for op in Text_Menu_Action {
+		if op == .None { continue }
+		keep(&w.menus.objects.text_item_ids[op], used)
+	}
+	for &item in w.menus.objects.text_font_sub { keep(&item.info.id, used) }
+	for &item in w.menus.objects.text_size_sub { keep(&item.info.id, used) }
+	for &item in w.menus.objects.text_color_sub { keep(&item.info.id, used) }
 	for &slot in w.menus.objects.slots {
 		for &item in slot.top { keep(&item.info.id, used) }
 		for &item in slot.front_sub { keep(&item.info.id, used) }
@@ -678,6 +946,13 @@ object_menus_sync_ids :: proc(w: ^Window, next: ^dagda.Object_Id, used: ^map[dag
 	for &item in w.menus.objects.slide_items {
 		assign(&item.info.id, next, used)
 	}
+	for op in Text_Menu_Action {
+		if op == .None { continue }
+		assign(&w.menus.objects.text_item_ids[op], next, used)
+	}
+	for &item in w.menus.objects.text_font_sub { assign(&item.info.id, next, used) }
+	for &item in w.menus.objects.text_size_sub { assign(&item.info.id, next, used) }
+	for &item in w.menus.objects.text_color_sub { assign(&item.info.id, next, used) }
 	for &slot in w.menus.objects.slots {
 		for &item in slot.top { assign(&item.info.id, next, used) }
 		for &item in slot.front_sub { assign(&item.info.id, next, used) }

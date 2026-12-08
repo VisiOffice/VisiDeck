@@ -498,8 +498,8 @@ to a named action (such as Duplicate Slide on an outline row, or Cut, Copy,
 Paste, Edit Text and Delete on a slide object) show the active binding and
 follow live user keymap edits.
 
-Right-clicking a text box, title or body border (or pressing Shift+F10 while
-focused on a non-misspelled word) opens its object context menu: Cut, Copy,
+Right-clicking a text box, title or body when not editing its text (or pressing
+Shift+F10 while border-selected) opens its object context menu: Cut, Copy,
 Paste, Edit Text (**F2**), **Bring to Front ▸** (Bring to Front, Bring
 Forward), **Send to Back ▸** (Send to Back, Send Backward), **Align ▸** (Center
 on Slide, Middle on Slide), **Fill ▸** and **Outline ▸** (same palette choices
@@ -515,6 +515,22 @@ image's proportions and resetting any off-slide crop) in one undo step, and
 Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette
 (`picture.change`, `picture.save_as`).
+
+Right-clicking inside a focused text field (a title, body, independent text box
+or speaker notes), or pressing **Shift+F10** or the **Menu** key with the caret
+in it, opens the text editing context menu without disturbing an existing
+selection: Cut (**Ctrl+X**), Copy (**Ctrl+C**), Paste (**Ctrl+V**), Paste as
+Plain Text (**Ctrl+Shift+V**), Select All (**Ctrl+A**), Bold (**Ctrl+B**),
+Italic (**Ctrl+I**), Underline (**Ctrl+U**), Bullets, Increase Indent and
+Decrease Indent (in the slide body only), and **Font ▸**, **Size ▸** and
+**Text Color ▸** submenus offering the same choices as Format. Bold, Italic,
+Underline, Bullets and the Font/Size/Text Color choices show checked states,
+formatting changes apply to the selection in one undo step, and commands that
+do not currently apply (such as Cut/Copy without a selection, Paste on an empty
+clipboard, Select All on an empty field, or Decrease Indent on unindented lines)
+stay visible in disabled form. Single-line titles, independent text boxes and
+speaker notes omit Bullets and Indent. On a misspelled word, Dagda's spelling
+menu opens instead.
 
 Right-clicking empty slide space opens the slide context menu: **Paste**
 (objects or a clipboard picture onto the slide, matching Edit > Paste with

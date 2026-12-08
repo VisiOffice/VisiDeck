@@ -48,7 +48,7 @@ AUX_LABELS := [Aux]string{
 	.Slide_Paste="Paste onto slide",
 }
 
-AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+SLIDE_MENU_ITEMS+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
+AUX_CONTROLS :: len(Aux)+RECENT_MAX+len(LAYOUT_PRESETS)+OUTLINE_PAGE_SIZE*(2*len(Slide_Command)+1)+SLIDE_MENU_ITEMS+TEXT_CONTROLS_MAX+deck.MAX_LAYERS*OBJECT_CONTROLS_MAX
 
 aux_bind :: proc(k: ^Keyboard, op: Aux, id: dagda.Object_Id, enabled: bool, arg := "") {
 	if id == 0 { return }
@@ -131,14 +131,14 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 			aux_bind(k, aux_op, item.info.id, true, arg)
 		}
 	}
-	if !w.sorter.active && w.menus.rows[2*OUTLINE_PAGE_SIZE].target_id != 0 {
+	bind_direct :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, action: string) {
+		if item.info.id == 0 { return }
+		k.controls[k.used] = {id = item.info.id, action = action}
+		k.used += 1
+	}
+	if !w.sorter.active && w.menus.rows[SLIDE_MENU_ROW].target_id != 0 {
 		slide_items := w.menus.objects.slide_items
 		bind_object(k, slide_items[int(Slide_Menu_Action.Paste)], action_name(.Paste), command_available(w, .Paste), .Slide_Paste, "")
-		bind_direct :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, action: string) {
-			if item.info.id == 0 { return }
-			k.controls[k.used] = {id = item.info.id, action = action}
-			k.used += 1
-		}
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Select_All)], EXTRA_NAMES[.Select_All])
 		bind_direct(k, slide_items[int(Slide_Menu_Action.New_Slide)], action_name(.Add_Slide))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Duplicate_Slide)], action_name(.Duplicate))
@@ -146,10 +146,29 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Reset_Slide)], action_name(.Reset))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Present)], action_name(.Present))
 	}
+	if !w.sorter.active && w.menus.objects.text_target != 0 {
+		objs := w.menus.objects
+		for item, i in objs.text_top[:objs.text_top_count] {
+			#partial switch objs.text_top_ops[i] {
+			case .Cut:             bind_direct(k, item, action_name(.Cut))
+			case .Copy:            bind_direct(k, item, action_name(.Copy))
+			case .Paste:           bind_direct(k, item, action_name(.Paste))
+			case .Paste_Plain:     bind_direct(k, item, action_name(.Paste_Plain))
+			case .Select_All:      bind_direct(k, item, EXTRA_NAMES[.Select_All])
+			case .Bold:            bind_direct(k, item, action_name(.Bold))
+			case .Italic:          bind_direct(k, item, action_name(.Italic))
+			case .Underline:       bind_direct(k, item, action_name(.Underline))
+			case .Bullets:         bind_direct(k, item, action_name(.Bullets))
+			case .Increase_Indent: bind_direct(k, item, action_name(.Increase_Indent))
+			case .Decrease_Indent: bind_direct(k, item, action_name(.Decrease_Indent))
+			}
+		}
+	}
 	obj_slot := 0
 	for &slot in w.menus.objects.slots {
 		if slot.owner_id == 0 || slot.top_count == 0 { continue }
 		target_id := (sel != nil && slot.owner_id == sel.title.info.id) ? sel_headline : slot.owner_id
+		if target_id == w.menus.objects.text_target { continue }
 		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+obj_slot][:], "%d", target_id)
 		obj_slot += 1
 		for item, i in slot.top[:slot.top_count] {
