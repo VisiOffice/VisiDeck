@@ -1,5 +1,6 @@
 package export_test
 
+import "core:compress/deflate"
 import "core:math"
 import "core:os"
 import "core:slice"
@@ -605,4 +606,113 @@ picture_overflow_round_trips_through_pptx :: proc(t: ^testing.T) {
 	for sh,i in s.shapes { testing.expect_value(t, sh.rect, rects[i]) }
 	testing.expect_value(t, len(imported.pictures), 1)
 	testing.expect_value(t, string(imported.pictures[0].bytes), string(source))
+}
+
+@(private = "file")
+extract_pdf_fontfile2_streams :: proc(pdf: []u8, allocator := context.allocator) -> [dynamic][]u8 {
+	out := make([dynamic][]u8, 0, 4, allocator)
+	raw := string(pdf)
+	pos := 0
+	for pos < len(raw) {
+		marker := strings.index(raw[pos:], "/Length1 ")
+		if marker < 0 { break }
+		header_start := pos + marker
+		stream_marker := strings.index(raw[header_start:], "stream\n")
+		if stream_marker < 0 { break }
+		header := raw[header_start : header_start + stream_marker]
+		flate := strings.contains(header, "/Filter /FlateDecode")
+		len_idx := strings.index(header, "/Length ")
+		if len_idx < 0 {
+			pos = header_start + stream_marker + 7
+			continue
+		}
+		len_str := header[len_idx + 8:]
+		stream_len := 0
+		for b in len_str {
+			if b >= '0' && b <= '9' {
+				stream_len = stream_len * 10 + int(b - '0')
+			} else {
+				break
+			}
+		}
+		data_start := header_start + stream_marker + 7
+		if stream_len <= 0 || data_start + stream_len > len(pdf) {
+			pos = data_start
+			continue
+		}
+		payload := pdf[data_start : data_start + stream_len]
+		if flate {
+			buf := make([dynamic]u8, 0, 1024, allocator)
+			if deflate.decompress_zlib(&buf, payload, allocator = allocator) == nil {
+				append(&out, buf[:])
+			} else {
+				delete(buf)
+			}
+		} else {
+			copied := make([]u8, len(payload), allocator)
+			copy(copied, payload)
+			append(&out, copied)
+		}
+		pos = data_start + stream_len
+	}
+	return out
+}
+
+@(test)
+test_export_pdf_embeds_fallback_font_for_symbols :: proc(t: ^testing.T) {
+	// Pick a primary deck font that genuinely lacks these symbols.
+	primary_path := ""
+	for candidate in exporter.DEFAULT_PRIMARY_FONTS {
+		if bytes, err := os.read_entire_file(candidate, context.allocator); err == nil {
+			defer delete(bytes)
+			if tf, ok := exporter.ttf_parse(bytes); ok {
+				if exporter.ttf_lookup_glyph(&tf, '∀') == 0 && exporter.ttf_lookup_glyph(&tf, '★') == 0 {
+					primary_path = candidate
+					break
+				}
+			}
+		}
+	}
+	if primary_path == "" {
+		return
+	}
+
+	d: deck.Deck
+	if !testing.expect_value(t, deck.init(&d, {"Proof: ∀x ∈ S ⇒ x ★", "Notes"}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&d)
+	s := deck.slide_by_id(&d, d.order[0])
+	res := deck.commit(&d, {s.body.info.id, s.body.revision}, "Currency ₹ and fraction ⅕", {author = 1, origin = .Human})
+	testing.expect_value(t, res.err, deck.Error.None)
+
+	pdf, err := exporter.export_pdf_bytes(&d, {font_path = primary_path})
+	if !testing.expect_value(t, err, exporter.Error.None) {
+		return
+	}
+	defer delete(pdf)
+
+	streams := extract_pdf_fontfile2_streams(pdf)
+	defer {
+		for sbytes in streams { delete(sbytes) }
+		delete(streams)
+	}
+	// Primary font plus at least one embedded fallback subset font.
+	testing.expect(t, len(streams) >= 2, "expected embedded fallback TrueType font alongside primary font")
+
+	// Check that every symbol absent from the primary font is covered by a real
+	// non-zero glyph in one of the embedded fallback subset fonts (streams[1:]).
+	symbols := [?]rune{'∀', '∈', '⇒', '★', '₹', '⅕'}
+	for sym in symbols {
+		covered := false
+		for sbytes in streams[1:] {
+			if tf, ok := exporter.ttf_parse(sbytes); ok {
+				if exporter.ttf_lookup_glyph(&tf, sym) != 0 {
+					covered = true
+					break
+				}
+			}
+		}
+		testing.expectf(t, covered, "embedded fallback font must cover symbol U+%04X", u32(sym))
+	}
 }

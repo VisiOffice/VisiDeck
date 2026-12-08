@@ -406,6 +406,35 @@ def check_shapes_and_pictures(cli: Path, tmp: Path) -> None:
     print("PASS  shapes-and-pictures (rect, roundRect, ellipse, line, PNG + JPEG verified via gs + LibreOffice)")
 
 
+def check_symbol_fallback(cli: Path, tmp: Path) -> None:
+    doc = tmp / "symbols-fallback.vdeck"
+    out_pdf = tmp / "symbols-fallback.pdf"
+    title = "Proof: ∀x ∈ S ⇒ x ★"
+    body = "Currency ₹ and fraction ⅕"
+    write_document_v2(doc, [(1, 2, title, 3, body)])
+    run([str(cli), str(doc), str(out_pdf)])
+
+    extracted = run(["pdftotext", str(out_pdf), "-"])
+    for sym in ("∀", "∈", "⇒", "★", "₹", "⅕"):
+        assert sym in extracted, f"missing symbol {sym!r} in pdftotext output: {extracted!r}"
+
+    if shutil.which("pdffonts"):
+        fonts_out = run(["pdffonts", str(out_pdf)])
+        rows = [line for line in fonts_out.splitlines()[2:] if line.strip()]
+        assert len(rows) >= 2, f"expected primary + fallback embedded font, got:\n{fonts_out}"
+        for row in rows:
+            assert re.search(r"^[A-Z]{6}\+\S+", row), row
+            assert re.search(r"\byes\s+yes\s+yes\b", row), row
+
+    if shutil.which("gs"):
+        gs_res = subprocess.run(
+            ["gs", "-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=nullpage", str(out_pdf)],
+            capture_output=True, text=True, check=False,
+        )
+        assert gs_res.returncode == 0 and not gs_res.stderr.strip(), (gs_res.stdout, gs_res.stderr)
+    print("PASS  symbol-fallback (embedded fallback TrueType subset + pdftotext + pdffonts + gs verified)")
+
+
 def main() -> int:
     if not shutil.which("pdftotext"):
         print("pdftotext is required for export PDF test", file=sys.stderr)
@@ -420,6 +449,7 @@ def main() -> int:
         check_bullets(cli, tmp)
         check_notes_opt_in(cli, tmp)
         check_shapes_and_pictures(cli, tmp)
+        check_symbol_fallback(cli, tmp)
     return 0
 
 

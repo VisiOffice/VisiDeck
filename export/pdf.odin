@@ -83,6 +83,10 @@ DEFAULT_PRIMARY_FONTS :: [?]string {
 DEFAULT_FALLBACK_FONTS :: [?]string {
 	"/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
 	"/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+	"/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
+	"/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+	"/usr/share/fonts/noto/NotoSansMath-Regular.ttf",
+	"/usr/share/fonts/truetype/noto/NotoSansMath-Regular.ttf",
 	"/usr/share/fonts/TTF/DejaVuSans.ttf",
 	"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 	"/usr/share/fonts/noto/NotoSans-Regular.ttf",
@@ -215,6 +219,26 @@ installed_truetype_path :: proc(name: string, allocator: mem.Allocator) -> strin
 				return strings.clone(lines[1], allocator)
 			}
 		}
+	}
+	return ""
+}
+
+// Query fontconfig on Linux for a single-face TrueType font covering ch.
+@(private = "file")
+fallback_truetype_for_rune :: proc(ch: rune, allocator: mem.Allocator) -> string {
+	when ODIN_OS == .Linux {
+		pat_buf: [64]u8
+		pat := fmt.bprintf(pat_buf[:], "sans-serif:charset=%x:fontformat=TrueType", u32(ch))
+		state, out, errors, err := os.process_exec({
+			command = {"fc-match", "--format", "%{file}\n%{index}", "--", pat},
+		}, allocator)
+		defer delete(out, allocator)
+		defer delete(errors, allocator)
+		if err != nil || !state.exited || state.exit_code != 0 { return "" }
+		lines := strings.split(string(out), "\n", allocator)
+		defer delete(lines, allocator)
+		if len(lines) != 2 || lines[1] != "0" || len(lines[0]) == 0 { return "" }
+		return strings.clone(lines[0], allocator)
 	}
 	return ""
 }
@@ -1126,7 +1150,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	}
 
 	// 1. Collect all runes used across every slide's title, body (and notes when requested), bucketed by font.
-	per_font_runes := make([][dynamic]rune, len(fonts), allocator)
+	per_font_runes := make([dynamic][dynamic]rune, len(fonts), len(fonts) + 4, allocator)
 	defer {
 		for &rlist in per_font_runes {
 			delete(rlist)
@@ -1185,14 +1209,60 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	order, count := deck.slide_order(d)
 	for slide_id in order[:count] {
 		slide := deck.slide_by_id(d, slide_id)
-		collect_text(fonts[:], per_font_runes, &unmapped_runes, string(slide.title.text), &slide.title)
-		collect_body(fonts[:], per_font_runes, &unmapped_runes, &slide.body)
+		collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(slide.title.text), &slide.title)
+		collect_body(fonts[:], per_font_runes[:], &unmapped_runes, &slide.body)
 		for &box in slide.boxes {
-			if box.live { collect_text(fonts[:], per_font_runes, &unmapped_runes, string(box.field.text), &box.field) }
+			if box.live { collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(box.field.text), &box.field) }
 		}
 		if include_notes {
-			collect_text(fonts[:], per_font_runes, &unmapped_runes, string(slide.notes.text), &slide.notes)
+			collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(slide.notes.text), &slide.notes)
 		}
+	}
+
+	// Ask fontconfig for TrueType fallbacks covering any symbols absent from
+	// the deck font and default fallback list.
+	if len(unmapped_runes) > 0 && len(opts.fallback_font_paths) == 0 {
+		remaining := make([dynamic]rune, 0, len(unmapped_runes), allocator)
+		for ch in unmapped_runes {
+			fi, gid := font_for_rune(fonts[:], ch)
+			if gid != 0 {
+				append(&per_font_runes[fi], ch)
+				continue
+			}
+			path := fallback_truetype_for_rune(ch, allocator)
+			resolved := false
+			if path != "" {
+				defer delete(path, allocator)
+				already := false
+				for existing in fonts {
+					if existing.path == path {
+						already = true
+						break
+					}
+				}
+				if !already {
+					if lf, ok := load_ttf_file(path, allocator); ok {
+						if ttf_lookup_glyph(&lf.ttf, ch) != 0 {
+							slot := len(fonts)
+							append(&fonts, lf)
+							rlist := make([dynamic]rune, 0, 16, allocator)
+							append(&rlist, ch)
+							append(&per_font_runes, rlist)
+							_ = slot
+							resolved = true
+						} else {
+							delete(lf.bytes, allocator)
+							delete(lf.path, allocator)
+						}
+					}
+				}
+			}
+			if !resolved {
+				append(&remaining, ch)
+			}
+		}
+		delete(unmapped_runes)
+		unmapped_runes = remaining
 	}
 
 	// 2. Build subset fonts: always build primary (index 0); build fallbacks only if used.
