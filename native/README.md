@@ -28,8 +28,8 @@ until it has checked and written its recovery copy.
   keyboard is back where it was, with the caret and any composition.
 - Right-click a rail thumbnail or Slide Sorter tile, or press Shift+F10 (or
   Menu) on a focused thumbnail/tile or slide number, for Cut, Copy, Paste, New
-  Slide, Duplicate Slide, Delete Slide, Layout ▸, Reset Slide, Move Up, Move
-  Down, and Present from This Slide. Opening the menu leaves the current slide
+  Slide, Duplicate Slide, Delete Slide, Layout ▸, Reset Slide, Hide Slide, Move
+  Up, Move Down, and Present from This Slide. Opening the menu leaves the current slide
   selected; choosing an item locally selects the right-clicked slide first and
   acts on it.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
@@ -41,6 +41,16 @@ until it has checked and written its recovery copy.
   editing either one leaves the other alone. In a full deck it does nothing.
 - Slide > Move Up and Move Down move the selected slide one place. On a rail or
   sorter context menu they select that slide first and move it one place.
+- Slide > Hide Slide (also on the rail, Slide Sorter and slide context menus)
+  hides the slide, or shows it again, in one undo step; the item is checked
+  while the slide is hidden. A hidden slide stays in the deck, the rail and
+  the sorter, dimmed with its number struck through (an element with role
+  `thumbnail.hidden` and text "Hidden slide" names it for a driver), and the
+  go-to-slide palette lists it as hidden. Present skips it and PDF export
+  leaves it out; PPTX export keeps it marked hidden (`show="0"`) and PPTX
+  import reads the mark. Slides keep their numbers: a hidden slide still
+  counts in the rail and in Present's position. An agent sets the flag with
+  the slide's advertised `set_hidden` edit (`true` or `false`).
 - Slide > Delete Slide removes the selection. The next slide is selected,
   or the previous slide at the end. Ctrl+Z restores and selects the deleted
   slide. Delete Slide (and slide Cut) are disabled on the last remaining slide.
@@ -270,6 +280,7 @@ anything to undo.
 | Slide | Duplicate | `deck.duplicate_slide` | fewer than 200 slides |
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
+| Slide | Hide Slide (checked while hidden) | `slide.hide` | editing, no modal prompt or file dialog |
 | Insert | Symbol… | `insert.symbol` | a text field (title, body, text box or speaker notes) has caret focus |
 
 Save, Undo, Add Slide and Present are also on the toolbar. Present mode hides the editor menus.
@@ -303,10 +314,11 @@ Every visible slide thumbnail in the side rail and every tile in the Slide
 Sorter share the same context menu: **Cut**, **Copy**, **Paste**, **New Slide**,
 **Duplicate Slide**, **Delete Slide**, **Layout ▸** (Title Slide, Title and
 Content, Section Header, Blank, with the slide's current preset checked),
-**Reset Slide**, **Move Up**, **Move Down**, and **Present from This Slide**
+**Reset Slide**, **Hide Slide** (checked while the slide is hidden), **Move
+Up**, **Move Down**, and **Present from This Slide**
 (roles `outline.cut_slide`, `outline.copy_slide`, `outline.paste_slide`,
 `outline.new_slide`, `outline.duplicate_slide`, `outline.delete_slide`,
-`outline.layout_menu`, `outline.reset_slide`, `outline.move_up`,
+`outline.layout_menu`, `outline.reset_slide`, `outline.hide_slide`, `outline.move_up`,
 `outline.move_down`, `outline.present`, with `thumbnail.*` aliases on each
 slide number button). The window binds menus to the visible thumbnails/tiles
 and slide numbers; the thumbnail/tile targets the slide's title ID and its
@@ -329,6 +341,7 @@ person's selection (unless the selected slide itself is deleted or cut).
 | Delete Slide | removes this slide in one undo step | more than one slide |
 | Layout ▸ | applies the chosen layout preset to this slide in one undo step | no modal prompt or file dialog |
 | Reset Slide | restores this slide's title and body geometry to its preset in one undo step | no modal prompt or file dialog |
+| Hide Slide | hides this slide from Present and PDF export, or shows it again, in one undo step | no modal prompt or file dialog |
 | Move Up | moves this slide one place earlier in one undo step | not the first slide |
 | Move Down | moves this slide one place later in one undo step | not the last slide |
 | Present from This Slide | starts Present mode on this slide (local activation only) | at least one slide |
@@ -425,7 +438,7 @@ available.
 
 `present.odin` presents the deck in the existing window. Present, on the
 toolbar or in the View menu, starts on the selected slide. View > Present
-from First Slide starts at the beginning of the deck's current order. The
+from First Slide (F5) starts on the first slide that is not hidden. The
 window sets `App.menus_hidden` while presenting. The canvas shows the
 committed title and the complete body in a single read-only label. Dagda
 renders hard line breaks and clips overflow to the body bounds. Previous,
@@ -445,6 +458,11 @@ presentation carries on in the window (`App.on_fullscreen`).
 
 - Previous and Next stop at the first and last slides: there they are
   labels and do nothing.
+- Hidden slides are skipped by Next, Previous, Home and End, and by Present
+  from First Slide. Present from This Slide on a hidden slide shows it, and
+  typing a hidden slide's number and Enter still goes to it. With every slide
+  hidden, Present from First Slide opens on "End of slide show". The position
+  keeps counting every slide ("4 of 5").
 - The presentation keeps its own place, a slide ID, while it runs. If the
   order changes while presenting, it stays on its slide. Ending it selects
   that slide in the editor: started on slide 3, moved on with Space and
@@ -746,8 +764,8 @@ Right-clicking empty slide space opens the slide context menu: **Paste**
 (objects or a clipboard picture onto the slide, matching Edit > Paste with
 nothing selected), **Select All**, **New Slide** (inserts after the current
 slide), **Duplicate Slide**, **Delete Slide** (disabled on a one-slide deck),
-**Layout ▸** (reusing Slide > Layout), **Reset Slide**, and **Present from This
-Slide** (**Shift+F5**). Choosing a command clears any object selection first,
+**Layout ▸** (reusing Slide > Layout), **Reset Slide**, **Hide Slide**, and
+**Present from This Slide** (**Shift+F5**). Choosing a command clears any object selection first,
 and every deck-changing command runs in one undo step from either local input
 or a driver. With keyboard focus on the slide canvas, **Shift+F10** or the
 **Menu** key opens the selected object's context menu when a single object is

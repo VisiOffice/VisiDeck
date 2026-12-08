@@ -12,6 +12,7 @@ SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
 """
 
 import hashlib
+import re
 import json
 import math
 import os
@@ -276,6 +277,7 @@ COMMAND_MENUS = {
     "deck.delete_slide": "Slide",
     "slide.layout": "Slide",
     "slide.reset": "Slide",
+    "slide.hide": "Slide",
     "help.getting_started": "Help",
     "help.keyboard_shortcuts": "Help",
     "help.report_problem": "Help",
@@ -301,6 +303,7 @@ ROW_ROLES = (
     "outline.delete_slide",
     "outline.layout_menu",
     "outline.reset_slide",
+    "outline.hide_slide",
     "outline.move_up",
     "outline.move_down",
     "outline.present",
@@ -314,6 +317,7 @@ ROW_TEXTS = (
     "Delete Slide",
     "Layout",
     "Reset Slide",
+    "Hide Slide",
     "Move Up",
     "Move Down",
     "Present from This Slide",
@@ -2691,6 +2695,7 @@ class CompactMenu(Duplicate):
             ("Delete Slide", "button", DELETE_ROLE),
             ("Layout", "button", "slide.layout"),
             ("Reset Slide", "button", "slide.reset"),
+            ("Hide Slide", "button", "slide.hide"),
         ], items
         below = title["bounds"]["y"] + title["bounds"]["height"]
         for el in items:
@@ -2727,7 +2732,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.export", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
+        assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset", "slide.hide"]
         w.key("left", 2)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace"]
@@ -4728,6 +4733,128 @@ def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, t
         command("insert.picture")
         assert agent.one(SAVE_STATUS_ROLE)["text"] == "Picture exceeds the 25 MB limit."
         assert not agent.any("shape.picture") and agent.status() == before
+    finally:
+        w.close()
+
+
+def check_hide_slides(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Slide > Hide Slide and the rail's context menu hide a slide in one undo
+    step; the rail marks it; Present and PDF export skip it; PPTX keeps it
+    with show="0"; the flag survives save and reopen; an agent can set it."""
+    doc = tmp / "hide-slides.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "hide-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def rows():
+        return agent.elements(TITLE_ROLE)
+
+    def select(i):
+        w.click(*middle(rows()[i]))
+        w.settle()
+
+    def badges():
+        return agent.any("thumbnail.hidden")
+
+    try:
+        titles = [r["text"] for r in rows()]
+        assert len(titles) == 4, titles
+        assert not badges() and not agent.one("slide.hide")["checked"]
+        select(1)
+        before = w.screenshot("hide-before")
+        sheet = agent.elements("thumbnail.background")[1]["bounds"]
+        rev, depth = agent.status()
+        command("slide.hide")
+        assert agent.status() == (rev + 1, depth + 1)
+        assert agent.one("slide.hide")["checked"]
+        marks = badges()
+        assert len(marks) == 1 and marks[0]["text"] == "Hidden slide", marks
+        assert marks[0]["bounds"] == sheet, (marks[0], sheet)
+        after = w.screenshot("hide-after")
+        changed = sum(a != b for (_, _, a), (_, _, b) in zip(before.pixels(sheet, inset=2), after.pixels(sheet, inset=2)))
+        assert changed > 50, f"the hidden thumbnail is not dimmed ({after.path})"
+        assert len(rows()) == 4, "a hidden slide stays in the rail"
+
+        w.key("ctrl+z")
+        w.settle()
+        assert not badges() and not agent.one("slide.hide")["checked"] and agent.status() == (rev + 2, depth)
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert len(badges()) == 1 and agent.one("slide.hide")["checked"]
+
+        # The rail's context menu hides another slide, checked in its menu.
+        w.right_click(*middle(rows()[3]))
+        w.settle()
+        item = next(e for e in agent.elements("outline.hide_slide") if on_screen(e))
+        assert (item["text"], item["kind"]) == ("Hide Slide", "button") and not item.get("checked"), item
+        w.click(*middle(item))
+        w.settle()
+        assert len(badges()) == 2
+        w.right_click(*middle(rows()[3]))
+        w.settle()
+        item = next(e for e in agent.elements("outline.hide_slide") if on_screen(e))
+        assert item.get("checked"), item
+        w.key("escape")
+        w.settle()
+
+        # Present from the first slide skips both hidden slides.
+        w.key("f5")
+        w.settle()
+        shown = [agent.one(PRESENT_TITLE_ROLE)["text"]]
+        while True:
+            w.key("right")
+            w.settle()
+            if agent.any(PRESENT_END_ROLE):
+                break
+            shown.append(agent.one(PRESENT_TITLE_ROLE)["text"])
+        assert shown == [titles[0], titles[2]], (shown, titles)
+        w.key("escape")
+        w.settle()
+
+        # PDF leaves hidden slides out; PPTX marks them.
+        pdf = tmp / "hide-slides.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        info = subprocess.check_output(["pdfinfo", str(pdf)], text=True)
+        assert re.search(r"^Pages:\s+2$", info, re.M), info
+        text = subprocess.check_output(["pdftotext", str(pdf), "-"], text=True)
+        assert titles[0] in text and titles[1] not in text, text
+        pptx = tmp / "hide-slides.pptx"
+        choice.write_text(str(pptx))
+        command("deck.export_pptx")
+        with zipfile.ZipFile(pptx) as ppt:
+            marked = [b'show="0"' in ppt.read(f"ppt/slides/slide{i}.xml") for i in range(1, 5)]
+        assert marked == [False, True, False, True], marked
+
+        # An agent shows slide 4 again through the advertised edit.
+        select(3)
+        slide_id = agent.one(SLIDE_ROLE)["id"]
+        code, edits = agent.call("edits", str(slide_id))
+        assert code == 0 and {"name": "set_hidden", "argument": "text"} in edits["edits"], edits
+        code, reply = agent.call("commit", str(slide_id), "set_hidden", str(edits["revision"]), "text", "false")
+        assert code == 0, reply
+        w.settle()
+        assert len(badges()) == 1 and not agent.one("slide.hide")["checked"]
+
+        w.key("ctrl+s")
+        w.settle()
+    finally:
+        w.close()
+
+    # The flag survives save and reopen.
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        marks = badges()
+        assert len(marks) == 1 and marks[0]["bounds"] == agent.elements("thumbnail.background")[1]["bounds"], marks
+        select(1)
+        assert agent.one("slide.hide")["checked"]
+        print("[hide] Hide Slide toggled in one undo step with a check mark and a dimmed rail thumbnail; "
+              "Present showed only the shown slides; PDF had 2 pages; PPTX marked slides 2 and 4; reopened hidden")
     finally:
         w.close()
 
@@ -8724,7 +8851,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
     SLIDE_MENU_ROLES = {
         "canvas.paste", "canvas.select_all",
         "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-        "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+        "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
     }
 
     def visible_slide_items() -> list[dict]:
@@ -8759,19 +8886,19 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         pic = agent.one("shape.picture")
         empty_pt = (slide["x"] + slide["width"] * 0.85, slide["y"] + slide["height"] * 0.85)
 
-        # 1. Right-click empty slide space: inspect exact 8 items, labels, enabled states, submenu, shortcuts.
+        # 1. Right-click empty slide space: inspect exact 9 items, labels, enabled states, submenu, shortcuts.
         w.right_click(*empty_pt)
         w.settle()
         items = visible_slide_items()
         assert [e["role"] for e in items] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
         ], [e["role"] for e in items]
         assert [e["text"] for e in items] == [
             "Paste", "Select All",
             "New Slide", "Duplicate Slide", "Delete Slide",
-            "Layout", "Reset Slide", "Present from This Slide",
+            "Layout", "Reset Slide", "Hide Slide", "Present from This Slide",
         ], [e["text"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["canvas.paste"]["kind"] == "label"  # clipboard empty
@@ -8781,6 +8908,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert by_role["canvas.delete_slide"]["kind"] == "button"
         assert by_role["canvas.layout_menu"]["kind"] == "button" and by_role["canvas.layout_menu"].get("submenu")
         assert by_role["canvas.reset_slide"]["kind"] == "button"
+        assert by_role["canvas.hide_slide"]["kind"] == "button" and not by_role["canvas.hide_slide"].get("checked")
         assert by_role["canvas.present"]["kind"] == "button"
         acts = actions_map()
         for act_name, role, expected_key in (
@@ -8876,7 +9004,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert [e["role"] for e in visible_slide_items()] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
         ]
         w.key("escape")
         w.settle()
@@ -9369,7 +9497,7 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
         command("insert.picture")
         assert agent.any("shape.picture")
 
-        # 1. Rail thumbnail menu: full 11 items, shortcuts shown when rail is focused, and Shift+F10 opens it.
+        # 1. Rail thumbnail menu: full 12 items, shortcuts shown when rail is focused, and Shift+F10 opens it.
         slide1_row, slide2_row = agent.elements(TITLE_ROLE)
         w.click(*middle(slide1_row))
         w.settle()
@@ -9386,6 +9514,7 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
         assert by_role["outline.delete_slide"]["kind"] == "button"
         assert by_role["outline.layout_menu"]["kind"] == "button" and by_role["outline.layout_menu"].get("submenu")
         assert by_role["outline.reset_slide"]["kind"] == "button"
+        assert by_role["outline.hide_slide"]["kind"] == "button" and not by_role["outline.hide_slide"].get("checked")
         assert by_role["outline.move_up"]["kind"] == "label"  # first slide
         assert by_role["outline.move_down"]["kind"] == "button"
         assert by_role["outline.present"]["kind"] == "button"
@@ -11167,6 +11296,7 @@ def main() -> int:
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
+        check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)

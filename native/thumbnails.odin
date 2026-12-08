@@ -72,10 +72,10 @@ thumbnail_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
 ROLE_THUMBNAIL_HIDDEN :: "thumbnail.hidden"
 HIDDEN_SLIDE_TEXT :: "Hidden slide"
 
-// The veil over a hidden slide's picture: the rail's surface at half strength,
+// The veil over a hidden slide's picture: the rail's surface at a little under half strength,
 // so the slide still reads but plainly sits apart from the shown ones.
 thumbnail_veil_color :: proc(surface: dagda.Color) -> dagda.Color {
-	return {surface.r, surface.g, surface.b, 150}
+	return {surface.r, surface.g, surface.b, 120}
 }
 
 thumbnail_number_width :: proc(w: ^Window) -> f32 {
