@@ -206,7 +206,18 @@ shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
 	return {u8(c>>16),u8(c>>8),u8(c),alpha}
 }
 
-import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide) -> bool {
+// An object whose locks forbid moving or resizing it is imported locked.
+pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) -> bool {
+	locks, found := xml_child(doc, nonvisual, tag)
+	if !found { return false }
+	for attr in ([2]string{"noMove", "noResize"}) {
+		v := xml_attr(doc, locks, attr)
+		if v == "1" || v == "true" { return true }
+	}
+	return false
+}
+
+import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,locked:=false) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
@@ -240,7 +251,10 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 		if valid && w>=0 && w<=int(max(i32)) { sh.outline_width=i32(w) }
 		else if outline_c.a>0 { sh.outline_width=12700 }
 	}
-	_,e:=deck.insert_shape(d,s.id,sh,{})
+	shape_id,e:=deck.insert_shape(d,s.id,sh,{})
+	if e==.None && locked {
+		if _,live,_:=deck.find_shape(d,shape_id); live!=nil { live.locked=true }
+	}
 	return e==.None
 }
 
@@ -248,6 +262,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 	rels := part_relations(z, part)
 	defer if rels != nil { xml.destroy(rels) }
 	has_placeholder := false
+	title_locked, body_locked := false, false
 	for el in doc.elements {
 		if xml_name(el.ident) != "spTree" { continue }
 		for child in el.value {
@@ -279,15 +294,22 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					}
 					if full, ok := expand_picture_rect(rect, sides); ok { shape.rect = full }
 				}
-				if _, err := deck.insert_shape(d, s.id, shape, {}, data[:]); err != .None { return false }
+				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
+				if err != .None { return false }
+				if nv, has_nv := xml_child(doc, id, "nvPicPr"); has_nv {
+					if cnv, has_cnv := xml_child(doc, nv, "cNvPicPr"); has_cnv && pptx_locked(doc, cnv, "picLocks") {
+						if _, live, _ := deck.find_shape(d, pic_id); live != nil { live.locked = true }
+					}
+				}
 				continue
 			}
 			if kind != "sp" { continue }
 			nv, found := xml_child(doc, id,"nvSpPr"); if !found { continue }
 			nonvisual, has_nv := xml_child(doc, nv,"cNvSpPr"); if !has_nv { continue }
 			tx, has_text := xml_child(doc, id,"txBody")
+			locked := pptx_locked(doc, nonvisual, "spLocks")
 			if !has_text {
-				if !import_graphic(doc,id,rect,d,s) { return false }
+				if !import_graphic(doc,id,rect,d,s,locked) { return false }
 				continue
 			}
 			flag := xml_attr(doc, nonvisual,"txBox")
@@ -303,6 +325,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 				}
 				box, e := deck.insert_text_box(d, s.id, rect, {}, points = points)
 				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
+				deck.text_box(s, box).locked = locked
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
@@ -313,7 +336,9 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					}
 					has_placeholder = true
 					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
-				} else if !import_graphic(doc, id, rect, d, s) {
+					// Applied after the loop, since a locked placeholder cannot be restacked.
+					if f == &s.title { title_locked = locked } else { body_locked = locked }
+				} else if !import_graphic(doc, id, rect, d, s, locked) {
 					// Some producers attach an empty text body to a graphic.
 					return false
 				}
@@ -321,6 +346,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 		}
 		break
 	}
+	s.title_meta.locked, s.body_meta.locked = title_locked, body_locked
 	if !has_placeholder {
 		s.layout = .Blank
 		s.layout_id = deck.layout_id_for_preset(d, .Blank)

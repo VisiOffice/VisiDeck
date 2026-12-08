@@ -6,6 +6,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "dagda:dagda"
 import deck "../../deck"
 import exporter "../../export"
 
@@ -765,4 +766,45 @@ test_v10_migration_preserves_pdf_and_pptx_output :: proc(t: ^testing.T) {
 		testing.expectf(t, string(pdf_after) == string(pdf_before), "%s: PDF bytes differ after v10 round-trip", path)
 		testing.expectf(t, string(pptx_after) == string(pptx_before), "%s: PPTX bytes differ after v10 round-trip", path)
 	}
+}
+
+@(test)
+locked_objects_round_trip_through_pptx :: proc(t: ^testing.T) {
+	d, imported: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Locked", "End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	defer deck.destroy(&imported)
+	s := deck.slide_by_id(&d, d.order[0])
+	png := #load("../fixtures/shape-tile.png", []u8)
+	logo, pe := deck.insert_shape(&d, s.id, {kind = .Picture, rect = {100_000, 100_000, 1_000_000, 1_000_000}}, {}, png)
+	testing.expect_value(t, pe, deck.Error.None)
+	band, se := deck.insert_shape(&d, s.id, {kind = .Rectangle, rect = {0, 6_000_000, 2_000_000, 500_000}, fill = deck.color_from_rgba({10, 20, 30, 255}), outline = deck.color_transparent()}, {})
+	testing.expect_value(t, se, deck.Error.None)
+	free_shape, fe := deck.insert_shape(&d, s.id, {kind = .Ellipse, rect = {3_000_000, 3_000_000, 500_000, 500_000}, fill = deck.color_from_rgba({1, 2, 3, 255}), outline = deck.color_transparent()}, {})
+	testing.expect_value(t, fe, deck.Error.None)
+	box, be := deck.insert_text_box(&d, s.id, {200_000, 5_000_000, 3_000_000, 600_000}, {})
+	testing.expect_value(t, be, deck.Error.None)
+	testing.expect(t, deck.commit(&d, {box, deck.text_box(s, box).field.revision}, "Footer note", {}).changed)
+	ids := [4]dagda.Object_Id{logo, band, box, s.title.info.id}
+	testing.expect(t, deck.set_locked(&d, s.id, ids[:], true, {}).changed)
+
+	pptx, e := exporter.export_pptx_bytes(&d)
+	defer delete(pptx)
+	if !testing.expect_value(t, e, exporter.Error.None) { return }
+	text := string(pptx)
+	testing.expect(t, strings.contains(text, `<a:picLocks noChangeAspect="1" noMove="1" noResize="1"/>`), "picture locks missing")
+	testing.expect(t, strings.contains(text, `<a:spLocks noGrp="1" noMove="1" noResize="1"/>`), "title locks missing")
+	testing.expect(t, strings.contains(text, `<p:cNvSpPr txBox="1"><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr>`), "text box locks missing")
+	testing.expect_value(t, strings.count(text, `noMove="1"`), 4)
+
+	if !testing.expect(t, exporter.import_pptx(&imported, pptx)) { return }
+	r := deck.slide_by_id(&imported, imported.order[0])
+	if !testing.expect_value(t, len(r.shapes), 3) { return }
+	testing.expect(t, r.shapes[0].locked && r.shapes[1].locked && !r.shapes[2].locked)
+	testing.expect(t, r.title_meta.locked)
+	testing.expect(t, !r.body_meta.locked)
+	locked_boxes := 0
+	for b in r.boxes { if b.live && b.locked { locked_boxes += 1 } }
+	testing.expect_value(t, locked_boxes, 1)
+	_ = free_shape
 }
