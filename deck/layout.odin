@@ -64,6 +64,7 @@ check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) ->
 		err: Error
 		if sh.revision != box.base_revision { err = .Stale_Revision }
 		else if !valid_rect_in(rect, sw, sh_h) || (sh.kind == .Picture && !valid_rect_in(picture_size(sh.rect, rect), sw, sh_h)) { err = .Invalid_Position }
+		else if sh.locked && (sh.kind == .Picture ? picture_size(sh.rect, rect) : rect) != sh.rect { err = .Object_Locked }
 		return {revision=sh.revision, err=err}
 	}
 	field, err := resolve(deck, box)
@@ -72,6 +73,9 @@ check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) ->
 	}
 	if err == .None && (field.info.role == ROLE_NOTES || !valid_rect_in(rect, sw, sh_h)) {
 		err = .Invalid_Position
+	}
+	if err == .None && rect != field.rect && object_locked(deck, box.id) {
+		err = .Object_Locked
 	}
 	return {revision = field.revision, err = err}
 }
@@ -147,7 +151,11 @@ apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor)
 	next := layout_placement(layout)
 	next.title = clamp_rect_to_slide(next.title, sw, sh)
 	next.body = clamp_rect_to_slide(next.body, sw, sh)
+	preset := next
 	before := placement_of(s)
+	// A locked placeholder keeps its geometry through a layout change or reset.
+	if s.title_meta.locked { next.title = before.title }
+	if s.body_meta.locked { next.body = before.body }
 	if before == next { return {revision = d.revision} }
 	if !valid_rect_in(next.title, sw, sh) || !valid_rect_in(next.body, sw, sh) { return {err = .Invalid_Position} }
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
@@ -178,6 +186,9 @@ apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor)
 		after_body_meta.index = b_idx
 		after_body_meta.has_rect = !b_matched
 	}
+	// A kept rect inherits from the new layout only where they agree.
+	if s.title_meta.locked && layout != .Blank { after_title_meta.has_rect = next.title != preset.title || !t_matched }
+	if s.body_meta.locked && layout != .Blank { after_body_meta.has_rect = next.body != preset.body || !b_matched }
 	if int(after_title_meta.present) + int(after_body_meta.present) + len(s.extra_placeholders) > MAX_PLACEHOLDERS {
 		return {err = .Deck_Full}
 	}
@@ -223,8 +234,11 @@ record_layout :: proc(d: ^Deck, s: ^Slide, change: Layout_Change, actor: Actor, 
 	}
 	s.layout = next.layout
 	s.layout_id = undoing ? change.before_layout : change.after_layout
+	// Locks change only through set_locked, never with a layout.
+	locks := [2]bool{s.title_meta.locked, s.body_meta.locked}
 	s.title_meta = undoing ? change.before_title_meta : change.after_title_meta
 	s.body_meta = undoing ? change.before_body_meta : change.after_body_meta
+	s.title_meta.locked, s.body_meta.locked = locks[0], locks[1]
 	id := dagda.Object_Id(s.id)
 	d.revision += 1
 	if undoing {
@@ -244,7 +258,9 @@ replay_layout :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo
 	change := undoing ? d.history[index].layout : d.redo[index].layout
 	s := slide_by_id(d, Slide_Id(id))
 	expected := undoing ? change.after : change.before
-	if s == nil || placement_of(s) != expected {
+	target := undoing ? change.before : change.after
+	if s == nil || placement_of(s) != expected ||
+	   (s.title_meta.locked && target.title != expected.title) || (s.body_meta.locked && target.body != expected.body) {
 		return {err = undoing ? .Undo_Conflict : .Redo_Conflict, object = id}
 	}
 	if undoing {

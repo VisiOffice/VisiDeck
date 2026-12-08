@@ -6,7 +6,7 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock},
 	rect, expected_rect: Box_Rect,
 	has_rect: bool,
 	format: Formatting,
@@ -15,6 +15,7 @@ Object_Edit :: struct {
 	shape, expected_shape: Shape,
 	box: Text_Box,
 	is_box, insert: bool,
+	locked: bool, // .Lock: the state the next swap installs
 	position, shape_position: int,
 	previous, next: dagda.Object_Id,
 	shape_previous, shape_next: dagda.Object_Id,
@@ -82,6 +83,7 @@ group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: A
 		selected := false
 		for target in ids { if target == id { selected = true; break } }
 		if !selected { continue }
+		if object_locked(d, id) { free_group(d, g); return {err = .Object_Locked} }
 		item := Object_Edit{id = id, kind = .Presence, position = i}
 		if i > 0 { item.previous = layer_id(s, i - 1) }
 		if i + 1 < layer_count(s) { item.next = layer_id(s, i + 1) }
@@ -139,6 +141,11 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 		switch item.kind {
 		case .Geometry:
 			if (f != nil ? f.rect : sh.rect) != item.expected_rect { return .Stale_Revision }
+			if object_locked(d, item.id) { return .Object_Locked }
+		case .Lock:
+			_, flag := lock_flag(d, item.id)
+			if flag == nil { return .Unknown_Object }
+			if flag^ == item.locked { return .Stale_Revision }
 		case .Format, .Clear, .Paint:
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
 			if item.kind == .Paint && len(item.text) > 0 {
@@ -149,6 +156,7 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if sh == nil { return .Unknown_Object }
 			if !shape_equal(item.expected_shape, sh^, ignore_revision = true) { return .Stale_Revision }
 		case .Presence:
+			if object_locked(d, item.id) { return .Object_Locked }
 			if item.is_box {
 				b := text_box(s, item.id)
 				if b == nil || b.default_size != item.box.default_size || b.field.rect != item.expected_rect || field_hash(&b.field) != item.hash { return .Stale_Revision }
@@ -194,6 +202,9 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 			f.format, item.format = item.format, f.format
 			if item.kind == .Clear || item.kind == .Paint { f.text, item.text = item.text, f.text }
 			item.hash = field_hash(f)
+		case .Lock:
+			_, flag := lock_flag(d, item.id)
+			flag^, item.locked = item.locked, flag^
 		case .Shape:
 			next_sh := item.shape
 			next_sh.revision = sh.revision

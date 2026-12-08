@@ -175,6 +175,7 @@ insert_text_box :: proc(d: ^Deck, slide: Slide_Id, rect: Box_Rect, actor: Actor,
 		cloned, err := clone_box(&original, d.allocator)
 		if err != .None { return 0, err }
 		box = cloned
+		box.locked = false // a copy starts unlocked
 	}
 	if !prepare_layers(s, d.allocator, 1) {
 		free_text_box(box, d.allocator)
@@ -196,6 +197,7 @@ change_layer :: proc(d: ^Deck, target: dagda.Action_Target, to: int, actor: Acto
 	if rev != target.base_revision { return {revision = rev, err = .Stale_Revision} }
 	from := layer_index(s, target.id)
 	if from<0 || to < -1 || to >= layer_count(s) || (to == -1 && text_box(s, target.id) == nil) { return {revision = rev, err = .Invalid_Position} }
+	if from != to && object_locked(d, target.id) { return {revision = rev, err = .Object_Locked} }
 	if !apply || from == to { return {revision = rev} }
 	if !reserve_insert(d) || !prepare_layers(s, d.allocator, 0) { return {err = .Alloc_Failed} }
 	record_layer(d, s, {slide = s.id, id = target.id, from = from, to = to}, actor, .Commit)
@@ -241,6 +243,7 @@ replay_layer :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 	if s == nil { return bad }
 	at := layer_index(s, op.id)
 	if (op.from<0) != (at<0) { return bad }
+	if at >= 0 && object_locked(d, op.id) { return bad }
 	if op.to<0 {
 		b := text_box(s, op.id)
 		if b == nil || field_hash(&b.field) != op.hash || b.field.rect != op.rect || b.default_size != op.points { return bad }

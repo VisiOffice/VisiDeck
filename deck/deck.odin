@@ -113,6 +113,8 @@ Error :: enum {
 	Deck_Full,
 	Picture_Too_Large,
 	Last_Slide,
+	// The object is locked against moving, resizing, restacking and deleting.
+	Object_Locked,
 }
 
 // Text and revision belong to the field. Only title and body have a box.
@@ -1559,6 +1561,10 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if dagda.check_target(expected, title.info, title.revision) != .None {
 		return {err = .Undo_Conflict, object = change.object, revision = title.revision}
 	}
+	locked := object_locked(deck, change.object)
+	if change.geometry && locked && change.before_rect != title.rect {
+		return {err = .Undo_Conflict, object = change.object, revision = title.revision}
+	}
 	// The text being undone away is redo's to reapply: ownership moves
 	// to the redo entry, and commit keeps redo's capacity ahead of
 	// history's, so undo still needs no allocation.
@@ -1579,6 +1585,9 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 		if title == &owner.title { owner.title_meta = change.before_meta }
 		else if title == &owner.body { owner.body_meta = change.before_meta }
 	}
+	// Locks change only through set_locked, never with text or geometry.
+	if title == &owner.title { owner.title_meta.locked = locked }
+	else if title == &owner.body { owner.body_meta.locked = locked }
 	title.revision += 1
 	deck.revision += 1
 	ordered_remove(&deck.history, index)
@@ -1661,6 +1670,10 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if !same_state {
 		return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
 	}
+	locked := object_locked(deck, entry.object)
+	if entry.geometry && locked && entry.rect != title.rect {
+		return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
+	}
 	if len(deck.history) == cap(deck.history) {
 		if reserve(&deck.history, max(8, 2 * cap(deck.history))) != nil {
 			return {err = .Alloc_Failed, object = entry.object, revision = title.revision}
@@ -1689,6 +1702,8 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 		if title == &owner.title { owner.title_meta = entry.meta }
 		else if title == &owner.body { owner.body_meta = entry.meta }
 	}
+	if title == &owner.title { owner.title_meta.locked = locked }
+	else if title == &owner.body { owner.body_meta.locked = locked }
 	title.revision += 1
 	deck.revision += 1
 	ordered_remove(&deck.redo, index)

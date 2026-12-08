@@ -335,6 +335,8 @@ reverse_shape_change :: proc(op: Shape_Change) -> Shape_Change {
 	return {op.slide, op.after, op.before, op.to, op.from, op.layer_prev, op.layer_next, op.previous, op.next}
 }
 
+// The lock itself changes only through set_locked. A locked shape keeps its
+// position, geometry and presence.
 modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: int, actor: Actor) -> Commit_Result {
 	s, sh, i := find_shape(d, target.id)
 	if sh == nil {
@@ -345,6 +347,10 @@ modify_shape :: proc(d: ^Deck, target: dagda.Action_Target, after: Shape, to: in
 	}
 	sw, sh_h := slide_dimensions(d)
 	norm := to >= 0 ? normalize_shape_colors(after) : Shape{}
+	norm.locked = to >= 0 && sh.locked
+	if sh.locked && (to != i || norm.rect != sh.rect) {
+		return {err = .Object_Locked, revision = sh.revision}
+	}
 	if to < -1 || to >= len(s.shapes) || (to >= 0 && (!valid_shape(norm, sw, sh_h, allow_inherit_zero = false) || norm.id != sh.id || norm.kind != sh.kind ||
 	   norm.image != sh.image)) { return {err = .Invalid_Position, revision = sh.revision} }
 	if to == i && shape_equal(norm, sh^, ignore_revision = true) {
@@ -381,6 +387,10 @@ replay_shape :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo_
 	}
 	if sh != nil {
 		if !shape_equal(op.before, sh^, ignore_revision = true) {
+			return bad
+		}
+		// Replacing a locked picture keeps its frame, so its undo may reframe it.
+		if sh.locked && (op.to != op.from || (op.after.rect != sh.rect && op.after.image == sh.image)) {
 			return bad
 		}
 		if op.to == op.from {
