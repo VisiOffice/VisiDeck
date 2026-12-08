@@ -223,6 +223,10 @@ installed_truetype_path :: proc(name: string, allocator: mem.Allocator) -> strin
 	return ""
 }
 
+// At most this many fontconfig processes per export, so a deck full of
+// characters no installed font covers cannot stall the export.
+MAX_FONTCONFIG_LOOKUPS :: 32
+
 // Query fontconfig on Linux for a single-face TrueType font covering ch.
 @(private = "file")
 fallback_truetype_for_rune :: proc(ch: rune, allocator: mem.Allocator) -> string {
@@ -1223,12 +1227,20 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	// the deck font and default fallback list.
 	if len(unmapped_runes) > 0 && len(opts.fallback_font_paths) == 0 {
 		remaining := make([dynamic]rune, 0, len(unmapped_runes), allocator)
+		// Each lookup starts fc-match; a font it finds then covers the rest of
+		// its script through font_for_rune, so few lookups are normally needed.
+		lookups := 0
 		for ch in unmapped_runes {
 			fi, gid := font_for_rune(fonts[:], ch)
 			if gid != 0 {
 				append(&per_font_runes[fi], ch)
 				continue
 			}
+			if lookups >= MAX_FONTCONFIG_LOOKUPS {
+				append(&remaining, ch)
+				continue
+			}
+			lookups += 1
 			path := fallback_truetype_for_rune(ch, allocator)
 			resolved := false
 			if path != "" {
