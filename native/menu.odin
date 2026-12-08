@@ -694,6 +694,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		}
 		if origin == .Local {
 			w.selected = added.slide
+			w.keyboard.canvas_active = false
 		}
 		return true
 	case .Duplicate:
@@ -748,6 +749,7 @@ slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Comma
 		if err != .None { return false }
 		if origin == .Local {
 			w.selected = added.slide
+			w.keyboard.canvas_active = false
 		}
 		return true
 	case .Duplicate:

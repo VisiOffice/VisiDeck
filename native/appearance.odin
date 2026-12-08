@@ -339,6 +339,9 @@ appearance_dropdown :: proc(data: rawptr, choice: sdlhost.Dropdown_Choice) -> sd
 	a := &w.appearance
 	for dropdown, slot in a.dropdowns {
 		if dropdown.kind == .None || dropdown.id != choice.dropdown_id || dropdown.disabled { continue }
+		if sdlhost.current_action_origin() == .Local {
+			w.keyboard.canvas_active = false
+		}
 		actor := action_actor(sdlhost.current_action_origin())
 		if slot == TOOLBAR_LAYOUT_DROPDOWN_SLOT {
 			presets := LAYOUT_PRESETS
@@ -396,6 +399,9 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 	color, ok := event.color.?
 	if !ok { return event.kind == .Preview ? .Accepted : .Refused }
 	actor := action_actor(sdlhost.current_action_origin())
+	if sdlhost.current_action_origin() == .Local {
+		w.keyboard.canvas_active = false
+	}
 	for picker, i in w.appearance.pickers {
 		if picker.kind == .None || picker.disabled || picker.id != event.picker_id { continue }
 		if event.kind == .Preview {

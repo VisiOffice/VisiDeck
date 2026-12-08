@@ -43,7 +43,10 @@ select_objects :: proc(w: ^Window, area: Maybe(dagda.Rect)) {
 		m.ids[m.count] = id
 		m.count += 1
 	}
-	if m.count > 0 { w.box.selected = m.ids[0] }
+	if m.count > 0 {
+		w.box.selected = m.ids[0]
+		w.keyboard.canvas_active = true
+	}
 	w.thumbs.navigating = false
 }
 

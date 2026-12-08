@@ -254,6 +254,68 @@ test_scoped_tab_cycling_and_ctrl_enter_text_fields :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_toolbar_focus_releases_canvas_tab_even_with_selected_object :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	window_canvas(w)
+
+	has_action :: proc(w: ^Window, name: string) -> bool {
+		for a in w.keyboard.actions {
+			if a.name == name { return true }
+		}
+		return false
+	}
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	rect_id, err := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, err, deck.Error.None)
+	select_frame(w, rect_id)
+	window_canvas(w)
+	testing.expect(t, canvas_tab_active(w))
+	testing.expect(t, has_action(w, "object.next"))
+	testing.expect(t, has_action(w, "object.previous"))
+
+	// Focusing a toolbar button while the shape stays selected must release
+	// Tab and Shift+Tab for normal focus traversal, even across rebuilds where
+	// current_focus_path() has no live frame.
+	testing.expect(t, window_focus_change(w, {id = w.toolbar_ids[TOOLBAR_PRESENT], entered = true}))
+	window_canvas(w)
+	testing.expect_value(t, w.box.selected, rect_id)
+	testing.expect(t, !canvas_tab_active(w))
+	testing.expect(t, !has_action(w, "object.next"))
+	testing.expect(t, !has_action(w, "object.previous"))
+
+	// Clicking back on the canvas re-enters object-selection mode; clicking a
+	// toolbar button directly releases it again even without a focus_change.
+	select_frame(w, rect_id)
+	window_canvas(w)
+	testing.expect(t, has_action(w, "object.previous"))
+	back_btn: dagda.Object_Id
+	for cmd, i in TOOLBAR_COMMANDS {
+		if cmd == .Back { back_btn = w.toolbar_ids[i]; break }
+	}
+	testing.expect(t, back_btn != 0)
+	testing.expect(t, keyboard_action(w, {name = action_name(.Back), source = .Control, control = back_btn, origin = .Local}))
+	window_canvas(w)
+	testing.expect_value(t, w.box.selected, rect_id)
+	testing.expect(t, !canvas_tab_active(w))
+	testing.expect(t, !has_action(w, "object.next"))
+	testing.expect(t, !has_action(w, "object.previous"))
+
+	// After Ctrl+Enter focuses a field and focus leaves the field, w.box.selected
+	// is still set, but canvas_active is false so Shift+Tab traverses focus.
+	select_frame(w, rect_id)
+	testing.expect(t, keyboard_action(w, {name = "slide.next_placeholder", source = .Key, origin = .Local}))
+	w.format.selection = {}
+	window_canvas(w)
+	testing.expect(t, w.box.selected != 0)
+	testing.expect(t, !canvas_tab_active(w))
+	testing.expect(t, !has_action(w, "object.previous"))
+}
+
+@(test)
 test_context_menu_shortcut_mapping_and_row_target :: proc(t: ^testing.T) {
 	f: Fixture
 	if !start(t, &f) { return }

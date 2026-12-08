@@ -678,6 +678,7 @@ window_duplicate :: proc(w: ^Window, slide: deck.Slide_Id, origin: sdlhost.Actio
 	}
 	if origin == .Local {
 		w.selected = copy.slide
+		w.keyboard.canvas_active = false
 	}
 	return true
 }
@@ -693,6 +694,7 @@ window_delete :: proc(w: ^Window, slide: deck.Slide_Id, actor: deck.Actor) -> bo
 	if w.selected == slide {
 		order, count := deck.slide_order(w.doc)
 		w.selected = order[min(index, count - 1)]
+		w.keyboard.canvas_active = false
 	}
 	return true
 }
@@ -952,6 +954,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 	w := (^Window)(user_data)
 	if action != .Activate {
 		return false
+	}
+	if sdlhost.current_action_origin() == .Local && is_chrome_control(w, id) {
+		w.keyboard.canvas_active = false
 	}
 	if !w.presenting && w.file.prompt == .None {
 		if id == w.chrome.layout_btn_id {
@@ -1241,6 +1246,9 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
 	if dialog_open(w) { return false }
+	if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) {
+		w.keyboard.canvas_active = false
+	}
 	if w.chrome.layout_menu_open && ev.phase == .Press {
 		inside := ev.has_target && (ev.target_id == w.chrome.layout_btn_id || ev.target_id == w.chrome.layout_popover_id)
 		for opt_id in w.chrome.layout_option_ids { inside ||= ev.has_target && ev.target_id == opt_id }

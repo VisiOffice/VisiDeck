@@ -121,6 +121,29 @@ action_name :: proc(cmd: Command) -> string {
 	return roles[cmd]
 }
 
+is_chrome_control :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if id == 0 { return false }
+	if id == w.chrome.layout_btn_id || id == w.status_notes_id || id == w.page_up_id || id == w.page_down_id {
+		return true
+	}
+	for tid in w.toolbar_ids {
+		if id == tid { return true }
+	}
+	for oid in w.chrome.layout_option_ids {
+		if id == oid { return true }
+	}
+	for aid in w.appearance.ids {
+		if id == aid { return true }
+	}
+	return false
+}
+
+// Canvas object Tab/Shift+Tab cycling is active only in canvas object-selection
+// mode (an object was selected on the canvas or the canvas background was
+// clicked, with no text caret and no chrome control taking focus). Relying on
+// canvas_active rather than w.box.selected keeps Shift+Tab free for focus
+// traversal after a toolbar control takes focus or disables itself, even during
+// window_canvas rebuilds when current_focus_path() has no live frame yet.
 canvas_tab_active :: proc(w: ^Window) -> bool {
 	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
 		return false
@@ -131,7 +154,7 @@ canvas_tab_active :: proc(w: ^Window) -> bool {
 	if _, focused := sdlhost.current_focus_path(); focused {
 		return false
 	}
-	return w.box.selected != 0 || w.keyboard.canvas_active
+	return w.keyboard.canvas_active
 }
 
 window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool {
@@ -291,6 +314,9 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	// Present is the person's view. As with its on-screen controls, driver
 	// edit actions cannot advance, blank or exit the running show.
 	if w.presenting && inv.origin == .Driver { return false }
+	if inv.source == .Control && inv.origin == .Local && is_chrome_control(w, inv.control) {
+		w.keyboard.canvas_active = false
+	}
 	// Context menu items mapped to a named action (so Dagda displays their
 	// shortcut) must still act on the right-clicked row or object.
 	if inv.source == .Control && inv.control != 0 {

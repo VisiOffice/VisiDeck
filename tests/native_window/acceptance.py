@@ -7217,6 +7217,44 @@ def check_dagda_v011_keyboard(binary: Path, client: Path, sock: Path, capture: P
         w.settle()
         assert agent.one("box.frame")["canvas_bounds"] == seen_frames[3]
 
+        # Once focus moves to the toolbar (even while an object stays selected
+        # and even after a contextual toolbar button disables itself), Shift+Tab
+        # must walk backward through the toolbar to Add Slide instead of cycling
+        # canvas objects.
+        w.click(*middle(agent.one("shape.rectangle")))
+        w.settle()
+        rect_frame = agent.one("box.frame")["canvas_bounds"]
+        w.click(*middle(agent.one("toolbar.front")))
+        w.settle()
+        assert agent.one("toolbar.front").get("disabled") is True
+        seen_toolbar = []
+        for _ in range(8):
+            w.key("shift+tab")
+            w.settle()
+            r = focused_role()
+            seen_toolbar.append(r)
+            if r == "toolbar.add_slide":
+                break
+        assert seen_toolbar[-1] == "toolbar.add_slide", seen_toolbar
+        assert agent.one("box.frame")["canvas_bounds"] == rect_frame
+        # Walk forward to Present and Shift+Tab back to Add Slide too.
+        for _ in range(6):
+            w.key("tab")
+            w.settle()
+            if focused_role() == "toolbar.present":
+                break
+        assert focused_role() == "toolbar.present", focused_role()
+        seen_back = []
+        for _ in range(6):
+            w.key("shift+tab")
+            w.settle()
+            r = focused_role()
+            seen_back.append(r)
+            if r == "toolbar.add_slide":
+                break
+        assert seen_back[-1] == "toolbar.add_slide", seen_back
+        assert agent.one("box.frame")["canvas_bounds"] == rect_frame
+
         # Inside multiline body, Tab indents bullets rather than cycling objects.
         w.click(*middle(agent.one(BODY_ROLE)))
         w.text("- item")
