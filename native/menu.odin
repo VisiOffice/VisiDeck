@@ -1058,7 +1058,8 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 	add_cmd(w, out, &n, .Undo, 0, "Undo", px, bh, pad_x)
 	add_cmd(w, out, &n, .Redo, 0, "Redo", px, bh, pad_x)
 	if !w.sorter.active {
-		add_cmd(w, out, &n, .Format_Painter, 0, compact ? "Paint" : "Format Painter", px, bh, pad_x, toggle_slot = 8, toggle_state = painter_toggle_state(w))
+		fp_label := (compact || w.viewport.width < 480 || w.chrome.text_scale > 2.0) ? "Paint" : "Format Painter"
+		add_cmd(w, out, &n, .Format_Painter, 0, fp_label, px, bh, pad_x, toggle_slot = 8, toggle_state = painter_toggle_state(w))
 	}
 
 	// Group 1: Add Slide + layout dropdown.
