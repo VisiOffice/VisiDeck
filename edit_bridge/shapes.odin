@@ -34,6 +34,18 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 			return {err=ok ? .None : .Invalid_Text,revision=s.layer_revision}
 		}
 		return deck.set_default_font(d,arg,actor)
+	case EDIT_SET_HIDDEN:
+		s := deck.slide_by_id(d, deck.Slide_Id(target.id))
+		if s == nil { return {err = .Unknown_Object} }
+		if s.layer_revision != target.base_revision { return {err = .Stale_Revision, revision = s.layer_revision} }
+		hidden: bool
+		switch arg {
+		case "true", "1":  hidden = true
+		case "false", "0": hidden = false
+		case: return {err = .Invalid_Position, revision = s.layer_revision}
+		}
+		if !apply { return {revision = s.layer_revision} }
+		return deck.set_slide_hidden(d, s.id, hidden, actor)
 	case "set_font_size":
 		read: int
 		size, ok := strconv.parse_int(arg, 10, &read)

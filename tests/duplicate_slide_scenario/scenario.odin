@@ -171,7 +171,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 
 	// The copy's fields are advertised after the source's.
 	advertised := bridge.advertised_edits(b)
-	if len(advertised) != 25 * COUNT || advertised[2].object_id != SOURCE_TITLE || advertised[3].object_id != SOURCE_BODY || advertised[4].object_id != COPY_TITLE || advertised[5].object_id != COPY_BODY {
+	if len(advertised) != 26 * COUNT || advertised[2].object_id != SOURCE_TITLE || advertised[3].object_id != SOURCE_BODY || advertised[4].object_id != COPY_TITLE || advertised[5].object_id != COPY_BODY {
 		return 0, .Copy_Not_Advertised
 	}
 

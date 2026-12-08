@@ -102,7 +102,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 
 	// A title and a body are advertised for every slide, the title first.
 	advertised := bridge.advertised_edits(&b)
-	if len(advertised) != 25 * COUNT {
+	if len(advertised) != 26 * COUNT {
 		return 0, .Not_All_Advertised
 	}
 	for want, i in created {

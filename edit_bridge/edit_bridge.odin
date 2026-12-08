@@ -9,8 +9,9 @@ import deck "../deck"
 EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
+EDIT_SET_HIDDEN :: "set_hidden"
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: 25 * deck.MAX_SLIDES
+MAX_EDITS :: 26 * deck.MAX_SLIDES
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -119,9 +120,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 	for slide_id in d.order[:d.count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
-			for op in ([5]dagda.Advertised_Edit{
+			for op in ([6]dagda.Advertised_Edit{
 				{object_id=dagda.Object_Id(slide.id),edit="set_default_font",argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_REPLACE_ALL,argument=.Text},
+				{object_id=dagda.Object_Id(slide.id),edit=EDIT_SET_HIDDEN,argument=.Text},
 				{object_id = dagda.Object_Id(slide.id), edit = "insert_text_box", argument = .Rect},
 				{object_id = slide.title.info.id, edit = "restack", argument = .Text},
 				{object_id = slide.body.info.id, edit = "restack", argument = .Text},
@@ -149,7 +151,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := 25*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
+	max_edits := 26*b.d.count + (1 + len(SHAPE_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] { s := deck.slide_by_id(b.d, id); max_edits += 10*deck.live_box_count(s) }
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
