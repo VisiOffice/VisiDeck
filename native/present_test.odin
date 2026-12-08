@@ -680,14 +680,16 @@ test_present_shapes_order_and_black_end_screen :: proc(t: ^testing.T) {
 @(thread_local)
 presenter_test_now_ms: i64
 @(thread_local)
-presenter_test_displays: int
-@(thread_local)
 presenter_test_hour: int
 @(thread_local)
 presenter_test_minute: int
 
 presenter_test_clock :: proc() -> i64 { return presenter_test_now_ms }
-presenter_test_display_count :: proc() -> int { return presenter_test_displays }
+// presenter_test_set_displays gives the show n displays, the first primary.
+presenter_test_set_displays :: proc(w: ^Window, n: int) {
+	infos := [3]sdlhost.Display_Info{{id = 1, name = "Built-in", primary = true}, {id = 2, name = "Projector"}, {id = 3, name = "Monitor"}}
+	present_set_displays(w, infos[:n])
+}
 presenter_test_wall_clock :: proc() -> (int, int, bool) { return presenter_test_hour, presenter_test_minute, true }
 
 presenter_find_role :: proc(canvas: dagda.Canvas, role: string) -> (el: dagda.Canvas_Element, found: bool) {
@@ -722,11 +724,10 @@ test_presenter_two_window_shared_show_state :: proc(t: ^testing.T) {
 	}
 
 	presenter_test_now_ms = 10_000
-	presenter_test_displays = 2
+	presenter_test_set_displays(w, 2)
 	presenter_test_hour = 14
 	presenter_test_minute = 35
 	w.present.clock = presenter_test_clock
-	w.present.display_count_fn = presenter_test_display_count
 	w.present.wall_clock_fn = presenter_test_wall_clock
 
 	// With two displays, "Use Presenter View" defaults on and is checked in View menu.
@@ -873,11 +874,10 @@ test_presenter_timer_pause_reset_and_notes_size :: proc(t: ^testing.T) {
 	w := &f.window
 
 	presenter_test_now_ms = 5_000
-	presenter_test_displays = 1
+	presenter_test_set_displays(w, 1)
 	presenter_test_hour = 9
 	presenter_test_minute = 42
 	w.present.clock = presenter_test_clock
-	w.present.display_count_fn = presenter_test_display_count
 	w.present.wall_clock_fn = presenter_test_wall_clock
 
 	order, _ := deck.slide_order(&f.doc)
@@ -951,11 +951,10 @@ test_presenter_single_display_swap_and_setting :: proc(t: ^testing.T) {
 	w := &f.window
 
 	presenter_test_now_ms = 1_000
-	presenter_test_displays = 1
+	presenter_test_set_displays(w, 1)
 	presenter_test_hour = 10
 	presenter_test_minute = 15
 	w.present.clock = presenter_test_clock
-	w.present.display_count_fn = presenter_test_display_count
 	w.present.wall_clock_fn = presenter_test_wall_clock
 
 	// On one display, Use Presenter View defaults off.
@@ -988,7 +987,7 @@ test_presenter_single_display_swap_and_setting :: proc(t: ^testing.T) {
 	testing.expect(t, present_exit(w))
 
 	// With two displays connected, turning off "Use Presenter View" keeps Present single-window.
-	presenter_test_displays = 2
+	presenter_test_set_displays(w, 2)
 	testing.expect(t, present_use_presenter_view(w))
 	// Driver cannot toggle the setting.
 	testing.expect(t, !command_run(w, .Use_Presenter_View, .Driver))
@@ -1015,11 +1014,10 @@ test_presenter_display_disconnect_fallback :: proc(t: ^testing.T) {
 
 	order := six_slides(t, &f)
 	presenter_test_now_ms = 2_000
-	presenter_test_displays = 2
+	presenter_test_set_displays(w, 2)
 	presenter_test_hour = 16
 	presenter_test_minute = 5
 	w.present.clock = presenter_test_clock
-	w.present.display_count_fn = presenter_test_display_count
 	w.present.wall_clock_fn = presenter_test_wall_clock
 
 	testing.expect(t, present_enter(w, order[0]))
@@ -1029,9 +1027,9 @@ test_presenter_display_disconnect_fallback :: proc(t: ^testing.T) {
 	testing.expect(t, present_toggle_blank(w, .Black))
 	testing.expect(t, w.presenting && w.present.two_window)
 
-	// Simulate the second display disconnecting -> detected on the 1s tick.
-	presenter_test_displays = 1
-	testing.expect(t, present_tick_check(w))
+	// The second display goes: Dagda reports it removed.
+	presenter_test_set_displays(w, 1)
+	present_on_display_changed(w, nil, {kind = .Removed, display = 2})
 	testing.expect(t, w.presenting && !w.present.two_window)
 	testing.expect_value(t, w.present.slide, order[2])
 	testing.expect_value(t, w.present.blank, Blank_Screen.Black)
@@ -1051,4 +1049,169 @@ test_presenter_display_disconnect_fallback :: proc(t: ^testing.T) {
 
 	testing.expect(t, present_exit(w))
 	testing.expect_value(t, w.selected, order[3])
+}
+
+// The audience gets the chosen display when it is connected, otherwise the
+// first display other than the presenter's that is not primary; the
+// presenter moves off a display the audience was given. One display is not
+// enough for two windows.
+@(test)
+test_present_show_displays :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+
+	presenter_test_set_displays(w, 1)
+	_, _, ok := present_show_displays(w, 1)
+	testing.expect(t, !ok)
+
+	presenter_test_set_displays(w, 3)
+	audience, presenter, ok2 := present_show_displays(w, 1)
+	testing.expect(t, ok2)
+	testing.expect_value(t, audience, sdlhost.Display_Id(2))
+	testing.expect_value(t, presenter, sdlhost.Display_Id(1))
+	// The editor on the projector: the audience takes the other display
+	// that is not primary.
+	audience, presenter, _ = present_show_displays(w, 2)
+	testing.expect_value(t, audience, sdlhost.Display_Id(3))
+	testing.expect_value(t, presenter, sdlhost.Display_Id(2))
+
+	w.present.displays.chosen = 3
+	audience, presenter, _ = present_show_displays(w, 1)
+	testing.expect_value(t, audience, sdlhost.Display_Id(3))
+	testing.expect_value(t, presenter, sdlhost.Display_Id(1))
+	// Chosen the editor's display: the presenter goes elsewhere.
+	w.present.displays.chosen = 1
+	audience, presenter, _ = present_show_displays(w, 1)
+	testing.expect_value(t, audience, sdlhost.Display_Id(1))
+	testing.expect_value(t, presenter, sdlhost.Display_Id(2))
+	// A chosen display that is gone falls back to Automatic.
+	w.present.displays.chosen = 99
+	audience, _, _ = present_show_displays(w, 1)
+	testing.expect_value(t, audience, sdlhost.Display_Id(2))
+}
+
+// View > Audience Display lists Automatic and every display, checks the
+// choice, and only a person can change it.
+@(test)
+test_audience_display_menu :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+	presenter_test_set_displays(w, 3)
+	_ = window_canvas(w)
+
+	ds := &w.present.displays
+	sub := w.menus.objects.submenus[AUDIENCE_SUBMENU_INDEX]
+	testing.expect_value(t, sub.item_id, w.audience_display_id)
+	testing.expect_value(t, len(sub.items), 4)
+	if len(sub.items) == 4 {
+		testing.expect_value(t, sub.items[0].text, AUDIENCE_DISPLAY_AUTO_LABEL)
+		testing.expect_value(t, sub.items[1].text, "Built-in (primary)")
+		testing.expect_value(t, sub.items[2].text, "Projector")
+		testing.expect_value(t, sub.items[3].text, "Monitor")
+	}
+	checked :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+		for chk in w.menus.checks {
+			if chk.id == id { return chk.checked.? or_else false }
+		}
+		return false
+	}
+	testing.expect(t, checked(w, ds.item_ids[0]))
+
+	changed, handled := menu_action(w, ds.item_ids[3], .Driver)
+	testing.expect(t, handled && !changed)
+	testing.expect_value(t, ds.chosen, sdlhost.Display_Id(0))
+	changed, handled = menu_action(w, ds.item_ids[3], .Local)
+	testing.expect(t, handled && changed)
+	testing.expect_value(t, ds.chosen, sdlhost.Display_Id(3))
+	_ = window_canvas(w)
+	testing.expect(t, !checked(w, ds.item_ids[0]))
+	testing.expect(t, checked(w, ds.item_ids[3]))
+	changed, handled = menu_action(w, ds.item_ids[0], .Local)
+	testing.expect(t, handled && changed)
+	testing.expect_value(t, ds.chosen, sdlhost.Display_Id(0))
+}
+
+// Presenter View's next slide skips hidden slides as Next does, the
+// position counts every slide as Present's does, and both slides draw
+// their shapes' text.
+@(test)
+test_presenter_view_hidden_slides_and_shape_text :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+	order := six_slides(t, &f)
+	testing.expect(t, deck.set_slide_hidden(&f.doc, order[1], true, PERSON).changed)
+
+	// A rectangle with text on the third slide, the first one Next shows.
+	w.selected = order[2]
+	_ = window_canvas(w)
+	testing.expect(t, shape_command(w, .Rectangle, PERSON))
+	id := w.box.selected
+	_, sh, _ := deck.find_shape(w.doc, id)
+	testing.expect(t, deck.commit(w.doc, {id, sh.revision}, "Quarter", PERSON).changed)
+
+	presenter_test_set_displays(w, 1)
+	w.present.use_presenter_pref = true
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect_value(t, w.present.view, Present_View.Presenter)
+	c := window_canvas(w)
+	next, has_next := presenter_find_role(c, ROLE_PRESENTER_NEXT_TITLE)
+	testing.expect(t, has_next && next.text == "Third")
+	pos, has_pos := presenter_find_role(c, ROLE_PRESENTER_POSITION)
+	testing.expect(t, has_pos && pos.text == "1 of 6")
+	next_text, has_next_text := presenter_find_role(c, ROLE_PRESENTER_NEXT_SHAPE_TEXT)
+	testing.expect(t, has_next_text && next_text.text == "Quarter")
+	res, ok := dagda.resolve_canvas(c, DEFAULT_WINDOW_SIZE)
+	testing.expect(t, ok, "presenter canvas IDs must be unique")
+	dagda.frame_destroy(&res)
+
+	testing.expect(t, present_step(w, 1))
+	testing.expect_value(t, w.present.slide, order[2])
+	c = window_canvas(w)
+	pos, has_pos = presenter_find_role(c, ROLE_PRESENTER_POSITION)
+	testing.expect(t, has_pos && pos.text == "3 of 6")
+	cur_text, has_cur_text := presenter_find_role(c, ROLE_PRESENTER_CURRENT_SHAPE_TEXT)
+	testing.expect(t, has_cur_text && cur_text.text == "Quarter")
+	// The shape's text stays inside the current slide's sheet.
+	sheet, has_sheet := presenter_find_role(c, ROLE_PRESENTER_CURRENT_SLIDE)
+	testing.expect(t, has_sheet)
+	testing.expect(t, cur_text.bounds.x >= sheet.bounds.x && cur_text.bounds.x + cur_text.bounds.width <= sheet.bounds.x + sheet.bounds.width + 0.01)
+	testing.expect(t, present_exit(w))
+}
+
+// A display going during a two-window show with others left keeps the
+// show in two windows; with one left it falls back to one window on the
+// same slide.
+@(test)
+test_present_display_events :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	defer present_destroy(&f.window)
+	w := &f.window
+	order := six_slides(t, &f)
+	presenter_test_set_displays(w, 3)
+	testing.expect(t, present_enter(w, order[0]))
+	testing.expect(t, present_step(w, 1))
+	testing.expect(t, w.present.two_window)
+
+	presenter_test_set_displays(w, 2)
+	present_on_display_changed(w, nil, {kind = .Removed, display = 3})
+	testing.expect(t, w.presenting && w.present.two_window)
+
+	presenter_test_set_displays(w, 1)
+	present_on_display_changed(w, nil, {kind = .Removed, display = 2})
+	testing.expect(t, w.presenting && w.present.show_windows && !w.present.two_window)
+	testing.expect_value(t, w.present.slide, order[1])
+	testing.expect_value(t, w.present.view, Present_View.Presenter)
+	testing.expect(t, present_exit(w))
+	testing.expect_value(t, w.selected, order[1])
 }

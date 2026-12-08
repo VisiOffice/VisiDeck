@@ -30,7 +30,6 @@
 // centred grey text.
 package main
 
-import "core:c"
 import "core:fmt"
 import "core:strconv"
 import "dagda:dagda"
@@ -141,7 +140,8 @@ PRES_ID_NOTES_CARD :: 15
 PRES_ID_NOTES_LABEL :: 16
 PRES_ID_NOTES_SCROLL :: 17
 PRES_ID_NOTES_TEXT :: 18
-PRES_ID_CONTROLS_BASE :: 19
+PRES_ID_AUDIENCE_DISPLAY :: 19
+PRES_ID_CONTROLS_BASE :: 20
 PRESENTER_VIEW_ID_COUNT :: PRES_ID_CONTROLS_BASE + len(Presenter_Control)
 
 // The sheet, the title, the body, the position and the three controls.
@@ -168,8 +168,9 @@ Presentation :: struct {
 	// User preference for "Use Presenter View": nil means auto (enabled when
 	// two or more displays are connected).
 	use_presenter_pref: Maybe(bool),
-	// Cached display count so menus_sync never queries SDL per frame in the editor.
-	cached_displays:    int,
+	// The displays Dagda reports and the audience display; see
+	// present_displays.odin.
+	displays:           Present_Displays,
 	// Speaker notes text size in Presenter View (clamped 12..40 pt).
 	notes_font_px:      f32,
 	// Elapsed show timer state.
@@ -210,8 +211,6 @@ Presentation :: struct {
 	// Optional monotonic millisecond clock for deterministic unit tests;
 	// nil uses the host clock.
 	clock:              proc() -> i64,
-	// Optional display count provider for tests; nil queries SDL displays.
-	display_count_fn:   proc() -> int,
 	// Optional local wall clock provider for tests; nil queries SDL time.
 	wall_clock_fn:      proc() -> (hour, minute: int, ok: bool),
 	// Per-ID styles borrowed by sdlhost.App.label_styles; refreshed in
@@ -230,48 +229,15 @@ present_now_ms :: proc(w: ^Window) -> i64 {
 	return i64(sdlhost.host_now_ms())
 }
 
-// present_display_count queries how many displays are currently connected
-// and updates cached_displays. Called on startup, Present entry, toggle,
-// and on the 1-second presenter tick — never per editor frame.
-present_display_count :: proc(w: ^Window) -> int {
-	n := 1
-	if w.present.display_count_fn != nil {
-		n = max(1, w.present.display_count_fn())
-	} else if sdlhost.current_window_session() != nil {
-		count: c.int
-		displays := sdl.GetDisplays(&count)
-		if displays != nil {
-			sdl.free(displays)
-		}
-		n = max(1, int(count))
-	}
-	w.present.cached_displays = n
-	return n
-}
-
 // present_use_presenter_view reports the effective "Use Presenter View" setting.
 // Defaults to true when two or more displays are connected, false on one display,
-// unless the person toggled View > Use Presenter View.
+// unless the person toggled View > Use Presenter View. It reads the display
+// list from the last refresh, so menus can ask every frame.
 present_use_presenter_view :: proc(w: ^Window) -> bool {
 	if pref, explicit := w.present.use_presenter_pref.?; explicit {
 		return pref
 	}
 	return present_display_count(w) >= 2
-}
-
-// present_use_presenter_view_cached reads the effective setting without calling
-// into SDL, safe for per-frame menu sync in the editor.
-present_use_presenter_view_cached :: proc(w: ^Window) -> bool {
-	if pref, explicit := w.present.use_presenter_pref.?; explicit {
-		return pref
-	}
-	if w.present.cached_displays > 0 {
-		return w.present.cached_displays >= 2
-	}
-	if w.present.display_count_fn != nil {
-		return present_display_count(w) >= 2
-	}
-	return false
 }
 
 present_toggle_use_presenter_view :: proc(w: ^Window) -> bool {
@@ -389,14 +355,10 @@ present_notes_larger :: proc(w: ^Window) -> bool {
 
 // present_tick_check reports whether the presenter display should redraw on
 // this 1-second timer tick (at most once a second when elapsed seconds or
-// local clock minute changes, or if a display disconnect occurred).
+// local clock minute changes).
 present_tick_check :: proc(w: ^Window) -> bool {
 	if !w.presenting {
 		return false
-	}
-	if w.present.two_window && present_display_count(w) < 2 {
-		present_handle_display_removed(w)
-		return true
 	}
 	sec := present_elapsed_ms(w) / 1000
 	h, m, ok := present_wall_clock(w)
@@ -532,6 +494,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	present_single_tick_stop(w)
 	present_timer_start(w)
 
+	present_refresh_displays(w)
 	displays := present_display_count(w)
 	want_presenter := present_use_presenter_view(w)
 	if displays >= 2 && want_presenter {

@@ -87,6 +87,8 @@ SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
 Audience_Window_State :: struct {
 	window:           ^Window,
 	rebuild_handle:   sdlhost.Rebuild_Handle,
+	// The display the window was opened on and asked to fill.
+	target:           sdlhost.Display_Id,
 	fullscreen:       bool,
 	controls_shown:   bool,
 	controls_hide_at: i64,
@@ -227,12 +229,20 @@ audience_show_controls :: proc(a: ^Audience_Window_State) {
 audience_window_ready :: proc(ud: rawptr, handle: sdlhost.Rebuild_Handle) {
 	a := (^Audience_Window_State)(ud)
 	a.rebuild_handle = handle
-	_ = sdlhost.request_fullscreen(handle, true)
+	_ = sdlhost.request_fullscreen_on_display(handle, true, a.target)
 }
 
+// audience_window_fullscreen records the full screen state the host
+// observed and where the window is now; the presenter shows it.
 audience_window_fullscreen :: proc(ud: rawptr, fullscreen: bool) -> bool {
 	a := (^Audience_Window_State)(ud)
 	a.fullscreen = fullscreen
+	if on, ok := sdlhost.current_window_display(); ok {
+		a.window.present.displays.audience_on = on
+	}
+	if p := a.window.present.presenter; p != nil && p.rebuild_handle.id != 0 {
+		_ = sdlhost.request_rebuild(p.rebuild_handle)
+	}
 	a.controls_shown = false
 	a.controls_hide_at = 0
 	if a.hide_timer != 0 {
@@ -618,6 +628,7 @@ build_presenter_canvas :: proc(w: ^Window, t: ^Presenter_Canvas_Target) -> dagda
 		box = .None, color = PRES_TEXT_MUTED, font_size = 16, align = .Left, valign = .Middle,
 	})
 	presenter_add_a11y(t, {id = ids[PRES_ID_CLOCK], role = .Label, name = "Clock time"})
+	lx += clock_w + 16
 
 	// Top bar right: Position, Black Screen, [Audience View in single-display], End Show.
 	rx_right := vp.width - pad
@@ -682,6 +693,20 @@ build_presenter_canvas :: proc(w: ^Window, t: ^Presenter_Canvas_Target) -> dagda
 	presenter_add_label_style(t, ids[PRES_ID_POSITION], {
 		box = .None, color = PRES_TEXT, font_size = 15, align = .Right, valign = .Middle,
 	})
+
+	// Between them: where the audience window is, as Dagda observed it.
+	if w.present.two_window && rx_right - 16 - lx > 60 {
+		el.elements[el.elem_used] = {
+			info   = {id = ids[PRES_ID_AUDIENCE_DISPLAY], role = ROLE_PRESENTER_AUDIENCE_DISPLAY},
+			kind   = .Label,
+			text   = present_audience_status(w),
+			bounds = {lx, btn_y, rx_right - 16 - lx, btn_h},
+		}
+		el.elem_used += 1
+		presenter_add_label_style(t, ids[PRES_ID_AUDIENCE_DISPLAY], {
+			box = .None, color = PRES_TEXT_MUTED, font_size = 13, align = .Left, valign = .Middle,
+		})
+	}
 
 	// 2. Main two-column area.
 	gap := f32(16)
@@ -1165,49 +1190,81 @@ presenter_window_app :: proc(p: ^Presenter_Window_State) -> sdlhost.App {
 // --- Two-Window Lifecycle ---
 
 present_open_two_windows :: proc(w: ^Window, session: ^sdlhost.Window_Session) -> bool {
-	aud, aud_err := new(Audience_Window_State)
-	if aud_err != nil {
+	editor_on, _ := sdlhost.window_display(session, w.editor_window_id)
+	audience_on, presenter_on, ok := present_show_displays(w, editor_on)
+	if !ok {
 		return false
 	}
-	aud.window = w
-	aud.user_keymap_path = user_keymap_file()
-
 	pres, pres_err := new(Presenter_Window_State)
 	if pres_err != nil {
-		audience_window_destroy(aud)
 		return false
 	}
 	pres.window = w
 	pres.viewport = PRESENTER_DEFAULT_SIZE
 	pres.user_keymap_path = user_keymap_file()
-
-	w.present.audience = aud
 	w.present.presenter = pres
 
-	aud_id, aud_handle, aud_ok := sdlhost.open_window(session, audience_window_app(aud))
-	if !aud_ok {
-		w.present.audience = nil
+	if !present_open_audience(w, session, audience_on) {
 		w.present.presenter = nil
-		audience_window_destroy(aud)
 		presenter_window_destroy(pres)
 		return false
 	}
-	aud.rebuild_handle = aud_handle
-	w.present.audience_id = aud_id
 
-	pres_id, pres_handle, pres_ok := sdlhost.open_window(session, presenter_window_app(pres))
+	pres_id, pres_handle, pres_ok := sdlhost.open_window_on_display(session, presenter_window_app(pres), presenter_on)
 	if !pres_ok {
-		w.present.closing_audience_id = aud_id
+		w.present.closing_audience_id = w.present.audience_id
+		_ = sdlhost.close_window(session, w.present.audience_id, force = true)
 		w.present.audience_id = 0
-		_ = sdlhost.close_window(session, aud_id, force = true)
 		w.present.presenter = nil
 		presenter_window_destroy(pres)
 		return false
 	}
 	pres.rebuild_handle = pres_handle
 	w.present.presenter_id = pres_id
+	present_note_window_displays(w, session)
 
 	_ = sdlhost.focus_window(session, pres_id)
+	return true
+}
+
+// present_open_audience opens the audience window on display target, where
+// it asks for full screen once ready.
+present_open_audience :: proc(w: ^Window, session: ^sdlhost.Window_Session, target: sdlhost.Display_Id) -> bool {
+	aud, aud_err := new(Audience_Window_State)
+	if aud_err != nil {
+		return false
+	}
+	aud.window = w
+	aud.target = target
+	aud.user_keymap_path = user_keymap_file()
+	w.present.audience = aud
+	aud_id, aud_handle, aud_ok := sdlhost.open_window_on_display(session, audience_window_app(aud), target)
+	if !aud_ok {
+		w.present.audience = nil
+		audience_window_destroy(aud)
+		return false
+	}
+	aud.rebuild_handle = aud_handle
+	w.present.audience_id = aud_id
+	w.present.displays.audience_target = target
+	return true
+}
+
+// present_reopen_audience brings the audience window back when a display is
+// added to a show that fell back to the presenter window.
+present_reopen_audience :: proc(w: ^Window, session: ^sdlhost.Window_Session) -> bool {
+	if !w.presenting || !w.present.show_windows || w.present.two_window || w.present.audience != nil || w.present.presenter_id == 0 {
+		return false
+	}
+	presenter_on, _ := sdlhost.window_display(session, w.present.presenter_id)
+	target, _, ok := present_show_displays(w, presenter_on)
+	if !ok || !present_open_audience(w, session, target) {
+		return false
+	}
+	w.present.two_window = true
+	w.present.view = .Presenter
+	present_note_window_displays(w, session)
+	_ = sdlhost.focus_window(session, w.present.presenter_id)
 	return true
 }
 

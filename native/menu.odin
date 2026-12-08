@@ -52,6 +52,7 @@ Command :: enum {
 	Present,
 	Present_First,
 	Use_Presenter_View,
+	Audience_Display,
 	Slide_Sorter,
 	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
 	Add_Slide,
@@ -120,6 +121,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Present               = .View,
 	.Present_First         = .View,
 	.Use_Presenter_View    = .View,
+	.Audience_Display      = .View,
 	.Add_Slide      = .Slide,
 	.Duplicate      = .Slide,
 	.Move_Up        = .Slide,
@@ -173,6 +175,7 @@ COMMAND_ROLES :: [Command]string {
 	.Present               = ROLE_PRESENT,
 	.Present_First         = "view.present_first",
 	.Use_Presenter_View    = ROLE_USE_PRESENTER_VIEW,
+	.Audience_Display      = ROLE_AUDIENCE_DISPLAY_MENU,
 	.Add_Slide      = ROLE_ADD_SLIDE,
 	.Duplicate      = ROLE_DUPLICATE,
 	.Move_Up        = ROLE_MOVE_UP,
@@ -274,13 +277,14 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
-// Check marks: themes, three View toggles, View > Use Presenter View, the
-// Layout submenu, Slide > Hide Slide and the slide context menu's Hide Slide,
+// Check marks: themes, three View toggles, View > Use Presenter View and
+// the Audience Display list, the Layout submenu, Slide > Hide Slide and the slide context menu's Hide Slide,
 // Grid and Guides, Format > Text at Top / in Middle / at Bottom, the text
 // context menu, then each visible row's and thumbnail's Layout submenu and
 // Hide Slide.
 PRESENTER_VIEW_CHECK :: len(deck.Theme) + 3
-HIDE_CHECK :: PRESENTER_VIEW_CHECK + 1 + MAX_LAYOUT_CHOICES
+AUDIENCE_CHECKS_START :: PRESENTER_VIEW_CHECK + 1
+HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 TEXT_CHECKS_START :: VALIGN_CHECKS_START + 3
@@ -359,6 +363,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.present_first_id
 	case .Use_Presenter_View:
 		return &w.use_presenter_view_id
+	case .Audience_Display:
+		return &w.audience_display_id
 	case .Add_Slide:
 		return &w.add_id
 	case .Duplicate:
@@ -470,7 +476,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Toggle_Toolbar: return true
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
-	case .Use_Presenter_View:
+	case .Use_Presenter_View, .Audience_Display:
 		return true
 	case .Add_Slide:
 		return deck.slide_count(w.doc) < deck.MAX_SLIDES
@@ -655,6 +661,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return PRESENT_FIRST_LABEL
 	case .Use_Presenter_View:
 		return USE_PRESENTER_VIEW_LABEL
+	case .Audience_Display:
+		return AUDIENCE_DISPLAY_LABEL
 	case .Add_Slide:
 		return ADD_SLIDE_LABEL
 	case .Duplicate:
@@ -845,6 +853,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 			return false
 		}
 		return present_toggle_use_presenter_view(w)
+	case .Audience_Display:
+		return false // opens the display list
 	case .Add_Slide:
 		added, err := window_add_slide(w, NEW_SLIDE_TITLE, action_actor(origin))
 		if err != .None {
@@ -1035,6 +1045,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := guides_action(w, id, origin); handled {
 		return changed, true
 	}
+	if changed, handled := present_display_action(w, id, origin); handled {
+		return changed, true
+	}
 	return menu_context_action(w, id, origin)
 }
 
@@ -1077,8 +1090,9 @@ menus_sync :: proc(w: ^Window) {
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
 	w.menus.checks[len(deck.Theme)+1] = {id=w.painter.menu_id, checked=w.painter.mode != .Off}
 	w.menus.checks[len(deck.Theme)+2] = {id=w.selection_pane.toggle_id, checked=w.selection_pane.open}
-	w.menus.checks[PRESENTER_VIEW_CHECK] = {id=w.use_presenter_view_id, checked=present_use_presenter_view_cached(w)}
-	layout_menu_sync(w, w.menus.checks[PRESENTER_VIEW_CHECK+1:HIDE_CHECK])
+	w.menus.checks[PRESENTER_VIEW_CHECK] = {id=w.use_presenter_view_id, checked=present_use_presenter_view(w)}
+	present_display_menu_sync(w, w.menus.checks[AUDIENCE_CHECKS_START:AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS])
+	layout_menu_sync(w, w.menus.checks[AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS:HIDE_CHECK])
 	w.menus.checks[HIDE_CHECK] = {id=w.slide_layout.hide_id, checked=slide_is_hidden(w, w.selected)}
 	w.menus.checks[HIDE_CHECK + 1] = {} // set by slide_menu_sync when the slide context menu is live
 	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:VALIGN_CHECKS_START])

@@ -5,8 +5,6 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "core:strconv"
-import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -41,28 +39,7 @@ when TEST_ADD_SLIDE {
 
 	SAVE_AS_FLAG :: "--test-save-as"
 	URL_LOG_FLAG :: "--test-url-log"
-	DISPLAYS_FLAG :: "--test-displays"
-	DISPLAYS_FILE_FLAG :: "--test-displays-file"
 	test_url_log_file: string
-	test_displays_arg: string
-	test_displays_file: string
-
-	test_display_count :: proc() -> int {
-		if test_displays_file != "" {
-			if raw, err := os.read_entire_file(test_displays_file, context.allocator); err == nil {
-				defer delete(raw)
-				if n, ok := strconv.parse_int(strings.trim_space(string(raw))); ok && n > 0 {
-					return n
-				}
-			}
-		}
-		if test_displays_arg != "" {
-			if n, ok := strconv.parse_int(strings.trim_space(test_displays_arg)); ok && n > 0 {
-				return n
-			}
-		}
-		return 1
-	}
 
 	log_test_url :: proc(url: string) -> bool {
 		if test_url_log_file == "" {
