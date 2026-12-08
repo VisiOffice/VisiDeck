@@ -8,7 +8,7 @@ Shape_View :: struct {
 	graphics: []sdlhost.Graphic,
 	picture_views: ^Picture_Views,
 	images: []sdlhost.Image_Source,
-	zones: [deck.MAX_SLIDE_SHAPES+2]sdlhost.Edge_Zone,
+	zones: []sdlhost.Edge_Zone,
 	commands: [Command]dagda.Object_Id,
 	picture_slide: deck.Slide_Id,
 	picture_target: dagda.Object_Id,

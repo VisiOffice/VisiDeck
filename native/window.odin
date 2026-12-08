@@ -232,7 +232,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 1) + 80 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 80 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -649,6 +649,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.format.paste_buf = &storage.paste_buf
 	w.shapes.graphics = storage.graphics[:]
 	w.shapes.images = storage.images[:]
+	w.shapes.zones = storage.zones[:]
 	w.shapes.picture_views = &storage.picture_views
 	order, count := deck.slide_order(doc)
 	if count == 0 {
@@ -1099,7 +1100,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
 	}
 	w.thumbs.graphics_used = 0
-	w.shapes.zones = {}
+	for &z in w.shapes.zones { z = {} }
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
 	w.zoom.canvas_zoom = {}

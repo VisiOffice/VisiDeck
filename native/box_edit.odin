@@ -180,6 +180,17 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
 		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
 		if w.painter.mode != .Off { return .Auto }
+		if doc_id, _, is_border := border_owner(w, ev.target_id); is_border {
+			if w.box.multi.count > 1 && object_selected(w, doc_id) { return .Move }
+			switch border_region(w, doc_id, ev.point) {
+			case .Interior: return .Auto
+			case .Border: return .Move
+			case .N, .S: return .Resize_NS
+			case .E, .W: return .Resize_EW
+			case .NW, .SE: return .Resize_NW_SE
+			case .NE, .SW: return .Resize_NE_SW
+			}
+		}
 		if w.box.multi.count > 1 && ev.region != .Interior {
 			if f, ok := box_snapshot(w, ev.target_id); ok && object_selected(w, f.object.id) { return .Move }
 		}
@@ -243,6 +254,12 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		target_id := ev.target_id
 		edge := ev.region
+		is_border := false
+		if doc_id, _, ok := border_owner(w, target_id); ok {
+			target_id = doc_id
+			edge = border_region(w, doc_id, ev.point)
+			is_border = true
+		}
 		toggle_mod := ev.modifiers & BOX_SELECT_MODS != {}
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
 		if edge == .Interior {
@@ -268,7 +285,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			return false
 		}
 		if toggle_mod && edge == .Border {
-			toggle_object_selection(w, field.object.id, ev.region == .Border)
+			toggle_object_selection(w, field.object.id, ev.region == .Border || is_border)
 			return true
 		}
 		if m.count > 1 {

@@ -155,10 +155,10 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Reset_Slide)], action_name(.Reset))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Present)], action_name(.Present))
 	}
-	if !w.sorter.active && w.menus.objects.text_target != 0 {
+	if !w.sorter.active && w.menus.objects.text_body_count > 0 {
 		objs := w.menus.objects
-		for item, i in objs.text_top[:objs.text_top_count] {
-			#partial switch objs.text_top_ops[i] {
+		for item, i in objs.text_top_body[:objs.text_body_count] {
+			#partial switch objs.text_top_body_ops[i] {
 			case .Cut:             bind_direct(k, item, action_name(.Cut))
 			case .Copy:            bind_direct(k, item, action_name(.Copy))
 			case .Paste:           bind_direct(k, item, action_name(.Paste))
@@ -173,31 +173,34 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 			}
 		}
 	}
+	fill_slide_global := command_available(w, .Fill_Slide)
+	front_global, fwd_global := command_available(w, .Front), command_available(w, .Forward)
+	back_global, bwd_global := command_available(w, .Back), command_available(w, .Backward)
+	center_global, middle_global := command_available(w, .Center_On_Slide), command_available(w, .Middle_On_Slide)
 	obj_slot := 0
 	for &slot in w.menus.objects.slots {
 		if slot.owner_id == 0 || slot.top_count == 0 { continue }
 		target_id := (sel != nil && slot.owner_id == sel.title.info.id) ? sel_headline : slot.owner_id
-		if target_id == w.menus.objects.text_target { continue }
 		arg := fmt.bprintf(k.targets[OUTLINE_PAGE_SIZE+obj_slot][:], "%d", target_id)
 		obj_slot += 1
 		for item, i in slot.top[:slot.top_count] {
 			#partial switch slot.top_ops[i] {
-			case .Cut:             bind_object(k, item, action_name(.Cut), command_available(w, .Cut), .Object_Cut, arg)
-			case .Copy:            bind_object(k, item, action_name(.Copy), command_available(w, .Copy), .Object_Copy, arg)
-			case .Paste:           bind_object(k, item, action_name(.Paste), command_available(w, .Paste) && !has_text_field, .Object_Paste, arg)
+			case .Cut:             bind_object(k, item, action_name(.Cut), row_cut, .Object_Cut, arg)
+			case .Copy:            bind_object(k, item, action_name(.Copy), row_copy, .Object_Copy, arg)
+			case .Paste:           bind_object(k, item, action_name(.Paste), row_paste, .Object_Paste, arg)
 			case .Edit_Text:       bind_object(k, item, EXTRA_NAMES[.Edit_Text], edit_text_global, .Object_Edit_Text, arg)
 			case .Change_Picture:  bind_object(k, item, EXTRA_NAMES[.Change_Picture], change_pic_global, .Object_Change_Picture, arg)
 			case .Save_As_Picture: bind_object(k, item, EXTRA_NAMES[.Save_As_Picture], save_pic_global, .Object_Save_As_Picture, arg)
-			case .Fill_Slide:      bind_object(k, item, action_name(.Fill_Slide), command_available(w, .Fill_Slide), .Object_Fill, arg)
+			case .Fill_Slide:      bind_object(k, item, action_name(.Fill_Slide), fill_slide_global, .Object_Fill, arg)
 			case .Delete:          bind_object(k, item, "selection.delete", true, .Object_Delete, arg)
 			}
 		}
-		bind_object(k, slot.front_sub[0], action_name(.Front), command_available(w, .Front), .Object_Front, arg)
-		bind_object(k, slot.front_sub[1], action_name(.Forward), command_available(w, .Forward), .Object_Forward, arg)
-		bind_object(k, slot.back_sub[0], action_name(.Back), command_available(w, .Back), .Object_Back, arg)
-		bind_object(k, slot.back_sub[1], action_name(.Backward), command_available(w, .Backward), .Object_Backward, arg)
-		bind_object(k, slot.align_sub[0], action_name(.Center_On_Slide), command_available(w, .Center_On_Slide), .Object_Center, arg)
-		bind_object(k, slot.align_sub[1], action_name(.Middle_On_Slide), command_available(w, .Middle_On_Slide), .Object_Middle, arg)
+		bind_object(k, slot.front_sub[0], action_name(.Front), front_global, .Object_Front, arg)
+		bind_object(k, slot.front_sub[1], action_name(.Forward), fwd_global, .Object_Forward, arg)
+		bind_object(k, slot.back_sub[0], action_name(.Back), back_global, .Object_Back, arg)
+		bind_object(k, slot.back_sub[1], action_name(.Backward), bwd_global, .Object_Backward, arg)
+		bind_object(k, slot.align_sub[0], action_name(.Center_On_Slide), center_global, .Object_Center, arg)
+		bind_object(k, slot.align_sub[1], action_name(.Middle_On_Slide), middle_global, .Object_Middle, arg)
 	}
 }
 

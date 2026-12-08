@@ -35,6 +35,7 @@ Canvas_Storage :: struct {
 	zoom_chrome_ids: [ELEMENT_COUNT + 32]dagda.Object_Id,
 	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
 	images:        [THUMB_GRAPHIC_START + THUMB_GRAPHICS]sdlhost.Image_Source,
+	zones:         [5 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
 }
 
 Thumbnails :: struct {

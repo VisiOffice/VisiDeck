@@ -222,6 +222,9 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 		return false
 	}
 	if hit.has_target {
+		if _, view_id, is_border := border_owner(w, hit.target_id); is_border {
+			return w.format.selection.active && w.format.selection.id == view_id
+		}
 		for id in w.appearance.ids[:7] { if hit.target_id == id { return true } }
 		if fp := toolbar_cmd_index(.Format_Painter); fp >= 0 && hit.target_id == w.toolbar_ids[fp] { return true }
 		for id in w.toolbar_ids[TOOLBAR_PRESENT:] { if hit.target_id == id { return true } }
