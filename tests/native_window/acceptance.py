@@ -270,6 +270,7 @@ COMMAND_MENUS = {
     "view.present": "View",
     "view.present_first": "View",
     "view.slide_sorter": "View",
+    "view.grid_guides": "View",
     "deck.add_slide": "Slide",
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
@@ -289,6 +290,7 @@ COMMAND_SUBMENUS = {
     "deck.export_pdf": ("File", "file.export"),
     "deck.export_pptx": ("File", "file.export"),
     "deck.export_png": ("File", "file.export"),
+    **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -8851,7 +8853,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
     SLIDE_MENU_ROLES = {
         "canvas.paste", "canvas.select_all",
         "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-        "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
+        "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
     }
 
     def visible_slide_items() -> list[dict]:
@@ -8893,12 +8895,12 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert [e["role"] for e in items] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
         ], [e["role"] for e in items]
         assert [e["text"] for e in items] == [
             "Paste", "Select All",
             "New Slide", "Duplicate Slide", "Delete Slide",
-            "Layout", "Reset Slide", "Hide Slide", "Present from This Slide",
+            "Layout", "Reset Slide", "Hide Slide", "Grid and Guides", "Present from This Slide",
         ], [e["text"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["canvas.paste"]["kind"] == "label"  # clipboard empty
@@ -9004,7 +9006,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert [e["role"] for e in visible_slide_items()] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
         ]
         w.key("escape")
         w.settle()
@@ -11097,6 +11099,126 @@ def check_find_and_replace(binary: Path, client: Path, sock: Path, capture_dir: 
         w.close()
 
 
+def check_grid_and_guides(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #48: the grid and guides are view state over the slide; adding,
+    dragging and removing a guide are one undo step each, and guides come
+    back when the deck is reopened."""
+    doc = tmp / "guides.vdeck"
+    write_document(doc, [(1, 2, "Guides"), (10, 11, "Second")])
+    w = Window(binary, sock, capture_dir, doc)
+    agent = Agent(client, sock)
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def pointer(event, x, y):
+        w.control(f"{event} {x:.2f} {y:.2f}")
+
+    def guides():
+        return sorted(agent.any("slide.guide"), key=lambda e: e["canvas_bounds"]["width"] > e["canvas_bounds"]["height"])
+
+    try:
+        assert not agent.any("slide.guide") and not agent.any("slide.grid_line")
+        status = agent.status()
+
+        # View > Grid and Guides > Show Grid shows the grid without changing the deck.
+        command("view.show_grid")
+        assert len(agent.any("slide.grid_line")) == 26 + 14, len(agent.any("slide.grid_line"))
+        assert agent.status() == status
+        assert agent.one("view.show_grid")["checked"]
+
+        # Add Vertical Guide puts a guide at the slide centre in one step.
+        command("view.add_vertical_guide")
+        assert agent.status() == (status[0] + 1, status[1] + 1)
+        (guide,) = guides()
+        sheet = agent.one(SLIDE_ROLE)
+        centre = sheet["canvas_bounds"]["x"] + sheet["canvas_bounds"]["width"] / 2
+        assert abs(guide["canvas_bounds"]["x"] - centre) <= 1, (guide, sheet)
+        image = w.screenshot("guides-vertical")
+        b = guide["bounds"]
+        amber = [p for _, _, p in image.pixels({"x": b["x"] - 1, "y": b["y"] + 20, "width": 3, "height": 40}) if p[0] > 180 and p[2] < 90]
+        assert amber, f"the guide is not painted ({image.path})"
+
+        # Dragging shows the position and the release moves the guide in one step.
+        handle = agent.one("slide.guide_handle")["bounds"]
+        sb = sheet["bounds"]
+        x0, y0 = handle["x"] + handle["width"] / 2, sb["y"] + sb["height"] / 3
+        x1 = sb["x"] + sb["width"] / 4
+        pointer("down", x0, y0)
+        pointer("move", x1, y0)
+        readout = agent.one("slide.guide_position")
+        assert readout["text"] == "3.33 in", readout
+        assert agent.status() == (status[0] + 1, status[1] + 1)
+        pointer("up", x1, y0)
+        w.settle()
+        assert not agent.any("slide.guide_position")
+        assert agent.status() == (status[0] + 2, status[1] + 2)
+        (moved,) = guides()
+        quarter = sheet["canvas_bounds"]["x"] + sheet["canvas_bounds"]["width"] / 4
+        assert abs(moved["canvas_bounds"]["x"] - quarter) <= 1.5, (moved, quarter)
+
+        # A driver adds a horizontal guide through the slide's advertised edit.
+        slide_id = sheet["id"]
+        code, edits = agent.call("edits", str(slide_id))
+        assert code == 0 and {"name": "add_guide", "argument": "text"} in edits["edits"], edits
+        code, reply = agent.call("commit", str(slide_id), "add_guide", str(edits["revision"]), "text", "horizontal 1000000")
+        assert code == 0 and reply.get("ok"), reply
+        w.settle()
+        assert len(guides()) == 2 and agent.status() == (status[0] + 3, status[1] + 3)
+
+        # Dragging it off the slide removes it in one step; undo brings it back.
+        handles = [h for h in agent.elements("slide.guide_handle") if h["bounds"]["width"] > h["bounds"]["height"]]
+        (row,) = handles
+        hb = row["bounds"]
+        hx, hy = sb["x"] + 30, hb["y"] + hb["height"] / 2
+        pointer("down", hx, hy)
+        pointer("move", hx, sb["y"] - 40)
+        assert agent.one("slide.guide_position")["text"] == "Remove guide"
+        pointer("up", hx, sb["y"] - 40)
+        w.settle()
+        assert len(guides()) == 1 and agent.status() == (status[0] + 4, status[1] + 4)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(guides()) == 2 and agent.status()[1] == status[1] + 3
+
+        # Hiding guides is view state too; the guides stay in the deck.
+        before = agent.status()
+        command("view.show_guides")
+        assert not agent.any("slide.guide") and agent.status() == before
+        command("view.show_guides")
+        assert len(guides()) == 2
+
+        # The empty-slide menu offers the same Grid and Guides items.
+        empty = (sb["x"] + sb["width"] * 0.9, sb["y"] + sb["height"] * 0.93)
+        w.right_click(*empty)
+        w.settle()
+        row = agent.one("canvas.grid_guides_menu")
+        assert on_screen(row) and row.get("submenu"), row
+        w.key("escape")
+        w.settle()
+
+        # Present draws neither grid nor guides.
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
+        assert agent.any("present.slide")
+        assert not agent.any("slide.guide") and not agent.any("slide.grid_line")
+        w.key("escape")
+        w.settle()
+
+        # Guides are saved with the deck; the grid's visibility is not.
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        saved = [(round(g["canvas_bounds"]["x"]), round(g["canvas_bounds"]["y"])) for g in guides()]
+        assert w.quit() == 0
+        w = Window(binary, sock, capture_dir, doc)
+        assert [(round(g["canvas_bounds"]["x"]), round(g["canvas_bounds"]["y"])) for g in guides()] == saved
+        assert not agent.any("slide.grid_line")
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[grid and guides] grid toggle, add, drag with readout, driver add, drag-off removal, undo, slide menu, Present and reopen passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -11332,6 +11454,7 @@ def main() -> int:
         check_insert_symbol(binary, client, sock, capture_dir, tmp)
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         check_find_and_replace(binary, client, sock, capture_dir, tmp)
+        check_grid_and_guides(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
