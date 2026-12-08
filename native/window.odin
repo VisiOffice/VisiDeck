@@ -556,7 +556,10 @@ sync_view_ids :: proc(w: ^Window) {
 	object_menus_sync_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	thumbnail_namespace(w, used)
-	selection_pane_namespace(w, used)
+	// Row IDs exist only while the pane is open, so the mask is checked
+	// against every live ID only then; opening the pane forces this pass.
+	w.selection_pane.mask_valid = w.selection_pane.open
+	if w.selection_pane.open { selection_pane_namespace(w, used) }
 }
 
 // window_sync brings the window's fields into line with the deck as it
@@ -577,7 +580,7 @@ window_sync :: proc(w: ^Window) {
 		w.sorter.drag = {}
 		w.box.selected, w.box.drag = 0, {}
 	}
-	if w.count == 0 || w.ids_revision != w.doc.revision {
+	if w.count == 0 || w.ids_revision != w.doc.revision || (w.selection_pane.open && !w.selection_pane.mask_valid) {
 		fresh: [deck.MAX_SLIDES]Field
 		for slide, i in order[:count] {
 			title, _ := deck.find_title(w.doc, slide, deck.ROLE_TITLE)

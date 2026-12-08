@@ -74,6 +74,7 @@ Selection_Pane :: struct {
 	cursor:           dagda.Object_Id,
 	anchor:           dagda.Object_Id,
 	mask:             dagda.Object_Id, // XOR namespace for stable row button IDs
+	mask_valid:       bool,            // mask was checked against the live IDs while open
 	blur_id:          dagda.Object_Id, // one-frame blur when leaving pane to canvas/rail
 	host_focused_id:  dagda.Object_Id, // tracked via window_focus_change (safe inside builders)
 	skip_activate_id: dagda.Object_Id, // avoid double-handling after pointer release
@@ -916,7 +917,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	sp := &w.selection_pane
 	sp.row_count = 0
 	sp.list_rect = {}
-	tip_base := len(TOOLBAR_COMMANDS) + len(Appearance) + 1
+	tip_base := len(TOOLBAR_COMMANDS) + len(Appearance) + 2 // +0 layout split button, +1 zoom readout
 	w.tooltips[tip_base + 0] = {}
 	w.tooltips[tip_base + 1] = {}
 	w.tooltips[tip_base + 2] = {}
