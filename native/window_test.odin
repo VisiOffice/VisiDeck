@@ -871,6 +871,14 @@ driver_frame :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> dagd
 	for menu in app.menus {
 		for it in menu.items {
 			item(&elements, items_start, it)
+			for sub in app.submenus {
+				if sub.item_id == it.info.id && len(sub.items) > 0 {
+					for sit in sub.items {
+						item(&elements, items_start, sit)
+					}
+					break
+				}
+			}
 		}
 	}
 	for row in app.context_menus {
@@ -1498,7 +1506,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 9)
-	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Format_Painter, .Shape_Delete, .Duplicate_Box, .Select}, {.Toggle_Toolbar, .Toggle_Notes, .Toggle_Selection_Pane, .Zoom_In, .Zoom_Out, .Zoom_Fit, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box, .Symbol}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
+	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Format_Painter, .Shape_Delete, .Duplicate_Box, .Select}, {.Toggle_Toolbar, .Toggle_Notes, .Toggle_Selection_Pane, .Zoom_In, .Zoom_Out, .Zoom_Fit, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box, .Symbol}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
 	titles := [9]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1934,23 +1942,24 @@ test_export_pdf_from_file_menu :: proc(t: ^testing.T) {
 	window_canvas(w)
 
 	app := window_app(w)
-	export_idx := int(Command.Export_PDF)
-	testing.expect_value(t, app.menus[0].items[export_idx].text, EXPORT_PDF_LABEL)
-	testing.expect_value(t, app.menus[0].items[export_idx].info.role, ROLE_EXPORT_PDF)
-	testing.expect(t, app.menus[0].items[export_idx].enabled)
+	export_sub := app.submenus[EXPORT_SUBMENU_INDEX]
+	testing.expect_value(t, export_sub.item_id, w.export_menu_id)
+	testing.expect_value(t, export_sub.items[0].text, EXPORT_PDF_LABEL)
+	testing.expect_value(t, export_sub.items[0].info.role, ROLE_EXPORT_PDF)
+	testing.expect(t, export_sub.items[0].enabled)
 
 	// While presenting, Export PDF is greyed out and cannot run.
 	testing.expect(t, present_enter(w, w.selected))
 	window_canvas(w)
 	testing.expect(t, !window_can_export_pdf(w))
 	testing.expect(t, !command_available(w, .Export_PDF))
-	testing.expect(t, !app.menus[0].items[export_idx].enabled)
+	testing.expect(t, !app.submenus[EXPORT_SUBMENU_INDEX].items[0].enabled)
 	pres_changed, pres_handled := menu_action(w, w.export_pdf_id, .Local)
 	testing.expect(t, !pres_changed && pres_handled)
 	testing.expect_value(t, w.choosing, Chooser_Mode.None)
 	testing.expect(t, present_exit(w))
 	window_canvas(w)
-	testing.expect(t, app.menus[0].items[export_idx].enabled)
+	testing.expect(t, app.submenus[EXPORT_SUBMENU_INDEX].items[0].enabled)
 
 	rev_before := f.doc.revision
 	sel_before := w.selected
@@ -2097,22 +2106,23 @@ test_export_pptx_from_file_menu :: proc(t: ^testing.T) {
 	window_canvas(w)
 
 	app := window_app(w)
-	export_idx := int(Command.Export_PPTX)
-	testing.expect_value(t, app.menus[0].items[export_idx].text, EXPORT_PPTX_LABEL)
-	testing.expect_value(t, app.menus[0].items[export_idx].info.role, ROLE_EXPORT_PPTX)
-	testing.expect(t, app.menus[0].items[export_idx].enabled)
+	export_sub := app.submenus[EXPORT_SUBMENU_INDEX]
+	testing.expect_value(t, export_sub.item_id, w.export_menu_id)
+	testing.expect_value(t, export_sub.items[1].text, EXPORT_PPTX_LABEL)
+	testing.expect_value(t, export_sub.items[1].info.role, ROLE_EXPORT_PPTX)
+	testing.expect(t, export_sub.items[1].enabled)
 
 	// Greyed out while presenting.
 	testing.expect(t, present_enter(w, w.selected))
 	window_canvas(w)
 	testing.expect(t, !window_can_export_pptx(w))
-	testing.expect(t, !app.menus[0].items[export_idx].enabled)
+	testing.expect(t, !app.submenus[EXPORT_SUBMENU_INDEX].items[1].enabled)
 	pres_changed, pres_handled := menu_action(w, w.export_pptx_id, .Local)
 	testing.expect(t, !pres_changed && pres_handled)
 	testing.expect_value(t, w.choosing, Chooser_Mode.None)
 	testing.expect(t, present_exit(w))
 	window_canvas(w)
-	testing.expect(t, app.menus[0].items[export_idx].enabled)
+	testing.expect(t, app.submenus[EXPORT_SUBMENU_INDEX].items[1].enabled)
 
 	rev_before := f.doc.revision
 	sel_before := w.selected

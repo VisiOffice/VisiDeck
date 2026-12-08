@@ -258,8 +258,7 @@ COMMAND_MENUS = {
     "deck.redo": "Edit",
     "deck.save": "File",
     "deck.save_as": "File",
-    "deck.export_pdf": "File",
-    "deck.export_pptx": "File",
+    "file.export": "File",
     "deck.undo": "Edit",
     "view.toggle_toolbar": "View",
     "view.toggle_notes": "View",
@@ -282,6 +281,12 @@ COMMAND_MENUS = {
     "help.report_problem": "Help",
     "help.about": "Help",
     **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "bullets", "increase_indent", "decrease_indent", "smaller_text", "larger_text")},
+}
+# Commands housed inside a menu-bar submenu: role -> (top-level menu, submenu trigger role).
+COMMAND_SUBMENUS = {
+    "deck.export_pdf": ("File", "file.export"),
+    "deck.export_pptx": ("File", "file.export"),
+    "deck.export_png": ("File", "file.export"),
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -377,6 +382,29 @@ def click_command(window: "Window", agent: "Agent", el: dict) -> None:
         window.click(*middle(agent.one(TOOLBAR_ROLES[role])))
         window.settle()
         return
+    if role in COMMAND_SUBMENUS:
+        menu_name, parent_role = COMMAND_SUBMENUS[role]
+        el = agent.one(role)
+        title = open_menu(window, agent, menu_name)
+        parent = agent.one(parent_role)
+        assert on_screen(parent), f"opening {title['text']} did not show {parent_role}: {parent}"
+        px, py = middle(parent)
+        window.control(f"hover {px:.2f} {py:.2f}")
+        window.settle()
+        item = agent.one(role)
+        assert item["id"] == el["id"] and on_screen(item), f"hovering {parent_role} did not show {role}: {item}"
+        assert (item["kind"], item["actions"]) == (el["kind"], el["actions"]), "a submenu command is available in its menu and not outside it, or the reverse"
+        window.click(*middle(item))
+        window.settle()
+        if not agent.any(role):
+            assert agent.any("dialog.backdrop"), f"{role} disappeared without opening a modal"
+            return
+        if on_screen(agent.one(role)):
+            assert item["kind"] == "label", "the menu stayed open after a command"
+            window.click(*middle(title))
+            window.settle()
+            assert not on_screen(agent.one(role)), "the menu did not close"
+        return
     if role not in COMMAND_MENUS:
         window.click(*middle(el))
         window.settle()
@@ -420,10 +448,36 @@ class Image:
         raw = zlib.decompress(bytes(idat))
         stride = self.width * self.bpp
         self.rows = []
+        prev = bytes(stride)
         for y in range(self.height):
             start = y * (stride + 1)
-            assert raw[start] == 0, f"{path}: PNG row filter {raw[start]} is not supported"
-            self.rows.append(raw[start + 1 : start + 1 + stride])
+            filt = raw[start]
+            src = raw[start + 1 : start + 1 + stride]
+            if filt == 0:
+                row = bytes(src)
+            else:
+                out = bytearray(stride)
+                bpp = self.bpp
+                for i in range(stride):
+                    a = out[i - bpp] if i >= bpp else 0
+                    b = prev[i]
+                    c = prev[i - bpp] if i >= bpp else 0
+                    if filt == 1:
+                        out[i] = (src[i] + a) & 0xFF
+                    elif filt == 2:
+                        out[i] = (src[i] + b) & 0xFF
+                    elif filt == 3:
+                        out[i] = (src[i] + ((a + b) >> 1)) & 0xFF
+                    elif filt == 4:
+                        p = a + b - c
+                        pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                        pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                        out[i] = (src[i] + pr) & 0xFF
+                    else:
+                        raise AssertionError(f"{path}: PNG row filter {filt} is not supported")
+                row = bytes(out)
+            self.rows.append(row)
+            prev = row
         self.path = path
 
     def pixels(self, bounds: dict, inset: int = 0):
@@ -2455,7 +2509,7 @@ class CompactMenu(Duplicate):
         deck_revision, depth = agent.status()
         w.key("f10")
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "deck.export_pptx", "file.recent"], open_items(agent)
+        assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.export", "file.recent"], open_items(agent)
         w.key("right", 3)
         w.settle()
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
@@ -2830,7 +2884,7 @@ def menu_keeps_the_caret(window: Window, agent: Agent, metrics: Metrics) -> None
     headline = agent.one(HEADLINE_ROLE)
     window.click(metrics.boundary_x(headline, "ab"), metrics.mid_y(headline))
     open_menu(window, agent, "File")
-    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "deck.export_pdf", "deck.export_pptx"], open_items(agent)
+    assert [el["role"] for el in open_items(agent)] == ["file.new", "file.open", "deck.save", "deck.save_as", "file.export"], open_items(agent)
     window.key("down")
     window.key("escape")
     window.settle()
@@ -5864,6 +5918,214 @@ def check_export_pptx(binary: Path, client: Path, sock: Path, capture_dir: Path,
     finally:
         w.close()
     print("[export pptx] shared chooser, disabled in Present, error status, and valid PPTX with bullet levels passed")
+
+
+def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """File > Export > Current Slide as PNG…: size dialog (1920x1080 default,
+    1280x720 and 3840x2160 offered), command palette entry, disabled in Present,
+    atomic error handling, empty placeholders drawing nothing, and pixel-level
+    agreement with Present for theme, title, bullets, shape, and picture."""
+    doc = tmp / "export-png.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "export-png-choice"
+    fixture_png = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+    out_1080 = tmp / "slide-1080.png"
+    out_720 = tmp / "slide-720.png"
+    out_2160 = tmp / "slide-2160.png"
+    out_empty = tmp / "slide-empty.png"
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def rgb_at(img: Image, x: int, y: int) -> tuple[int, int, int]:
+        row = img.rows[y]
+        i = x * img.bpp
+        return (row[i], row[i + 1], row[i + 2])
+
+    def has_non_bg(img: Image, x0: int, y0: int, x1: int, y1: int, bg: tuple[int, int, int], tol: int = 12) -> int:
+        count = 0
+        for y in range(max(0, y0), min(img.height, y1)):
+            row = img.rows[y]
+            for x in range(max(0, x0), min(img.width, x1)):
+                i = x * img.bpp
+                if not close((row[i], row[i + 1], row[i + 2]), bg, tol):
+                    count += 1
+        return count
+
+    def edit_shape(shape: dict, name: str, *arg: str) -> None:
+        id_str = str(shape["id"])
+        code, info = agent.call("edits", id_str)
+        assert code == 0 and any(e["name"] == name for e in info["edits"]), info
+        code, reply = agent.call("commit", id_str, name, str(info["revision"]), *arg)
+        assert code == 0, reply
+        w.settle()
+
+    try:
+        # Build a rich slide: Ocean theme, title, bulleted body, rectangle, and picture.
+        click_command(w, agent, agent.one("design.ocean"))
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(*middle(headline))
+        w.key("ctrl+a")
+        w.text("Launch Review")
+        w.settle()
+        body = agent.one(BODY_ROLE)
+        add_last_bullet(w, agent, body, "- Revenue up 24%\n  - Cloud leads")
+        # Insert a rectangle and an embedded picture, then leave the picture selected
+        # in the editor so selection frames/handles are visible on canvas during export.
+        click_command(w, agent, agent.one("insert.rectangle"))
+        rect_el = agent.one("shape.rectangle")
+        edit_shape(rect_el, "set_rect", "rect", "6400000", "2200000", "2800000", "1800000")
+        edit_shape(rect_el, "set_fill", "text", "#D4303CFF")
+        choice.write_text(str(fixture_png), encoding="utf-8")
+        click_command(w, agent, agent.one("insert.picture"))
+        pic_el = agent.one("shape.picture")
+        edit_shape(pic_el, "set_rect", "rect", "9600000", "4400000", "1800000", "1800000")
+        # Confirm editor selection chrome is live while exporting.
+        assert agent.any("box.frame"), "expected editor selection frame on selected picture"
+        revision = agent.revision(body["id"])
+
+        exp = agent.one("deck.export_png")
+        assert (exp["kind"], exp["text"], exp["actions"]) == ("button", "Current Slide as PNG…", ["activate"]), exp
+
+        # Enter Present: Export PNG is disabled; capture Present pixels for comparison.
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        exp_present = agent.one("deck.export_png")
+        assert exp_present["kind"] == "label" and exp_present["actions"] == [], exp_present
+        present_slide = agent.one("present.slide")["bounds"]
+        present_pic = agent.one("shape.picture")["bounds"]
+        present_img = w.screenshot("export-png-present")
+        w.key("escape")
+        w.settle()
+        exp_after = agent.one("deck.export_png")
+        assert (exp_after["kind"], exp_after["actions"]) == ("button", ["activate"]), exp_after
+
+        # Open File > Export > Current Slide as PNG…: size dialog opens at 1920x1080 default.
+        click_command(w, agent, agent.one("deck.export_png"))
+        assert agent.any("export_png.panel")
+        assert agent.one("export_png.size_1080")["toggle"] == "on"
+        assert agent.one("export_png.size_720")["toggle"] == "off"
+        assert agent.one("export_png.size_2160")["toggle"] == "off"
+        # Escape closes the size dialog cleanly.
+        w.key("escape")
+        w.settle()
+        assert not agent.any("export_png.panel")
+
+        # Open via command palette and export at default 1920x1080.
+        choice.write_text(str(out_1080), encoding="utf-8")
+        w.key("ctrl+shift+p")
+        w.settle()
+        w.text("Current Slide as PNG")
+        w.settle()
+        w.key("enter")
+        w.settle()
+        assert agent.any("export_png.panel"), "command palette did not open PNG export dialog"
+        assert agent.one("export_png.size_1080")["toggle"] == "on"
+        w.click(*middle(agent.one("export_png.confirm")))
+        w.settle()
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Exported PNG":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        assert out_1080.exists() and agent.revision(body["id"]) == revision
+
+        img_1080 = Image(out_1080)
+        assert (img_1080.width, img_1080.height) == (1920, 1080), (img_1080.width, img_1080.height)
+
+        # Sample known points in both Present capture and 1920x1080 PNG.
+        def sample_present(fx: float, fy: float) -> tuple[int, int, int]:
+            px = int(present_slide["x"] + present_slide["width"] * fx)
+            py = int(present_slide["y"] + present_slide["height"] * fy)
+            return rgb_at(present_img, px, py)
+
+        def sample_export(img: Image, fx: float, fy: float) -> tuple[int, int, int]:
+            return rgb_at(img, int(img.width * fx), int(img.height * fy))
+
+        # Theme background corner, rectangle interior, and picture interior match Present.
+        bg_present = sample_present(0.015, 0.015)
+        bg_export = sample_export(img_1080, 0.015, 0.015)
+        assert close(bg_export, bg_present, 3), (bg_export, bg_present)
+
+        rect_fx = (6_400_000 + 1_400_000) / 12_192_000
+        rect_fy = (2_200_000 + 900_000) / 6_858_000
+        rect_present = sample_present(rect_fx, rect_fy)
+        rect_export = sample_export(img_1080, rect_fx, rect_fy)
+        assert close(rect_export, (212, 48, 60), 3) and close(rect_export, rect_present, 3), (rect_export, rect_present)
+
+        pic_fx = (present_pic["x"] + present_pic["width"] * 0.25 - present_slide["x"]) / present_slide["width"]
+        pic_fy = (present_pic["y"] + present_pic["height"] * 0.25 - present_slide["y"]) / present_slide["height"]
+        pic_present = sample_present(pic_fx, pic_fy)
+        pic_export = sample_export(img_1080, pic_fx, pic_fy)
+        assert not close(pic_export, bg_export, 12) and close(pic_export, pic_present, 6), (pic_export, pic_present, bg_export)
+
+        # Title and bulleted body regions rendered text glyphs matching Present.
+        assert has_non_bg(img_1080, 90, 70, 860, 260, bg_export) > 200, "title glyphs missing in PNG"
+        assert has_non_bg(img_1080, 90, 300, 860, 620, bg_export) > 200, "body bullet glyphs missing in PNG"
+
+        # No editor chrome (selection handles outside the picture's top-left corner).
+        pic_edge_x = int(img_1080.width * ((present_pic["x"] - present_slide["x"]) / present_slide["width"])) - 6
+        pic_edge_y = int(img_1080.height * ((present_pic["y"] - present_slide["y"]) / present_slide["height"])) - 6
+        assert close(rgb_at(img_1080, pic_edge_x, pic_edge_y), bg_export, 3), "editor chrome leaked into PNG"
+
+        # Export at 1280x720 and 3840x2160.
+        for role, path, want_dim in (
+            ("export_png.size_720", out_720, (1280, 720)),
+            ("export_png.size_2160", out_2160, (3840, 2160)),
+        ):
+            choice.write_text(str(path), encoding="utf-8")
+            click_command(w, agent, agent.one("deck.export_png"))
+            w.click(*middle(agent.one(role)))
+            w.settle()
+            assert agent.one(role)["toggle"] == "on"
+            w.click(*middle(agent.one("export_png.confirm")))
+            w.settle()
+            deadline = time.monotonic() + 10
+            while not path.exists() or agent.one("deck.save_status")["text"] != "Exported PNG":
+                assert time.monotonic() < deadline, agent.one("deck.save_status")
+                time.sleep(0.01)
+            exported = Image(path)
+            assert (exported.width, exported.height) == want_dim, (exported.width, exported.height, want_dim)
+            assert close(sample_export(exported, rect_fx, rect_fy), (212, 48, 60), 3)
+
+        # Cancelled chooser and failed destination (directory) report like PDF/PPTX.
+        choice.unlink(missing_ok=True)
+        click_command(w, agent, agent.one("deck.export_png"))
+        w.click(*middle(agent.one("export_png.confirm")))
+        w.settle()
+        assert agent.one("deck.save_status")["text"] == "Exported PNG"
+
+        choice.write_text(str(tmp), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_png"))
+        w.click(*middle(agent.one("export_png.confirm")))
+        w.settle()
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != "Not exported: could not write the PNG file.":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+
+        # Empty slide: empty placeholders draw nothing (pure theme background).
+        click_command(w, agent, agent.one(ADD_ROLE))
+        hl2 = agent.one(HEADLINE_ROLE)
+        w.click(*middle(hl2))
+        w.key("ctrl+a")
+        w.key("backspace")
+        w.settle()
+        choice.write_text(str(out_empty), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_png"))
+        w.click(*middle(agent.one("export_png.size_720")))
+        w.settle()
+        w.click(*middle(agent.one("export_png.confirm")))
+        w.settle()
+        deadline = time.monotonic() + 5
+        while not out_empty.exists() or agent.one("deck.save_status")["text"] != "Exported PNG":
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+        empty_img = Image(out_empty)
+        assert (empty_img.width, empty_img.height) == (1280, 720)
+        assert has_non_bg(empty_img, 0, 0, empty_img.width, empty_img.height, bg_export, tol=2) == 0, "empty placeholders drew pixels"
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[export png] File > Export > Current Slide as PNG, size dialog (720p/1080p/4K), command palette, Present pixel match, empty placeholders, and error handling passed")
 
 
 def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
@@ -10170,6 +10432,7 @@ def main() -> int:
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)
+        check_export_png(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)

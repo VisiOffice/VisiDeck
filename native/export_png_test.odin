@@ -1,0 +1,392 @@
+#+test
+package main
+
+import "core:fmt"
+import "core:image"
+import "core:image/png"
+import "core:os"
+import "core:strings"
+import "core:sys/posix"
+import "core:testing"
+import deck "../deck"
+import exporter "../export"
+import "dagda:dagda"
+
+@(private = "file")
+png_test_pixel :: proc(img: ^image.Image, x, y: int) -> [4]u8 {
+	i := (y * img.width + x) * 4
+	p := img.pixels[i:]
+	return {p[0], p[1], p[2], p[3]}
+}
+
+@(private = "file")
+png_test_color_close :: proc(a: [4]u8, b: dagda.Color, tol: int = 3) -> bool {
+	return abs(int(a[0]) - int(b.r)) <= tol &&
+	       abs(int(a[1]) - int(b.g)) <= tol &&
+	       abs(int(a[2]) - int(b.b)) <= tol
+}
+
+@(test)
+test_png_size_and_aspect :: proc(t: ^testing.T) {
+	// Default preset is 1920x1080 on a 16:9 deck, with 1280x720 and 3840x2160 offered.
+	testing.expect_value(t, PNG_DEFAULT_PRESET, PNG_Size_Preset.HD_1080)
+	testing.expect_value(t, png_preset_size(.HD_720), PNG_Size{1280, 720})
+	testing.expect_value(t, png_preset_size(.HD_1080), PNG_Size{1920, 1080})
+	testing.expect_value(t, png_preset_size(.UHD_2160), PNG_Size{3840, 2160})
+
+	// Non-16:9 aspect ratios keep the deck's aspect ratio.
+	sz43, ok43 := png_size_for_width(1920, 4, 3)
+	testing.expect(t, ok43)
+	testing.expect_value(t, sz43, PNG_Size{1920, 1440})
+
+	sz43_small, ok43_s := png_size_for_width(1280, 4, 3)
+	testing.expect(t, ok43_s)
+	testing.expect_value(t, sz43_small, PNG_Size{1280, 960})
+
+	// Fitting mismatched boxes preserves 16:9 without distortion or letterboxing.
+	fit_exact, ok_exact := png_fit_size({1920, 1080})
+	testing.expect(t, ok_exact)
+	testing.expect_value(t, fit_exact, PNG_Size{1920, 1080})
+
+	fit_tall, ok_tall := png_fit_size({1920, 1200})
+	testing.expect(t, ok_tall)
+	testing.expect_value(t, fit_tall, PNG_Size{1920, 1080})
+
+	fit_wide, ok_wide := png_fit_size({2000, 720})
+	testing.expect(t, ok_wide)
+	testing.expect_value(t, fit_wide, PNG_Size{1280, 720})
+
+	fit_sq, ok_sq := png_fit_size({1000, 1000})
+	testing.expect(t, ok_sq)
+	testing.expect_value(t, fit_sq, PNG_Size{1000, 563})
+
+	// Invalid dimensions or aspect ratios are rejected.
+	_, bad0 := png_fit_size({0, 1080})
+	testing.expect(t, !bad0)
+	_, bad_neg := png_fit_size({-100, 1080})
+	testing.expect(t, !bad_neg)
+	_, bad_tiny := png_fit_size({8, 8})
+	testing.expect(t, !bad_tiny)
+	_, bad_huge := png_fit_size({PNG_MAX_DIM + 1, 1080})
+	testing.expect(t, !bad_huge)
+	_, bad_aspect := png_size_for_width(1920, 0, 9)
+	testing.expect(t, !bad_aspect)
+
+	buf: [32]u8
+	testing.expect_value(t, png_preset_label(.HD_720, buf[:]), "1280×720")
+	testing.expect_value(t, png_preset_label(.HD_1080, buf[:]), "1920×1080")
+	testing.expect_value(t, png_preset_label(.UHD_2160, buf[:]), "3840×2160")
+}
+
+@(test)
+test_export_slide_png_renders_slide_without_chrome :: proc(t: ^testing.T) {
+	doc: deck.Deck
+	if !testing.expect_value(t, deck.init(&doc, {"PNG Title", ""}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&doc)
+
+	order, _ := deck.slide_order(&doc)
+	slide1 := order[0]
+	slide2 := order[1]
+
+	// Apply a distinct non-default theme and Title and Content layout so
+	// title, bullets, shape and picture occupy well-separated regions.
+	testing.expect_value(t, deck.set_theme(&doc, .Ocean, PERSON).err, deck.Error.None)
+	testing.expect(t, deck.apply_layout(&doc, slide1, .Title_and_Content, PERSON).err == .None)
+	bg := deck.palette(.Ocean).background
+
+	// Add body text with bullets.
+	body, _ := deck.find_body(&doc, slide1)
+	testing.expect_value(t, deck.commit(&doc, {id = body.object.id, base_revision = body.revision}, "- First bullet\n- Second bullet", PERSON).err, deck.Error.None)
+
+	// Add a bright red rectangle on the right half of the slide.
+	rect_fill := dagda.Color{210, 48, 60, 255}
+	rect_shape := deck.Shape{
+		kind          = .Rectangle,
+		rect          = {6_096_000, 2_286_000, 3_657_600, 2_286_000}, // x: 50%..80%, y: 33%..67%
+		fill          = rect_fill,
+		outline       = {0, 0, 0, 0},
+		outline_width = 0,
+	}
+	_, rect_err := deck.insert_shape(&doc, slide1, rect_shape, PERSON)
+	testing.expect_value(t, rect_err, deck.Error.None)
+
+	// Add an embedded picture on the bottom-right corner.
+	pic_bytes, pic_read_err := os.read_entire_file("tests/fixtures/shape-tile.png", context.allocator)
+	if !testing.expect(t, pic_read_err == nil && len(pic_bytes) > 0, "fixture picture") {
+		return
+	}
+	defer delete(pic_bytes)
+	pic_shape := deck.Shape{
+		kind = .Picture,
+		rect = {9_753_600, 4_572_000, 1_828_800, 1_828_800},
+	}
+	_, pic_err := deck.insert_shape(&doc, slide1, pic_shape, PERSON, pic_bytes, true)
+	testing.expect_value(t, pic_err, deck.Error.None)
+
+	// Render at 1280x720, 1920x1080, and 3840x2160 and verify dimensions + pixels.
+	for preset in ([?]PNG_Size_Preset{.HD_720, .HD_1080, .UHD_2160}) {
+		want := png_preset_size(preset)
+		data, err := export_slide_png_bytes(&doc, slide1, want)
+		if !testing.expect_value(t, err, exporter.Error.None) {
+			return
+		}
+		defer delete(data)
+		testing.expect(t, len(data) > 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n")
+
+		img, dec_err := png.load_from_bytes(data, {.alpha_add_if_missing})
+		if !testing.expectf(t, dec_err == nil && img != nil, "decode PNG: %v", dec_err) {
+			return
+		}
+		defer png.destroy(img)
+		testing.expect_value(t, img.width, want.width)
+		testing.expect_value(t, img.height, want.height)
+
+		// Top-left corner is pure theme background.
+		testing.expect(t, png_test_color_close(png_test_pixel(img, 8, 8), bg), "corner matches Ocean background")
+		// Centre of the rectangle (65% width, 50% height) is the rectangle fill.
+		rx := want.width * 65 / 100
+		ry := want.height / 2
+		testing.expect(t, png_test_color_close(png_test_pixel(img, rx, ry), rect_fill), "rectangle fill painted")
+
+		// Title region contains non-background glyph pixels.
+		title_non_bg := 0
+		for y in (want.height * 7 / 100) ..< (want.height * 26 / 100) {
+			for x in (want.width * 5 / 100) ..< (want.width * 45 / 100) {
+				if !png_test_color_close(png_test_pixel(img, x, y), bg, 12) {
+					title_non_bg += 1
+				}
+			}
+		}
+		testing.expect(t, title_non_bg > 50, "title glyphs rendered")
+
+		// Body bullet region contains non-background glyph pixels.
+		body_non_bg := 0
+		for y in (want.height * 28 / 100) ..< (want.height * 55 / 100) {
+			for x in (want.width * 5 / 100) ..< (want.width * 45 / 100) {
+				if !png_test_color_close(png_test_pixel(img, x, y), bg, 12) {
+					body_non_bg += 1
+				}
+			}
+		}
+		testing.expect(t, body_non_bg > 50, "body bullet glyphs rendered")
+
+		// Picture region contains non-background pixels.
+		pic_non_bg := 0
+		for y in (want.height * 70 / 100) ..< (want.height * 90 / 100) {
+			for x in (want.width * 82 / 100) ..< (want.width * 93 / 100) {
+				if !png_test_color_close(png_test_pixel(img, x, y), bg, 12) {
+					pic_non_bg += 1
+				}
+			}
+		}
+		testing.expect(t, pic_non_bg > 50, "picture rendered")
+	}
+
+	// Empty placeholders draw nothing (no "Click to add" prompts, frames, or handles).
+	empty_data, empty_err := export_slide_png_bytes(&doc, slide2, {1280, 720})
+	if !testing.expect_value(t, empty_err, exporter.Error.None) {
+		return
+	}
+	defer delete(empty_data)
+	empty_img, empty_dec := png.load_from_bytes(empty_data, {.alpha_add_if_missing})
+	if !testing.expect(t, empty_dec == nil && empty_img != nil) {
+		return
+	}
+	defer png.destroy(empty_img)
+	non_bg := 0
+	for y in 0 ..< empty_img.height {
+		for x in 0 ..< empty_img.width {
+			if !png_test_color_close(png_test_pixel(empty_img, x, y), bg, 2) {
+				non_bg += 1
+			}
+		}
+	}
+	testing.expect_value(t, non_bg, 0)
+}
+
+@(test)
+test_export_slide_png_atomic_write :: proc(t: ^testing.T) {
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+
+	doc: deck.Deck
+	if !testing.expect_value(t, deck.init(&doc, {"Atomic PNG", ""}), deck.Error.None) {
+		return
+	}
+	defer deck.destroy(&doc)
+	order, _ := deck.slide_order(&doc)
+	slide := order[0]
+
+	// Empty path and directory are rejected without creating temp files.
+	testing.expect_value(t, export_slide_png_file(&doc, slide, "", {1280, 720}), exporter.Error.Write_Failed)
+	testing.expect_value(t, export_slide_png_file(&doc, slide, dir, {1280, 720}), exporter.Error.Write_Failed)
+
+	// Named pipe (FIFO) is refused without opening or blocking.
+	fifo := fmt.aprintf("%s/pipe.png", dir)
+	defer delete(fifo)
+	fifo_c := strings.clone_to_cstring(fifo)
+	defer delete(fifo_c)
+	if posix.mkfifo(fifo_c, {.IRUSR, .IWUSR}) == .OK {
+		testing.expect_value(t, export_slide_png_file(&doc, slide, fifo, {1280, 720}), exporter.Error.Write_Failed)
+	}
+
+	// Overwriting an existing file replaces it atomically and preserves permissions.
+	out_path := fmt.aprintf("%s/slide.png", dir)
+	defer delete(out_path)
+	testing.expect_value(t, os.write_entire_file(out_path, transmute([]u8)string("old-bytes")), nil)
+	want_perm := os.Permissions{.Read_User, .Write_User, .Read_Group}
+	testing.expect_value(t, os.chmod(out_path, want_perm), nil)
+
+	testing.expect_value(t, export_slide_png_file(&doc, slide, out_path, {1280, 720}), exporter.Error.None)
+	written, read_err := os.read_entire_file(out_path, context.allocator)
+	if !testing.expect(t, read_err == nil) {
+		return
+	}
+	defer delete(written)
+	testing.expect(t, len(written) > 8 && string(written[:8]) == "\x89PNG\r\n\x1a\n")
+
+	exists, perm, insp_err := save_inspect(out_path)
+	testing.expect(t, exists && insp_err == .None)
+	testing.expect_value(t, perm, want_perm)
+
+	// No sibling temp files remain.
+	entries, list_err := os.read_all_directory_by_path(dir, context.allocator)
+	if testing.expect(t, list_err == nil) {
+		defer os.file_info_slice_delete(entries, context.allocator)
+		for entry in entries {
+			testing.expect(t, !strings.has_suffix(entry.name, ".tmp"), "stray temp file left behind")
+		}
+	}
+
+	// Corrupt picture fails before replacing the existing file.
+	pic_bytes, pic_err := os.read_entire_file("tests/fixtures/shape-tile.png", context.allocator)
+	if testing.expect(t, pic_err == nil && len(pic_bytes) > 8) {
+		defer delete(pic_bytes)
+		bad_pic := deck.Shape{kind = .Picture, rect = {1_000_000, 1_000_000, 2_000_000, 2_000_000}}
+		_, bad_ins := deck.insert_shape(&doc, slide, bad_pic, PERSON, pic_bytes, true)
+		testing.expect_value(t, bad_ins, deck.Error.None)
+		// Corrupt the stored picture bytes in place to simulate a damaged deferred asset.
+		doc.pictures[0].bytes[0] = 'X'
+		doc.pictures[0].validation = .Pending
+		testing.expect_value(t, export_slide_png_file(&doc, slide, out_path, {1280, 720}), exporter.Error.Invalid_Picture)
+		after_fail, after_err := os.read_entire_file(out_path, context.allocator)
+		if testing.expect(t, after_err == nil) {
+			defer delete(after_fail)
+			testing.expect_value(t, string(after_fail), string(written))
+		}
+	}
+}
+
+@(test)
+test_export_png_from_file_menu :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) {
+		return
+	}
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	// Disabled without exporter and chooser.
+	testing.expect(t, !window_can_export_png(w))
+
+	dir, ok := scratch(t)
+	if !ok {
+		return
+	}
+	defer scratch_done(dir)
+	doc_path := fmt.aprintf("%s/deck.vdeck", dir)
+	defer delete(doc_path)
+	png_path := fmt.aprintf("%s/slide.png", dir)
+	defer delete(png_path)
+
+	testing.expect(t, window_set_document(w, doc_path, save_document))
+	noop_choose :: proc(_: ^Window, _: string) -> bool { return true }
+	window_set_chooser(w, noop_choose)
+	testing.expect(t, !window_can_export_png(w))
+
+	window_set_png_exporter(w, export_slide_png_file)
+	window_canvas(w)
+
+	// Submenu item is under File > Export > Current Slide as PNG…
+	app := window_app(w)
+	export_sub := app.submenus[EXPORT_SUBMENU_INDEX]
+	testing.expect_value(t, export_sub.item_id, w.export_menu_id)
+	testing.expect_value(t, export_sub.items[2].text, EXPORT_PNG_LABEL)
+	testing.expect_value(t, export_sub.items[2].info.role, ROLE_EXPORT_PNG)
+	testing.expect(t, export_sub.items[2].enabled)
+
+	// Chooser filename suggestion matches PDF/PPTX.
+	testing.expect_value(t, chooser_suggestion(.Export_PNG, ""), "")
+	testing.expect_value(t, chooser_suggestion(.Export_PNG, "/tmp/talk.vdeck"), "/tmp/talk.png")
+	testing.expect_value(t, chooser_suggestion(.Export_PNG, "/tmp/talk.visideck"), "/tmp/talk.png")
+	testing.expect_value(t, chooser_suggestion(.Export_PNG, "/tmp/talk.notes"), "/tmp/talk.notes.png")
+
+	// Disabled while presenting.
+	testing.expect(t, present_enter(w, w.selected))
+	window_canvas(w)
+	testing.expect(t, !window_can_export_png(w))
+	testing.expect(t, !app.submenus[EXPORT_SUBMENU_INDEX].items[2].enabled)
+	testing.expect(t, present_exit(w))
+	window_canvas(w)
+	testing.expect(t, app.submenus[EXPORT_SUBMENU_INDEX].items[2].enabled)
+
+	// Triggering Current Slide as PNG… opens the size dialog at 1920x1080 default.
+	changed, handled := menu_action(w, w.export_png_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect(t, w.png_export.open && dialog_open(w))
+	testing.expect_value(t, w.png_export.preset, PNG_Size_Preset.HD_1080)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+
+	// Escape closes the dialog without exporting.
+	testing.expect(t, png_export_key(w, .Escape, {}))
+	testing.expect(t, !w.png_export.open && !dialog_open(w))
+
+	// Reopen, choose 1280x720, confirm -> opens chooser in .Export_PNG mode.
+	_, _ = menu_action(w, w.export_png_id, .Local)
+	testing.expect_value(t, w.png_export.preset, PNG_Size_Preset.HD_1080)
+	c720, h720 := png_export_action(w, png_export_id(w, PNG_EXPORT_ID_720))
+	testing.expect(t, c720 && h720)
+	testing.expect_value(t, w.png_export.preset, PNG_Size_Preset.HD_720)
+
+	rev_before := f.doc.revision
+	sel_before := w.selected
+	cc, hc := png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
+	testing.expect(t, cc && hc)
+	testing.expect(t, !w.png_export.open)
+	testing.expect_value(t, w.choosing, Chooser_Mode.Export_PNG)
+
+	// Choosing a path writes a 1280x720 PNG without modifying the deck.
+	window_file_chosen(w, png_path, true, false)
+	testing.expect_value(t, w.choosing, Chooser_Mode.None)
+	testing.expect_value(t, save_status(w), EXPORTED_PNG_MESSAGE)
+	testing.expect_value(t, f.doc.revision, rev_before)
+	testing.expect_value(t, w.selected, sel_before)
+	testing.expect_value(t, w.path, doc_path)
+
+	data, rerr := os.read_entire_file(png_path, context.allocator)
+	if testing.expect(t, rerr == nil) {
+		defer delete(data)
+		img, derr := png.load_from_bytes(data, {.alpha_add_if_missing})
+		if testing.expect(t, derr == nil && img != nil) {
+			defer png.destroy(img)
+			testing.expect_value(t, img.width, 1280)
+			testing.expect_value(t, img.height, 720)
+		}
+	}
+
+	// Failure reporting matches PDF/PPTX.
+	_, _ = menu_action(w, w.export_png_id, .Local)
+	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
+	window_file_chosen(w, "", false, true)
+	testing.expect_value(t, save_status(w), export_png_error_message(.Chooser_Failed))
+
+	_, _ = menu_action(w, w.export_png_id, .Local)
+	_, _ = png_export_action(w, png_export_id(w, PNG_EXPORT_ID_CONFIRM))
+	window_file_chosen(w, dir, true, false)
+	testing.expect_value(t, save_status(w), export_png_error_message(.Write_Failed))
+}
