@@ -2491,40 +2491,70 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			_, _, _ = read_ext_block(&sr, allow_object_tags = false)
 		}
 
-		// Pick primary Title and primary Body/Subtitle placeholders for Slide.title / Slide.body.
-		title_ph_idx := -1
-		body_ph_idx := -1
-		for tpi in 0 ..< temp_ph_n {
-			ph := &temp_phs[tpi]
-			if ph.kind == .Title && ph.index == 0 {
-				title_ph_idx = tpi
-				break
-			}
-		}
-		if title_ph_idx < 0 {
-			for tpi in 0 ..< temp_ph_n {
-				if temp_phs[tpi].kind == .Title {
-					title_ph_idx = tpi
-					break
+		// Pick primary Title and primary Body/Subtitle/Object placeholders for Slide.title / Slide.body.
+		// Selection is layout-aware and independent of wire/z-order so save/reload never swaps
+		// the primary body with an extra placeholder (Spec 1.5).
+		pick_primary_title :: proc(sl: ^Layout, phs: []Slide_Placeholder) -> int {
+			if sl != nil {
+				for lph in sl.placeholders {
+					if lph.kind != .Title { continue }
+					for ph, i in phs {
+						if ph.kind == .Title && ph.index == lph.index { return i }
+					}
 				}
 			}
-		}
-		for tpi in 0 ..< temp_ph_n {
-			ph := &temp_phs[tpi]
-			if (ph.kind == .Body || ph.kind == .Subtitle) && ph.index == 1 {
-				body_ph_idx = tpi
-				break
+			for ph, i in phs {
+				if ph.kind == .Title && ph.index == 0 { return i }
 			}
-		}
-		if body_ph_idx < 0 {
-			for tpi in 0 ..< temp_ph_n {
-				ph := &temp_phs[tpi]
-				if ph.kind == .Body || ph.kind == .Subtitle {
-					body_ph_idx = tpi
-					break
+			best := -1
+			for ph, i in phs {
+				if ph.kind == .Title && (best < 0 || ph.index < phs[best].index) {
+					best = i
 				}
 			}
+			return best
 		}
+		pick_primary_body :: proc(sl: ^Layout, phs: []Slide_Placeholder) -> int {
+			if sl != nil {
+				// 1. Exact (kind, index) match against a content placeholder on the slide's layout.
+				for lph in sl.placeholders {
+					if !is_primary_body_kind(lph.kind) { continue }
+					for ph, i in phs {
+						if ph.kind == lph.kind && ph.index == lph.index { return i }
+					}
+				}
+				// 2. Kind match against a content placeholder on the slide's layout (lowest index).
+				for lph in sl.placeholders {
+					if !is_primary_body_kind(lph.kind) { continue }
+					best := -1
+					for ph, i in phs {
+						if ph.kind == lph.kind && (best < 0 || ph.index < phs[best].index) {
+							best = i
+						}
+					}
+					if best >= 0 { return best }
+				}
+			}
+			// 3. Deterministic canonical preference (Body/Subtitle/Object), independent of wire order.
+			pref := (sl != nil && sl.kind == .Title_Slide) ? [3]Placeholder_Type{.Subtitle, .Body, .Object} : [3]Placeholder_Type{.Body, .Subtitle, .Object}
+			for k in pref {
+				for ph, i in phs {
+					if ph.kind == k && ph.index == 1 { return i }
+				}
+			}
+			for k in pref {
+				best := -1
+				for ph, i in phs {
+					if ph.kind == k && (best < 0 || ph.index < phs[best].index) {
+						best = i
+					}
+				}
+				if best >= 0 { return best }
+			}
+			return -1
+		}
+		title_ph_idx := pick_primary_title(sl, temp_phs[:temp_ph_n])
+		body_ph_idx := pick_primary_body(sl, temp_phs[:temp_ph_n])
 
 		// Move primary Title & Body into Slide.title / Slide.body.
 		if title_ph_idx >= 0 {

@@ -704,3 +704,108 @@ test_v10_slide_size_enforced_on_edits_and_pastes :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&f, file2), deck.Codec_Error.None)
 	deck.destroy(&f)
 }
+
+@(test)
+test_v10_layout_switch_keeps_unique_keys_and_stable_main_body :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	order, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, order[0]) // Title Slide: body is Subtitle(1)
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "Keep subtitle", PERSON).changed)
+
+	// Add an extra Body(1) anchored at the very back (written before Subtitle(1) on wire).
+	s.extra_placeholders.allocator = d.allocator
+	id := deck.fresh_shape_id(&d)
+	testing.expect(t, deck.reserve_shape_ids(&d, 1))
+	d.shape_ids[u64(id)] = true
+	d.shape_cursor = u64(id) + 1
+	extra_txt, _ := deck.clone_text("Extra body", d.allocator)
+	append(&s.extra_placeholders, deck.Slide_Placeholder{
+		field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT, text = extra_txt},
+		kind = .Body, index = 1, has_rect = true, layer_anchor = 0,
+	})
+
+	file, err := deck.save(&d)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	defer delete(file)
+
+	// Reload: Subtitle(1) must remain the primary body and keep its text visible!
+	e: deck.Deck
+	testing.expect_value(t, deck.load(&e, file), deck.Codec_Error.None)
+	defer deck.destroy(&e)
+	o2, _ := deck.slide_order(&e)
+	s2 := deck.slide_by_id(&e, o2[0])
+	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Subtitle)
+	testing.expect_value(t, string(s2.body.text), "Keep subtitle")
+	testing.expect_value(t, len(s2.extra_placeholders), 1)
+	testing.expect_value(t, s2.extra_placeholders[0].kind, deck.Placeholder_Type.Body)
+	testing.expect_value(t, string(s2.extra_placeholders[0].field.text), "Extra body")
+
+	// Switching to Title and Content and saving must keep keys unique and reopen cleanly.
+	testing.expect(t, deck.apply_layout(&e, o2[0], .Title_and_Content, PERSON).changed)
+	mid_file, mid_err := deck.save(&e)
+	testing.expect_value(t, mid_err, deck.Codec_Error.None)
+	defer delete(mid_file)
+	mid_deck: deck.Deck
+	testing.expect_value(t, deck.load(&mid_deck, mid_file), deck.Codec_Error.None)
+	deck.destroy(&mid_deck)
+
+	// Switching back to Title Slide must also keep keys unique and preserve Subtitle(1) as main body.
+	testing.expect(t, deck.apply_layout(&e, o2[0], .Title_Slide, PERSON).changed)
+	file2, err2 := deck.save(&e)
+	testing.expect_value(t, err2, deck.Codec_Error.None)
+	defer delete(file2)
+	f: deck.Deck
+	testing.expect_value(t, deck.load(&f, file2), deck.Codec_Error.None)
+	defer deck.destroy(&f)
+	o3, _ := deck.slide_order(&f)
+	s3 := deck.slide_by_id(&f, o3[0])
+	testing.expect_value(t, s3.body_meta.kind, deck.Placeholder_Type.Subtitle)
+	testing.expect_value(t, string(s3.body.text), "Keep subtitle")
+}
+
+@(test)
+test_v10_object_placeholder_becomes_primary_body :: proc(t: ^testing.T) {
+	// Spec 1.5: primary Body/Subtitle/Object keeps ROLE_BODY.
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	order, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, order[1])
+	// Replace Slide 2's Body(1) with an Object(1) placeholder carrying real text.
+	s.body_meta.present = false
+	s.extra_placeholders.allocator = d.allocator
+	id := deck.fresh_shape_id(&d)
+	testing.expect(t, deck.reserve_shape_ids(&d, 1))
+	d.shape_ids[u64(id)] = true
+	d.shape_cursor = u64(id) + 1
+	obj_txt, _ := deck.clone_text("Object body content", d.allocator)
+	append(&s.extra_placeholders, deck.Slide_Placeholder{
+		field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT, text = obj_txt},
+		kind = .Object, index = 1, has_rect = true,
+	})
+
+	file, err := deck.save(&d)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	defer delete(file)
+
+	reloaded: deck.Deck
+	testing.expect_value(t, deck.load(&reloaded, file), deck.Codec_Error.None)
+	defer deck.destroy(&reloaded)
+	o2, _ := deck.slide_order(&reloaded)
+	s2 := deck.slide_by_id(&reloaded, o2[1])
+	testing.expect(t, s2.body_meta.present)
+	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Object)
+	testing.expect_value(t, s2.body_meta.index, u32(1))
+	testing.expect_value(t, s2.body.info.id, id)
+	testing.expect_value(t, s2.body.info.role, deck.ROLE_BODY)
+	testing.expect_value(t, string(s2.body.text), "Object body content")
+	testing.expect_value(t, len(s2.extra_placeholders), 0)
+
+	// Re-save is byte-identical.
+	file2, err2 := deck.save(&reloaded)
+	testing.expect_value(t, err2, deck.Codec_Error.None)
+	defer delete(file2)
+	testing.expect_value(t, string(file2), string(file))
+}

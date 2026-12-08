@@ -153,24 +153,33 @@ apply_layout :: proc(d: ^Deck, id: Slide_Id, layout: Slide_Layout, actor: Actor)
 	if reserve(&d.history, len(d.history)+1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
 	after_title_meta := s.title_meta
 	after_body_meta := s.body_meta
+	t_kind, t_idx, t_matched := unique_placeholder_key(s, .Title, 0, s.title_meta.kind, s.title_meta.index)
+	want_body_kind := layout == .Title_Slide ? Placeholder_Type.Subtitle : Placeholder_Type.Body
+	b_kind, b_idx, b_matched := unique_placeholder_key(
+		s, want_body_kind, 1, s.body_meta.kind, s.body_meta.index,
+		has_sibling = true, sibling_kind = t_kind, sibling_index = t_idx,
+	)
 	if layout == .Blank {
 		after_title_meta.present = len(s.title.text) > 0
-		after_title_meta.kind = .Title
-		after_title_meta.index = 0
+		after_title_meta.kind = t_kind
+		after_title_meta.index = t_idx
 		after_title_meta.has_rect = true
 		after_body_meta.present = len(s.body.text) > 0
-		after_body_meta.kind = .Body
-		after_body_meta.index = 1
+		after_body_meta.kind = b_kind
+		after_body_meta.index = b_idx
 		after_body_meta.has_rect = true
 	} else {
 		after_title_meta.present = true
-		after_title_meta.kind = .Title
-		after_title_meta.index = 0
-		after_title_meta.has_rect = false
+		after_title_meta.kind = t_kind
+		after_title_meta.index = t_idx
+		after_title_meta.has_rect = !t_matched
 		after_body_meta.present = true
-		after_body_meta.kind = layout == .Title_Slide ? .Subtitle : .Body
-		after_body_meta.index = 1
-		after_body_meta.has_rect = false
+		after_body_meta.kind = b_kind
+		after_body_meta.index = b_idx
+		after_body_meta.has_rect = !b_matched
+	}
+	if int(after_title_meta.present) + int(after_body_meta.present) + len(s.extra_placeholders) > MAX_PLACEHOLDERS {
+		return {err = .Deck_Full}
 	}
 	change := Layout_Change{
 		before             = before,

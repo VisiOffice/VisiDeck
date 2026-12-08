@@ -878,6 +878,58 @@ layout_kind_to_preset :: proc(kind: Layout_Kind) -> Slide_Layout {
 	return .Title_and_Content
 }
 
+is_primary_body_kind :: proc(kind: Placeholder_Type) -> bool {
+	return kind == .Body || kind == .Subtitle || kind == .Object
+}
+
+slide_placeholder_count :: proc(s: ^Slide) -> int {
+	if s == nil { return 0 }
+	n := len(s.extra_placeholders)
+	if s.title_meta.present || len(s.title.text) > 0 { n += 1 }
+	if s.body_meta.present || len(s.body.text) > 0 { n += 1 }
+	return n
+}
+
+extra_has_placeholder_key :: proc(s: ^Slide, kind: Placeholder_Type, index: u32) -> bool {
+	if s == nil { return false }
+	for ph in s.extra_placeholders {
+		if ph.kind == kind && ph.index == index {
+			return true
+		}
+	}
+	return false
+}
+
+// Pick a placeholder (kind, index) that does not collide with s.extra_placeholders
+// or an optional sibling key. Prefers (want_kind, want_index), then (cur_kind, cur_index)
+// if already conflict-free, then the lowest unused index for want_kind.
+unique_placeholder_key :: proc(
+	s: ^Slide,
+	want_kind: Placeholder_Type,
+	want_index: u32,
+	cur_kind: Placeholder_Type,
+	cur_index: u32,
+	has_sibling := false,
+	sibling_kind := Placeholder_Type.Title,
+	sibling_index: u32 = 0,
+) -> (kind: Placeholder_Type, index: u32, matched_want: bool) {
+	conflicts :: proc(s: ^Slide, k: Placeholder_Type, idx: u32, has_sib: bool, sk: Placeholder_Type, si: u32) -> bool {
+		if has_sib && k == sk && idx == si { return true }
+		return extra_has_placeholder_key(s, k, idx)
+	}
+	if !conflicts(s, want_kind, want_index, has_sibling, sibling_kind, sibling_index) {
+		return want_kind, want_index, true
+	}
+	if !conflicts(s, cur_kind, cur_index, has_sibling, sibling_kind, sibling_index) {
+		return cur_kind, cur_index, false
+	}
+	idx := want_index
+	for conflicts(s, want_kind, idx, has_sibling, sibling_kind, sibling_index) {
+		idx += 1
+	}
+	return want_kind, idx, false
+}
+
 // Allocate the next free ID starting at cursor^, skipping any ID present in used.
 next_master_id :: proc(cursor: ^u64, used: ^map[u64]bool) -> u64 {
 	id := max(MASTER_ID_START, cursor^)
