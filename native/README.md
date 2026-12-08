@@ -235,6 +235,8 @@ anything to undo.
 | Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or the clipboard holds VisiDeck slides, objects, or a picture |
 | Edit | Paste as Plain Text | `edit.paste_plain` | a text field is focused, not composing, and the clipboard holds text |
 | Edit | Format Painter | `edit.format_painter` | a text field or non-picture slide object is selected, or Format Painter is active |
+| Edit | Find… | `edit.find` | in Normal View |
+| Edit | Replace… | `edit.replace` | in Normal View |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Notes | `view.toggle_notes` | in Normal View |
@@ -536,6 +538,16 @@ driver activations).
     - Text (selection or text object) → graphic shape: applies the text's
       effective colour as the fill of a rectangle or ellipse, or the outline of
       a line.
+
+### Find and Replace
+
+**Edit > Find…** (**Ctrl+F**, `edit.find`) and **Edit > Replace…** (**Ctrl+H**, `edit.replace`) open a non-modal Find bar docked above the slide stage.
+
+- **Search across the deck.** Searches every slide's title, body, live independent text boxes (in slide order then layer order) and speaker notes, wrapping at the end. Visible matches on the current slide are highlighted in yellow, with the current match highlighted in amber while the search field keeps focus. Matches are cached and recomputed only when the query, options, or document revision change, and never while an IME composition is active in the Find or Replace fields.
+- **Stepping and options.** **Enter** / **Shift+Enter** in the search field, **F3** / **Shift+F3** (`edit.find_next`, `edit.find_previous`), or the **Prev** / **Next** buttons jump to each match's slide, open the speaker-notes pane if the match is in notes, focus the field, and select the matched text in place. **Aa** toggles case-sensitive matching and **Word** toggles whole-word matching; matching respects Unicode grapheme boundaries so combining marks and multi-codepoint emoji are never split. If nothing matches, the bar shows **No matches** without moving.
+- **Replace and Replace All.** **Replace** (or **Enter** in the Replace field) replaces the current match and advances to the next. **Replace All** replaces every match across the whole deck in one undo step (`Ctrl+Z`) and reports how many were replaced. Replaced text inherits the character style of the first replaced character while preserving surrounding formatting and paragraph alignments.
+- **Closing and focus restoration.** **Escape** or **×** closes the bar, clears highlights, and returns to the slide, field, selection, and scroll position left before opening Find.
+- **Drivers.** `edit.find`, `edit.replace`, `edit.find_next`, and `edit.find_previous` are available through the command palette, shortcut sheet, and driver `perform`. Drivers can also run deck-wide replacements directly via the advertised `replace_all` edit on a slide ID (`{"find":"…","replace":"…","match_case":false,"whole_word":false}`), recorded with agent origin as one undo step.
 
 ### Insert Symbol
 

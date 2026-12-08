@@ -362,6 +362,10 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 	found_copy_format := false
 	found_paste_format := false
 	found_text_escape := false
+	found_find := false
+	found_replace := false
+	found_find_next := false
+	found_find_prev := false
 	for b in km.bindings {
 		if b.action == "navigate.cancel" && b.key_context == "text" {
 			found_text_escape = true
@@ -389,6 +393,30 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 			testing.expect(t, .Alt in b.keys.strokes[0].mods)
 			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
 		}
+		if b.action == "edit.find" {
+			found_find = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "f")
+			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
+		}
+		if b.action == "edit.replace" {
+			found_replace = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "h")
+			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
+		}
+		if b.action == "edit.find_next" && b.key_context == "" {
+			found_find_next = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "f3")
+			testing.expect(t, .Shift not_in b.keys.strokes[0].mods)
+		}
+		if b.action == "edit.find_previous" && b.key_context == "" {
+			found_find_prev = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "f3")
+			testing.expect(t, .Shift in b.keys.strokes[0].mods)
+		}
 		// Must not clash with Dagda defaults: Primary+Shift+P, Primary+/,
 		// Alt+<letter> mnemonics, or Ctrl+(Shift+)Up/Down paragraph navigation.
 		// Alt+Up/Down is free: a focused text field keeps its arrow keys.
@@ -408,4 +436,8 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 	testing.expect(t, found_copy_format)
 	testing.expect(t, found_paste_format)
 	testing.expect(t, found_text_escape)
+	testing.expect(t, found_find)
+	testing.expect(t, found_replace)
+	testing.expect(t, found_find_next)
+	testing.expect(t, found_find_prev)
 }

@@ -244,7 +244,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 # The menu each command is in. A command's role is its menu item's, which
 # the host lists to a driver whether or not the menu is open.
 COMMAND_MENUS = {
-    **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain")},
+    **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain", "find", "replace")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
@@ -2515,7 +2515,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "edit.find", "edit.replace", "shape.delete", "object.duplicate", "edit.select"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -10473,6 +10473,160 @@ def check_escape_ends_text_editing(binary: Path, client: Path, sock: Path, captu
         w.close()
     print("[escape] text editing exit -> frame-select -> nudge/Delete/multi-select -> second Esc clear, notes -> canvas, and menu/dialog/palette/IME precedence passed")
 
+def check_find_and_replace(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #31: non-modal Find and Replace bar, in-place selection, match options,
+    single-step Replace All undo, command palette / shortcut sheet actions, and
+    agent replace_all edit."""
+    doc_path = tmp / "find_replace.vdeck"
+    write_document(doc_path, [
+        (1, 2, "Alpha review alpha"),
+        (10, 11, "Second ALPHA slide"),
+    ])
+
+    w = Window(binary, sock, capture_dir, doc_path)
+    agent = Agent(client, sock)
+    try:
+        def text_sel() -> dict:
+            code, reply = agent.call("raw", '{"op":"text-selection"}')
+            assert code == 0 and reply.get("ok"), (code, reply)
+            return reply
+
+        # Populate Slide 1 body and speaker notes, then close the notes pane.
+        body1 = agent.one(BODY_ROLE)
+        code, r = agent.rename("commit", body1["id"], agent.revision(body1["id"]), "Plan alpha and alphabet")
+        assert code == 0 and r.get("ok"), (code, r)
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.settle()
+        notes1 = agent.one(NOTES_ROLE)
+        code, ne = agent.call("edits", str(notes1["id"]))
+        assert code == 0 and ne.get("ok"), (code, ne)
+        code, r = agent.rename("commit", notes1["id"], ne["revision"], "Hidden alpha note")
+        assert code == 0 and r.get("ok"), (code, r)
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        w.settle()
+        assert not agent.any(NOTES_ROLE)
+
+        # 1. Named actions and shortcut sheet entries exist.
+        code, actions_reply = agent.call("raw", '{"op":"actions"}')
+        assert code == 0 and actions_reply.get("ok"), (code, actions_reply)
+        by_name = {a["name"]: a for a in actions_reply["actions"]}
+        for name in ("edit.find", "edit.replace", "edit.find_next", "edit.find_previous"):
+            assert name in by_name, (name, sorted(by_name))
+            assert by_name[name]["keys"], by_name[name]
+
+        # 2. Focus slide 1 title, select "review" [6, 12), open Find with Ctrl+F.
+        title_el = agent.one(HEADLINE_ROLE)
+        title_id = title_el["id"]
+        code, sel_reply = agent.call("raw", json.dumps({"op": "text-select", "id": title_id, "anchor": 6, "caret": 12}))
+        assert code == 0 and sel_reply.get("ok"), (code, sel_reply)
+        before = text_sel()
+        assert before["active"] and before["id"] == title_id and (before["anchor"], before["caret"]) == (6, 12), before
+
+        w.key("ctrl+f")
+        w.settle()
+        q_el = agent.one("find.query")
+        assert text_sel()["id"] == q_el["id"], text_sel()
+
+        # 3. Type "alpha" -> 6 matches across both slides and notes; Enter selects first match in place.
+        # Matches: S1 title (0..5, 13..18), S1 body (5..10, 15..20), S1 notes (7..12), S2 title (7..12) = 6.
+        w.text("alpha")
+        w.settle()
+        assert agent.one("find.status")["text"] == "1 of 6", agent.one("find.status")
+
+        w.key("return")
+        w.settle()
+        sel1 = text_sel()
+        assert sel1["active"] and sel1["id"] == title_id and (sel1["anchor"], sel1["caret"]) == (0, 5), sel1
+
+        # Next match on same slide (second "alpha" in title [13, 18)) via F3, then Shift+F3 backward.
+        w.key("f3")
+        w.settle()
+        sel2 = text_sel()
+        assert sel2["active"] and sel2["id"] == title_id and (sel2["anchor"], sel2["caret"]) == (13, 18), sel2
+        assert agent.one("find.status")["text"] == "2 of 6", agent.one("find.status")
+
+        w.key("shift+f3")
+        w.settle()
+        sel_back = text_sel()
+        assert sel_back["active"] and sel_back["id"] == title_id and (sel_back["anchor"], sel_back["caret"]) == (5, 0), sel_back
+
+        # 4. Escape closes Find bar and restores the exact saved selection on slide 1.
+        w.key("escape")
+        w.settle()
+        assert not agent.any("find.query"), "Find bar should close on Escape"
+        restored = text_sel()
+        assert restored["active"] and restored["id"] == title_id and (restored["anchor"], restored["caret"]) == (6, 12), restored
+
+        # 5. Match case & Whole word toggles.
+        w.key("ctrl+f")
+        w.settle()
+        w.click(*middle(agent.one("find.match_case")))
+        w.settle()
+        # Case-sensitive "alpha": "alpha" in S1 title, "alpha" + "alphabet" in S1 body, "alpha" in S1 notes = 4.
+        assert agent.one("find.status")["text"] == "1 of 4", agent.one("find.status")
+        w.click(*middle(agent.one("find.whole_word")))
+        w.settle()
+        # Case-sensitive + whole word excludes "alphabet" -> 3.
+        assert agent.one("find.status")["text"] == "1 of 3", agent.one("find.status")
+        # Turn both back off.
+        w.click(*middle(agent.one("find.match_case")))
+        w.click(*middle(agent.one("find.whole_word")))
+        w.settle()
+        assert agent.one("find.status")["text"] == "1 of 6", agent.one("find.status")
+
+        # Stepping into notes opens the notes pane automatically.
+        # Matches on slide 1: 0,1 (title), 2,3 (body), 4 (notes). Step 5 times from unlanded.
+        for _ in range(5):
+            w.key("f3")
+            w.settle()
+        assert agent.one("find.status")["text"] == "5 of 6", agent.one("find.status")
+        assert agent.any(NOTES_ROLE), "Stepping to a match in notes must open the notes pane"
+
+        # Stepping to match 6 moves to slide 2.
+        w.key("f3")
+        w.settle()
+        assert agent.one("find.status")["text"] == "6 of 6", agent.one("find.status")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Second ALPHA slide", agent.one(HEADLINE_ROLE)
+
+        # 6. Open Replace (Ctrl+H), replace all "alpha" -> "beta", verify single-step undo.
+        w.key("ctrl+h")
+        w.settle()
+        repl_el = agent.one("find.replace_input")
+        w.click(*middle(repl_el))
+        w.settle()
+        w.text("beta")
+        w.settle()
+        rev_before, depth_before = agent.status()
+        w.click(*middle(agent.one("find.replace_all")))
+        w.settle()
+        assert agent.one("find.status")["text"] == "Replaced 6", agent.one("find.status")
+        rev_after, depth_after = agent.status()
+        assert rev_after == rev_before + 1 and depth_after == depth_before + 1, (rev_before, depth_before, rev_after, depth_after)
+        assert agent.one(HEADLINE_ROLE)["text"] == "Second beta slide", agent.one(HEADLINE_ROLE)
+
+        # Undo restores all 6 replacements across both slides in ONE step (Escape returned to Slide 1).
+        w.key("escape")
+        w.settle()
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Alpha review alpha", agent.one(HEADLINE_ROLE)
+        assert agent.title(11)["text"] == "Second ALPHA slide", agent.title(11)
+
+        # 7. Agent replace_all edit via edit_bridge commits with one undo step.
+        code, edits_reply = agent.call("edits", "1")
+        assert code == 0 and edits_reply.get("ok"), (code, edits_reply)
+        assert any(e["name"] == "replace_all" for e in edits_reply["edits"]), edits_reply["edits"]
+        slide_rev = edits_reply["revision"]
+        payload = json.dumps({"find": "alpha", "replace": "gamma", "match_case": False, "whole_word": True})
+        code, commit_reply = agent.call("commit", "1", "replace_all", str(slide_rev), "text", payload)
+        assert code == 0 and commit_reply.get("ok"), (code, commit_reply)
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "gamma review gamma", agent.one(HEADLINE_ROLE)
+        assert agent.title(11)["text"] == "Second gamma slide", agent.title(11)
+        print("[find_replace] Find/Replace bar, same-slide selection/restore, options, notes reveal, single-step Replace All undo, and agent replace_all passed.")
+    finally:
+        w.close()
+
 
 def main() -> int:
     if len(sys.argv) < 5:
@@ -10706,6 +10860,7 @@ def main() -> int:
         check_selection_pane(binary, client, sock, capture_dir, tmp)
         check_insert_symbol(binary, client, sock, capture_dir, tmp)
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
+        check_find_and_replace(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

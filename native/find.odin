@@ -218,21 +218,16 @@ find_open :: proc(w: ^Window, replace_mode: bool, origin: sdlhost.Action_Origin)
 	w.thumbs.navigating = false
 	w.selection_pane.focused = false
 	find_ensure_matches(w)
-	if origin == .Local {
-		if replace_mode && w.find.query_len > 0 {
-			rid := find_id(w, FIND_ID_REPLACE_INPUT)
-			if w.find.replace_len > 0 {
-				_ = sdlhost.request_text_selection(rid, 0, w.find.replace_len)
-			} else {
-				_ = sdlhost.request_text_focus(rid)
-			}
-		} else {
-			qid := find_id(w, FIND_ID_QUERY)
-			if w.find.query_len > 0 {
-				_ = sdlhost.request_text_selection(qid, 0, w.find.query_len)
-			} else {
-				_ = sdlhost.request_text_focus(qid)
-			}
+	window_sync(w)
+	if replace_mode && w.find.query_len > 0 {
+		rid := find_id(w, FIND_ID_REPLACE_INPUT)
+		if !(w.find.replace_len > 0 && sdlhost.request_text_selection(rid, 0, w.find.replace_len)) {
+			_ = sdlhost.request_text_focus(rid)
+		}
+	} else {
+		qid := find_id(w, FIND_ID_QUERY)
+		if !(w.find.query_len > 0 && sdlhost.request_text_selection(qid, 0, w.find.query_len)) {
+			_ = sdlhost.request_text_focus(qid)
 		}
 	}
 	return true
@@ -259,7 +254,10 @@ find_close :: proc(w: ^Window) -> bool {
 		} else if w.find.opened_notes && !w.find.saved_notes_shown {
 			w.notes_shown = false
 		}
-		_ = sdlhost.restore_text_snapshot(w.find.saved_text)
+		window_sync(w)
+		if !sdlhost.restore_text_snapshot(w.find.saved_text) {
+			_ = sdlhost.request_text_focus(w.find.saved_text.id)
+		}
 	} else if w.find.saved_focus_id != 0 {
 		if w.find.saved_slide != 0 && deck.slide_by_id(w.doc, w.find.saved_slide) != nil {
 			w.selected = w.find.saved_slide
@@ -267,6 +265,7 @@ find_close :: proc(w: ^Window) -> bool {
 		if w.find.opened_notes && !w.find.saved_notes_shown {
 			w.notes_shown = false
 		}
+		window_sync(w)
 		_ = sdlhost.request_focus(w.find.saved_focus_id)
 	} else {
 		if w.find.opened_notes && !w.find.saved_notes_shown {
@@ -363,11 +362,14 @@ find_select_current :: proc(w: ^Window, backward := false) -> bool {
 		w.notes_shown = true
 		w.find.opened_notes = true
 	}
+	window_sync(w)
 	view_id := find_view_id_for_match(w, m)
 	if view_id != 0 {
 		anchor := backward ? m.end : m.start
 		caret := backward ? m.start : m.end
-		_ = sdlhost.request_text_selection(view_id, anchor, caret)
+		if !sdlhost.request_text_selection(view_id, anchor, caret) {
+			_ = sdlhost.request_text_focus(view_id)
+		}
 	}
 	w.find.landed = true
 	return true
@@ -456,11 +458,7 @@ find_replace_current :: proc(w: ^Window, origin: sdlhost.Action_Origin) -> bool 
 		return true
 	}
 	w.find.current = find_next_after(w, m.slide, m.field, m.start + len(repl))
-	if origin == .Local {
-		_ = find_select_current(w, false)
-	} else {
-		w.find.landed = false
-	}
+	_ = find_select_current(w, false)
 	return true
 }
 
