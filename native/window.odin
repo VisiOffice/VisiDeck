@@ -1526,14 +1526,6 @@ window_revision_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (dagda.Rev
 	return title.revision, err == .None
 }
 
-window_text_version_of :: proc(user_data: rawptr, id: dagda.Object_Id) -> (u64, bool) {
-	w := (^Window)(user_data)
-	if snap, ok := field_snapshot(w, id); ok {
-		return u64(snap.revision), true
-	}
-	return 0, false
-}
-
 // window_app is the whole of VisiDeck's contract with the host. w must
 // outlive the returned value.
 SPELL_WORDS := [?]string{"VisiDeck", "Dagda"}
@@ -1608,7 +1600,6 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 			revision_of = window_revision_of,
 		},
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
-		text_version_of       = window_text_version_of,
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.multiline[:1],

@@ -2515,7 +2515,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "edit.find", "edit.replace", "shape.delete", "object.duplicate", "edit.select"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace"]
         w.key("escape")
         w.settle()
         assert self.closed()

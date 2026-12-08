@@ -177,29 +177,3 @@ test_find_replace_and_replace_all_undo_and_options :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(s1.title.text), "roadmap planning plan")
 	testing.expect_value(t, string(s2.notes.text), "slide two plan")
 }
-
-@(test)
-test_find_text_version_of_tracks_field_revisions :: proc(t: ^testing.T) {
-	f: Fixture
-	if !start(t, &f) { return }
-	defer deck.destroy(&f.doc)
-	w := &f.window
-	window_canvas(w)
-
-	order, _ := deck.slide_order(&f.doc)
-	s1 := deck.slide_by_id(&f.doc, order[0])
-	hl := headline_id(w, s1.title.info.id)
-
-	v1, ok1 := window_text_version_of(w, hl)
-	testing.expect(t, ok1)
-	testing.expect_value(t, v1, u64(s1.title.revision))
-
-	testing.expect(t, deck.commit(&f.doc, deck.target_of(deck.field_snapshot(s1, &s1.title)), "Updated", PERSON).changed)
-	v2, ok2 := window_text_version_of(w, hl)
-	testing.expect(t, ok2)
-	testing.expect(t, v2 > v1)
-
-	// UI fields (find query) are unversioned so Dagda hashes their text.
-	_, ok_q := window_text_version_of(w, find_id(w, FIND_ID_QUERY))
-	testing.expect(t, !ok_q)
-}
