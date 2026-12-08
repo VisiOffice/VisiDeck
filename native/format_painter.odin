@@ -168,11 +168,20 @@ painter_sample_applies_to_shape :: proc(s: ^Format_Sample, kind: deck.Shape_Kind
 	return s.has_fill || s.has_outline
 }
 
+// Return the focused text selection unless a different slide object is border-selected.
+painter_text_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
+	f, lo, hi = format_selection(w)
+	if f != nil && w.box.selected != 0 && f.info.id != w.box.selected {
+		return nil, 0, 0
+	}
+	return
+}
+
 painter_can_copy :: proc(w: ^Window) -> bool {
 	if w.presenting || w.sorter.active || w.file.prompt != .None || w.choosing != .None {
 		return false
 	}
-	if f, _, _ := format_selection(w); f != nil {
+	if f, _, _ := painter_text_selection(w); f != nil {
 		return true
 	}
 	for id in selected_objects(w) {
@@ -197,7 +206,7 @@ painter_can_paste :: proc(w: ^Window) -> bool {
 	if w.presenting || w.sorter.active || w.file.prompt != .None || w.choosing != .None || !w.painter.sample.valid {
 		return false
 	}
-	if f, _, _ := format_selection(w); f != nil {
+	if f, _, _ := painter_text_selection(w); f != nil {
 		return painter_sample_applies_to_field(&w.painter.sample)
 	}
 	for id in selected_objects(w) {
@@ -304,7 +313,7 @@ painter_copy :: proc(w: ^Window) -> bool {
 	if !painter_can_copy(w) {
 		return false
 	}
-	if f, lo, hi := format_selection(w); f != nil {
+	if f, lo, hi := painter_text_selection(w); f != nil {
 		w.painter.sample = painter_sample_from_field(w, f, lo, hi, false)
 		return w.painter.sample.valid
 	}
@@ -519,7 +528,7 @@ painter_paste :: proc(w: ^Window, actor: deck.Actor) -> bool {
 	if !painter_can_paste(w) {
 		return false
 	}
-	if f, lo, hi := format_selection(w); f != nil {
+	if f, lo, hi := painter_text_selection(w); f != nil {
 		changed, _ := painter_apply_to_field(w, f, lo, hi, actor, false)
 		return changed
 	}

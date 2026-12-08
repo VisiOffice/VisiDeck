@@ -170,6 +170,7 @@ anything to undo.
 | Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text, a slide object is selected, or a slide is targeted in the rail or Slide Sorter |
 | Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or the clipboard holds VisiDeck slides, objects, or a picture |
 | Edit | Paste as Plain Text | `edit.paste_plain` | a text field is focused, not composing, and the clipboard holds text |
+| Edit | Format Painter | `edit.format_painter` | a text field or non-picture slide object is selected, or Format Painter is active |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Present | `view.present` | editing |
@@ -420,6 +421,51 @@ styled runs.
 - Keyboard shortcuts (`Ctrl+V`, `Ctrl+Shift+V`) and the corresponding Edit menu
   commands share the same paste path and produce the same result on the same
   selection.
+
+### Format Painter
+
+Format Painter copies formatting from the current text selection or selected
+slide object and applies it to targets in one undo step (for both local and
+driver activations).
+
+- **Entry points.** Available as a toggle button on the toolbar
+  (`toolbar.format_painter`, KeyTip **C**), in **Edit > Format Painter**
+  (`edit.format_painter`), and in the command palette alongside **Copy
+  Formatting** (`edit.copy_format`) and **Paste Formatting**
+  (`edit.paste_format`).
+- **Keyboard pair.** Because `Ctrl+Shift+V` is already bound to **Paste as
+  Plain Text**, Copy Formatting and Paste Formatting use **Ctrl+Alt+C** and
+  **Ctrl+Alt+V** (`Cmd+Alt+C` / `Cmd+Alt+V` on macOS).
+- **Single-shot and sticky modes.** Clicking Format Painter once copies the
+  current selection's formatting, applies it to the next object clicked or text
+  selected (drag-selecting a range or clicking a word), and then turns off.
+  Double-clicking or activating Format Painter twice within 500 ms locks it in
+  sticky mode until **Escape** or clicking Format Painter again. Switching
+  slides via the thumbnail rail keeps Format Painter active. While active, the
+  status bar shows whether Format Painter is active or locked (Dagda v0.12.0
+  does not expose a custom/painter pointer shape).
+- **What is copied and applied:**
+  - **Text → Text:** replaces character formatting (bold, italic, underline,
+    font family, point size, and text colour) on the selected range or clicked
+    word, and sets paragraph alignment (plus bullet and indent level when both
+    source and target are slide bodies).
+  - **Object → Object:** for shapes, copies fill (except onto/from a line),
+    outline, outline width, and corner radius (rectangle to rectangle); for
+    text objects (title, body, text box), copies the object's text and
+    paragraph formatting across the whole target text (and updates an empty
+    text box's default point size). Pictures are ignored as targets and cannot
+    be copied as sources.
+  - **Text ↔ Object across kinds:**
+    - Text selection ↔ text object (border click): applies character and
+      paragraph formatting (and body bullet/indent when both are bodies) across
+      the target word/selection or whole text object.
+    - Graphic shape → text (selection or text object): applies the shape's
+      visible colour (opaque fill, or opaque outline when fill is transparent)
+      as text colour only, keeping existing font, size, emphasis, and paragraph
+      formatting.
+    - Text (selection or text object) → graphic shape: applies the text's
+      effective colour as the fill of a rectangle or ellipse, or the outline of
+      a line.
 
 ## Build and test
 
