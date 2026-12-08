@@ -176,6 +176,7 @@ Change :: struct {
 	theme: Theme_Change,
 	font: [2]u8,
 	shape: Shape_Change,
+	guide: Guide_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -204,6 +205,7 @@ Redo_Entry :: struct {
 	font: [2]u8,
 	expected_slide: Slide_State,
 	shape: Shape_Change,
+	guide: Guide_Change,
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect: Box_Rect,
@@ -251,6 +253,7 @@ Change_Kind :: enum {
 	Layout,
 	Slide_Hidden,
 	Theme, Default_Font, Group,
+	Guides,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -1549,6 +1552,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if change.kind == .Reorder { return replay_move(deck, index, actor, true) }
 	if change.kind == .Default_Font { return replay_font(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
+	if change.kind == .Guides { return replay_guide(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, true) }
 	if change.kind == .Box_Size { return replay_box_size(deck, index, actor, true) }
@@ -1652,6 +1656,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Reorder { return replay_move(deck, index, actor, false) }
 	if entry.kind == .Default_Font { return replay_font(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
+	if entry.kind == .Guides { return replay_guide(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, false) }
 	if entry.kind == .Box_Size { return replay_box_size(deck, index, actor, false) }
