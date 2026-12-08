@@ -322,3 +322,56 @@ test_format_painter_shortcuts_driver_and_multi_select :: proc(t: ^testing.T) {
 	testing.expect(t, sa.fill != dagda.Color{5, 160, 120, 255})
 	testing.expect(t, sb.fill != dagda.Color{5, 160, 120, 255})
 }
+
+@(test)
+test_format_painter_pointer_shape :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.notes_shown = true
+	s := deck.slide_by_id(w.doc, w.selected)
+	rect_id, rerr := deck.insert_shape(w.doc, s.id, default_shape(.Rectangle, w.doc.theme), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	box_id, berr := deck.insert_text_box(w.doc, s.id, {1_000_000, 3_000_000, 2_000_000, 800_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	_ = window_canvas(w)
+
+	headline := headline_id(w, s.title.info.id)
+	body := s.body.info.id
+	notes := s.notes.info.id
+	thumb := s.title.info.id
+	tb_btn := w.toolbar_ids[toolbar_cmd_index(.Format_Painter)]
+
+	// Off: normal pointer shapes.
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.slide_id}), sdlhost.Pointer_Shape.Auto)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = rect_id, region = .Interior}), sdlhost.Pointer_Shape.Move)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = headline, region = .Interior}), sdlhost.Pointer_Shape.Auto)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = notes, region = .Interior}), sdlhost.Pointer_Shape.Auto)
+
+	// Arm Format Painter (Once): tool cursor over slide canvas, normal cursors elsewhere.
+	select_frame(w, rect_id)
+	testing.expect(t, command_run(w, .Format_Painter, .Local))
+	testing.expect_value(t, w.painter.mode, Painter_Mode.Once)
+
+	for canvas_id in ([?]dagda.Object_Id{w.slide_id, headline, body, rect_id, box_id, w.chrome.slide_border_id}) {
+		testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = canvas_id, region = .Interior}), PAINTER_CURSOR)
+	}
+	for non_canvas_id in ([?]dagda.Object_Id{notes, thumb, tb_btn, w.save_status_id, w.zoom.vthumb_id}) {
+		testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = non_canvas_id, region = .Interior}), sdlhost.Pointer_Shape.Auto)
+	}
+	testing.expect_value(t, box_pointer_shape(w, {has_target = false}), sdlhost.Pointer_Shape.Auto)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.chrome.rail_divider_id}), sdlhost.Pointer_Shape.Resize_EW)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.chrome.notes_divider_id}), sdlhost.Pointer_Shape.Resize_NS)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.selection_pane.divider_id}), sdlhost.Pointer_Shape.Resize_EW)
+
+	// Sticky mode keeps the tool cursor over the slide canvas.
+	w.painter.mode = .Sticky
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.slide_id}), PAINTER_CURSOR)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = rect_id, region = .Interior}), PAINTER_CURSOR)
+
+	// Cancelling Format Painter restores normal cursors.
+	painter_cancel(w)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = w.slide_id}), sdlhost.Pointer_Shape.Auto)
+	testing.expect_value(t, box_pointer_shape(w, {has_target = true, target_id = rect_id, region = .Interior}), sdlhost.Pointer_Shape.Move)
+}

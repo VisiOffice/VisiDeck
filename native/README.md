@@ -509,8 +509,9 @@ driver activations).
   Double-clicking or activating Format Painter twice within 500 ms locks it in
   sticky mode until **Escape** or clicking Format Painter again. Switching
   slides via the thumbnail rail keeps Format Painter active. While active, the
-  status bar shows whether Format Painter is active or locked (Dagda v0.12.0
-  does not expose a custom/painter pointer shape).
+  pointer changes to a crosshair tool cursor over the slide canvas (keeping
+  normal cursors elsewhere) and the status bar shows whether Format Painter is
+  active or locked.
 - **What is copied and applied:**
   - **Text → Text:** replaces character formatting (bold, italic, underline,
     font family, point size, and text colour) on the selected range or clicked

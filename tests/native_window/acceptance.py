@@ -9241,6 +9241,13 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.settle()
         return reply
 
+    def cursor_at(x: float, y: float) -> str:
+        w.control(f"hover {x:.1f} {y:.1f}")
+        w.settle()
+        code, reply = agent.call("raw", '{"op":"cursor"}')
+        assert code == 0 and reply.get("ok"), reply
+        return reply["shape"]
+
     try:
         # 1. Availability and keymap bindings: Format Painter starts disabled
         #    with no selection; Ctrl+Alt+C/V copy/paste formatting while
@@ -9292,6 +9299,26 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         assert toggle("format_painter") == "on"
         assert "Format Painter active" in agent.one("deck.save_status")["text"]
 
+        # Armed (single-shot): tool cursor over slide canvas (background, headline, body),
+        # normal cursors over toolbar, rail, notes, status bar, and open menus.
+        command(TOGGLE_NOTES_ROLE)
+        slide_b = agent.one(SLIDE_ROLE)["bounds"]
+        slide_bg_pt = (slide_b["x"] + 6, slide_b["y"] + slide_b["height"] - 6)
+        assert cursor_at(*slide_bg_pt) == "crosshair"
+        assert cursor_at(*middle(agent.one(HEADLINE_ROLE))) == "crosshair"
+        assert cursor_at(*middle(agent.one(BODY_ROLE))) == "crosshair"
+        assert cursor_at(*middle(agent.one("toolbar.format_painter"))) == "default"
+        assert cursor_at(*middle(agent.elements(TITLE_ROLE)[0])) == "default"
+        assert cursor_at(*middle(agent.one("deck.save_status"))) == "default"
+        assert cursor_at(*middle(agent.one(NOTES_ROLE))) == "text"
+        open_menu(w, agent, "Edit")
+        assert cursor_at(*slide_bg_pt) == "default"
+        w.key("escape")
+        w.settle()
+        assert toggle("format_painter") == "on"
+        assert cursor_at(*slide_bg_pt) == "crosshair"
+        command(TOGGLE_NOTES_ROLE)
+
         # Click on the word "target" on line 2 (interior click, single-shot).
         body = agent.one(BODY_ROLE)
         bb = body["bounds"]
@@ -9301,6 +9328,8 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.settle()
         assert toggle("format_painter") == "off"
         assert "Format Painter" not in agent.one("deck.save_status")["text"]
+        assert cursor_at(*slide_bg_pt) == "default"
+        assert cursor_at(*middle(agent.one(HEADLINE_ROLE))) == "text"
         assert agent.status() == (rev + 1, depth + 1), agent.status()
         assert agent.one(BODY_ROLE)["text"] == "  - Source item\n  - Plain target"
 
@@ -9426,6 +9455,7 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.settle()
         assert toggle("format_painter") == "on"
         assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+        assert cursor_at(*middle(r2)) == "crosshair"
 
         # Click r2 -> painted red fill in 1 undo step, stays locked.
         rev, depth = agent.status()
@@ -9434,6 +9464,7 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         assert agent.status() == (rev + 1, depth + 1)
         assert toggle("format_painter") == "on"
         assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+        assert cursor_at(*middle(el)) == "crosshair"
         assert w.screenshot("fp-r2").count(r2["bounds"], (224, 48, 64)) > 30
 
         # Click ellipse -> painted red fill in 1 undo step, stays locked.
@@ -9444,11 +9475,12 @@ def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Pa
         assert toggle("format_painter") == "on"
         assert w.screenshot("fp-el").count(el["bounds"], (224, 48, 64)) > 30
 
-        # Escape exits sticky mode.
+        # Escape exits sticky mode and restores normal shape cursor.
         w.key("escape")
         w.settle()
         assert toggle("format_painter") == "off"
         assert "Format Painter" not in agent.one("deck.save_status")["text"]
+        assert cursor_at(*middle(r2)) == "move"
 
         # Undo reverses ellipse, then r2, each in one step.
         w.key("ctrl+z")

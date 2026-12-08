@@ -179,7 +179,10 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 	if ev.has_target {
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
 		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
-		if w.painter.mode != .Off { return .Auto }
+		if ev.target_id == w.selection_pane.divider_id { return .Resize_EW }
+		if w.painter.mode != .Off {
+			return painter_on_slide_canvas(w, ev) ? PAINTER_CURSOR : .Auto
+		}
 		if doc_id, _, is_border := border_owner(w, ev.target_id); is_border {
 			if w.box.multi.count > 1 && object_selected(w, doc_id) { return .Move }
 			switch border_region(w, doc_id, ev.point) {
@@ -194,7 +197,6 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		if w.box.multi.count > 1 && ev.region != .Interior {
 			if f, ok := box_snapshot(w, ev.target_id); ok && object_selected(w, f.object.id) { return .Move }
 		}
-		if ev.target_id == w.selection_pane.divider_id { return .Resize_EW }
 	}
 	if w.painter.mode != .Off { return .Auto }
 	switch ev.region {

@@ -9,6 +9,7 @@ import deck "../deck"
 
 PAINTER_STICKY_WINDOW_MS :: i64(500)
 PAINTER_BORDER_BAND :: f32(4)
+PAINTER_CURSOR :: sdlhost.Pointer_Shape.Crosshair
 
 Painter_Mode :: enum {
 	Off,
@@ -87,6 +88,47 @@ painter_reset :: proc(w: ^Window) {
 
 painter_toggle_state :: proc(w: ^Window) -> dagda.Toggle_State {
 	return w.painter.mode != .Off ? .On : .Off
+}
+
+// Report whether ev hovers an element on the slide canvas while Format Painter
+// is armed. Dagda v0.15.0 exposes system tool cursors (no custom cursor images),
+// so the slide canvas shows PAINTER_CURSOR while chrome, rail, notes, Selection
+// Pane, menus, and split dividers keep their normal cursors.
+painter_on_slide_canvas :: proc(w: ^Window, ev: sdlhost.Hover_Event) -> bool {
+	if w.painter.mode == .Off || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
+		return false
+	}
+	if !ev.has_target {
+		return false
+	}
+	id := ev.target_id
+	if id == w.slide_id || id == w.chrome.slide_border_id ||
+	   id == w.chrome.placeholder_frame_ids[0] || id == w.chrome.placeholder_frame_ids[1] {
+		return true
+	}
+	if owner, sh, _ := deck.find_shape(w.doc, id); sh != nil && owner.id == w.selected {
+		return true
+	}
+	if snap, ok := field_snapshot(w, id); ok && snap.slide == w.selected && !is_title(w, id) && snap.object.role != deck.ROLE_NOTES {
+		return true
+	}
+	if _, _, is_border := border_owner(w, id); is_border {
+		return true
+	}
+	for dec in w.box.decorations[:BOX_DECORATIONS] {
+		if dec.id == id {
+			return true
+		}
+	}
+	if w.box.multi.count > 1 {
+		extra := min((w.box.multi.count - 1) * BOX_DECORATIONS, len(w.box.extra_ids) - 1)
+		for eid in w.box.extra_ids[:extra] {
+			if eid == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 painter_sample_family :: proc(s: ^Format_Sample) -> string {
