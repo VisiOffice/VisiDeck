@@ -29,6 +29,7 @@ ZOOM_STEPS :: [?]f32{0.25, 0.33, 0.50, 0.67, 0.75, 1.00, 1.25, 1.50, 2.00, 3.00,
 ZOOM_SCROLLBAR_THICKNESS :: f32(10)
 ZOOM_SCROLLBAR_MARGIN :: f32(2)
 ZOOM_SCROLLBAR_MIN_THUMB :: f32(24)
+ZOOM_WHEEL_PAN_PX :: f32(48)
 
 ROLE_ZOOM_IN :: "view.zoom_in"
 ROLE_ZOOM_OUT :: "view.zoom_out"
@@ -236,6 +237,45 @@ window_zoom :: proc(user_data: rawptr, ev: sdlhost.Zoom_Event) -> bool {
 		anchor = ev.point
 	}
 	return zoom_set_manual(w, next, anchor)
+}
+
+// App.on_wheel callback: when zoomed past Fit, plain wheel pans vertically,
+// Shift+wheel (and native horizontal trackpad scroll) pans horizontally over
+// the slide stage, clamped to the same bounds as the scrollbars.
+window_wheel :: proc(user_data: rawptr, ev: sdlhost.Wheel_Event) -> bool {
+	w := (^Window)(user_data)
+	if !w.zoom.manual || w.zoom.drag != .None || w.presenting || w.sorter.active ||
+	   dialog_open(w) || w.choosing != .None || w.chrome.layout_menu_open {
+		return false
+	}
+	if .Ctrl in ev.modifiers || .GUI in ev.modifiers {
+		return false
+	}
+	if !dagda.contains(w.chrome.stage_rect, ev.window_point) {
+		return false
+	}
+	mp := zoom_max_pan(w)
+	if mp.x <= 0.5 && mp.y <= 0.5 {
+		return false
+	}
+	s := zoom_effective_scale(w)
+	if !(s > 0) {
+		return false
+	}
+	dx := (math.is_nan(ev.dx) || math.is_inf(ev.dx)) ? f32(0) : ev.dx
+	dy := (math.is_nan(ev.dy) || math.is_inf(ev.dy)) ? f32(0) : ev.dy
+	if dx == 0 && dy == 0 {
+		return false
+	}
+	step := ZOOM_WHEEL_PAN_PX / s
+	before := w.zoom.pan
+	if mp.x > 0.5 && dx != 0 {
+		w.zoom.pan.x = clamp(w.zoom.pan.x + dx * step, -mp.x, mp.x)
+	}
+	if mp.y > 0.5 && dy != 0 {
+		w.zoom.pan.y = clamp(w.zoom.pan.y - dy * step, -mp.y, mp.y)
+	}
+	return w.zoom.pan != before
 }
 
 zoom_scrollbar_rects :: proc(w: ^Window) {

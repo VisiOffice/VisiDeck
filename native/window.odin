@@ -1480,6 +1480,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		canvas                = window_canvas,
 		canvas_zoom           = &w.zoom.canvas_zoom,
 		on_zoom               = window_zoom,
+		on_wheel              = window_wheel,
 		handle                = window_action,
 		on_pointer            = window_pointer,
 		claim_modified_press  = box_claim_modified_press,

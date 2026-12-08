@@ -85,8 +85,10 @@ until it has checked and written its recovery copy.
   Present mode, or exported files. **Ctrl+scroll wheel** over the slide stage
   (or a trackpad pinch) zooms around the pointer. Fit automatically refits the
   slide on window resize and when the rail, toolbar, or speaker-notes pane
-  changes size. When zoomed past Fit, scrollbars appear on the slide stage to
-  pan across the slide. All three commands are also in the command palette.
+  changes size. When zoomed past Fit, scrollbars appear on the slide stage and
+  plain scroll wheel (or two-finger trackpad scroll) pans vertically while
+  **Shift+scroll wheel** (or horizontal trackpad scroll) pans horizontally. All
+  three commands are also in the command palette.
 - View > Selection Pane opens a resizable right-hand panel listing every visible
   object on the current slide in layer order (top of the list = front), taking
   room from the slide area so the slide refits without overlap. Clicking a row

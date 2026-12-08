@@ -9531,6 +9531,19 @@ def check_zoom_and_fit(binary: Path, client: Path, sock: Path, capture_dir: Path
         assert code == 0 and reply.get("ok"), reply
         return reply
 
+    def send_wheel(x: float, y: float, dx: float = 0.0, dy: float = 0.0, modifiers: str = "") -> None:
+        fields = dict(kind="wheel", x=x, y=y, dx=dx, dy=dy)
+        if modifiers:
+            fields["modifiers"] = modifiers
+        rep = raw("input", **fields)
+        if rep.get("tracked"):
+            seq = rep["seq"]
+            deadline = time.monotonic() + 3.0
+            while raw("about").get("input_done", 0) < seq:
+                assert time.monotonic() < deadline, ("wheel input_done", seq)
+                time.sleep(0.01)
+        w.settle()
+
     def command(role: str) -> None:
         click_command(w, agent, agent.one(role))
 
@@ -9656,6 +9669,58 @@ def check_zoom_and_fit(binary: Path, client: Path, sock: Path, capture_dir: Path
         vx2, vy2 = vthumb2["x"] + vthumb2["width"] / 2, vthumb2["y"] + vthumb2["height"] / 2
         w.batch(f"down {vx2:.1f} {vy2:.1f}", f"move {vx2:.1f} {vy2 - 80:.1f}", f"up {vx2:.1f} {vy2 - 80:.1f}")
         w.settle()
+
+        # 5b. Wheel panning when zoomed past Fit (plain vertical, Shift horizontal,
+        #     two-finger fractional, clamping, Ctrl+wheel zoom, and non-stage isolation).
+        #     Center scrollbars first so both axes have pan headroom.
+        vt_c = agent.one("zoom.vtrack")["bounds"]
+        ht_c = agent.one("zoom.htrack")["bounds"]
+        w.click(vt_c["x"] + vt_c["width"] / 2, vt_c["y"] + vt_c["height"] / 2)
+        w.click(ht_c["x"] + ht_c["width"] / 2, ht_c["y"] + ht_c["height"] / 2)
+        w.settle()
+        stage_pt = (ht_c["x"] + ht_c["width"] * 0.5, vt_c["y"] + vt_c["height"] * 0.5)
+        s0 = agent.one(SLIDE_ROLE)["bounds"]
+        send_wheel(*stage_pt, dy=-2.0)
+        s1 = agent.one(SLIDE_ROLE)["bounds"]
+        assert s1["y"] < s0["y"] - 40 and abs(s1["x"] - s0["x"]) < 1.0, (s0, s1)
+        send_wheel(*stage_pt, dy=-2.0, modifiers="shift")
+        s2 = agent.one(SLIDE_ROLE)["bounds"]
+        assert s2["x"] < s1["x"] - 40 and abs(s2["y"] - s1["y"]) < 1.0, (s1, s2)
+        send_wheel(*stage_pt, dx=-0.5, dy=0.5)
+        s3 = agent.one(SLIDE_ROLE)["bounds"]
+        assert s3["x"] > s2["x"] + 10 and s3["y"] > s2["y"] + 10, (s2, s3)
+        # Clamped like scrollbars on large wheel input.
+        send_wheel(*stage_pt, dy=-200.0)
+        s_bot = agent.one(SLIDE_ROLE)["bounds"]
+        send_wheel(*stage_pt, dy=-10.0)
+        assert abs(agent.one(SLIDE_ROLE)["bounds"]["y"] - s_bot["y"]) < 0.5
+        # Wheel over rail, notes pane, and Selection Pane must not pan the canvas.
+        command(TOGGLE_NOTES_ROLE)
+        command("view.toggle_selection_pane")
+        s_iso = agent.one(SLIDE_ROLE)["bounds"]
+        rail_wpt = middle(agent.elements(TITLE_ROLE)[0])
+        notes_wpt = middle(agent.one(NOTES_ROLE))
+        sp_wpt = middle(agent.elements("selection_pane.row")[0])
+        for pt in (rail_wpt, notes_wpt, sp_wpt):
+            send_wheel(*pt, dy=2.0)
+            send_wheel(*pt, dy=2.0, modifiers="shift")
+        s_iso2 = agent.one(SLIDE_ROLE)["bounds"]
+        assert abs(s_iso2["x"] - s_iso["x"]) < 0.5 and abs(s_iso2["y"] - s_iso["y"]) < 0.5, (s_iso, s_iso2)
+        command("view.toggle_selection_pane")
+        command(TOGGLE_NOTES_ROLE)
+        # Primary+wheel still zooms rather than panning.
+        pct_before_zoom = zoom_pct()
+        send_wheel(*stage_pt, dy=2.0, modifiers="primary")
+        assert zoom_pct() > pct_before_zoom, (pct_before_zoom, zoom_pct())
+        # At Fit, plain wheel and Shift+wheel do nothing.
+        w.key("ctrl+0")
+        w.settle()
+        s_fit = agent.one(SLIDE_ROLE)["bounds"]
+        send_wheel(*middle(agent.one(SLIDE_ROLE)), dy=-2.0)
+        send_wheel(*middle(agent.one(SLIDE_ROLE)), dy=-2.0, modifiers="shift")
+        s_fit2 = agent.one(SLIDE_ROLE)["bounds"]
+        assert abs(s_fit2["x"] - s_fit["x"]) < 0.5 and abs(s_fit2["y"] - s_fit["y"]) < 0.5, (s_fit, s_fit2)
+        assert zoom_pct() == fit_pct0
 
         # Prepare deterministic headline text "WWWWWW" and insert a rectangle for 200% / 50% checks.
         w.key("ctrl+0")

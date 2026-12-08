@@ -373,3 +373,91 @@ test_zoom_object_drag_handles_marquee_and_nudge_at_200_and_50 :: proc(t: ^testin
 		testing.expect(t, object_selected(w, shape_id))
 	}
 }
+
+@(test)
+test_zoom_wheel_pan_clamping_and_region_isolation :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.notes_shown = true
+	w.selection_pane.open = true
+	_ = window_canvas(w)
+
+	app := window_app(w)
+	testing.expect(t, app.on_wheel != nil)
+
+	stage := w.chrome.stage_rect
+	stage_mid := dagda.Point{stage.x + stage.width * 0.5, stage.y + stage.height * 0.5}
+
+	// At Fit (manual == false), wheel does nothing.
+	testing.expect(t, !window_wheel(w, {dy = -1, window_point = stage_mid}))
+	testing.expect(t, !window_wheel(w, {dx = 1, modifiers = {.Shift}, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan, dagda.Point{0, 0})
+
+	// Below Fit (50%), slide fits inside stage so wheel does nothing.
+	testing.expect(t, zoom_set_manual(w, 0.5))
+	_ = window_canvas(w)
+	testing.expect(t, !window_wheel(w, {dy = -1, window_point = stage_mid}))
+	testing.expect(t, !window_wheel(w, {dx = 1, modifiers = {.Shift}, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan, dagda.Point{0, 0})
+
+	// Zoomed past Fit (200%): plain wheel pans vertically, horizontal/Shift+wheel pans horizontally.
+	testing.expect(t, zoom_set_manual(w, 2.0))
+	_ = window_canvas(w)
+	mp := zoom_max_pan(w)
+	testing.expect(t, mp.x > 10 && mp.y > 10)
+	rev0 := w.doc.revision
+
+	testing.expect(t, window_wheel(w, {dy = -1, window_point = stage_mid}))
+	testing.expect(t, math.abs(w.zoom.pan.y - ZOOM_WHEEL_PAN_PX / 2.0) < 1e-3)
+	testing.expect_value(t, w.zoom.pan.x, f32(0))
+
+	// Fractional trackpad two-finger scroll pans both axes smoothly.
+	testing.expect(t, window_wheel(w, {dx = 0.5, dy = 0.25, window_point = stage_mid}))
+	testing.expect(t, math.abs(w.zoom.pan.x - 0.5 * ZOOM_WHEEL_PAN_PX / 2.0) < 1e-3)
+	testing.expect(t, math.abs(w.zoom.pan.y - 0.75 * ZOOM_WHEEL_PAN_PX / 2.0) < 1e-3)
+
+	// Shift+wheel (delivered by Dagda as dx = -dy, dy = 0 with .Shift) pans horizontally and clamps like scrollbars.
+	testing.expect(t, window_wheel(w, {dx = 1000, modifiers = {.Shift}, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan.x, mp.x)
+	testing.expect(t, !window_wheel(w, {dx = 1, modifiers = {.Shift}, window_point = stage_mid}))
+	testing.expect(t, window_wheel(w, {dx = -1000, modifiers = {.Shift}, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan.x, -mp.x)
+
+	// Vertical wheel clamps to [-mp.y, +mp.y] and returns false once already at the limit.
+	testing.expect(t, window_wheel(w, {dy = -1000, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan.y, mp.y)
+	testing.expect(t, !window_wheel(w, {dy = -1, window_point = stage_mid}))
+	testing.expect(t, window_wheel(w, {dy = 1000, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan.y, -mp.y)
+	testing.expect(t, !window_wheel(w, {dy = 1, window_point = stage_mid}))
+
+	// Center pan and verify wheel outside the stage (rail, notes, Selection Pane, toolbar, status) is ignored.
+	w.zoom.pan = {}
+	outside := [?]dagda.Point{
+		{w.chrome.rail_rect.x + 20, w.chrome.rail_rect.y + 40},
+		{w.chrome.notes_rect.x + 20, w.chrome.notes_rect.y + 20},
+		{w.chrome.selection_pane_rect.x + 20, w.chrome.selection_pane_rect.y + 40},
+		{w.chrome.toolbar_rect.x + 20, w.chrome.toolbar_rect.y + 10},
+		{w.chrome.status_rect.x + 20, w.chrome.status_rect.y + 10},
+	}
+	for pt in outside {
+		testing.expect(t, !window_wheel(w, {dx = 1, dy = -1, window_point = pt}))
+	}
+	testing.expect_value(t, w.zoom.pan, dagda.Point{0, 0})
+
+	// Ctrl/GUI wheel is ignored by window_wheel (handled by on_zoom).
+	testing.expect(t, !window_wheel(w, {dy = -1, modifiers = {.Ctrl}, window_point = stage_mid}))
+	testing.expect(t, !window_wheel(w, {dy = -1, modifiers = {.GUI}, window_point = stage_mid}))
+	testing.expect_value(t, w.zoom.pan, dagda.Point{0, 0})
+
+	// Slide Sorter and Present mode ignore canvas wheel panning.
+	w.sorter.active = true
+	testing.expect(t, !window_wheel(w, {dy = -1, window_point = stage_mid}))
+	w.sorter.active = false
+	w.presenting = true
+	testing.expect(t, !window_wheel(w, {dy = -1, window_point = stage_mid}))
+	w.presenting = false
+	testing.expect_value(t, w.doc.revision, rev0)
+}
