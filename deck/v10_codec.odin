@@ -348,28 +348,16 @@ v10_text_style_list_size :: proc(list: Text_Style_List) -> u64 {
 }
 
 @(private = "file")
-v10_formatting_para_count :: proc(f: Formatting) -> int {
-	if len(f.paragraphs) > 0 { return len(f.paragraphs) }
-	return len(f.aligns)
-}
-
-@(private = "file")
 v10_formatting_has_data :: proc(f: Formatting) -> bool {
-	return len(f.runs) > 0 || v10_formatting_para_count(f) > 0
+	return len(f.runs) > 0 || len(f.paragraphs) > 0
 }
 
 @(private = "file")
 v10_formatting_size :: proc(f: Formatting) -> u64 {
 	if !v10_formatting_has_data(f) { return 0 }
 	n: u64 = 8 + u64(len(f.runs)) * V10_RUN_BYTES
-	if len(f.paragraphs) > 0 {
-		for p in f.paragraphs {
-			n += 4 + v10_para_style_size(p.style)
-		}
-	} else {
-		for _ in f.aligns {
-			n += 4 + 2 // mask(1) + align(1)
-		}
+	for p in f.paragraphs {
+		n += 4 + v10_para_style_size(p.style)
 	}
 	return n
 }
@@ -785,24 +773,16 @@ write_text_style_list :: proc(dst: []u8, at: int, list: Text_Style_List) -> int 
 
 @(private = "file")
 write_v10_formatting :: proc(dst: []u8, at: int, f: Formatting) -> int {
-	para_n := v10_formatting_para_count(f)
 	p := put_u32(dst, at, u32(len(f.runs)))
-	p = put_u32(dst, p, u32(para_n))
+	p = put_u32(dst, p, u32(len(f.paragraphs)))
 	for r in f.runs {
 		p = put_u32(dst, p, u32(r.start))
 		p = put_u32(dst, p, u32(r.end))
 		p = write_v10_character(dst, p, r.style)
 	}
-	if len(f.paragraphs) > 0 {
-		for entry in f.paragraphs {
-			p = put_u32(dst, p, u32(entry.paragraph))
-			p = write_para_style(dst, p, entry.style)
-		}
-	} else {
-		for a in f.aligns {
-			p = put_u32(dst, p, u32(a.paragraph))
-			p = write_para_style(dst, p, {mask = PARA_ALIGN, align = label_to_para_align(a.align)})
-		}
+	for entry in f.paragraphs {
+		p = put_u32(dst, p, u32(entry.paragraph))
+		p = write_para_style(dst, p, entry.style)
 	}
 	return p
 }

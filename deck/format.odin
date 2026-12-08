@@ -7,7 +7,8 @@ import "dagda:dagda"
 
 // Only non-default ranges are stored. Runs are sorted, disjoint, and end
 // on UTF-8 grapheme boundaries. Paragraph indices count LF separators.
-// aligns is kept in sync with paragraphs for zero-copy Dagda rendering.
+// paragraphs is the single authoritative paragraph-style table; aligns is a
+// derived cache kept in sync with paragraphs for zero-copy Dagda rendering.
 Formatting :: struct {
 	runs:       [dynamic]Run,
 	aligns:     [dynamic]dagda.Text_Paragraph_Align,
@@ -90,18 +91,25 @@ sync_aligns_from_paragraphs :: proc(f: ^Formatting) -> bool {
 	return true
 }
 
-add_alignment :: proc(f: ^Formatting, paragraph: int, align: dagda.Label_H_Align) -> bool {
-	if align == .Left { return true }
-	if _, err := append(&f.aligns, dagda.Text_Paragraph_Align{paragraph, align}); err != nil {
+add_paragraph_style :: proc(f: ^Formatting, paragraph: int, style: Paragraph_Style) -> bool {
+	if style.mask == 0 { return true }
+	if _, err := append(&f.paragraphs, Paragraph_Entry{paragraph = paragraph, style = style}); err != nil {
 		return false
 	}
-	if _, err := append(&f.paragraphs, Paragraph_Entry{
-		paragraph = paragraph,
-		style     = {mask = PARA_ALIGN, align = label_to_para_align(align)},
-	}); err != nil {
-		return false
+	if style.mask & PARA_ALIGN != 0 {
+		if la, ok := para_to_label_align(style.align); ok {
+			if _, err := append(&f.aligns, dagda.Text_Paragraph_Align{paragraph, la}); err != nil {
+				pop(&f.paragraphs)
+				return false
+			}
+		}
 	}
 	return true
+}
+
+add_alignment :: proc(f: ^Formatting, paragraph: int, align: dagda.Label_H_Align) -> bool {
+	if align == .Left { return true }
+	return add_paragraph_style(f, paragraph, {mask = PARA_ALIGN, align = label_to_para_align(align)})
 }
 
 paragraph_style_at :: proc(f: Formatting, paragraph: int) -> Paragraph_Style {
@@ -117,19 +125,16 @@ paragraph_style_at :: proc(f: Formatting, paragraph: int) -> Paragraph_Style {
 }
 
 format_is_empty :: proc(f: Formatting) -> bool {
-	return len(f.runs) == 0 && len(f.paragraphs) == 0 && len(f.aligns) == 0
+	return len(f.runs) == 0 && len(f.paragraphs) == 0
 }
 
 free_format :: proc(f: Formatting) { delete(f.runs); delete(f.aligns); delete(f.paragraphs) }
 
 format_equal :: proc(a, b: Formatting) -> bool {
-	if len(a.runs) != len(b.runs) || len(a.aligns) != len(b.aligns) || len(a.paragraphs) != len(b.paragraphs) { return false }
+	if len(a.runs) != len(b.runs) || len(a.paragraphs) != len(b.paragraphs) { return false }
 	for run, i in a.runs {
 		other := b.runs[i]
 		if run.start != other.start || run.end != other.end || run.style != other.style { return false }
-	}
-	for align, i in a.aligns {
-		if align != b.aligns[i] { return false }
 	}
 	for para, i in a.paragraphs {
 		if para != b.paragraphs[i] { return false }
@@ -140,8 +145,8 @@ format_equal :: proc(a, b: Formatting) -> bool {
 clone_format :: proc(f: Formatting, alloc: mem.Allocator) -> (out: Formatting, err: Error) {
 	out.runs.allocator, out.aligns.allocator, out.paragraphs.allocator = alloc, alloc, alloc
 	if _, e := append(&out.runs, ..f.runs[:]); e != nil { return {}, .Alloc_Failed }
-	if _, e := append(&out.aligns, ..f.aligns[:]); e != nil { free_format(out); return {}, .Alloc_Failed }
 	if _, e := append(&out.paragraphs, ..f.paragraphs[:]); e != nil { free_format(out); return {}, .Alloc_Failed }
+	if !sync_aligns_from_paragraphs(&out) { free_format(out); return {}, .Alloc_Failed }
 	return
 }
 
@@ -174,12 +179,12 @@ style_at :: proc(f: Formatting, at: int) -> u8 {
 }
 
 alignment_at :: proc(f: Formatting, paragraph: int) -> dagda.Label_H_Align {
-	lo, hi := 0, len(f.aligns)
-	for lo < hi {
-		mid := lo + (hi - lo) / 2
-		if f.aligns[mid].paragraph < paragraph { lo = mid + 1 } else { hi = mid }
+	ps := paragraph_style_at(f, paragraph)
+	if ps.mask & PARA_ALIGN != 0 {
+		if la, ok := para_to_label_align(ps.align); ok {
+			return la
+		}
 	}
-	if lo < len(f.aligns) && f.aligns[lo].paragraph == paragraph { return f.aligns[lo].align }
 	return .Left
 }
 
@@ -277,24 +282,18 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 	last := paragraph_at(text, max(lo, hi - 1))
 	for i in 0 ..= paragraph_at(text, len(text)) {
 		ps := paragraph_style_at(field.format, i)
-		a := alignment_at(field.format, i)
+		before_ps := ps
 		if op.bit == 0 && op.property == .None && first <= i && i <= last {
-			changed = changed || a != op.align
-			a = op.align
-			if a == .Left {
+			if op.align == .Left {
 				ps.mask &~= PARA_ALIGN
 				ps.align = .Inherit
 			} else {
 				ps.mask |= PARA_ALIGN
-				ps.align = label_to_para_align(a)
+				ps.align = label_to_para_align(op.align)
 			}
+			changed = changed || ps != before_ps
 		}
-		if ps.mask != 0 {
-			if _, e := append(&f.paragraphs, Paragraph_Entry{i, ps}); e != nil { free_format(f); return {}, false, .Alloc_Failed }
-		}
-		if a != .Left {
-			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{i, a}); e != nil { free_format(f); return {}, false, .Alloc_Failed }
-		}
+		if !add_paragraph_style(&f, i, ps) { free_format(f); return {}, false, .Alloc_Failed }
 	}
 	if !changed { free_format(f); return {}, false, .None }
 	return f, true, .None
@@ -320,7 +319,7 @@ slice_character_at :: proc(runs: []Run, at: int, fallback: Character) -> Charact
 splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), alloc: mem.Allocator) -> (out: Formatting, err: Error) {
 	old := string(field.text)
 	h, exact := hint.?
-	if len(field.format.runs) == 0 && len(field.format.aligns) == 0 && len(field.format.paragraphs) == 0 && (h.style.? or_else Character{}) == {} && len(h.runs) == 0 { return }
+	if len(field.format.runs) == 0 && len(field.format.paragraphs) == 0 && (h.style.? or_else Character{}) == {} && len(h.runs) == 0 { return }
 	lo, hi := h.start, h.end
 	inserted := len(next) - (len(old) - (hi - lo))
 	if !exact || lo < 0 || hi < lo || hi > len(old) || inserted < 0 || lo + inserted > len(next) || old[:lo] != next[:lo] || old[hi:] != next[lo + inserted:] {
@@ -339,7 +338,7 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 		if at < lo + inserted { return lo }
 		return at - inserted + hi - lo
 	}
-	if len(field.format.paragraphs) > 0 || len(field.format.aligns) > 0 {
+	if len(field.format.paragraphs) > 0 {
 		p, prior, source_paragraph := 0, 0, 0
 		for at in 0 ..= len(next) {
 			if at != 0 && next[at - 1] != '\n' { continue }
@@ -347,15 +346,7 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 			source_paragraph += strings.count(old[prior:offset], "\n")
 			prior = offset
 			ps := paragraph_style_at(field.format, source_paragraph)
-			a := alignment_at(field.format, source_paragraph)
-			if ps.mask != 0 {
-				if _, e := append(&out.paragraphs, Paragraph_Entry{p, ps}); e != nil { free_format(out); return {}, .Alloc_Failed }
-			} else if a != .Left {
-				if _, e := append(&out.paragraphs, Paragraph_Entry{p, {mask = PARA_ALIGN, align = label_to_para_align(a)}}); e != nil { free_format(out); return {}, .Alloc_Failed }
-			}
-			if a != .Left {
-				if _, e := append(&out.aligns, dagda.Text_Paragraph_Align{p, a}); e != nil { free_format(out); return {}, .Alloc_Failed }
-			}
+			if !add_paragraph_style(&out, p, ps) { free_format(out); return {}, .Alloc_Failed }
 			p += 1
 		}
 	}
@@ -389,7 +380,6 @@ field_hash :: proc(f: ^Field) -> u64 {
 			u64(u16(r.style.char_spacing)),
 		}) { h = (h ~ v) * 1099511628211 }
 	}
-	for a in f.format.aligns { h = (h ~ u64(a.paragraph)) * 1099511628211; h = (h ~ u64(a.align)) * 1099511628211 }
 	for p in f.format.paragraphs {
 		for v in ([8]u64{
 			u64(p.paragraph),

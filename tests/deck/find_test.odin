@@ -197,3 +197,98 @@ test_replace_all_single_undo_preserves_formatting_and_origin :: proc(t: ^testing
 	testing.expect_value(t, string(s2.notes.text), "peer edit")
 	testing.expect_value(t, string(s1.title.text), "beta one")
 }
+
+@(test)
+test_replace_all_then_align_survives_save_reload :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	order, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, order[1])
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "alpha\nsecond", PERSON).changed)
+
+	// Center paragraph 0 -> Replace All -> right-align paragraph 1 -> save -> reload.
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, &s.body)), {start = 0, end = 5, align = .Center}, PERSON).changed)
+	n, rres := deck.replace_all(&d, "alpha", "beta", {}, PERSON)
+	testing.expect_value(t, rres.err, deck.Error.None)
+	testing.expect_value(t, n, 1)
+	testing.expect(t, deck.edit_format(&d, deck.target_of(deck.field_snapshot(s, &s.body)), {start = 5, end = 11, align = .Right}, PERSON).changed)
+	testing.expect_value(t, deck.alignment_at(s.body.format, 0), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.alignment_at(s.body.format, 1), dagda.Label_H_Align.Right)
+	testing.expect_value(t, len(s.body.format.paragraphs), 2)
+	testing.expect_value(t, len(s.body.format.aligns), 2)
+
+	data, serr := deck.save(&d)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	defer delete(data)
+
+	reloaded: deck.Deck
+	testing.expect_value(t, deck.load(&reloaded, data), deck.Codec_Error.None)
+	defer deck.destroy(&reloaded)
+	o2, _ := deck.slide_order(&reloaded)
+	s2 := deck.slide_by_id(&reloaded, o2[1])
+	testing.expect_value(t, deck.alignment_at(s2.body.format, 0), dagda.Label_H_Align.Center)
+	testing.expect_value(t, deck.alignment_at(s2.body.format, 1), dagda.Label_H_Align.Right)
+}
+
+@(test)
+test_replace_all_preserves_full_paragraph_styles :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+
+	order, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, order[1])
+	testing.expect(t, deck.commit(&d, deck.target_of(deck.field_snapshot(s, &s.body)), "alpha item\nsecond alpha", PERSON).changed)
+
+	p0_style := deck.Paragraph_Style{
+		mask         = deck.PARA_MASK_ALL,
+		align        = .Justify,
+		bullet_kind  = .Char,
+		bullet_char  = '•',
+		level        = 2,
+		margin_left  = 457_200,
+		indent       = -228_600,
+		line_spacing = 1250,
+		space_before = 300,
+		space_after  = 600,
+	}
+	p1_style := deck.Paragraph_Style{
+		mask         = deck.PARA_ALIGN | deck.PARA_BULLET | deck.PARA_LEVEL | deck.PARA_LINE_SPACING,
+		align        = .Right,
+		bullet_kind  = .Arabic,
+		level        = 1,
+		line_spacing = 1500,
+	}
+	s.body.format.paragraphs.allocator = d.allocator
+	s.body.format.aligns.allocator = d.allocator
+	testing.expect(t, deck.add_paragraph_style(&s.body.format, 0, p0_style))
+	testing.expect(t, deck.add_paragraph_style(&s.body.format, 1, p1_style))
+
+	// Replace All with a multiline replacement on paragraph 0 and single-line on paragraph 1.
+	n, rres := deck.replace_all(&d, "alpha", "beta\ngamma", {}, PERSON)
+	testing.expect_value(t, rres.err, deck.Error.None)
+	testing.expect_value(t, n, 2)
+	testing.expect_value(t, string(s.body.text), "beta\ngamma item\nsecond beta\ngamma")
+	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 0), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 1), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 2), p1_style)
+	testing.expect_value(t, deck.paragraph_style_at(s.body.format, 3), p1_style)
+	testing.expect_value(t, len(s.body.format.aligns), 2)
+	testing.expect_value(t, deck.alignment_at(s.body.format, 2), dagda.Label_H_Align.Right)
+	testing.expect_value(t, deck.alignment_at(s.body.format, 3), dagda.Label_H_Align.Right)
+
+	data, serr := deck.save(&d)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	defer delete(data)
+	reloaded: deck.Deck
+	testing.expect_value(t, deck.load(&reloaded, data), deck.Codec_Error.None)
+	defer deck.destroy(&reloaded)
+	o2, _ := deck.slide_order(&reloaded)
+	s2 := deck.slide_by_id(&reloaded, o2[1])
+	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 0), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 1), p0_style)
+	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 2), p1_style)
+	testing.expect_value(t, deck.paragraph_style_at(s2.body.format, 3), p1_style)
+}

@@ -71,7 +71,7 @@ bullet_copy :: proc(layout: ^Bullet_Layout, text: string, offset: int, format: d
 }
 
 bullet_align :: proc(layout: ^Bullet_Layout, paragraph: int, align: dagda.Label_H_Align) {
-	if align != .Left { append(&layout.format.aligns,dagda.Text_Paragraph_Align{paragraph,align}) }
+	deck.add_alignment(&layout.format, paragraph, align)
 }
 
 write_bullet :: proc(layout: ^Bullet_Layout, text: string, level: int, width: f32, offset: int, format: deck.Formatting, paragraph: ^int, align: dagda.Label_H_Align) {
@@ -105,6 +105,7 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32, 
 	strings.builder_reset(&layout.text)
 	layout.transformed = false
 	clear(&layout.format.runs)
+	clear(&layout.format.paragraphs)
 	clear(&layout.format.aligns)
 	source_paragraph, display_paragraph := 0, 0
 	start := 0
@@ -121,9 +122,9 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32, 
 					return source
 				}
 				bullet_copy(layout,source[:start],0,format)
-				for a in format.aligns {
-					if a.paragraph>=source_paragraph { break }
-					append(&layout.format.aligns,a)
+				for p in format.paragraphs {
+					if p.paragraph >= source_paragraph { break }
+					deck.add_paragraph_style(&layout.format, p.paragraph, p.style)
 				}
 				layout.transformed = true
 			}

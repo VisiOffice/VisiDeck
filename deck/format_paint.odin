@@ -103,26 +103,17 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 		}
 		for p in 0 ..= paragraph_at(text, len(text)) {
 			ps := paragraph_style_at(field.format, p)
-			a := alignment_at(field.format, p)
 			if op.apply_align && first_para <= p && p <= last_para {
-				a = op.align
-				if a == .Left {
+				if op.align == .Left {
 					ps.mask &~= PARA_ALIGN
 					ps.align = .Inherit
 				} else {
 					ps.mask |= PARA_ALIGN
-					ps.align = label_to_para_align(a)
+					ps.align = label_to_para_align(op.align)
 				}
 			}
-			if ps.mask != 0 {
-				if _, e := append(&f.paragraphs, Paragraph_Entry{p, ps}); e != nil {
-					return nil, {}, false, .Alloc_Failed
-				}
-			}
-			if a != .Left {
-				if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{p, a}); e != nil {
-					return nil, {}, false, .Alloc_Failed
-				}
+			if !add_paragraph_style(&f, p, ps) {
+				return nil, {}, false, .Alloc_Failed
 			}
 		}
 		if format_equal(field.format, f) {
@@ -210,26 +201,17 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 		}
 
 		ps := paragraph_style_at(field.format, para)
-		a := alignment_at(field.format, para)
 		if op.apply_align && first_para <= para && para <= last_para {
-			a = op.align
-			if a == .Left {
+			if op.align == .Left {
 				ps.mask &~= PARA_ALIGN
 				ps.align = .Inherit
 			} else {
 				ps.mask |= PARA_ALIGN
-				ps.align = label_to_para_align(a)
+				ps.align = label_to_para_align(op.align)
 			}
 		}
-		if ps.mask != 0 {
-			if _, e := append(&f.paragraphs, Paragraph_Entry{para, ps}); e != nil {
-				return nil, {}, false, .Alloc_Failed
-			}
-		}
-		if a != .Left {
-			if _, e := append(&f.aligns, dagda.Text_Paragraph_Align{para, a}); e != nil {
-				return nil, {}, false, .Alloc_Failed
-			}
+		if !add_paragraph_style(&f, para, ps) {
+			return nil, {}, false, .Alloc_Failed
 		}
 
 		if !has_nl {

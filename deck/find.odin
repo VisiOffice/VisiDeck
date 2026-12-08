@@ -294,7 +294,7 @@ build_field_replace_all :: proc(
 		return nil, {}, false, .Alloc_Failed
 	}
 	fmt_out: Formatting
-	fmt_out.runs.allocator, fmt_out.aligns.allocator = alloc, alloc
+	fmt_out.runs.allocator, fmt_out.aligns.allocator, fmt_out.paragraphs.allocator = alloc, alloc, alloc
 
 	fail :: proc(buf: []u8, f: Formatting, alloc: mem.Allocator) -> ([]u8, Formatting, bool, Error) {
 		delete(buf, alloc)
@@ -302,11 +302,11 @@ build_field_replace_all :: proc(
 		return nil, {}, false, .Alloc_Failed
 	}
 
-	has_aligns := len(f.format.aligns) > 0
+	has_paras := len(f.format.paragraphs) > 0
 	old_para, new_para := 0, 0
-	if has_aligns {
-		if a := alignment_at(f.format, 0); a != .Left {
-			if _, e := append(&fmt_out.aligns, dagda.Text_Paragraph_Align{0, a}); e != nil {
+	if has_paras {
+		if ps := paragraph_style_at(f.format, 0); ps.mask != 0 {
+			if !add_paragraph_style(&fmt_out, 0, ps) {
 				return fail(buf, fmt_out, alloc)
 			}
 		}
@@ -321,13 +321,13 @@ build_field_replace_all :: proc(
 			if !append_gap_runs(f, &fmt_out, prev_end, m.start, out_pos) {
 				return fail(buf, fmt_out, alloc)
 			}
-			if has_aligns {
+			if has_paras {
 				for i in 0 ..< len(gap) {
 					if gap[i] == '\n' {
 						old_para += 1
 						new_para += 1
-						if a := alignment_at(f.format, old_para); a != .Left {
-							if _, e := append(&fmt_out.aligns, dagda.Text_Paragraph_Align{new_para, a}); e != nil {
+						if ps := paragraph_style_at(f.format, old_para); ps.mask != 0 {
+							if !add_paragraph_style(&fmt_out, new_para, ps) {
 								return fail(buf, fmt_out, alloc)
 							}
 						}
@@ -342,13 +342,13 @@ build_field_replace_all :: proc(
 			if !add_character(&fmt_out, out_pos, out_pos + len(replacement), first_style) {
 				return fail(buf, fmt_out, alloc)
 			}
-			if has_aligns {
-				a := alignment_at(f.format, old_para)
+			if has_paras {
+				ps := paragraph_style_at(f.format, old_para)
 				for i in 0 ..< len(replacement) {
 					if replacement[i] == '\n' {
 						new_para += 1
-						if a != .Left {
-							if _, e := append(&fmt_out.aligns, dagda.Text_Paragraph_Align{new_para, a}); e != nil {
+						if ps.mask != 0 {
+							if !add_paragraph_style(&fmt_out, new_para, ps) {
 								return fail(buf, fmt_out, alloc)
 							}
 						}
@@ -357,7 +357,7 @@ build_field_replace_all :: proc(
 			}
 			out_pos += len(replacement)
 		}
-		if has_aligns {
+		if has_paras {
 			old_para += strings.count(old[m.start:m.end], "\n")
 		}
 		prev_end = m.end
@@ -368,13 +368,13 @@ build_field_replace_all :: proc(
 		if !append_gap_runs(f, &fmt_out, prev_end, len(old), out_pos) {
 			return fail(buf, fmt_out, alloc)
 		}
-		if has_aligns {
+		if has_paras {
 			for i in 0 ..< len(tail) {
 				if tail[i] == '\n' {
 					old_para += 1
 					new_para += 1
-					if a := alignment_at(f.format, old_para); a != .Left {
-						if _, e := append(&fmt_out.aligns, dagda.Text_Paragraph_Align{new_para, a}); e != nil {
+					if ps := paragraph_style_at(f.format, old_para); ps.mask != 0 {
+						if !add_paragraph_style(&fmt_out, new_para, ps) {
 							return fail(buf, fmt_out, alloc)
 						}
 					}

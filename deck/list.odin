@@ -37,8 +37,8 @@ commit_list :: proc(d: ^Deck, target: dagda.Action_Target, next: string, actor: 
 	format.runs.allocator, format.aligns.allocator, format.paragraphs.allocator = d.allocator, d.allocator, d.allocator
 	transferred := false
 	defer { if !transferred { free_format(format) } }
-	if _, err := append(&format.aligns, ..field.format.aligns[:]); err != nil { return {err=.Alloc_Failed} }
 	if _, err := append(&format.paragraphs, ..field.format.paragraphs[:]); err != nil { return {err=.Alloc_Failed} }
+	if !sync_aligns_from_paragraphs(&format) { return {err=.Alloc_Failed} }
 	i, j := 0, 0
 	for {
 		a, b := dagda.line_end_offset(old, i), dagda.line_end_offset(next, j)
