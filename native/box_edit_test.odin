@@ -3,6 +3,8 @@ package main
 import "core:math"
 import "core:testing"
 import "core:thread"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 @(test)
@@ -162,4 +164,89 @@ thumbnail_worker_publishes_only_the_requested_pixels :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, len(source.bytes), 4*16*9) { return }
 	testing.expect_value(t, source.bytes[0], u8(226))
 	testing.expect(t, cache.worker == nil && len(cache.decoded) == 0)
+}
+
+@(test)
+test_modifier_click_claims_and_toggles_multi_selection :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	_ = window_canvas(w)
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	headline := headline_id(w, s.title.info.id)
+	body_id := s.body.info.id
+	notes_id := s.notes.info.id
+	rect_id, rerr := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	box_id, berr := deck.insert_text_box(&f.doc, s.id, {4_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	w.notes_shown = true
+	_ = window_canvas(w)
+
+	// App wires claim_modified_press.
+	app := window_app(w)
+	testing.expect(t, app.claim_modified_press != nil)
+
+	// Claim Shift, Ctrl, GUI on slide text objects; decline Alt and speaker notes.
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = headline, region = .Interior}, {.Ctrl}))
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = headline, region = .Interior}, {.Shift}))
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = body_id, region = .Interior}, {.GUI}))
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = box_id, region = .Interior}, {.Shift}))
+	testing.expect(t, !box_claim_modified_press(w, {has_target = true, target_id = headline, region = .Interior}, {.Alt}))
+	testing.expect(t, !box_claim_modified_press(w, {has_target = true, target_id = notes_id, region = .Interior}, {.Ctrl}))
+	testing.expect(t, !box_claim_modified_press(w, {has_target = true, target_id = notes_id, region = .Interior}, {.Shift}))
+
+	// Inside the currently focused field, Shift-only keeps extending text selection,
+	// while Ctrl+click on that field or Shift+click on another box still claims.
+	w.format.selection = {active = true, id = headline}
+	testing.expect(t, !box_claim_modified_press(w, {has_target = true, target_id = headline, region = .Interior}, {.Shift}))
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = headline, region = .Interior}, {.Ctrl}))
+	testing.expect(t, box_claim_modified_press(w, {has_target = true, target_id = body_id, region = .Interior}, {.Shift}))
+	w.format.selection = {}
+
+	// Toggle selection across title, rectangle, body and independent text box.
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Interior, modifiers = {.Ctrl}}))
+	testing.expect_value(t, len(selected_objects(w)), 1)
+	testing.expect_value(t, w.box.selected, s.title.info.id)
+	testing.expect(t, w.keyboard.canvas_active)
+
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = rect_id, region = .Interior, modifiers = {.Shift}}))
+	testing.expect_value(t, len(selected_objects(w)), 2)
+	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, rect_id))
+
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = body_id, region = .Interior, modifiers = {.Ctrl}}))
+	testing.expect_value(t, len(selected_objects(w)), 3)
+	testing.expect(t, object_selected(w, body_id))
+
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = box_id, region = .Interior, modifiers = {.Shift}}))
+	testing.expect_value(t, len(selected_objects(w)), 4)
+	testing.expect(t, object_selected(w, box_id))
+
+	// Ctrl+click on an already-selected object removes only that object.
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = rect_id, region = .Interior, modifiers = {.Ctrl}}))
+	testing.expect_value(t, len(selected_objects(w)), 3)
+	testing.expect(t, !object_selected(w, rect_id))
+	testing.expect(t, object_selected(w, s.title.info.id) && object_selected(w, body_id) && object_selected(w, box_id))
+
+	// Shift+click on a box border also toggles it out.
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = body_id, region = .Border, modifiers = {.Shift}}))
+	testing.expect_value(t, len(selected_objects(w)), 2)
+	testing.expect(t, !object_selected(w, body_id))
+
+	// Shift+click removes the remaining two objects down to an empty selection.
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Interior, modifiers = {.Shift}}))
+	testing.expect_value(t, len(selected_objects(w)), 1)
+	testing.expect_value(t, w.box.selected, box_id)
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = box_id, region = .Interior, modifiers = {.Ctrl}}))
+	testing.expect_value(t, len(selected_objects(w)), 0)
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+
+	// Shift+drag on a resize handle still resizes rather than toggling selection.
+	select_frame(w, rect_id)
+	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = rect_id, region = .SE, modifiers = {.Shift}}))
+	testing.expect_value(t, w.box.drag.target.id, rect_id)
+	testing.expect_value(t, w.box.drag.edge, sdlhost.Edge_Region.SE)
+	_ = box_pointer(w, {phase = .Cancel})
 }

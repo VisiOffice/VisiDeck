@@ -27,6 +27,38 @@ object_selected :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	return false
 }
 
+toggle_object_selection :: proc(w: ^Window, id: dagda.Object_Id, leave_text := false) {
+	if id == 0 { return }
+	m := &w.box.multi
+	w.box.drag = {}
+	m.moving = false
+	if w.box.selected == 0 { m.count = 0 }
+	ids := selected_objects(w)
+	found := -1
+	for existing, i in ids {
+		if existing == id {
+			found = i
+			break
+		}
+	}
+	if found >= 0 {
+		for i := found; i + 1 < m.count; i += 1 {
+			m.ids[i] = m.ids[i + 1]
+		}
+		m.count -= 1
+		w.box.selected = m.count > 0 ? m.ids[0] : 0
+	} else if m.count < len(m.ids) {
+		m.ids[m.count] = id
+		m.count += 1
+		w.box.selected = m.ids[0]
+	}
+	w.thumbs.navigating = false
+	w.keyboard.canvas_active = true
+	if leave_text && w.format.selection.active {
+		w.box.ending_edit = w.format.selection.id
+	}
+}
+
 select_objects :: proc(w: ^Window, area: Maybe(dagda.Rect)) {
 	s := deck.slide_by_id(w.doc, w.selected)
 	m := &w.box.multi

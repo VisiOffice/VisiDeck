@@ -7,6 +7,7 @@ import deck "../deck"
 
 BOX_HANDLES :: [?]sdlhost.Edge_Region{.NW, .N, .NE, .E, .SE, .S, .SW, .W}
 Box_Edges :: bit_set[sdlhost.Edge_Region]
+BOX_SELECT_MODS :: sdlhost.Key_Mods{.Shift, .Ctrl, .GUI}
 BOX_DECORATIONS :: 1 + len(BOX_HANDLES)
 BOX_HANDLE_SIZE :: 6
 // Three handles fit along the shortest edge (about 18 logical editor pixels).
@@ -184,6 +185,28 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 	return .Auto
 }
 
+// Claim Shift+click and Ctrl/Cmd+click inside editable slide text objects so
+// they toggle object selection instead of placing the caret. Shift+click alone
+// inside the field currently being edited keeps extending its text selection,
+// and speaker notes are never canvas objects.
+box_claim_modified_press :: proc(data: rawptr, hit: sdlhost.Hover_Event, mods: sdlhost.Key_Mods) -> bool {
+	w := (^Window)(data)
+	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None || w.placement.active {
+		return false
+	}
+	if mods & BOX_SELECT_MODS == {} {
+		return false
+	}
+	field, ok := field_snapshot(w, hit.target_id)
+	if !ok || field.slide != w.selected || field.object.role == deck.ROLE_NOTES {
+		return false
+	}
+	if mods == {.Shift} && w.format.selection.active && w.format.selection.id == hit.target_id {
+		return false
+	}
+	return true
+}
+
 box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	b := &w.box
 	m := &b.multi
@@ -206,20 +229,33 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		target_id := ev.target_id
 		edge := ev.region
+		toggle_mod := ev.modifiers & BOX_SELECT_MODS != {}
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
 		if edge == .Interior {
 			if is_title(w, target_id) {
 				w.keyboard.canvas_active = false
+				clear_selection := b.selected != 0
+				if clear_selection {
+					b.selected = 0
+					m.count = 0
+				}
+				return clear_selection
 			}
-			clear_selection := b.selected != 0 && (target_id == w.slide_id || is_title(w, target_id))
-			if clear_selection {
-				b.selected = 0
+			if toggle_mod {
+				if field, ok := box_snapshot(w, target_id); ok && field.slide == w.selected && field.object.role != deck.ROLE_NOTES {
+					toggle_object_selection(w, field.object.id)
+					return true
+				}
 			}
-			return clear_selection
+			return false
 		}
 		field, ok := box_snapshot(w, target_id)
 		if !ok || field.slide != w.selected {
 			return false
+		}
+		if toggle_mod && edge == .Border {
+			toggle_object_selection(w, field.object.id, ev.region == .Border)
+			return true
 		}
 		if m.count > 1 {
 			for id in selected_objects(w) {

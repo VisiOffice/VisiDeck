@@ -5346,9 +5346,116 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         w.key("ctrl+a")
         check_step(lambda: w.key("ctrl+x"), removed)
         assert boxes() == before
+
+        # Issue #29 / Dagda #259: Shift+click and Ctrl+click toggle objects in
+        # and out of the selection, including placeholders and text boxes.
+        def focus_info():
+            code, reply = agent.call("raw", '{"op":"focus"}')
+            assert code == 0 and reply.get("ok"), reply
+            path = reply.get("path") or []
+            return path[0] if path else None
+
+        def frame_bounds():
+            return [el["canvas_bounds"] for el in agent.any("box.frame")]
+
+        # Add an independent text box in the bottom-right corner clear of the
+        # rectangle and body click point.
+        click_command(w, agent, agent.one("insert.text_box"))
+        tb_x = int(sheet["x"] + sheet["width"] * 0.72)
+        tb_y = int(sheet["y"] + sheet["height"] * 0.75)
+        w.click(tb_x, tb_y)
+        w.settle()
+        tb_el = agent.one("slide.text_box")
+        hl_el = agent.one(HEADLINE_ROLE)
+        bd_el = agent.one(BODY_ROLE)
+        rc_el = agent.one("shape.rectangle")
+        hl_pt = (int(hl_el["bounds"]["x"] + 28), int(hl_el["bounds"]["y"] + hl_el["bounds"]["height"] * 0.5))
+        hl_right = (int(hl_el["bounds"]["x"] + hl_el["bounds"]["width"] - 20), hl_pt[1])
+        bd_pt = (int(bd_el["bounds"]["x"] + 24), int(bd_el["bounds"]["y"] + 24))
+        rc_pt = tuple(int(v) for v in middle(rc_el))
+        tb_pt = tuple(int(v) for v in middle(tb_el))
+
+        # Plain click inside title edits text, and Shift+click inside the same
+        # active field keeps text focus to extend its text selection.
+        w.click(*hl_pt)
+        w.settle()
+        f0 = focus_info()
+        assert f0 and f0["role"] == HEADLINE_ROLE and f0.get("text_field"), f0
+        assert frames() == 0
+        w.control(f"shift+click {hl_right[0]} {hl_right[1]}")
+        w.settle()
+        f1 = focus_info()
+        assert f1 and f1["role"] == HEADLINE_ROLE and f1.get("text_field"), f1
+        assert frames() == 0
+
+        # Ctrl+click inside the title selects it as an object and leaves editing.
+        w.control(f"ctrl+click {hl_pt[0]} {hl_pt[1]}")
+        await_state(lambda: frames() == 1, "Ctrl+click selected title box")
+        f2 = focus_info()
+        assert not (f2 and f2.get("text_field")), f2
+        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in frame_bounds()
+
+        # Shift+click body, Ctrl+click rectangle, Shift+click text box build a 4-object selection.
+        w.control(f"shift+click {bd_pt[0]} {bd_pt[1]}")
+        await_state(lambda: frames() == 2, "Shift+click added body")
+        assert not (focus_info() and focus_info().get("text_field"))
+        w.control(f"ctrl+click {rc_pt[0]} {rc_pt[1]}")
+        await_state(lambda: frames() == 3, "Ctrl+click added rectangle")
+        w.control(f"shift+click {tb_pt[0]} {tb_pt[1]}")
+        await_state(lambda: frames() == 4, "Shift+click added text box")
+
+        # Ctrl+click body toggles it back out, leaving title, rectangle and text box.
+        w.control(f"ctrl+click {bd_pt[0]} {bd_pt[1]}")
+        await_state(lambda: frames() == 3, "Ctrl+click removed body")
+        fb = frame_bounds()
+        assert agent.one(BODY_ROLE)["canvas_bounds"] not in fb
+        assert agent.one(HEADLINE_ROLE)["canvas_bounds"] in fb
+        assert agent.one("shape.rectangle")["canvas_bounds"] in fb
+        assert agent.one("slide.text_box")["canvas_bounds"] in fb
+
+        # Align Left and Distribute Vertically act on the click-selected trio in one undo step.
+        def trio():
+            return [agent.one(r)["canvas_bounds"] for r in (HEADLINE_ROLE, "shape.rectangle", "slide.text_box")]
+
+        trio_before = trio()
+        def trio_aligned():
+            left = min(b["x"] for b in trio_before)
+            assert all(abs(b["x"] - left) < 0.03 for b in trio()), trio()
+        check_step(lambda: click_command(w, agent, agent.one("arrange.align_left_edge")), trio_aligned)
+        assert trio() == trio_before
+
+        def trio_distributed():
+            ordered = sorted(trio(), key=lambda b: b["y"])
+            gaps = [b["y"] - a["y"] - a["height"] for a, b in zip(ordered, ordered[1:])]
+            assert abs(gaps[0] - gaps[1]) < 0.03, gaps
+        check_step(lambda: click_command(w, agent, agent.one("arrange.distribute_vertical")), trio_distributed)
+        assert trio() == trio_before
+
+        # Toggling the remaining three objects out clears the selection cleanly.
+        w.control(f"shift+click {tb_pt[0]} {tb_pt[1]}")
+        await_state(lambda: frames() == 2, "Shift+click removed text box")
+        w.control(f"ctrl+click {rc_pt[0]} {rc_pt[1]}")
+        await_state(lambda: frames() == 1, "Ctrl+click removed rectangle")
+        w.control(f"shift+click {hl_pt[0]} {hl_pt[1]}")
+        await_state(lambda: frames() == 0, "Shift+click removed title")
+
+        # Plain click inside body still places the caret and edits text.
+        w.click(*bd_pt)
+        w.settle()
+        fb_focus = focus_info()
+        assert fb_focus and fb_focus["role"] == BODY_ROLE and fb_focus.get("text_field"), fb_focus
+        assert frames() == 0
+
+        # Speaker notes are not a canvas object: Ctrl+click never selects them as a box.
+        w.click(*middle(agent.one(STATUS_NOTES_ROLE)))
+        await_state(lambda: bool(agent.any(NOTES_ROLE)), "notes pane shown")
+        notes_pt = tuple(int(v) for v in middle(agent.one(NOTES_ROLE)))
+        w.control(f"ctrl+click {notes_pt[0]} {notes_pt[1]}")
+        w.settle()
+        assert frames() == 0
     finally:
         w.close()
-    print("[multi-select] marquee, frames, group edits, clipboard, targeted agent edits and undo passed")
+    print("[multi-select] marquee, Shift/Ctrl-click toggle, frames, group edits, clipboard, targeted agent edits and undo passed")
 
 
 def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
