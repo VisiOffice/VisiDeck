@@ -474,3 +474,46 @@ test_upcoming_title_ids_are_the_ones_given_out :: proc(t: ^testing.T) {
 	_, never := deck.upcoming_title_ids(&closed)
 	testing.expect_value(t, never, 0)
 }
+
+@(test)
+test_add_slide_after_inserts_in_place_with_one_undo_step :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+
+	order0, _ := deck.slide_order(&f.d)
+	first, second := order0[0], order0[1]
+
+	// Unknown after slide changes nothing.
+	rev_before := f.d.revision
+	_, missing := deck.add_slide(&f.d, "Nowhere", PERSON, .Title_and_Content, deck.Slide_Id(999))
+	testing.expect_value(t, missing, deck.Error.Unknown_Slide)
+	testing.expect_value(t, f.d.revision, rev_before)
+	testing.expect_value(t, deck.slide_count(&f.d), 2)
+
+	// Insert after the first slide: order becomes [first, added, second] in 1 undo step.
+	hist_before := deck.history_len(&f.d)
+	added, err := deck.add_slide(&f.d, "Between", PERSON, .Title_and_Content, first)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&f.d), 3)
+	testing.expect_value(t, deck.history_len(&f.d), hist_before + 1)
+	order1, _ := deck.slide_order(&f.d)
+	testing.expect_value(t, order1[0], first)
+	testing.expect_value(t, order1[1], added.slide)
+	testing.expect_value(t, order1[2], second)
+
+	// Undo removes it; redo restores it back after first.
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&f.d), 2)
+	order2, _ := deck.slide_order(&f.d)
+	testing.expect_value(t, order2[0], first)
+	testing.expect_value(t, order2[1], second)
+
+	redo := deck.redo(&f.d, PERSON)
+	testing.expect_value(t, redo.err, deck.Error.None)
+	testing.expect_value(t, redo.restored_slide, added.slide)
+	order3, _ := deck.slide_order(&f.d)
+	testing.expect_value(t, order3[0], first)
+	testing.expect_value(t, order3[1], added.slide)
+	testing.expect_value(t, order3[2], second)
+}

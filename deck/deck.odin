@@ -735,7 +735,8 @@ upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id,
 	return
 }
 
-// add_slide appends a slide after the last one, with a title holding
+// add_slide appends a slide after the last one (or immediately after `after`
+// when non-zero), with a title holding
 // a copy of the given text and an empty body, and returns a snapshot of
 // that title. The body is found with find_body on the snapshot's slide. The
 // snapshot's slide and object.id are the new slide's and title's IDs,
@@ -745,12 +746,20 @@ upcoming_field_ids :: proc(deck: ^Deck) -> (titles: [MAX_SLIDES]dagda.Object_Id,
 // The insert has its own per-author undo entry and leaves existing field targets valid.
 // The new IDs are ones no slide or title of the deck uses; see
 // fresh_ids. On an error (Deck_Full at MAX_SLIDES or for a deck that is
-// not open, Invalid_Text, Alloc_Failed) nothing has changed and no
+// not open, Unknown_Slide, Invalid_Text, Alloc_Failed) nothing has changed and no
 // event is emitted.
-add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout = .Title_and_Content) -> (added: Title_Snapshot, err: Error) {
+add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout = .Title_and_Content, after: Slide_Id = 0) -> (added: Title_Snapshot, err: Error) {
 	// A zeroed deck has no allocator and room for nothing.
 	if deck.count >= MAX_SLIDES || deck.allocator.procedure == nil {
 		return {}, .Deck_Full
+	}
+	at := deck.count
+	if after != 0 {
+		found := slide_index(deck, after)
+		if found < 0 {
+			return {}, .Unknown_Slide
+		}
+		at = found + 1
 	}
 	if !reserve_insert(deck) { return {}, .Alloc_Failed }
 	text := clone_text(title, deck.allocator) or_return
@@ -765,7 +774,10 @@ add_slide :: proc(deck: ^Deck, title: string, actor: Actor, layout: Slide_Layout
 		body = {info = {id = dagda.Object_Id(body_id), role = ROLE_BODY}, revision = deck.revision, rect = place.body},
 		notes = {info = {id = dagda.Object_Id(note_id), role = ROLE_NOTES}, revision = deck.revision},
 	}
-	deck.order[deck.count] = slide.id
+	for i := deck.count; i > at; i -= 1 {
+		deck.order[i] = deck.order[i - 1]
+	}
+	deck.order[at] = slide.id
 	deck.count += 1
 	record_insert(deck, slide, .Add_Slide, actor)
 	added = snapshot_of(slide)
