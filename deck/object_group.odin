@@ -57,7 +57,7 @@ group_format :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, op: Form
 	g.items.allocator = d.allocator
 	if !valid_character(op.value, d.fonts.count, require_mask = false) { return {err = .Invalid_Position} }
 	for id in ids {
-		owner, f := field_by_id(d, id)
+		owner, f := text_field_by_id(d, id)
 		if f == nil { continue }
 		if owner.id != slide { free_group(d, g); return {err = .Unknown_Object} }
 		edit := op
@@ -113,7 +113,7 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 		for item, i in g.items {
 			for earlier in g.items[:i] { if earlier.id == item.id { return .Invalid_Position } }
 			if item.kind != .Paint { return .Invalid_Position }
-			owner, f := field_by_id(d, item.id)
+			owner, f := text_field_by_id(d, item.id)
 			if owner == nil || f == nil { return .Unknown_Object }
 			if field_hash(f) != item.hash { return .Stale_Revision }
 		}
@@ -147,6 +147,7 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if flag == nil { return .Unknown_Object }
 			if flag^ == item.locked { return .Stale_Revision }
 		case .Format, .Clear, .Paint:
+			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
 			if item.kind == .Paint && len(item.text) > 0 {
 				activating := (f == &s.title && !s.title_meta.present) || (f == &s.body && !s.body_meta.present)
@@ -199,9 +200,15 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 			if item.id == s.title.info.id { s.title_meta.has_rect, item.has_rect = item.has_rect, s.title_meta.has_rect }
 			else if item.id == s.body.info.id { s.body_meta.has_rect, item.has_rect = item.has_rect, s.body_meta.has_rect }
 		case .Format, .Clear, .Paint:
-			f.format, item.format = item.format, f.format
-			if item.kind == .Clear || item.kind == .Paint { f.text, item.text = item.text, f.text }
-			item.hash = field_hash(f)
+			tf := f
+			if tf == nil {
+				// Shape text keeps its record once it has one (see shape_text_used).
+				tf = shape_text_field(sh)
+				sh.has_text = true
+			}
+			tf.format, item.format = item.format, tf.format
+			if item.kind == .Clear || item.kind == .Paint { tf.text, item.text = item.text, tf.text }
+			item.hash = field_hash(tf)
 		case .Lock:
 			_, flag := lock_flag(d, item.id)
 			flag^, item.locked = item.locked, flag^

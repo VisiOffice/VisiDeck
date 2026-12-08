@@ -284,7 +284,7 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 		ps := paragraph_style_at(field.format, i)
 		before_ps := ps
 		if op.bit == 0 && op.property == .None && first <= i && i <= last {
-			if op.align == .Left {
+			if op.align == (is_shape_text(field) ? dagda.Label_H_Align.Center : dagda.Label_H_Align.Left) {
 				ps.mask &~= PARA_ALIGN
 				ps.align = .Inherit
 			} else {

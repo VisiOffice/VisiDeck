@@ -210,9 +210,12 @@ Text_Level_Style :: struct {
 
 Text_Style_List :: [MAX_TEXT_LEVELS]Text_Level_Style
 
+// The text and its formatting live in an embedded Field so the text editing
+// procedures (commit, formatting, find) can address shape text by the shape's
+// ID. Its info, revision and rect mirror the owning shape and are refreshed
+// by shape_text_field; only text and format are stored.
 Shape_Text :: struct {
-	text:         []u8,
-	format:       Formatting,
+	using field:  Field,
 	default_size: u16,
 	body_props:   Text_Body_Props,
 }

@@ -167,7 +167,7 @@ find_in_field_segmented :: proc(
 }
 
 // find_matches searches every slide in presentation order: visible text layers
-// (title, body, text boxes) in layer order, followed by speaker notes.
+// (title, body, text boxes, text in shapes) in layer order, followed by speaker notes.
 find_matches :: proc(d: ^Deck, query: string, opts: Find_Options, out: ^[dynamic]Find_Match) -> int {
 	clear(out)
 	if d == nil || len(query) == 0 || !utf8.valid_string(query) {
@@ -195,6 +195,13 @@ find_matches :: proc(d: ^Deck, query: string, opts: Find_Options, out: ^[dynamic
 				f = &s.body
 			} else if b := text_box(s, id); b != nil && b.live {
 				f = &b.field
+			} else {
+				for &sh in s.shapes {
+					if sh.id == id {
+						if sh.has_text && len(sh.text.text) > 0 { f = shape_text_field(&sh) }
+						break
+					}
+				}
 			}
 			if f == nil || len(f.text) == 0 { continue }
 			total += find_in_field_segmented(string(f.text), query, q_clusters[:], opts, slide_id, f.info.id, false, out, &t_clusters)
@@ -213,7 +220,7 @@ replace_match :: proc(d: ^Deck, match: Find_Match, replacement: string, actor: A
 	if d == nil || !utf8.valid_string(replacement) {
 		return {err = .Invalid_Text}
 	}
-	_, f := field_by_id(d, match.field)
+	_, f := text_field_by_id(d, match.field)
 	if f == nil {
 		return {err = .Unknown_Object}
 	}
@@ -431,7 +438,7 @@ replace_all :: proc(
 		for j < len(matches) && matches[j].field == field_id {
 			j += 1
 		}
-		_, f := field_by_id(d, field_id)
+		_, f := text_field_by_id(d, field_id)
 		if f != nil {
 			new_text, new_format, changed, err := build_field_replace_all(f, matches[i:j], replacement, d.allocator)
 			if err != .None {

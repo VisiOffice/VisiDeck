@@ -1281,7 +1281,7 @@ target_of :: proc(snap: Title_Snapshot) -> dagda.Action_Target {
 // checks the target with dagda.check_target. The field is nil only for
 // Unknown_Object.
 resolve :: proc(deck: ^Deck, target: dagda.Action_Target) -> (^Title, Error) {
-	_, title := field_by_id(deck, target.id)
+	_, title := text_field_by_id(deck, target.id)
 	if title == nil {
 		return nil, .Unknown_Object
 	}
@@ -1363,6 +1363,11 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 }
 
 commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, geometry: bool, actor: Actor, format: Formatting = {}) -> Commit_Result {
+	if !geometry {
+		if _, sh, at := shape_of_text_field(deck, field); sh != nil {
+			return commit_shape_text(deck, sh, at, storage, format, actor)
+		}
+	}
 	owner, _ := field_by_id(deck, field.info.id)
 	if !geometry && owner != nil && len(storage) > 0 {
 		activating := (field == &owner.title && !owner.title_meta.present) ||
