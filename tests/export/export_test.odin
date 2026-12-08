@@ -808,3 +808,73 @@ locked_objects_round_trip_through_pptx :: proc(t: ^testing.T) {
 	testing.expect_value(t, locked_boxes, 1)
 	_ = free_shape
 }
+
+// Text inside rectangles and ellipses goes to PDF and PPTX, and comes back
+// from PPTX with its alignment, anchor, size and formatting.
+@(test)
+shape_text_exports_and_round_trips_through_pptx :: proc(t: ^testing.T) {
+	d, reopened: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Shapes", "End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	defer deck.destroy(&reopened)
+	s := deck.slide_by_id(&d, d.order[0])
+	actor := deck.Actor{author = 1, origin = .Human}
+	plain_pdf, _ := exporter.export_pdf_bytes(&d)
+	defer delete(plain_pdf)
+
+	ellipse, _ := deck.insert_shape(&d, s.id, {kind = .Ellipse, rect = {600_000, 1_800_000, 3_000_000, 1_600_000},
+		fill = deck.color_from_rgba({20, 40, 90, 255}), outline = deck.color_from_rgba({0, 0, 0, 255}), outline_width = 12_700}, actor)
+	rect, _ := deck.insert_shape(&d, s.id, {kind = .Rectangle, rect = {4_400_000, 1_800_000, 3_000_000, 1_600_000},
+		fill = deck.color_from_rgba({250, 250, 240, 255})}, actor)
+	target :: proc(d: ^deck.Deck, id: dagda.Object_Id) -> dagda.Action_Target {
+		_, sh, _ := deck.find_shape(d, id)
+		return {id = id, base_revision = sh.revision}
+	}
+	testing.expect(t, deck.commit(&d, target(&d, ellipse), "Grow <fast>\nsecond", actor).changed)
+	testing.expect(t, deck.edit_format(&d, target(&d, ellipse), {start = 0, end = 4, bit = deck.BOLD, enabled = true}, actor).changed)
+	testing.expect(t, deck.edit_format(&d, target(&d, ellipse), {start = 12, end = 12, align = .Left}, actor).changed)
+	testing.expect(t, deck.set_shape_text_valign(&d, target(&d, ellipse), .Bottom, actor).changed)
+	testing.expect(t, deck.set_shape_text_size(&d, target(&d, ellipse), 24, actor).changed)
+	testing.expect(t, deck.commit(&d, target(&d, rect), "Plain", actor).changed)
+
+	pdf, pdf_err := exporter.export_pdf_bytes(&d)
+	defer delete(pdf)
+	testing.expect_value(t, pdf_err, exporter.Error.None)
+	testing.expect(t, len(pdf) > len(plain_pdf))
+
+	pptx, e := exporter.export_pptx_bytes(&d)
+	defer delete(pptx)
+	if !testing.expect_value(t, e, exporter.Error.None) { return }
+	raw := string(pptx)
+	for want in ([]string{`anchor="b"`, `anchor="ctr"`, `<a:t>Grow</a:t>`, `&lt;fast&gt;`, `<a:pPr algn="l"/>`, `sz="2400"`, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`}) {
+		testing.expectf(t, strings.contains(raw, want), "PPTX missing %q", want)
+	}
+	if !testing.expect(t, exporter.import_pptx(&reopened, pptx)) { return }
+	back := deck.slide_by_id(&reopened, reopened.order[0])
+	found := 0
+	for &sh in back.shapes {
+		if sh.kind == .Ellipse {
+			found += 1
+			testing.expect(t, sh.has_text)
+			testing.expect_value(t, string(sh.text.text), "Grow <fast>\nsecond")
+			testing.expect_value(t, deck.shape_paragraph_align(sh.text.format, 0), dagda.Label_H_Align.Center)
+			testing.expect_value(t, deck.shape_paragraph_align(sh.text.format, 1), dagda.Label_H_Align.Left)
+			testing.expect_value(t, deck.style_at(sh.text.format, 0), deck.BOLD)
+			testing.expect_value(t, sh.text.body_props.valign, deck.Text_V_Align.Bottom)
+			testing.expect_value(t, deck.shape_text_points(&sh), u16(24))
+		} else if sh.kind == .Rectangle {
+			found += 1
+			testing.expect_value(t, string(sh.text.text), "Plain")
+			testing.expect_value(t, sh.text.body_props, deck.Text_Body_Props{})
+			testing.expect(t, deck.format_is_empty(sh.text.format))
+		}
+	}
+	testing.expect_value(t, found, 2)
+	// What was imported saves and reloads.
+	saved, serr := deck.save(&reopened)
+	defer delete(saved)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	again: deck.Deck
+	defer deck.destroy(&again)
+	testing.expect_value(t, deck.load(&again, saved), deck.Codec_Error.None)
+}

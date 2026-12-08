@@ -341,6 +341,23 @@ write_shape_nv :: proc(b: ^strings.Builder, locked: bool) {
 	}
 }
 
+// Text inside a rectangle or ellipse: wrapped in the shape less its insets,
+// anchored top, middle or bottom, centred unless a paragraph says otherwise,
+// in the colour that contrasts with the fill unless a run sets one.
+@(private = "file")
+write_shape_text :: proc(b: ^strings.Builder, d: ^deck.Deck, slide: ^deck.Slide, shape: deck.Shape) {
+	if !shape.has_text || len(shape.text.text) == 0 { return }
+	sh := shape
+	field := deck.shape_text_field(&sh)
+	if field == nil { return }
+	body := deck.shape_text_body(d, slide, &sh)
+	anchors := [deck.Text_V_Align]string{.Inherit = "ctr", .Top = "t", .Middle = "ctr", .Bottom = "b"}
+	fmt.sbprintf(b, `<p:txBody><a:bodyPr wrap="square" lIns="%d" tIns="%d" rIns="%d" bIns="%d" anchor="%s" rtlCol="0"/>`,
+		body.insets[0], body.insets[1], body.insets[2], body.insets[3], anchors[body.valign])
+	write_field_paragraphs(b, field, int(deck.shape_text_points(&sh)) * 100, deck.shape_text_color(d, slide, &sh), &d.fonts)
+	strings.write_string(b, `</p:txBody>`)
+}
+
 @(private = "file")
 write_slide_shapes :: proc(
 	d: ^deck.Deck,
@@ -367,7 +384,9 @@ write_slide_shapes :: proc(
 				strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`)
 			}
 			write_shape_fill_and_line(b, d, slide, sh, true)
-			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+			strings.write_string(b, `</p:spPr>`)
+			write_shape_text(b, d, slide, sh)
+			strings.write_string(b, `</p:sp>` + "\n")
 		case .Ellipse:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Ellipse %d"/>`, sp_id, i + 1)
 			write_shape_nv(b, sh.locked)
@@ -375,7 +394,9 @@ write_slide_shapes :: proc(
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
 			strings.write_string(b, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`)
 			write_shape_fill_and_line(b, d, slide, sh, true)
-			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+			strings.write_string(b, `</p:spPr>`)
+			write_shape_text(b, d, slide, sh)
+			strings.write_string(b, `</p:sp>` + "\n")
 		case .Line:
 			sx := sh.line_ends & 1
 			sy := (sh.line_ends >> 1) & 1
@@ -653,7 +674,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 	for {
 		end := start
 		for end<len(text) && text[end]!='\n' && text[end]!='\r' { end+=1 }
-		align := deck.alignment_at(field.format,paragraph)
+		align := deck.is_shape_text(field) ? deck.shape_paragraph_align(field.format,paragraph) : deck.alignment_at(field.format,paragraph)
 		aligns := [dagda.Label_H_Align]string{.Left="l",.Center="ctr",.Right="r"}
 		fmt.sbprintf(b,`<a:p><a:pPr algn="%s"`,aligns[align])
 		at := start

@@ -93,7 +93,14 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 	return style,true
 }
 
-import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
+// Shape text is centred unless a paragraph says otherwise, so for a shape
+// every paragraph that is not centred records its alignment.
+import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table, shape := false) -> bool {
+	record :: proc(f: ^deck.Field, paragraph: int, alignment: dagda.Label_H_Align, shape: bool) -> bool {
+		if !shape { return alignment == .Left || deck.add_alignment(&f.format, paragraph, alignment) }
+		if alignment == .Center { return true }
+		return deck.add_paragraph_style(&f.format, paragraph, {mask = deck.PARA_ALIGN, align = deck.label_to_para_align(alignment)})
+	}
 	text := strings.builder_make(allocator = alloc)
 	defer strings.builder_destroy(&text)
 	f.format.runs.allocator, f.format.aligns.allocator, f.format.paragraphs.allocator = alloc, alloc, alloc
@@ -115,12 +122,13 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 		if paragraph > 0 { strings.write_byte(&text, '\n') }
 		alignment := dagda.Label_H_Align.Left
 		default_style: deck.Character
-		if prop, has := xml_child(d, p, "pPr"); has {
+		prop, has_prop := xml_child(d, p, "pPr")
+		if has_prop {
 			key := xml_attr(d, prop, "algn")
-			if key == "ctr" || key == "r" {
-				alignment = key == "ctr" ? .Center : .Right
-				if !deck.add_alignment(&f.format, paragraph, alignment) { return false }
-			}
+			if key == "ctr" || key == "r" { alignment = key == "ctr" ? .Center : .Right }
+		}
+		if !record(f, paragraph, alignment, shape) { return false }
+		if has_prop {
 			if _, bullet := xml_child(d, prop, "buChar"); bullet {
 				level, _ := strconv.parse_int(xml_attr(d, prop, "lvl"))
 				for _ in 0..<clamp(level, 0, 8) { strings.write_string(&text, "  ") }
@@ -135,9 +143,7 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			if kind == "br" {
 				strings.write_byte(&text, '\n')
 				paragraph += 1
-				if alignment != .Left {
-					if !deck.add_alignment(&f.format, paragraph, alignment) { return false }
-				}
+				if !record(f, paragraph, alignment, shape) { return false }
 				continue
 			}
 			if kind != "r" && kind != "fld" { continue }
@@ -206,6 +212,43 @@ shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
 	return {u8(c>>16),u8(c>>8),u8(c),alpha}
 }
 
+// Text inside a rectangle or ellipse: its words, formatting, default size,
+// anchor and insets. It owns the returned text and formatting.
+import_shape_text :: proc(doc: ^xml.Document, tx: xml.Element_ID, d: ^deck.Deck) -> (text: deck.Shape_Text, ok: bool) {
+	field: deck.Field
+	if !import_text_body(doc, tx, &field, context.allocator, &d.fonts, shape = true) {
+		delete(field.text)
+		deck.free_format(field.format)
+		return {}, false
+	}
+	text.text, text.format = field.text, field.format
+	if ls, yes := xml_child(doc, tx, "lstStyle"); yes {
+		if lvl, yes := xml_child(doc, ls, "lvl1pPr"); yes {
+			if pr, yes := xml_child(doc, lvl, "defRPr"); yes {
+				if v, yes := strconv.parse_int(xml_attr(doc, pr, "sz")); yes {
+					points := clamp(v / 100, 1, 400)
+					if points != deck.SHAPE_TEXT_POINTS { text.default_size = u16(points) * 100 }
+				}
+			}
+		}
+	}
+	if pr, yes := xml_child(doc, tx, "bodyPr"); yes {
+		switch xml_attr(doc, pr, "anchor") {
+		case "t": text.body_props.valign = .Top
+		case "b": text.body_props.valign = .Bottom
+		}
+		insets := deck.DEFAULT_TEXT_INSETS
+		for name, i in ([4]string{"lIns", "tIns", "rIns", "bIns"}) {
+			token := xml_attr(doc, pr, name)
+			if token == "" { continue }
+			v, valid := strconv.parse_int(token)
+			if valid && v >= 0 && v <= int(max(i32)) { insets[i] = i32(v) }
+		}
+		if insets != deck.DEFAULT_TEXT_INSETS { text.body_props.has_insets, text.body_props.insets = true, insets }
+	}
+	return text, true
+}
+
 // An object whose locks forbid moving or resizing it is imported locked.
 pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) -> bool {
 	locks, found := xml_child(doc, nonvisual, tag)
@@ -250,6 +293,21 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 		w,valid:=strconv.parse_int(xml_attr(doc,ln,"w"))
 		if valid && w>=0 && w<=int(max(i32)) { sh.outline_width=i32(w) }
 		else if outline_c.a>0 { sh.outline_width=12700 }
+	}
+	if tx, has_text := xml_child(doc, id, "txBody"); has_text && deck.shape_takes_text(sh.kind) {
+		text, ok := import_shape_text(doc, tx, d)
+		if !ok { return false }
+		sh.text = text
+		sh.has_text = len(text.text) > 0
+		if !sh.has_text {
+			delete(text.text)
+			deck.free_format(text.format)
+			sh.text = {}
+		}
+	}
+	defer if sh.has_text {
+		delete(sh.text.text)
+		deck.free_format(sh.text.format)
 	}
 	shape_id,e:=deck.insert_shape(d,s.id,sh,{})
 	if e==.None && locked {

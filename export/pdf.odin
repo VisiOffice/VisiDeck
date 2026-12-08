@@ -747,9 +747,11 @@ line_points :: proc(field:^deck.Field,line:string,base:f32) -> f32 {
 }
 
 emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "") {
-	if len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,fonts,active,line,x,y,pt,prefix); return }
+	shape := deck.is_shape_text(f)
+	if !shape && len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,fonts,active,line,x,y,pt,prefix); return }
 	start := len(line)>0 ? int(uintptr(raw_data(line))-uintptr(raw_data(f.text))) : 0
-	a := deck.alignment_at(f.format,deck.paragraph_at(string(f.text),start))
+	paragraph := deck.paragraph_at(string(f.text),start)
+	a := shape ? deck.shape_paragraph_align(f.format,paragraph) : deck.alignment_at(f.format,paragraph)
 	prefix_w := measure_text_pt(fonts,prefix,pt)
 	advance:f32
 	for at:=0;at<len(line); {
@@ -1047,6 +1049,42 @@ emit_pdf_shapes :: proc(
 	}
 }
 
+// Text inside a rectangle or ellipse, wrapped in its text area (the shape, or
+// for an ellipse its largest inner rectangle, less the insets), clipped to it,
+// and placed at the top, middle or bottom.
+@(private = "file")
+emit_pdf_shape_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builder, fonts: []Loaded_Font, active_fonts: []Active_Font, ascent: f32, sh: ^deck.Shape) {
+	if !sh.has_text || len(sh.text.text) == 0 { return }
+	field := deck.shape_text_field(sh)
+	if field == nil { return }
+	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	r := deck.slide_bounds(deck.shape_text_rect(d, slide, sh, sh.rect), page)
+	if !(r.width > 0 && r.height > 0) { return }
+	size := f32(deck.shape_text_points(sh))
+	color := deck.shape_text_color(d, slide, sh)
+	lines: [dynamic]string
+	defer delete(lines)
+	wrap_text(fonts, string(field.text), size, r.width, &lines, field)
+	block: f32
+	for line in lines { block += line_points(field, line, size) * 1.2 }
+	top := PAGE_HEIGHT - r.y
+	switch deck.shape_text_body(d, slide, sh).valign {
+	case .Top, .Inherit:
+	case .Middle: top -= max(0, (r.height - block) * 0.5)
+	case .Bottom: top -= max(0, r.height - block)
+	}
+	fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
+	write_pdf_color(cb, color)
+	for line in lines {
+		height := line_points(field, line, size)
+		y := top - height * ascent
+		if y < PAGE_HEIGHT - r.y - r.height { break }
+		emit_field_line(cb, fonts, active_fonts, field, line, r.x, y, size, r.width, color)
+		top -= height * 1.2
+	}
+	strings.write_string(cb, "Q\n")
+}
+
 @(private = "file")
 write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
 	fmt.sbprintf(cb, "%.5f %.5f %.5f rg\n", f32(color.r)/255, f32(color.g)/255, f32(color.b)/255)
@@ -1151,7 +1189,11 @@ emit_slide_stream :: proc(
 				strings.write_string(cb, "Q\n")
 			} else {
 				for sh, j in shapes {
-					if sh.id == id { emit_pdf_shapes(d, slide, cb, shapes[j: j+1], pdf_images, alpha_states); break }
+					if sh.id == id {
+						emit_pdf_shapes(d, slide, cb, shapes[j: j+1], pdf_images, alpha_states)
+						emit_pdf_shape_text(d, slide, cb, fonts, active_fonts, primary_ascent_ratio, &shapes[j])
+						break
+					}
 				}
 			}
 		}
@@ -1242,6 +1284,11 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		collect_body(fonts[:], per_font_runes[:], &unmapped_runes, &slide.body)
 		for &box in slide.boxes {
 			if box.live { collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(box.field.text), &box.field) }
+		}
+		for &sh in slide.shapes {
+			if sh.has_text && deck.shape_takes_text(sh.kind) {
+				collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(sh.text.text), deck.shape_text_field(&sh))
+			}
 		}
 		if include_notes {
 			collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(slide.notes.text), &slide.notes)
