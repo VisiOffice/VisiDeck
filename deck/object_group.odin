@@ -103,6 +103,16 @@ group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: A
 }
 
 group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
+	if g.slide == 0 {
+		for item, i in g.items {
+			for earlier in g.items[:i] { if earlier.id == item.id { return .Invalid_Position } }
+			if item.kind != .Paint { return .Invalid_Position }
+			owner, f := field_by_id(d, item.id)
+			if owner == nil || f == nil { return .Unknown_Object }
+			if field_hash(f) != item.hash { return .Stale_Revision }
+		}
+		return .None
+	}
 	s := slide_by_id(d, g.slide)
 	if s == nil { return .Unknown_Slide }
 	add, shapes, boxes := 0, 0, 0
