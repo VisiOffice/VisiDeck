@@ -556,9 +556,9 @@ caret, the command is disabled and the command palette explains why.
   typing filters immediately and **Enter** inserts the selected match. **Tab**
   steps through the category bar (**Left**/**Right** arrows), the symbol grid
   (**Left**/**Right**/**Up**/**Down**/**Home**/**End**/**Page Up**/**Page Down**,
-  **Enter** to insert), **Insert**, and **Cancel**. **Escape** from the search
-  field, any button or the grid closes the picker without changing the deck and
-  restores the previous text selection.
+  **Enter** to insert), **Insert**, and **Cancel**. **Escape** from anywhere in
+  the picker (including the search field) closes it without changing the deck
+  and restores the previous text field and selection.
 - **Insertion and undo.** Inserting replaces any selection at the caret,
   inherits the caret position's formatting (or pending typing style), and
   commits as one undo step (`Ctrl+Z`).

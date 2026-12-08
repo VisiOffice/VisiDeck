@@ -49,6 +49,7 @@
   {"keys": "space", "action": "navigate.advance"},
   {"keys": "escape", "action": "navigate.cancel"},
   {"keys": "escape", "action": "navigate.cancel", "context": "text"},
+  {"keys": "escape", "action": "navigate.cancel", "context": "symbol_search"},
   {"keys": "delete", "action": "selection.delete"},
   {"keys": "0", "action": "present.digit", "arg": "0"},
   {"keys": "1", "action": "present.digit", "arg": "1"},

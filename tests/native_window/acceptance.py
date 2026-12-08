@@ -10198,18 +10198,52 @@ def check_insert_symbol(binary: Path, client: Path, sock: Path, capture_dir: Pat
         w.key("ctrl+shift+z")
         await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→", "redo restored inserted symbol")
 
-        # 5. Reopen via Insert > Symbol… menu: Recently used appears first, Escape closes cleanly.
+        # 5. Reopen via Insert > Symbol… menu: Recently used appears first, and
+        #    Escape directly from the focused search field closes the picker without
+        #    changing the deck and restores the writer's field and selection.
+        #    First select the last character ("→") in the title so we can verify
+        #    selection restoration after Escape.
+        w.key("end")
+        w.key("shift+left")
+        w.settle()
+        rev_before_esc, _ = agent.status()
         open_menu(w, agent, "Insert")
         sym_item = next(el for el in open_items(agent) if el["role"] == "insert.symbol")
         assert sym_item["text"] == "Symbol…"
         w.click(*middle(sym_item))
         await_state(lambda: agent.any("symbol.panel"), "symbol picker opened from Insert menu")
+        assert focused_role() == "symbol.search", raw("focus")
         assert agent.any("symbol.recent_label"), "expected Recently used row"
         assert agent.one("symbol.preview_code")["text"] == "U+2192", "recent symbol selected first"
+        w.text("euro")
+        await_state(lambda: agent.one("symbol.preview_code")["text"] == "U+20AC", "search filtered to euro")
+        # An active IME preedit in the search field keeps first Escape; second Escape closes picker.
+        w.preedit("ka")
+        w.key("escape")
+        w.settle()
+        assert agent.any("symbol.panel"), "first Escape cancelled IME preedit without closing picker"
+        # Escape directly from the search box closes picker and restores title focus.
+        w.key("escape")
+        await_state(lambda: not agent.any("symbol.panel"), "Escape from search field closed picker")
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "Escape from search field restored title focus")
+        assert agent.status()[0] == rev_before_esc
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→"
+        # Verify the writer's selection ("→") was restored: typing replaces it, then undo restores it.
+        w.text("!")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results!", "restored selection replaced")
+        w.key("ctrl+z")
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→", "undo restored arrow")
+
+        # Also verify Escape from a non-search button inside the picker still closes cleanly.
+        open_menu(w, agent, "Insert")
+        sym_item = next(el for el in open_items(agent) if el["role"] == "insert.symbol")
+        w.click(*middle(sym_item))
+        await_state(lambda: agent.any("symbol.panel"), "symbol picker reopened")
         w.key("tab")
         await_state(lambda: focused_role() == "symbol.category", "Tab moved off search field")
         w.key("escape")
-        await_state(lambda: not agent.any("symbol.panel"), "Escape closed picker")
+        await_state(lambda: not agent.any("symbol.panel"), "Escape from category closed picker")
+        await_state(lambda: focused_role() == HEADLINE_ROLE, "Escape from category restored title focus")
         assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results→"
 
         # 6. Insert a symbol outside Liberation Sans (∀) into the slide body directly from Search + Enter.

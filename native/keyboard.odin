@@ -330,7 +330,8 @@ keyboard_sync :: proc(w: ^Window) {
 	aux_sync(w,n,editor)
 	palette_sync_info(w)
 	mnemonics_sync(w)
-	for id, i in w.editable { k.contexts[i] = {id, "text"} }
+	sym_search := w.symbol.open ? symbol_id(w, SYMBOL_ID_SEARCH) : 0
+	for id, i in w.editable { k.contexts[i] = {id, (sym_search != 0 && id == sym_search) ? "symbol_search" : "text"} }
 	_, start, end := outline_page(w)
 	for i in 0..<OUTLINE_PAGE_SIZE {
 		id: dagda.Object_Id

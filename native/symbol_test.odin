@@ -261,9 +261,35 @@ test_symbol_keyboard_grid_navigation_and_cancel :: proc(t: ^testing.T) {
 	testing.expect(t, !w.symbol.open)
 	testing.expect_value(t, f.doc.revision, rev_before)
 
-	// Reopen, search by typing into Search field and pressing Return.
+	// Reopen: search field carries the "symbol_search" key context with a scoped
+	// Escape binding in DEFAULT_KEYMAP so Escape closes directly from the search box.
 	testing.expect(t, command_run(w, .Symbol, .Local))
-	testing.expect(t, window_commit(w, symbol_id(w, SYMBOL_ID_SEARCH), "rightwards arrow"))
+	_ = window_canvas(w)
+	search_id := symbol_id(w, SYMBOL_ID_SEARCH)
+	has_ctx := false
+	for ctx in w.keyboard.contexts {
+		if ctx.id == search_id && ctx.name == "symbol_search" {
+			has_ctx = true
+			break
+		}
+	}
+	testing.expect(t, has_ctx)
+	km: dagda.Keymap
+	kerr, kok := dagda.keymap_parse(&km, DEFAULT_KEYMAP, .App)
+	testing.expect(t, kok && kerr.message == "")
+	defer dagda.keymap_destroy(&km)
+	has_esc_bind := false
+	for b in km.bindings {
+		if b.action == "navigate.cancel" && b.key_context == "symbol_search" &&
+		   b.keys.count == 1 && b.keys.strokes[0].key == "escape" && b.keys.strokes[0].mods == {} {
+			has_esc_bind = true
+			break
+		}
+	}
+	testing.expect(t, has_esc_bind)
+
+	// Search by typing into Search field and pressing Return.
+	testing.expect(t, window_commit(w, search_id, "rightwards arrow"))
 	ch_found, ok_found := symbol_selected_rune(w)
 	testing.expect(t, ok_found)
 	testing.expect_value(t, ch_found, rune('→'))
