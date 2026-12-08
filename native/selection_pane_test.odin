@@ -117,7 +117,7 @@ test_selection_pane_toggle_layout_and_resize :: proc(t: ^testing.T) {
 	window_canvas(w)
 	closed_slide := w.chrome.slide_rect
 	testing.expect_value(t, w.chrome.selection_pane_rect.width, f32(0))
-	testing.expect_value(t, w.menus.checks[len(deck.Theme) + 1].checked, Maybe(bool)(false))
+	testing.expect_value(t, w.menus.checks[len(deck.Theme) + 2].checked, Maybe(bool)(false))
 
 	// Driver cannot toggle the user's window pane.
 	testing.expect(t, !command_run(w, .Toggle_Selection_Pane, .Driver))
@@ -129,7 +129,7 @@ test_selection_pane_toggle_layout_and_resize :: proc(t: ^testing.T) {
 	window_canvas(w)
 	open_slide := w.chrome.slide_rect
 	pane_rect := w.chrome.selection_pane_rect
-	testing.expect_value(t, w.menus.checks[len(deck.Theme) + 1].checked, Maybe(bool)(true))
+	testing.expect_value(t, w.menus.checks[len(deck.Theme) + 2].checked, Maybe(bool)(true))
 	testing.expect(t, pane_rect.width >= SELECTION_PANE_MIN_WIDTH)
 	testing.expect(t, open_slide.width < closed_slide.width)
 	testing.expect(t, open_slide.x + open_slide.width <= w.chrome.selection_pane_div_rect.x)
