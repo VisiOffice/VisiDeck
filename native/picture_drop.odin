@@ -248,7 +248,8 @@ paste_clipboard_picture :: proc(w: ^Window, actor: deck.Actor, ignore_text_focus
 
 window_paste :: proc(data: rawptr) -> bool {
 	w := (^Window)(data)
-	if object_clipboard_has_data(w) { return paste_selection(w) }
+	if slide_command_available(w, w.selected, .Paste) { return paste_slide_after(w, w.selected, .Local) }
+	if !w.sorter.active && object_clipboard_has_data(w) { return paste_selection(w) }
 	return paste_clipboard_picture(w, PERSON)
 }
 

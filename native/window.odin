@@ -237,9 +237,10 @@ ELEMENT_COUNT :: deck.MAX_LAYERS * BOX_DECORATIONS + 64 + THUMB_GRAPHICS + OUTLI
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
 Field :: struct {
-	title:    dagda.Object_Id,
-	headline: dagda.Object_Id,
-	row_ids:  [Slide_Command]dagda.Object_Id,
+	title:          dagda.Object_Id,
+	headline:       dagda.Object_Id,
+	row_ids:        [Slide_Command]dagda.Object_Id,
+	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
 }
 
 WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 11 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
@@ -360,6 +361,7 @@ Window :: struct {
 	position_buf: [32]u8,
 	debug_status_buf: [64]u8,
 	test_object_clipboard: Maybe([]u8),
+	test_slide_clipboard:  ^[dynamic]u8,
 }
 
 // Match the previous frame by title ID so a reorder keeps the headline
@@ -524,6 +526,9 @@ sync_view_ids :: proc(w: ^Window) {
 		for &id in field.row_ids {
 			keep(&id, &used)
 		}
+		for &id in field.row_layout_ids {
+			keep(&id, &used)
+		}
 	}
 	for id in view[:n] {
 		keep(id, &used)
@@ -531,6 +536,9 @@ sync_view_ids :: proc(w: ^Window) {
 	for &field in w.fields[:w.count] {
 		assign(&field.headline, &next, &used)
 		for &id in field.row_ids {
+			assign(&id, &next, &used)
+		}
+		for &id in field.row_layout_ids {
 			assign(&id, &next, &used)
 		}
 	}

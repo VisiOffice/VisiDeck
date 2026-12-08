@@ -157,7 +157,9 @@ TEXT_MENU_CHECKS_CAP :: 4 + TEXT_FONT_CHOICES + TEXT_SIZE_CHOICES + TEXT_COLOR_C
 SLIDE_MENU_ROW :: 2*OUTLINE_PAGE_SIZE
 TEXT_MENU_ROW :: 2*OUTLINE_PAGE_SIZE + 1
 OBJECT_MENU_ROW_START :: 2*OUTLINE_PAGE_SIZE + 2
-OBJECT_SUBMENU_BASE :: 2 + TEXT_SUBMENU_COUNT
+TEXT_SUBMENU_BASE :: 2
+ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
+OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
 Text_Menu_Action :: enum {
 	None,
@@ -234,9 +236,12 @@ Object_Menu_Slot :: struct {
 
 Object_Menus :: struct {
 	rows:            [OBJECT_MENU_ROW_START+deck.MAX_LAYERS]sdlhost.Context_Menu,
+	row_items:        [2*OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
+	row_layout_items: [2*OUTLINE_PAGE_SIZE][len(LAYOUT_PRESETS)]sdlhost.Menu_Item,
 	// Entry 0 holds Slide > Layout, entry 1 binds the slide context menu's Layout
-	// item to that same items slice, entries 2..4 hold the focused text field's
-	// Font/Size/Text Color submenus, and entries 5.. hold packed per-object submenus.
+	// item to that same items slice, TEXT_SUBMENU_BASE.. hold the focused text
+	// field's Font/Size/Text Color submenus, ROW_SUBMENU_BASE.. the per-row
+	// rail/sorter Layout submenus, and OBJECT_SUBMENU_BASE.. packed per-object submenus.
 	submenus:        [OBJECT_SUBMENU_BASE+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
 	slots:           [deck.MAX_LAYERS]Object_Menu_Slot,
 	slide_items:     [SLIDE_MENU_ITEMS]sdlhost.Menu_Item,
@@ -388,7 +393,7 @@ text_menu_sync :: proc(w: ^Window) {
 	objs.text_top_count = 0
 	objs.text_font_count = 0
 	for &op in objs.text_top_ops { op = .None }
-	for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
+	for &chk in w.menus.checks[TEXT_CHECKS_START:ROW_CHECK_BASE] { chk = {} }
 	if w.sorter.active || w.presenting || w.file.prompt != .None {
 		return
 	}
@@ -450,7 +455,7 @@ text_menu_sync :: proc(w: ^Window) {
 
 	chk_idx := TEXT_CHECKS_START
 	set_check :: proc(w: ^Window, idx: ^int, id: dagda.Object_Id, checked: bool) {
-		if id == 0 || idx^ >= len(w.menus.checks) { return }
+		if id == 0 || idx^ >= ROW_CHECK_BASE { return }
 		w.menus.checks[idx^] = {id = id, checked = checked}
 		idx^ += 1
 	}
@@ -496,9 +501,9 @@ text_menu_sync :: proc(w: ^Window) {
 		set_check(w, &chk_idx, objs.text_color_sub[i].info.id, is_cur)
 	}
 
-	objs.submenus[2] = {item_id = font_id, items = objs.text_font_sub[:font_count]}
-	objs.submenus[3] = {item_id = size_id, items = objs.text_size_sub[:]}
-	objs.submenus[4] = {item_id = color_id, items = objs.text_color_sub[:min(color_count, TEXT_COLOR_CHOICES)]}
+	objs.submenus[TEXT_SUBMENU_BASE + 0] = {item_id = font_id, items = objs.text_font_sub[:font_count]}
+	objs.submenus[TEXT_SUBMENU_BASE + 1] = {item_id = size_id, items = objs.text_size_sub[:]}
+	objs.submenus[TEXT_SUBMENU_BASE + 2] = {item_id = color_id, items = objs.text_color_sub[:min(color_count, TEXT_COLOR_CHOICES)]}
 	w.menus.rows[TEXT_MENU_ROW] = {target_id = target, items = objs.text_top[:objs.text_top_count]}
 }
 
@@ -557,21 +562,34 @@ text_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action
 }
 
 // Shift+F10 / Menu key resolution when keyboard focus has no context menu of its own:
-// on the slide canvas, open the single selected object's menu (border-selected, no caret),
-// otherwise clear any selection and open the empty-slide menu. Opt out in the sorter,
-// in Present, and whenever focus is not on the slide canvas (toolbar, outline, notes).
+// - in Slide Sorter (with no drag in progress), open the selected tile's menu;
+// - in the slide rail (after clicking or navigating thumbnails), open the selected thumbnail's menu;
+// - on the slide canvas, open the single selected object's menu (border-selected, no caret),
+//   otherwise clear any selection and open the empty-slide menu.
+// Opt out in Present, in dialogs/popovers, and whenever another control or text field has focus.
 window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, has_focus: bool) -> (dagda.Object_Id, bool) {
 	w := (^Window)(data)
 	_ = focused_id
-	if w == nil || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None ||
+	if w == nil || w.presenting || dialog_open(w) || w.choosing != .None ||
 	   w.appearance.panel != nil || w.chrome.layout_menu_open {
 		return 0, false
 	}
-	if has_focus || w.format.selection.active || w.thumbs.navigating {
+	if has_focus || w.format.selection.active {
 		return 0, false
 	}
 	s := deck.slide_by_id(w.doc, w.selected)
-	if s == nil || w.slide_id == 0 {
+	if s == nil {
+		return 0, false
+	}
+	if w.sorter.active {
+		if w.sorter.drag.slide != 0 { return 0, false }
+		return s.title.info.id, true
+	}
+	if w.thumbs.navigating {
+		if !w.chrome.rail_shown { return 0, false }
+		return s.title.info.id, true
+	}
+	if w.slide_id == 0 {
 		return 0, false
 	}
 	sel := selected_objects(w)
@@ -692,17 +710,19 @@ object_menu_set_item :: proc(item: ^sdlhost.Menu_Item, role, text: string, enabl
 object_menu_sync :: proc(w: ^Window) {
 	objs := w.menus.objects
 	objs.submenus[0] = w.slide_layout.submenus[0]
-	for &sub in objs.submenus[1:] { sub = {} }
+	objs.submenus[1] = {}
+	for &sub in objs.submenus[TEXT_SUBMENU_BASE:ROW_SUBMENU_BASE] { sub = {} }
+	for &sub in objs.submenus[OBJECT_SUBMENU_BASE:] { sub = {} }
 	if w.sorter.active || w.presenting {
 		objs.text_target, objs.text_field_id, objs.text_top_count, objs.text_font_count = 0, 0, 0, 0
-		for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
+		for &chk in w.menus.checks[TEXT_CHECKS_START:ROW_CHECK_BASE] { chk = {} }
 		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
 		return
 	}
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil {
 		objs.text_target, objs.text_field_id, objs.text_top_count, objs.text_font_count = 0, 0, 0, 0
-		for &chk in w.menus.checks[TEXT_CHECKS_START:] { chk = {} }
+		for &chk in w.menus.checks[TEXT_CHECKS_START:ROW_CHECK_BASE] { chk = {} }
 		for &slot in objs.slots { slot.owner_id, slot.top_count = 0, 0 }
 		return
 	}

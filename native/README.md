@@ -26,9 +26,12 @@ until it has checked and written its recovery copy.
   between menus; Enter runs the item; Escape closes the menu. A click on the
   title again, or anywhere else, closes it. However a menu closes, the
   keyboard is back where it was, with the caret and any composition.
-- Right-click an outline row, or press Shift+F10 while its slide number has
-  keyboard focus, for Duplicate Slide, Move Up, Move Down and Delete Slide.
-  Opening the menu leaves the current slide selected.
+- Right-click a rail thumbnail or Slide Sorter tile, or press Shift+F10 (or
+  Menu) on a focused thumbnail/tile or slide number, for Cut, Copy, Paste, New
+  Slide, Duplicate Slide, Delete Slide, Layout ▸, Reset Slide, Move Up, Move
+  Down, and Present from This Slide. Opening the menu leaves the current slide
+  selected; choosing an item locally selects the right-clicked slide first and
+  acts on it.
 - Add Slide, on the toolbar and in the Slide menu, appends a slide titled
   "Untitled slide". It is selected, so its headline is on the slide to click
   and type in. A deck holds 200 slides. At 200 the toolbar's control
@@ -36,12 +39,11 @@ until it has checked and written its recovery copy.
 - Slide > Duplicate inserts a copy of the selected slide right after it, with
   the same title and body. The copy is selected. It is a slide of its own:
   editing either one leaves the other alone. In a full deck it does nothing.
-- Slide > Move Up and Move Down move the selected slide one place. On a row's
-  menu they move that row's slide, and the selection stays.
+- Slide > Move Up and Move Down move the selected slide one place. On a rail or
+  sorter context menu they select that slide first and move it one place.
 - Slide > Delete Slide removes the selection. The next slide is selected,
-  or the previous slide at the end. Deleting another row leaves the caret
-  in the current headline. Ctrl+Z restores and selects the deleted slide.
-  Both Delete Slide items are disabled on the last remaining slide.
+  or the previous slide at the end. Ctrl+Z restores and selects the deleted
+  slide. Delete Slide (and slide Cut) are disabled on the last remaining slide.
 - File holds New, Open, Save and Save As, and Edit holds Undo and Redo.
   New starts a fresh untitled deck. Open shows the platform file picker
   filtered to VisiDeck documents. The File menu also lists recent paths.
@@ -165,8 +167,8 @@ anything to undo.
 | File | Save | `deck.save` | the deck has a file |
 | File | Save As | `deck.save_as` | the window can save and has a file chooser |
 | Edit | Undo | `deck.undo` | the history has an entry |
-| Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text |
-| Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or a slide can accept a clipboard picture |
+| Edit | Cut / Copy | `edit.cut` / `edit.copy` | the focused field has selected text, a slide object is selected, or a slide is targeted in the rail or Slide Sorter |
+| Edit | Paste | `edit.paste` | the focused field can paste clipboard text, or the clipboard holds VisiDeck slides, objects, or a picture |
 | Edit | Paste as Plain Text | `edit.paste_plain` | a text field is focused, not composing, and the clipboard holds text |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
@@ -203,26 +205,48 @@ A driver's activation runs the command and nothing else: it does not open,
 close or move the person's menu, and it cannot hide the toolbar or start,
 move or end a presentation, which are the person's view and not the deck.
 
-### Row menus
+### Rail and Slide Sorter menus
 
-Every outline row has a menu: Duplicate Slide, Move Up, Move Down and Delete Slide (roles
-`outline.duplicate_slide`, `outline.move_up`, `outline.move_down`, `outline.delete_slide`), acting on
-that row's slide. The window binds menus to the visible thumbnails and slide numbers.
-The thumbnail targets the slide's title ID and its commands keep their IDs
-across reordering and paging. Dagda closes a popup if its row leaves the page.
+Every visible slide thumbnail in the side rail and every tile in the Slide
+Sorter share the same context menu: **Cut**, **Copy**, **Paste**, **New Slide**,
+**Duplicate Slide**, **Delete Slide**, **Layout ▸** (Title Slide, Title and
+Content, Section Header, Blank, with the slide's current preset checked),
+**Reset Slide**, **Move Up**, **Move Down**, and **Present from This Slide**
+(roles `outline.cut_slide`, `outline.copy_slide`, `outline.paste_slide`,
+`outline.new_slide`, `outline.duplicate_slide`, `outline.delete_slide`,
+`outline.layout_menu`, `outline.reset_slide`, `outline.move_up`,
+`outline.move_down`, `outline.present`, with `thumbnail.*` aliases on each
+slide number button). The window binds menus to the visible thumbnails/tiles
+and slide numbers; the thumbnail/tile targets the slide's title ID and its
+commands and Layout submenu items keep their IDs across reordering and paging.
+Dagda closes a popup if its slide leaves the page.
+
+Opening the menu (by right-click, or by Shift+F10 / Menu key on a focused slide
+number, rail thumbnail, or sorter tile) leaves the current slide and any text
+editing session untouched. Choosing an item locally selects that slide first
+and acts on it; a driver's activation acts on that slide without moving the
+person's selection (unless the selected slide itself is deleted or cut).
 
 | Item | One activation | Available |
 | --- | --- | --- |
-| Duplicate Slide | a copy right after the row's slide; the person's activation selects it, a driver's does not | fewer than 200 slides |
-| Delete Slide | removes this row's slide | more than one slide |
-| Move Up | the row's slide one place earlier; the selection stays | not the first slide |
-| Move Down | the row's slide one place later; the selection stays | not the last slide |
+| Cut | copies the whole slide (`application/x-visideck-slide`, format v9) and deletes it in one undo step | more than one slide |
+| Copy | copies the whole slide (text, formatting, notes, layout, objects, pictures) to the system clipboard for pasting in this or another VisiDeck window | always while editing |
+| Paste | inserts the clipboard slide right after this slide in one undo step; local activation selects it | slide on clipboard and fewer than 200 slides |
+| New Slide | inserts a new slide right after this slide in one undo step; local activation selects it | fewer than 200 slides |
+| Duplicate Slide | inserts a copy right after this slide in one undo step; local activation selects it | fewer than 200 slides |
+| Delete Slide | removes this slide in one undo step | more than one slide |
+| Layout ▸ | applies the chosen layout preset to this slide in one undo step | no modal prompt or file dialog |
+| Reset Slide | restores this slide's title and body geometry to its preset in one undo step | no modal prompt or file dialog |
+| Move Up | moves this slide one place earlier in one undo step | not the first slide |
+| Move Down | moves this slide one place later in one undo step | not the last slide |
+| Present from This Slide | starts Present mode on this slide (local activation only) | at least one slide |
 
-They use the same deck operations and actors as the Slide menu. Add Slide
-appends, so it is on the toolbar and in the Slide menu and not here. Twelve
-rows share each of these roles, as they share the title role. A driver that
-means a particular slide selects nothing: it uses the Slide menu's commands,
-which act on the selected slide.
+Items whose action has a keyboard shortcut (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`,
+`Ctrl+M`, `Ctrl+D`, `Shift+F5`) display it via Dagda's `action_controls`, and
+the same commands are reachable from the keyboard and the command palette.
+Unavailable commands stay visible in disabled form. Twelve visible slots share
+each role, as they share the title role; a driver acting on the selected slide
+uses the Slide menu's commands.
 
 Add Slide, as a toolbar button or a menu item (role `deck.add_slide`), is
 reached by a click, Enter or Space with the keyboard on it, and an agent's
@@ -542,8 +566,9 @@ and every deck-changing command runs in one undo step from either local input
 or a driver. With keyboard focus on the slide canvas, **Shift+F10** or the
 **Menu** key opens the selected object's context menu when a single object is
 border-selected (no text caret), and otherwise clears any selection and opens
-this slide menu; in the Slide Sorter, in Present, and when focus is on the
-toolbar, outline or speaker notes, those keys keep their existing behaviour.
+this slide menu; on a rail thumbnail or Slide Sorter tile they open that
+slide's context menu; in Present and when focus is on the toolbar or speaker
+notes, those keys keep their existing behaviour.
 
 Titles, bodies, independent text boxes and notes use Dagda's spelling checker.
 Right-click a marked word, or press Shift+F10 with the caret in it, to choose

@@ -94,8 +94,9 @@ Keyboard :: struct {
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
 	contexts: [3+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
-	canvas_active: bool,
-	tab_claimed: bool,
+	canvas_active:      bool,
+	tab_claimed:        bool,
+	slide_clip_claimed: bool,
 }
 
 user_keymap_file :: proc() -> string {
@@ -137,7 +138,8 @@ window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool 
 	if change.entered {
 		w.keyboard.canvas_active = false
 	}
-	return canvas_tab_active(w) != w.keyboard.tab_claimed
+	_, slide_clip := slide_clipboard_context(w)
+	return canvas_tab_active(w) != w.keyboard.tab_claimed || slide_clip != w.keyboard.slide_clip_claimed
 }
 
 keyboard_sync :: proc(w: ^Window) {
@@ -145,6 +147,7 @@ keyboard_sync :: proc(w: ^Window) {
 	editor := !w.presenting && w.file.prompt == .None && w.help.dialog == .None && w.choosing == .None
 	tab_active := canvas_tab_active(w)
 	k.tab_claimed = tab_active
+	_, k.slide_clip_claimed = slide_clipboard_context(w)
 	for cmd in Command {
 		i := int(cmd)
 		name := action_name(cmd)
@@ -494,7 +497,7 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 	case .Redo:
 		return "Nothing to redo"
 	case .Cut, .Copy:
-		return "Select text or an object first"
+		return "Select text, an object, or a slide first"
 	case .Paste:
 		return "Clipboard is empty"
 	case .Paste_Plain:

@@ -181,46 +181,95 @@ SHOW_TOOLBAR_LABEL :: "Show Toolbar"
 // The toolbar sits directly beneath it in the window's column layout.
 MENU_BAR_HEIGHT :: sdlhost.MENU_BAR_HEIGHT
 
-// The commands on an outline row's context menu, in its order. They act
-// on that row's slide, which need not be the selected one.
+// The commands on a rail thumbnail's or Slide Sorter tile's context menu, in
+// its order. Each item acts on that row's/tile's slide, selecting it first on
+// local activation.
 Slide_Command :: enum {
+	Cut,
+	Copy,
+	Paste,
+	New_Slide,
 	Duplicate,
+	Delete,
+	Layout,
+	Reset,
 	Move_Up,
 	Move_Down,
-	Delete,
+	Present,
 }
 
 SLIDE_COMMAND_LABELS :: [Slide_Command]string {
+	.Cut       = "Cut",
+	.Copy      = "Copy",
+	.Paste     = "Paste",
+	.New_Slide = "New Slide",
 	.Duplicate = "Duplicate Slide",
+	.Delete    = DELETE_LABEL,
+	.Layout    = "Layout",
+	.Reset     = "Reset Slide",
 	.Move_Up   = MOVE_UP_LABEL,
 	.Move_Down = MOVE_DOWN_LABEL,
-	.Delete    = DELETE_LABEL,
+	.Present   = "Present from This Slide",
 }
 
-// Every visible row has these four items. Rows share each role,
-// as they share the title role; a driver acting on a particular slide
-// uses the Slide menu's commands, which act on the selected one.
+// Every visible row/tile has these items. Rows share each role, as they share
+// the title role; a driver acting on the selected slide uses the Slide menu.
 SLIDE_COMMAND_ROLES :: [Slide_Command]string {
+	.Cut       = "outline.cut_slide",
+	.Copy      = "outline.copy_slide",
+	.Paste     = "outline.paste_slide",
+	.New_Slide = "outline.new_slide",
 	.Duplicate = "outline.duplicate_slide",
+	.Delete    = "outline.delete_slide",
+	.Layout    = "outline.layout_menu",
+	.Reset     = "outline.reset_slide",
 	.Move_Up   = "outline.move_up",
 	.Move_Down = "outline.move_down",
-	.Delete    = "outline.delete_slide",
+	.Present   = "outline.present",
+}
+
+THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
+	.Cut       = "thumbnail.cut_slide",
+	.Copy      = "thumbnail.copy_slide",
+	.Paste     = "thumbnail.paste_slide",
+	.New_Slide = "thumbnail.new_slide",
+	.Duplicate = "thumbnail.duplicate_slide",
+	.Delete    = "thumbnail.delete_slide",
+	.Layout    = "thumbnail.layout_menu",
+	.Reset     = "thumbnail.reset_slide",
+	.Move_Up   = "thumbnail.move_up",
+	.Move_Down = "thumbnail.move_down",
+	.Present   = "thumbnail.present",
+}
+
+ROW_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
+	"outline.layout.title_slide",
+	"outline.layout.title_content",
+	"outline.layout.section_header",
+	"outline.layout.blank",
+}
+
+THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
+	"thumbnail.layout.title_slide",
+	"thumbnail.layout.title_content",
+	"thumbnail.layout.section_header",
+	"thumbnail.layout.blank",
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
 TEXT_CHECKS_START :: len(deck.Theme) + 1 + len(LAYOUT_PRESETS)
+ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 
-// The host borrows these arrays for the run. Only visible rows have a
+// The host borrows these arrays for the run. Only visible rows/tiles have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	clipboard_ids: [4]dagda.Object_Id,
-	checks: [TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP]dagda.Menu_Check,
-	bar:        [len(Menu)]sdlhost.Menu,
-	bar_items:  [len(Command)]sdlhost.Menu_Item,
-	file_items: [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
-	rows: []sdlhost.Context_Menu,
-	objects: ^Object_Menus,
-	row_items:  [2*OUTLINE_PAGE_SIZE][len(Slide_Command)]sdlhost.Menu_Item,
+	checks:        [ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)]dagda.Menu_Check,
+	bar:           [len(Menu)]sdlhost.Menu,
+	bar_items:     [len(Command)]sdlhost.Menu_Item,
+	file_items:    [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
+	rows:          []sdlhost.Context_Menu,
+	objects:       ^Object_Menus,
 }
 
 // command_id is where the window keeps the ID of a command's menu item.
@@ -298,7 +347,19 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		state := sdlhost.current_text_command_state()
 		if !state.has_field {
 			if command == .Paste_Plain { return false }
-			if command == .Paste { return object_clipboard_has_data(w) || clipboard_picture_type(w) != "" }
+			if slide, ok := slide_clipboard_context(w); ok {
+				if command == .Cut { return slide_command_available(w, slide, .Cut) }
+				if command == .Copy { return slide_command_available(w, slide, .Copy) }
+				if command == .Paste {
+					if slide_command_available(w, slide, .Paste) { return true }
+					return clipboard_picture_type(w) != ""
+				}
+			}
+			if command == .Paste {
+				return (!w.sorter.active && object_clipboard_has_data(w)) ||
+				       slide_command_available(w, w.selected, .Paste) ||
+				       clipboard_picture_type(w) != ""
+			}
 			if w.box.selected != 0 { return command == .Copy || len(selected_objects(w)) > 1 || layer_command_available(w, w.box.selected, .Shape_Delete) }
 		}
 		return state.has_field && !state.composing && (command == .Paste || command == .Paste_Plain ? state.has_clipboard : state.has_selection)
@@ -314,7 +375,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back, .Fill_Slide:
 		if command == .Shape_Delete && w.box.multi.count > 1 { return true }
 		return layer_command_available(w, active_box(w), command)
-	case .Layout: return !w.sorter.active && w.file.prompt == .None && w.choosing == .None
+	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
@@ -351,6 +412,39 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	return false
 }
 
+focused_thumbnail_slide :: proc(w: ^Window) -> (deck.Slide_Id, bool) {
+	path, focused := sdlhost.current_focus_path()
+	if !focused || path.count == 0 || path.entries[0].role != "thumbnail.number" {
+		return 0, false
+	}
+	if s, f := deck.field_by_id(w.doc, path.entries[0].id ~ w.thumbs.mask); f != nil && f == &s.notes {
+		return s.id, true
+	}
+	return 0, false
+}
+
+// slide_clipboard_context reports whether Edit > Cut/Copy/Paste and Ctrl+X/C/V
+// currently target a slide (Slide Sorter, a focused thumbnail number, or an
+// active thumbnail-rail navigation state).
+slide_clipboard_context :: proc(w: ^Window) -> (deck.Slide_Id, bool) {
+	if w.presenting || w.file.prompt != .None {
+		return 0, false
+	}
+	if slide, ok := focused_thumbnail_slide(w); ok {
+		return slide, true
+	}
+	if _, focused := sdlhost.current_focus_path(); focused {
+		return 0, false
+	}
+	if w.sorter.active {
+		return w.selected, w.selected != 0 && deck.slide_by_id(w.doc, w.selected) != nil
+	}
+	if w.thumbs.navigating && w.box.selected == 0 && !sdlhost.current_text_command_state().has_field {
+		return w.selected, w.selected != 0 && deck.slide_by_id(w.doc, w.selected) != nil
+	}
+	return 0, false
+}
+
 // slide_command_available is when a command can act on a given slide,
 // from where that slide is now.
 slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command) -> bool {
@@ -359,14 +453,28 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 		return false
 	}
 	switch command {
+	case .Cut:
+		return w.file.prompt == .None && count > deck.MIN_SLIDES
+	case .Copy:
+		return w.file.prompt == .None
+	case .Paste:
+		return w.file.prompt == .None && slide_clipboard_has_data(w) && count < deck.MAX_SLIDES
+	case .New_Slide:
+		return count < deck.MAX_SLIDES
 	case .Duplicate:
 		return count < deck.MAX_SLIDES
+	case .Delete:
+		return count > deck.MIN_SLIDES
+	case .Layout:
+		return w.file.prompt == .None && w.choosing == .None
+	case .Reset:
+		return w.file.prompt == .None && w.choosing == .None
 	case .Move_Up:
 		return index > 0
 	case .Move_Down:
 		return index < count - 1
-	case .Delete:
-		return count > deck.MIN_SLIDES
+	case .Present:
+		return count > 0
 	}
 	return false
 }
@@ -473,17 +581,33 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Bullets, .Increase_Indent, .Decrease_Indent:
 		return list_command(w, command, action_actor(origin))
 	case .Cut:
-		if origin == .Local && !sdlhost.current_text_command_state().has_field && w.box.selected != 0 {
-			if !copy_selection(w) { return false }
-			return shape_command(w, .Shape_Delete, PERSON)
+		if !sdlhost.current_text_command_state().has_field {
+			if slide, ok := slide_clipboard_context(w); ok {
+				return row_menu_run(w, slide, .Cut, origin)
+			}
+			if origin == .Local && w.box.selected != 0 {
+				if !copy_selection(w) { return false }
+				return shape_command(w, .Shape_Delete, PERSON)
+			}
 		}
 		return sdlhost.invoke_text_command(.Cut)
 	case .Copy:
-		if origin == .Local && !sdlhost.current_text_command_state().has_field && w.box.selected != 0 { return copy_selection(w) }
+		if !sdlhost.current_text_command_state().has_field {
+			if slide, ok := slide_clipboard_context(w); ok {
+				return row_menu_run(w, slide, .Copy, origin)
+			}
+			if origin == .Local && w.box.selected != 0 { return copy_selection(w) }
+		}
 		return sdlhost.invoke_text_command(.Copy)
 	case .Paste:
 		if sdlhost.current_text_command_state().has_field { return sdlhost.invoke_text_command(.Paste) }
-		if origin == .Local && object_clipboard_has_data(w) { return paste_selection(w) }
+		if slide, ok := slide_clipboard_context(w); ok && slide_command_available(w, slide, .Paste) {
+			return row_menu_run(w, slide, .Paste, origin)
+		}
+		if origin == .Local && !w.sorter.active && object_clipboard_has_data(w) { return paste_selection(w) }
+		if slide_command_available(w, w.selected, .Paste) {
+			return paste_slide_after(w, w.selected, origin)
+		}
 		return paste_clipboard_picture(w, action_actor(origin))
 	case .Paste_Plain:
 		return paste_plain_text(w)
@@ -577,25 +701,99 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	return false
 }
 
+select_slide_for_menu :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
+	if w.selected == slide {
+		if w.box.selected != 0 || w.box.multi.count > 0 {
+			w.box.selected, w.box.drag = 0, {}
+			w.box.multi.count, w.box.multi.moving = 0, false
+			return true
+		}
+		return false
+	}
+	w.selected = slide
+	w.box.selected, w.box.drag = 0, {}
+	w.box.multi.count, w.box.multi.moving = 0, false
+	w.box.ending_edit = 0
+	w.keyboard.canvas_active = false
+	return true
+}
+
 // slide_command_run does a slide command on a given slide, wherever it
 // is now. Duplicate follows Add Slide: the person's own activation
-// selects the copy, a driver's leaves the selection where it is. A move
-// never changes which slide is selected.
+// selects the copy, a driver's leaves the selection where it is.
 slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command, origin: sdlhost.Action_Origin) -> bool {
 	if !slide_command_available(w, slide, command) {
 		return false
 	}
+	actor := action_actor(origin)
 	switch command {
+	case .Cut:
+		if !copy_slide_to_clipboard(w, slide) { return false }
+		return window_delete(w, slide, actor)
+	case .Copy:
+		return copy_slide_to_clipboard(w, slide)
+	case .Paste:
+		return paste_slide_after(w, slide, origin)
+	case .New_Slide:
+		added, err := deck.add_slide(w.doc, NEW_SLIDE_TITLE, actor, .Title_and_Content, slide)
+		if err != .None { return false }
+		if origin == .Local {
+			w.selected = added.slide
+		}
+		return true
 	case .Duplicate:
 		return window_duplicate(w, slide, origin)
-	case .Move_Up:
-		return window_move(w, slide, -1, action_actor(origin))
-	case .Move_Down:
-		return window_move(w, slide, +1, action_actor(origin))
 	case .Delete:
-		return window_delete(w, slide, action_actor(origin))
+		return window_delete(w, slide, actor)
+	case .Layout:
+		return false
+	case .Reset:
+		return deck.reset_slide(w.doc, slide, actor).changed
+	case .Move_Up:
+		return window_move(w, slide, -1, actor)
+	case .Move_Down:
+		return window_move(w, slide, +1, actor)
+	case .Present:
+		if origin == .Driver { return false }
+		focus, had_focus := sdlhost.saved_text_focus()
+		if !present_enter(w, slide) { return false }
+		if had_focus {
+			if field, found := field_snapshot(w, focus.id); found && field.slide == slide {
+				w.present_focus_id = focus.id
+				w.present_focus_slide = field.slide
+			}
+		}
+		return true
 	}
 	return false
+}
+
+// row_menu_run runs a rail thumbnail or Slide Sorter tile context menu command
+// on `slide`, selecting it first on local activation.
+row_menu_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Command, origin: sdlhost.Action_Origin) -> bool {
+	if !slide_command_available(w, slide, command) {
+		return false
+	}
+	if command == .Layout { return false }
+	if command == .Present && origin == .Driver { return false }
+	sel_changed := false
+	if origin == .Local {
+		sel_changed = select_slide_for_menu(w, slide)
+	}
+	return slide_command_run(w, slide, command, origin) || sel_changed
+}
+
+// row_layout_run applies a layout preset from a rail or sorter context menu
+// to `slide`, selecting it first on local activation.
+row_layout_run :: proc(w: ^Window, slide: deck.Slide_Id, preset: deck.Slide_Layout, origin: sdlhost.Action_Origin) -> bool {
+	if !slide_command_available(w, slide, .Layout) {
+		return false
+	}
+	sel_changed := false
+	if origin == .Local {
+		sel_changed = select_slide_for_menu(w, slide)
+	}
+	return deck.apply_layout(w.doc, slide, preset, action_actor(origin)).changed || sel_changed
 }
 
 menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
@@ -611,11 +809,21 @@ menu_context_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Act
 	if obj_changed, obj_handled := object_menu_action(w, id, origin); obj_handled {
 		return obj_changed, true
 	}
+	presets := LAYOUT_PRESETS
 	for row, slot in w.menus.rows[:2*OUTLINE_PAGE_SIZE] {
+		if row.target_id == 0 { continue }
 		for item, i in row.items {
 			if item.info.id == id {
 				title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
-				return err == .None && slide_command_run(w, title.slide, Slide_Command(i), origin), true
+				return err == .None && row_menu_run(w, title.slide, Slide_Command(i), origin), true
+			}
+		}
+		if w.menus.objects != nil {
+			for item, i in w.menus.objects.row_layout_items[slot] {
+				if item.info.id == id {
+					title, err := deck.snapshot(w.doc, w.menus.rows[slot%OUTLINE_PAGE_SIZE].target_id)
+					return err == .None && row_layout_run(w, title.slide, presets[i], origin), true
+				}
 			}
 		}
 	}
@@ -683,7 +891,8 @@ menus_sync :: proc(w: ^Window) {
 		w.menus.checks[int(theme)] = {id=id, checked=w.doc.theme == theme}
 	}
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
-	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+1:])
+	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+1:TEXT_CHECKS_START])
+	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
 	for i in 0 ..< w.file.recent_count {
@@ -697,28 +906,63 @@ menus_sync :: proc(w: ^Window) {
 	file.items = w.menus.file_items[:n]
 	labels := SLIDE_COMMAND_LABELS
 	slide_roles := SLIDE_COMMAND_ROLES
+	thumb_roles := THUMBNAIL_COMMAND_ROLES
+	layout_labels := [len(LAYOUT_PRESETS)]string{"Title Slide", "Title and Content", "Section Header", "Blank"}
+	row_layout_roles := ROW_LAYOUT_ROLES
+	thumb_layout_roles := THUMBNAIL_LAYOUT_ROLES
+	presets := LAYOUT_PRESETS
 	_, start, end := outline_page(w)
+	objs := w.menus.objects
 	for &row in w.menus.rows { row = {} }
+	if objs != nil {
+		for &sub in objs.submenus[ROW_SUBMENU_BASE:OBJECT_SUBMENU_BASE] { sub = {} }
+	}
 	for slide, slot in order[start:end] {
 		field := w.fields[start + slot]
+		s := deck.slide_by_id(w.doc, slide)
+		if objs == nil { continue }
 		for command in Slide_Command {
-			w.menus.row_items[slot][int(command)] = {
+			objs.row_items[slot][int(command)] = {
 				info    = {id = field.row_ids[command], role = slide_roles[command]},
 				text    = labels[command],
 				enabled = slide_command_available(w, slide, command),
 			}
 		}
-		w.menus.rows[slot] = {target_id = field.title, items = w.menus.row_items[slot][:]}
-		// The slide number is the keyboard focus target for the same thumbnail.
+		w.menus.rows[slot] = {target_id = field.title, items = objs.row_items[slot][:]}
+		// The slide number is the keyboard focus target for the same thumbnail/tile.
 		alias := slot + OUTLINE_PAGE_SIZE
-		roles := [Slide_Command]string{.Duplicate="thumbnail.duplicate_slide", .Delete="thumbnail.delete_slide", .Move_Up="thumbnail.move_up", .Move_Down="thumbnail.move_down"}
 		for cmd in Slide_Command {
-			item := w.menus.row_items[slot][int(cmd)]
-			item.info = {id=item.info.id ~ w.thumbs.mask, role=roles[cmd]}
-			w.menus.row_items[alias][int(cmd)] = item
+			item := objs.row_items[slot][int(cmd)]
+			item.info = {id = item.info.id ~ w.thumbs.mask, role = thumb_roles[cmd]}
+			objs.row_items[alias][int(cmd)] = item
 		}
-		s := deck.slide_by_id(w.doc, slide)
-		w.menus.rows[alias] = {target_id=s.notes.info.id ~ w.thumbs.mask, items=w.menus.row_items[alias][:]}
+		w.menus.rows[alias] = {target_id = s.notes.info.id ~ w.thumbs.mask, items = objs.row_items[alias][:]}
+
+		layout_ok := slide_command_available(w, slide, .Layout)
+		for preset, i in presets {
+			lid := field.row_layout_ids[i]
+			objs.row_layout_items[slot][i] = {
+				info    = {id = lid, role = row_layout_roles[i]},
+				text    = layout_labels[i],
+				enabled = layout_ok,
+			}
+			w.menus.checks[ROW_CHECK_BASE + slot*len(LAYOUT_PRESETS) + i] = {id = lid, checked = s.layout == preset}
+			alid := lid ~ w.thumbs.mask
+			objs.row_layout_items[alias][i] = {
+				info    = {id = alid, role = thumb_layout_roles[i]},
+				text    = layout_labels[i],
+				enabled = layout_ok,
+			}
+			w.menus.checks[ROW_CHECK_BASE + alias*len(LAYOUT_PRESETS) + i] = {id = alid, checked = s.layout == preset}
+		}
+		objs.submenus[ROW_SUBMENU_BASE + slot] = {
+			item_id = objs.row_items[slot][int(Slide_Command.Layout)].info.id,
+			items   = objs.row_layout_items[slot][:],
+		}
+		objs.submenus[ROW_SUBMENU_BASE + alias] = {
+			item_id = objs.row_items[alias][int(Slide_Command.Layout)].info.id,
+			items   = objs.row_layout_items[alias][:],
+		}
 	}
 	object_menu_sync(w)
 	file_sync(w)
