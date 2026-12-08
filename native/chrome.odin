@@ -32,7 +32,7 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS
+CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE
 CHROME_LABELS_CAP :: 200
 CHROME_BUTTONS_CAP :: 72 + deck.MAX_LAYERS
 CHROME_A11Y_CAP :: 112
@@ -45,7 +45,7 @@ ROLE_SPLIT_NOTES :: "split.notes"
 ROLE_TOOLBAR_LAYOUT :: "toolbar.layout"
 ROLE_TOOLBAR_LAYOUT_OPTION :: "toolbar.layout.option"
 
-CHROME_ID_COUNT :: 23 + OUTLINE_PAGE_SIZE + 2 + 4
+CHROME_ID_COUNT :: 23 + 3*OUTLINE_PAGE_SIZE + 2 + 4
 
 Split_Drag :: enum {
 	None,
@@ -118,6 +118,9 @@ Chrome_State :: struct {
 	status_bg_id:         dagda.Object_Id,
 	status_border_id:     dagda.Object_Id,
 	thumb_frame_ids:       [OUTLINE_PAGE_SIZE]dagda.Object_Id,
+	// A hidden slide's thumbnail is dimmed and its number struck through.
+	thumb_hidden_ids:      [OUTLINE_PAGE_SIZE]dagda.Object_Id,
+	thumb_strike_ids:      [OUTLINE_PAGE_SIZE]dagda.Object_Id,
 	placeholder_frame_ids: [2]dagda.Object_Id,
 
 	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog, Selection Pane, Symbol categories, and Find bar.
@@ -174,6 +177,8 @@ chrome_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 	add(out, &n, &c.status_border_id)
 	add(out, &n, &c.measure_label_id)
 	for &id in c.thumb_frame_ids { add(out, &n, &id) }
+	for &id in c.thumb_hidden_ids { add(out, &n, &id) }
+	for &id in c.thumb_strike_ids { add(out, &n, &id) }
 	for &id in c.placeholder_frame_ids { add(out, &n, &id) }
 	for &id in c.scope_ids { add(out, &n, &id) }
 	return

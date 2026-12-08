@@ -56,7 +56,7 @@ Command :: enum {
 	Duplicate,
 	Move_Up,
 	Move_Down,
-	Delete, Layout, Reset,
+	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
@@ -120,7 +120,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Move_Up        = .Slide,
 	.Move_Down      = .Slide,
 	.Delete         = .Slide,
-	.Layout = .Slide, .Reset = .Slide,
+	.Layout = .Slide, .Reset = .Slide, .Hide_Slide = .Slide,
 	.Getting_Started = .Help,
 	.Keyboard_Shortcuts = .Help,
 	.Report_Problem = .Help,
@@ -169,7 +169,7 @@ COMMAND_ROLES :: [Command]string {
 	.Move_Up        = ROLE_MOVE_UP,
 	.Move_Down      = ROLE_MOVE_DOWN,
 	.Delete         = "deck.delete_slide",
-	.Layout = "slide.layout", .Reset = "slide.reset",
+	.Layout = "slide.layout", .Reset = "slide.reset", .Hide_Slide = ROLE_HIDE_SLIDE,
 	.Getting_Started = "help.getting_started",
 	.Keyboard_Shortcuts = "help.keyboard_shortcuts",
 	.Report_Problem = "help.report_problem",
@@ -211,6 +211,7 @@ Slide_Command :: enum {
 	Delete,
 	Layout,
 	Reset,
+	Hide,
 	Move_Up,
 	Move_Down,
 	Present,
@@ -225,6 +226,7 @@ SLIDE_COMMAND_LABELS :: [Slide_Command]string {
 	.Delete    = DELETE_LABEL,
 	.Layout    = "Layout",
 	.Reset     = "Reset Slide",
+	.Hide      = HIDE_SLIDE_LABEL,
 	.Move_Up   = MOVE_UP_LABEL,
 	.Move_Down = MOVE_DOWN_LABEL,
 	.Present   = "Present from This Slide",
@@ -241,6 +243,7 @@ SLIDE_COMMAND_ROLES :: [Slide_Command]string {
 	.Delete    = "outline.delete_slide",
 	.Layout    = "outline.layout_menu",
 	.Reset     = "outline.reset_slide",
+	.Hide      = "outline.hide_slide",
 	.Move_Up   = "outline.move_up",
 	.Move_Down = "outline.move_down",
 	.Present   = "outline.present",
@@ -255,6 +258,7 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 	.Delete    = "thumbnail.delete_slide",
 	.Layout    = "thumbnail.layout_menu",
 	.Reset     = "thumbnail.reset_slide",
+	.Hide      = "thumbnail.hide_slide",
 	.Move_Up   = "thumbnail.move_up",
 	.Move_Down = "thumbnail.move_down",
 	.Present   = "thumbnail.present",
@@ -275,14 +279,19 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
-TEXT_CHECKS_START :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
+// Check marks: themes, three View toggles, the Layout submenu, Slide > Hide
+// Slide and the slide context menu's Hide Slide, the text context menu, then
+// each visible row's and thumbnail's Layout submenu and Hide Slide.
+HIDE_CHECK :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
+TEXT_CHECKS_START :: HIDE_CHECK + 2
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
+ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)
 
 // The host borrows these arrays for the run. Only visible rows/tiles have a
 // declared menu. Its item IDs belong to the slide across page changes.
 Menus :: struct {
 	clipboard_ids: [4]dagda.Object_Id,
-	checks:        [ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)]dagda.Menu_Check,
+	checks:        [ROW_HIDE_CHECK_BASE + 2*OUTLINE_PAGE_SIZE]dagda.Menu_Check,
 	bar:           [len(Menu)]sdlhost.Menu,
 	bar_items:     [len(Command)]sdlhost.Menu_Item,
 	file_items:    [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
@@ -303,6 +312,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
 	case .Reset: return &w.slide_layout.reset_id
+	case .Hide_Slide: return &w.slide_layout.hide_id
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -421,7 +431,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Lock:
 		return lock_available_for(w, lock_targets(w, PERSON))
 	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
-	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset:
+	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
@@ -526,7 +536,7 @@ slide_command_available :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide
 		return count > deck.MIN_SLIDES
 	case .Layout:
 		return w.file.prompt == .None && w.choosing == .None
-	case .Reset:
+	case .Reset, .Hide:
 		return w.file.prompt == .None && w.choosing == .None
 	case .Move_Up:
 		return index > 0
@@ -571,6 +581,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return theme_label(command_theme(command))
 	case .Layout: return "Layout"
 	case .Reset: return "Reset Slide"
+	case .Hide_Slide: return HIDE_SLIDE_LABEL
 	case .Rectangle: return "Rectangle"
 	case .Ellipse: return "Ellipse"
 	case .Line: return "Line"
@@ -711,6 +722,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return false // The host opens the submenu.
 	case .Reset:
 		return deck.reset_slide(w.doc, w.selected, action_actor(origin)).changed
+	case .Hide_Slide:
+		return slide_toggle_hidden(w, w.selected, action_actor(origin))
 	case .New:
 		return file_request_new(w)
 	case .Open:
@@ -785,14 +798,16 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 			return false
 		}
 		start := w.selected
+		any_shown := true
 		if command == .Present_First {
-			order, _ := deck.slide_order(w.doc)
-			start = order[0]
+			start, any_shown = present_first_shown(w.doc)
 		}
 		focus, had_focus := sdlhost.saved_text_focus()
 		if !present_enter(w, start) {
 			return false
 		}
+		// Every slide hidden: the show is over before it starts.
+		w.present.at_end = !any_shown
 		if had_focus {
 			if field, found := field_snapshot(w, focus.id); found && field.slide == w.selected {
 				w.present_focus_id = focus.id
@@ -873,6 +888,8 @@ slide_command_run :: proc(w: ^Window, slide: deck.Slide_Id, command: Slide_Comma
 		return false
 	case .Reset:
 		return deck.reset_slide(w.doc, slide, actor).changed
+	case .Hide:
+		return slide_toggle_hidden(w, slide, actor)
 	case .Move_Up:
 		return window_move(w, slide, -1, actor)
 	case .Move_Down:
@@ -1026,7 +1043,9 @@ menus_sync :: proc(w: ^Window) {
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
 	w.menus.checks[len(deck.Theme)+1] = {id=w.painter.menu_id, checked=w.painter.mode != .Off}
 	w.menus.checks[len(deck.Theme)+2] = {id=w.selection_pane.toggle_id, checked=w.selection_pane.open}
-	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+3:TEXT_CHECKS_START])
+	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+3:HIDE_CHECK])
+	w.menus.checks[HIDE_CHECK] = {id=w.slide_layout.hide_id, checked=slide_is_hidden(w, w.selected)}
+	w.menus.checks[HIDE_CHECK + 1] = {} // set by slide_menu_sync when the slide context menu is live
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
@@ -1073,6 +1092,9 @@ menus_sync :: proc(w: ^Window) {
 			objs.row_items[alias][int(cmd)] = item
 		}
 		w.menus.rows[alias] = {target_id = s.notes.info.id ~ w.thumbs.mask, items = objs.row_items[alias][:]}
+		hide_id := field.row_ids[.Hide]
+		w.menus.checks[ROW_HIDE_CHECK_BASE + slot] = {id = hide_id, checked = s.hidden}
+		w.menus.checks[ROW_HIDE_CHECK_BASE + alias] = {id = hide_id ~ w.thumbs.mask, checked = s.hidden}
 
 		layout_ok := slide_command_available(w, slide, .Layout)
 		for preset, i in presets {

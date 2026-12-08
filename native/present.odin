@@ -8,6 +8,12 @@
 // deck: entering, moving through and leaving a presentation leave the deck's
 // revision and undo history as they were.
 //
+// Hidden slides are skipped by Next, Previous, Home and End, and Present from
+// First Slide starts on the first shown slide (or straight on the end screen
+// when every slide is hidden). Presenting from a hidden slide, or typing its
+// number and Enter, still shows it. The position reads the slide's number in
+// the whole deck.
+//
 // In borderless full screen the corner control bar and system pointer start
 // hidden, appear on pointer motion (App.on_hover / App.pointer_shape) and hide
 // again PRESENT_CONTROLS_TIMEOUT_MS after motion stops. If the compositor
@@ -263,12 +269,38 @@ present_fullscreen :: proc(user_data: rawptr, fullscreen: bool) -> bool {
 	return true
 }
 
+// present_shown finds the nearest slide a show does not skip, starting at
+// index from and moving by step (+1 or -1). found is false past either end.
+present_shown :: proc(doc: ^deck.Deck, from, step: int) -> (index: int, found: bool) {
+	order, count := deck.slide_order(doc)
+	for i := from; i >= 0 && i < count; i += step {
+		if s := deck.slide_by_id(doc, order[i]); s != nil && !s.hidden {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// present_first_shown is where Present from First Slide starts: the first
+// slide that is not hidden. ok is false when every slide is hidden.
+present_first_shown :: proc(doc: ^deck.Deck) -> (slide: deck.Slide_Id, ok: bool) {
+	order, _ := deck.slide_order(doc)
+	at, found := present_shown(doc, 0, 1)
+	if !found {
+		return order[0], false
+	}
+	return order[at], true
+}
+
 // present_jump moves the presentation to the first (to_end = false) or
-// last slide.
+// last shown slide.
 present_jump :: proc(w: ^Window, to_end: bool) -> bool {
 	index, count := present_place(w)
-	to := to_end ? count - 1 : 0
 	if !w.presenting || count == 0 {
+		return false
+	}
+	to, found := present_shown(w.doc, to_end ? count - 1 : 0, to_end ? -1 : 1)
+	if !found {
 		return false
 	}
 	if !w.present.at_end && to == index {
@@ -300,7 +332,8 @@ present_control_available :: proc(w: ^Window, control: Present_Control) -> bool 
 	index, count := present_place(w)
 	switch control {
 	case .Previous:
-		return w.present.at_end ? count > 0 : index > 0
+		_, found := present_shown(w.doc, w.present.at_end ? count - 1 : index - 1, -1)
+		return found
 	case .Next:
 		return count > 0
 	case .Exit:
@@ -326,17 +359,24 @@ present_step :: proc(w: ^Window, step: int) -> bool {
 			return present_exit(w)
 		}
 		if step < 0 {
+			last, found := present_shown(w.doc, count - 1, -1)
+			if !found {
+				return false
+			}
 			w.present.at_end = false
-			w.present.slide = order[count - 1]
+			w.present.slide = order[last]
 			return true
 		}
 		return false
 	}
-	to := index + step
-	if to < 0 {
+	if step == 0 {
 		return false
 	}
-	if to >= count {
+	to, found := present_shown(w.doc, index + step, step > 0 ? 1 : -1)
+	if !found {
+		if step < 0 {
+			return false
+		}
 		w.present.at_end = true
 		return true
 	}

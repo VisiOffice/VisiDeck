@@ -5,7 +5,7 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 Layout_View :: struct {
-	open_id, reset_id: dagda.Object_Id,
+	open_id, reset_id, hide_id: dagda.Object_Id,
 	choices: [4]dagda.Object_Id,
 	items: [4]sdlhost.Menu_Item,
 	submenus: [1]sdlhost.Submenu,
@@ -35,4 +35,21 @@ layout_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 		checks[i] = {id=id, checked=s != nil && s.layout == presets[i]}
 	}
 	w.slide_layout.submenus[0] = {item_id=w.slide_layout.open_id, items=w.slide_layout.items[:]}
+}
+
+HIDE_SLIDE_LABEL :: "Hide Slide"
+ROLE_HIDE_SLIDE :: "slide.hide"
+
+slide_is_hidden :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
+	s := deck.slide_by_id(w.doc, slide)
+	return s != nil && s.hidden
+}
+
+// slide_toggle_hidden hides a shown slide or shows a hidden one, in one
+// undo step. A hidden slide stays in the deck, the rail and the sorter;
+// Present skips it and PDF export leaves it out.
+slide_toggle_hidden :: proc(w: ^Window, slide: deck.Slide_Id, actor: deck.Actor) -> bool {
+	s := deck.slide_by_id(w.doc, slide)
+	if s == nil { return false }
+	return deck.set_slide_hidden(w.doc, slide, !s.hidden, actor).changed
 }

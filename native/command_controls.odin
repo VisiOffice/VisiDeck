@@ -13,7 +13,7 @@ Aux :: enum {
 	Guard_Save, Guard_Discard, Guard_Cancel, Restore, Discard, Later, Help_Close, Help_Copy,
 	PNG_Size_720, PNG_Size_1080, PNG_Size_2160, PNG_Confirm, PNG_Cancel,
 	Close_Appearance, New_Layout, Add_Layout,
-	Row_Cut, Row_Copy, Row_Paste, Row_New, Row_Duplicate, Row_Delete, Row_Reset, Row_Up, Row_Down, Row_Present,
+	Row_Cut, Row_Copy, Row_Paste, Row_New, Row_Duplicate, Row_Delete, Row_Reset, Row_Hide, Row_Up, Row_Down, Row_Present,
 	Object_Cut, Object_Copy, Object_Paste, Object_Edit_Text, Object_Change_Picture, Object_Save_As_Picture, Object_Delete,
 	Object_Front, Object_Back, Object_Forward, Object_Backward, Object_Center, Object_Middle, Object_Fill, Object_Lock,
 	Slide_Paste,
@@ -29,7 +29,7 @@ AUX_NAMES := [Aux]string{
 	.New_Layout="slide.new_layout_menu", .Add_Layout="slide.add_layout",
 	.Row_Cut="outline.cut_slide", .Row_Copy="outline.copy_slide", .Row_Paste="outline.paste_slide",
 	.Row_New="outline.new_slide", .Row_Duplicate="outline.duplicate_slide", .Row_Delete="outline.delete_slide",
-	.Row_Reset="outline.reset_slide", .Row_Up="outline.move_up", .Row_Down="outline.move_down", .Row_Present="outline.present",
+	.Row_Reset="outline.reset_slide", .Row_Hide="outline.hide_slide", .Row_Up="outline.move_up", .Row_Down="outline.move_down", .Row_Present="outline.present",
 	.Object_Cut="object.cut", .Object_Copy="object.copy", .Object_Paste="object.paste",
 	.Object_Edit_Text="object.context_edit_text", .Object_Change_Picture="object.change_picture", .Object_Save_As_Picture="object.save_as_picture", .Object_Delete="object.delete",
 	.Object_Front="object.bring_to_front", .Object_Back="object.send_to_back", .Object_Forward="object.bring_forward",
@@ -48,7 +48,7 @@ AUX_LABELS := [Aux]string{
 	.New_Layout="Choose layout for new slide", .Add_Layout="Add slide with layout",
 	.Row_Cut="Cut slide", .Row_Copy="Copy slide", .Row_Paste="Paste slide",
 	.Row_New="New slide", .Row_Duplicate="Duplicate slide", .Row_Delete="Delete slide",
-	.Row_Reset="Reset slide", .Row_Up="Move slide up", .Row_Down="Move slide down", .Row_Present="Present from this slide",
+	.Row_Reset="Reset slide", .Row_Hide="Hide or show slide", .Row_Up="Move slide up", .Row_Down="Move slide down", .Row_Present="Present from this slide",
 	.Object_Cut="Cut object", .Object_Copy="Copy object", .Object_Paste="Paste object",
 	.Object_Edit_Text="Edit object text", .Object_Change_Picture="Change picture", .Object_Save_As_Picture="Save as picture", .Object_Delete="Delete object",
 	.Object_Front="Bring to front", .Object_Back="Send to back", .Object_Forward="Bring forward",
@@ -129,6 +129,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 	row_cut, row_copy := command_available(w, .Cut), command_available(w, .Copy)
 	row_paste := command_available(w, .Paste) && !has_text_field
 	row_reset, row_up, row_down := command_available(w, .Reset), command_available(w, .Move_Up), command_available(w, .Move_Down)
+	row_hide := command_available(w, .Hide_Slide)
 	_, start, end := outline_page(w)
 	for slot in 0..<end-start {
 		s := deck.slide_by_id(w.doc,w.doc.order[start+slot])
@@ -145,6 +146,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 				case .Delete:    bind_direct(k, item, action_name(.Delete))
 				case .Layout:    // Submenu trigger; not a command.
 				case .Reset:     bind_object(k, item, action_name(.Reset), row_reset, .Row_Reset, arg)
+				case .Hide:      bind_object(k, item, action_name(.Hide_Slide), row_hide, .Row_Hide, arg)
 				case .Move_Up:   bind_object(k, item, action_name(.Move_Up), row_up, .Row_Up, arg)
 				case .Move_Down: bind_object(k, item, action_name(.Move_Down), row_down, .Row_Down, arg)
 				case .Present:   bind_direct(k, item, action_name(.Present))
@@ -165,6 +167,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Duplicate_Slide)], action_name(.Duplicate))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Delete_Slide)], action_name(.Delete))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Reset_Slide)], action_name(.Reset))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Hide_Slide)], action_name(.Hide_Slide))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Present)], action_name(.Present))
 	}
 	if !w.sorter.active && w.menus.objects.text_body_count > 0 {

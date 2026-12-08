@@ -8,7 +8,7 @@ import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 THUMB_STYLES_START :: 3 // Present labels and the speaker-notes hint precede the previews.
-THUMB_PARTS :: 6 // outer card border, number, sheet, two text labels and the hit surface
+THUMB_PARTS :: 8 // outer card border, number, sheet, two text labels, the hidden veil and strike, and the hit surface
 THUMB_GRAPHICS :: OUTLINE_PAGE_SIZE * (deck.MAX_SLIDE_SHAPES + 1)
 THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
 CHROME_GRAPHICS_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
@@ -67,6 +67,15 @@ thumbnail_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
 		mask += 0x9e37_79b9_7f4a_7c15
 	}
 	w.thumbs.mask = mask
+}
+
+ROLE_THUMBNAIL_HIDDEN :: "thumbnail.hidden"
+HIDDEN_SLIDE_TEXT :: "Hidden slide"
+
+// The veil over a hidden slide's picture: the rail's surface at half strength,
+// so the slide still reads but plainly sits apart from the shown ones.
+thumbnail_veil_color :: proc(surface: dagda.Color) -> dagda.Color {
+	return {surface.r, surface.g, surface.b, 150}
 }
 
 thumbnail_number_width :: proc(w: ^Window) -> f32 {
@@ -177,6 +186,19 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 	}
 	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail = true)
 	n = layers_start + finish_layers(w, s, sheet, out[layers_start:], n - layers_start, s.title.info.id ~ mask, s.body.info.id ~ mask, .Thumbnail)
+	if s.hidden {
+		// A hidden slide stays in place, dimmed, with its number struck
+		// through. The veil names the state for a driver or screen reader.
+		veil := w.chrome.thumb_hidden_ids[slot]
+		chrome_add_graphic(w, {id = veil, fill = thumbnail_veil_color(t.surface)})
+		out[n] = {info = {id = veil, role = ROLE_THUMBNAIL_HIDDEN}, kind = .Rectangle, text = HIDDEN_SLIDE_TEXT, bounds = sheet}
+		n += 1
+		strike := w.chrome.thumb_strike_ids[slot]
+		chrome_add_graphic(w, {id = strike, stroke = selected ? t.accent : t.text_muted, stroke_width = 1.5, start = {0, 1}, end = {1, 0}})
+		text_w := math.ceil(chrome_measure_text(w, number, w.chrome.small_px))
+		out[n] = {info = {id = strike}, kind = .Line, bounds = {num_x + num_w - 4 - text_w - 2, sheet.y + num_h * 0.5 - 4, text_w + 4, 8}}
+		n += 1
+	}
 	// One transparent hit surface keeps right-click, driver edits and selection
 	// attached to the document title, wherever the pointer lands in the picture.
 	out[n] = {info = s.title.info, kind = .Rectangle, text = string(s.title.text), bounds = sheet}

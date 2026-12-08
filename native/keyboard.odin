@@ -625,6 +625,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Delete:                return 'd'
 	case .Layout:                return 'l'
 	case .Reset:                 return 'r'
+	case .Hide_Slide:            return 'h'
 	// Insert
 	case .Rectangle:             return 'r'
 	case .Ellipse:               return 'e'
@@ -889,7 +890,7 @@ palette_slide_rows :: proc(data: rawptr, mode: sdlhost.Palette_Mode, query: stri
 		p.rows[n] = {
 			label  = fmt.bprintf(p.row_labels[n][:], "%d  %s", i + 1, trimmed),
 			arg    = arg,
-			detail = slide_id == w.selected ? "current" : "",
+			detail = slide_id == w.selected ? (s.hidden ? "current, hidden" : "current") : (s.hidden ? "hidden" : ""),
 		}
 		n += 1
 	}

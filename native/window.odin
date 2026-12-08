@@ -421,7 +421,7 @@ VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT +
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.sorter.command, &w.sorter.open, &w.sorter.marker,
-		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
+		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.hide_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
 		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.placement.id, &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2], &w.menus.clipboard_ids[3], &w.painter.menu_id,
 		&w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id,
