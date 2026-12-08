@@ -1,22 +1,18 @@
 // Export the current slide as a PNG image.
 //
-// Renders the slide through Dagda's offscreen software renderer using the
-// same Present layout (theme background, shapes, pictures, title, body with
-// bullets, independent text boxes and layer order) with no editor chrome or
-// Present corner controls, and writes the PNG through atomic_write.
+// Renders the slide offscreen via Dagda's sdlhost.render_png through the same
+// Present slide-building code (present_slide_elements in present.odin) with no
+// editor chrome, blank/end screens, or Present corner controls, and writes the
+// PNG through atomic_write.
 package main
 
-import "core:c"
 import "core:fmt"
 import "core:math"
-import "core:os"
-import "core:strings"
 import aw "../atomic_write"
 import deck "../deck"
 import exporter "../export"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
-import sdl "vendor:sdl3"
 
 EXPORT_MENU_LABEL :: "Export"
 EXPORT_PNG_LABEL :: "Current Slide as PNG…"
@@ -146,41 +142,15 @@ png_preset_label :: proc(
 	return fmt.bprintf(buf, "%d×%d", sz.width, sz.height)
 }
 
-// Match Dagda's host font policy: honor DAGDA_FONT_SYSTEM if set, stay
-// deterministic on dummy/offscreen video drivers, and load installed system
-// fonts on desktop displays or headless CLI runs.
-@(private = "file")
-png_use_system_fonts :: proc() -> bool {
-	if v, ok := os.lookup_env("DAGDA_FONT_SYSTEM", context.allocator); ok {
-		defer delete(v)
-		if v == "1" || strings.equal_fold(v, "true") || strings.equal_fold(v, "yes") {
-			return true
-		}
-		if v == "0" || strings.equal_fold(v, "false") || strings.equal_fold(v, "no") {
-			return false
-		}
-	}
-	if drv := sdl.GetCurrentVideoDriver(); drv != nil {
-		name := string(drv)
-		if name == "dummy" || name == "offscreen" {
-			return false
-		}
-	}
-	return true
-}
-
 @(private = "file")
 PNG_Render_Context :: struct {
-	doc:           ^deck.Deck,
-	slide:         ^deck.Slide,
-	out_size:      PNG_Size,
-	bg_id:         dagda.Object_Id,
+	target:        Present_Slide_Target,
 	elements:      [deck.MAX_LAYERS + 4]dagda.Canvas_Element,
 	graphics:      [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic,
 	images:        [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
 	label_styles:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Label_Style_Entry,
 	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES]dagda.Styled_Text_Entry,
-	text_families: [2 + deck.MAX_SLIDE_SHAPES]sdlhost.Text_Family_Entry,
+	text_families: [2 + deck.MAX_SLIDE_SHAPES]dagda.Text_Family_Entry,
 	spans:         [2 + deck.MAX_SLIDE_SHAPES][dynamic]dagda.Text_Style_Span,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
@@ -223,155 +193,19 @@ png_pick_bg_id :: proc(s: ^deck.Slide) -> dagda.Object_Id {
 	}
 }
 
-@(private = "file")
-png_set_styled :: proc(ctx: ^PNG_Render_Context, slot: int, id: dagda.Object_Id, f: deck.Formatting, scale: f32) {
-	spans := &ctx.spans[slot]
-	clear(spans)
-	for run in f.runs {
-		append(spans, dagda.Text_Style_Span{run.start, run.end, canvas_character(run.style, scale, &ctx.doc.fonts)})
-	}
-	ctx.text_families[slot] = {id = id, family = deck.font_name(&ctx.doc.fonts, ctx.doc.fonts.default_family)}
-	ctx.styled_texts[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
-}
-
-// Build a clean Present canvas for the slide: theme background, shapes,
-// pictures, title, body (with Present bullet wrapping), and independent text
-// boxes in document layer order, with no editor chrome or Present controls.
+// Build a clean Present canvas for the slide through Present's own
+// present_slide_elements, with no Present corner controls, blank/end screens,
+// or editor chrome.
 @(private = "file")
 png_render_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	ctx := (^PNG_Render_Context)(user_data)
-	doc := ctx.doc
-	s := ctx.slide
-	sheet := PRESENT_SHEET
-	colors := deck.palette(doc.theme)
-	px_scale := f32(ctx.out_size.width) / PRESENT_CANVAS_SIZE.width
-	emu_scale := sheet.width / deck.SLIDE_WIDTH_EMU
-	text_scale := sheet.width / 960
-
-	// Element 0 is the slide sheet background.
-	n := 0
-	ctx.graphics[deck.MAX_SLIDE_SHAPES] = {id = ctx.bg_id, fill = colors.background}
-	ctx.elements[n] = {info = {id = ctx.bg_id, role = ROLE_PRESENT_SLIDE}, kind = .Rectangle, bounds = sheet}
-	n += 1
-
-	first_layer := n
-	roles := deck.SHAPE_ROLES
-	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
-	for sh, i in s.shapes {
-		bounds := deck.slide_bounds(sh.rect, sheet)
-		ctx.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
-		g := sdlhost.Graphic{
-			id            = sh.id,
-			fill          = sh.fill,
-			stroke        = sh.outline,
-			stroke_width  = f32(sh.outline_width) * emu_scale,
-			corner_radius = f32(sh.corner_radius) * emu_scale,
-			start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
-			end           = {f32((sh.line_ends >> 2) & 1), f32((sh.line_ends >> 3) & 1)},
-		}
-		if sh.kind == .Picture {
-			pic := deck.picture_by_hash(doc, sh.image)
-			visible := deck.visible_picture_rect(sh.rect)
-			bounds = deck.slide_bounds(visible, sheet)
-			ctx.elements[n].bounds = bounds
-			sample_bounds := dagda.Rect{
-				x      = bounds.x * px_scale,
-				y      = bounds.y * px_scale,
-				width  = bounds.width * px_scale,
-				height = bounds.height * px_scale,
-			}
-			source := picture_view(&ctx.picture_views, pic, sh.rect, visible, sample_bounds)
-			ctx.images[i] = source
-			g.image_id = source.id
-		}
-		ctx.graphics[i] = g
-		n += 1
-	}
-
-	style_slot := 0
-	// Title placeholder (empty draws nothing, matching Present).
-	ctx.label_styles[style_slot] = {
-		id = s.title.info.id,
-		style = {
-			box       = .None,
-			color     = colors.title,
-			font_size = PRESENT_TITLE_FONT_SIZE,
-			align     = .Left,
-			valign    = .Middle,
-		},
-	}
-	png_set_styled(ctx, style_slot, s.title.info.id, s.title.format, text_scale)
-	style_slot += 1
-	title_bounds := deck.project_box(s.title.rect, deck.DEFAULT_TITLE_RECT, sheet, PRESENT_TITLE)
-	ctx.elements[n] = {info = {id = s.title.info.id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = string(s.title.text), bounds = title_bounds}
-	n += 1
-
-	// Body placeholder with Present bullet wrapping (empty draws nothing).
-	body_bounds := deck.project_box(s.body.rect, deck.DEFAULT_BODY_RECT, sheet, PRESENT_BODY)
-	body_label := bullet_label(&ctx.bullets, string(s.body.text), body_bounds.width, s.body.format)
-	body_format := ctx.bullets.transformed ? ctx.bullets.format : s.body.format
-	ctx.label_styles[style_slot] = {
-		id = s.body.info.id,
-		style = {
-			box       = .None,
-			color     = colors.body,
-			font_size = PRESENT_BODY_FONT_SIZE,
-			align     = .Left,
-			valign    = .Top,
-		},
-	}
-	png_set_styled(ctx, style_slot, s.body.info.id, body_format, text_scale)
-	style_slot += 1
-	ctx.elements[n] = {info = {id = s.body.info.id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body_label, bounds = body_bounds}
-	n += 1
-
-	// Independent text boxes.
-	for &box in s.boxes {
-		if !box.live {
-			continue
-		}
-		f := &box.field
-		bounds := deck.slide_bounds(f.rect, sheet)
-		ctx.label_styles[style_slot] = {
-			id = f.info.id,
-			style = {
-				box       = .None,
-				color     = colors.body,
-				font_size = max(4, f32(box.default_points) * text_scale),
-				valign    = .Top,
-				align     = .Left,
-			},
-		}
-		png_set_styled(ctx, style_slot, f.info.id, f.format, text_scale)
-		style_slot += 1
-		ctx.elements[n] = {info = {id = f.info.id, role = "present.text_box"}, kind = .Label, text = string(f.text), bounds = bounds}
-		n += 1
-	}
-
-	// Arrange objects in the slide's back-to-front layer order, skipping hidden
-	// placeholders (e.g., Blank / Section Header layouts).
-	ordered: [deck.MAX_LAYERS]dagda.Canvas_Element
-	k := 0
-	for i in 0 ..< deck.layer_count(s) {
-		id := deck.layer_id(s, i)
-		if !deck.layer_visible(s, id) {
-			continue
-		}
-		for e in ctx.elements[first_layer:n] {
-			if e.info.id == id {
-				ordered[k] = e
-				k += 1
-				break
-			}
-		}
-	}
-	copy(ctx.elements[first_layer:], ordered[:k])
-	n = first_layer + k
+	n, _ := present_slide_elements(&ctx.target)
 	return {size = PRESENT_CANVAS_SIZE, elements = ctx.elements[:n]}
 }
 
-// Render slide_id offscreen at size (aspect-preserving) and return PNG bytes
-// owned by allocator. Never touches any open window.
+// Render slide_id offscreen at size (aspect-preserving) through
+// sdlhost.render_png and return PNG bytes owned by allocator. Never touches
+// any open window, its focus, caret, selection, or IME state.
 export_slide_png_bytes :: proc(
 	doc: ^deck.Deck,
 	slide_id: deck.Slide_Id,
@@ -390,7 +224,7 @@ export_slide_png_bytes :: proc(
 		return nil, .Write_Failed
 	}
 
-	// Verify every picture referenced by this slide before allocating or writing.
+	// Verify every picture referenced by this slide before rendering or writing.
 	for sh in s.shapes {
 		if sh.kind != .Picture {
 			continue
@@ -401,94 +235,49 @@ export_slide_png_bytes :: proc(
 		}
 	}
 
-	surface := sdl.CreateSurface(c.int(resolved.width), c.int(resolved.height), .RGBA32)
-	if surface == nil {
-		return nil, .Alloc_Failed
-	}
-	defer sdl.DestroySurface(surface)
-
-	renderer := sdl.CreateSoftwareRenderer(surface)
-	if renderer == nil {
-		return nil, .Alloc_Failed
-	}
-
 	ctx, ctx_err := new(PNG_Render_Context)
 	if ctx_err != nil {
-		sdl.DestroyRenderer(renderer)
 		return nil, .Alloc_Failed
 	}
 	defer {
 		png_render_context_destroy(ctx)
 		free(ctx)
 	}
-	ctx.doc = doc
-	ctx.slide = s
-	ctx.out_size = resolved
-	ctx.bg_id = png_pick_bg_id(s)
-
-	h, h_err := new(sdlhost.Host)
-	if h_err != nil {
-		sdl.DestroyRenderer(renderer)
-		return nil, .Alloc_Failed
+	ctx.target = {
+		doc             = doc,
+		slide           = slide_id,
+		sheet_id        = png_pick_bg_id(s),
+		title_id        = s.title.info.id,
+		body_id         = s.body.info.id,
+		box_mask        = 0,
+		picture_scale   = f32(resolved.width) / PRESENT_CANVAS_SIZE.width,
+		box_style_start = 2,
+		elements        = ctx.elements[:],
+		graphics        = ctx.graphics[:],
+		images          = ctx.images[:],
+		label_styles    = ctx.label_styles[:],
+		styled_texts    = ctx.styled_texts[:],
+		text_families   = ctx.text_families[:],
+		span_storage    = ctx.spans[:],
+		bullets         = &ctx.bullets,
+		picture_views   = &ctx.picture_views,
 	}
-	defer free(h)
 
-	h.app = sdlhost.App{
-		width         = i32(resolved.width),
-		height        = i32(resolved.height),
-		user_data     = ctx,
-		canvas        = png_render_canvas,
+	tables := sdlhost.Render_Png_Tables{
 		graphics      = ctx.graphics[:],
 		images        = ctx.images[:],
 		label_styles  = ctx.label_styles[:],
 		styled_texts  = ctx.styled_texts[:],
 		text_families = ctx.text_families[:],
 	}
-	h.viewport = {width = f32(resolved.width), height = f32(resolved.height)}
-	h.renderer = renderer
-	h.menu.highlighted = -1
-
-	if !sdlhost.font_init_ex(&h.font, png_use_system_fonts()) {
-		sdl.DestroyRenderer(renderer)
-		return nil, .No_Font
-	}
-	defer {
-		// Release renderer-owned textures before destroying the software renderer.
-		sdlhost.font_destroy_textures(&h.font)
-		sdlhost.destroy_image_cache(h)
-		sdl.DestroyRenderer(renderer)
-		sdlhost.font_destroy(&h.font)
-		sdlhost.text_edit_destroy(&h.text_edit)
-		sdlhost.hover_destroy(&h.hover)
-		sdlhost.palette_destroy(h)
-		delete(h.label_styles)
-		delete(h.button_styles)
-		delete(h.toggle_buttons)
-		delete(h.styled_texts)
-		delete(h.styled_text_spans)
-		delete(h.styled_text_aligns)
-		delete(h.paragraph_indents)
-		delete(h.paragraph_tabs)
-		delete(h.tab_stops)
-		delete(h.text_families)
-		delete(h.rotations)
-		delete(h.gradients)
-		delete(h.gradient_stops)
-		delete(h.focus_scopes)
-		delete(h.tooltips)
-		delete(h.dropdown_entries)
-		delete(h.dropdown_options)
-		delete(h.color_entries)
-		delete(h.color_swatches)
-		dagda.frame_destroy(&h.driver_frame)
-		dagda.frame_destroy(&h.frame)
-	}
-
-	if !sdlhost.host_rebuild_frame(h) {
-		return nil, .Write_Failed
-	}
-	data, captured := sdlhost.host_capture_png(h, {width = resolved.width, height = resolved.height}, allocator)
-	if !captured {
+	data, ok := sdlhost.render_png(
+		png_render_canvas,
+		ctx,
+		{width = f32(resolved.width), height = f32(resolved.height)},
+		tables,
+		allocator = allocator,
+	)
+	if !ok {
 		return nil, .Write_Failed
 	}
 	return data, .None
