@@ -5005,10 +5005,11 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
         w.text("!")
         assert agent.elements("slide.text_box")[0]["text"] == "Mountains at sunset!"
         # Leave text editing and put the caption in front of the credit through
-        # its object context menu.
+        # its object context menu (right-clicking its border; right-clicking text
+        # interior now enters text editing and opens the text menu).
         w.click(credit["bounds"]["x"] + 2, credit["bounds"]["y"] + 1)
         w.settle()
-        w.right_click(*middle(caption))
+        w.right_click(caption["bounds"]["x"] + 2, caption["bounds"]["y"] + 1)
         w.settle()
         front_menu = next(e for e in agent.elements("object.bring_to_front_menu") if on_screen(e))
         w.click(*middle(front_menu))
@@ -7653,7 +7654,8 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         w.key("escape")
         w.settle()
 
-        # 5. Right-clicking a misspelled word inside a text box keeps the spelling menu.
+        # 5. Right-clicking a misspelled word inside a text box opens one combined
+        # spelling + text menu (never the object menu).
         w.click(*middle(b1_undone))
         w.text(" teh")
         w.key("space")
@@ -7661,7 +7663,8 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         b1_typo = next(e for e in agent.elements("slide.text_box") if e["id"] == box1["id"])
         w.right_click(b1_typo["bounds"]["x"] + 98, b1_typo["bounds"]["y"] + 12)
         w.settle()
-        assert any(e["role"] == "spelling.suggestion" and on_screen(e) for e in agent.elements()), "expected spelling menu on misspelled word"
+        assert any(e["role"] == "spelling.suggestion" and on_screen(e) for e in agent.elements()), "expected spelling rows on misspelled word"
+        assert any(e["role"] == "text.bold" and on_screen(e) for e in agent.elements()), "expected text items merged below spelling rows"
         assert not visible_menu_items()
         w.key("escape")
         w.settle()
@@ -8445,41 +8448,207 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
         w.key("escape")
         w.settle()
 
-        # 9. Misspelled word: Dagda's spelling menu opens on right-click and Shift+F10;
-        # after fixing, the text editing context menu opens on the corrected word.
+        # 9. Misspelled word in focused field (Dagda v0.14 #276): ONE combined
+        # menu opens with spelling rows first, then a separator, then VisiDeck's
+        # text items. Choosing Bold applies at the click; choosing a suggestion
+        # fixes the word in one undo step.
+        def visible_combined_rows() -> tuple[list[dict], list[dict]]:
+            spell = sorted(visible_spelling_items(), key=lambda e: e["bounds"]["y"])
+            text = sorted(visible_text_items(), key=lambda e: e["bounds"]["y"])
+            return spell, text
+
+        def expect_combined_menu(expected_text_roles: list[str], expected_fix: str) -> tuple[list[dict], list[dict]]:
+            spell, text = visible_combined_rows()
+            sroles = [e["role"] for e in spell]
+            assert sroles and sroles[-2:] == ["spelling.ignore", "spelling.add"], sroles
+            assert any(e["role"] == "spelling.suggestion" and e["text"] == expected_fix for e in spell), spell
+            assert [e["role"] for e in text] == expected_text_roles, [e["role"] for e in text]
+            # Separator between spelling.add and the first text item.
+            add_b, cut_b = spell[-1]["bounds"], text[0]["bounds"]
+            assert cut_b["y"] > add_b["y"] + add_b["height"], (add_b, cut_b)
+            return spell, text
+
+        def focused_role() -> str:
+            path = raw("focus").get("path") or []
+            return path[0]["role"] if path else ""
+
         body = agent.one(BODY_ROLE)
         body_pt = (body["bounds"]["x"] + 28, body["bounds"]["y"] + 18)
         w.click(*body_pt)
         w.key("ctrl+a")
         w.key("backspace")
-        w.text("Recieve ")
+        w.text("Recieve alpha")
         w.key("home")
         w.key("right")
         w.settle()
+        # Shift+F10 opens combined menu below the caret (inside the field, not at its bottom edge).
         w.key("shift+f10")
         w.settle()
-        assert any(e["role"] == "spelling.suggestion" and e["text"] == "Receive" for e in visible_spelling_items())
-        assert not visible_text_items()
+        spell, text = expect_combined_menu(BODY_ROLES, "Receive")
+        assert spell[0]["bounds"]["y"] < body["bounds"]["y"] + body["bounds"]["height"], (spell[0]["bounds"], body["bounds"])
         w.key("escape")
         w.settle()
 
+        # Right-click moves the caret from end of "Recieve alpha" into "Recieve"
+        # and opens the combined menu; choosing Bold applies at the click.
+        w.key("end")
+        w.settle()
         w.right_click(*body_pt)
         w.settle()
-        fix = next(e for e in visible_spelling_items() if e["role"] == "spelling.suggestion" and e["text"] == "Receive")
-        assert not visible_text_items()
+        spell, text = expect_combined_menu(BODY_ROLES, "Receive")
+        bold_row = next(e for e in text if e["role"] == "text.bold")
+        assert bold_row.get("checked") is False
+        w.click(*middle(bold_row))
+        w.settle()
+        assert agent.one("toolbar.bold")["toggle"] == "on"
+        # Typing lands at the clicked caret (inside "Recieve", not at the end "alpha").
+        w.text("!")
+        w.settle()
+        typed_body = agent.one(BODY_ROLE)["text"]
+        assert typed_body.endswith(" alpha") and "!" in typed_body.split()[0], typed_body
+        w.key("ctrl+z")
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Recieve alpha", "undo typed char at click")
+
+        # Right-click misspelled word and choose the suggestion: fixes word in 1 undo step.
+        status_before = agent.status()
+        w.right_click(*body_pt)
+        w.settle()
+        spell, _ = expect_combined_menu(BODY_ROLES, "Receive")
+        fix = next(e for e in spell if e["role"] == "spelling.suggestion" and e["text"] == "Receive")
         w.click(*middle(fix))
-        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Receive ", "misspelled word corrected")
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Receive alpha", "misspelled word corrected")
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+
+        # Right-clicking the corrected word opens the text menu alone (no spelling rows)
+        # and moves the caret to the click.
+        w.key("end")
+        w.settle()
         w.right_click(*body_pt)
         w.settle()
         assert [e["role"] for e in visible_text_items()] == BODY_ROLES
         assert not visible_spelling_items()
         w.key("escape")
         w.settle()
+        w.text("X")
+        w.settle()
+        moved_body = agent.one(BODY_ROLE)["text"]
+        assert moved_body.endswith(" alpha") and "X" in moved_body.split()[0], moved_body
+        w.key("ctrl+z")
+        await_state(lambda: agent.one(BODY_ROLE)["text"] == "Receive alpha", "undo caret-move typing")
+
+        # 10. Right-clicking TEXT of an unfocused placeholder (title) or independent text box
+        # enters text editing with the caret at the click and shows the text menu (with spelling
+        # rows on a misspelled word), NOT the object menu.
+        hl_el = agent.one(HEADLINE_ROLE)
+        hl_pt = (hl_el["bounds"]["x"] + 28, hl_el["bounds"]["y"] + hl_el["bounds"]["height"] * 0.5)
+        w.click(*hl_pt)
+        w.key("ctrl+a")
+        w.text("Teh title")
+        w.settle()
+        # Insert an independent text box with a typo, then clear text focus by selecting slide bg.
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        click_command(w, agent, agent.one("insert.text_box"))
+        bx, by = slide["x"] + 120, slide["y"] + 300
+        w.batch(f"down {bx} {by}", f"move {bx + 220} {by + 60}", f"up {bx + 220} {by + 60}")
+        w.settle()
+        tbox = agent.elements("slide.text_box")[-1]
+        w.click(*middle(tbox))
+        w.text("Recieve box")
+        w.settle()
+        # Click slide background to leave text editing completely.
+        w.click(slide["x"] + 16, slide["y"] + 16)
+        w.settle()
+        assert focused_role() == ""
+
+        # Right-click misspelled word in unfocused title -> focuses title and opens combined menu.
+        w.right_click(*hl_pt)
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE
+        assert not [e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)]
+        spell, _ = expect_combined_menu(PLAIN_FIELD_ROLES, "The")
+        w.click(*middle(next(e for e in spell if e["role"] == "spelling.suggestion" and e["text"] == "The")))
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "The title", "unfocused title spelling fix")
+
+        # Right-click misspelled word in unfocused text box -> focuses text box and opens combined menu.
+        tbox = agent.elements("slide.text_box")[-1]
+        tbox_typo_pt = (tbox["bounds"]["x"] + 24, tbox["bounds"]["y"] + 14)
+        w.right_click(*tbox_typo_pt)
+        w.settle()
+        assert focused_role() == "slide.text_box"
+        assert not [e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)]
+        spell, _ = expect_combined_menu(PLAIN_FIELD_ROLES, "Receive")
+        w.click(*middle(next(e for e in spell if e["role"] == "spelling.suggestion" and e["text"] == "Receive")))
+        await_state(lambda: agent.elements("slide.text_box")[-1]["text"] == "Receive box", "unfocused text box spelling fix")
+
+        # Leave text editing, border-select that text box, and verify both right-clicking
+        # its border and Shift+F10 still open the object menu (not the text menu).
+        w.click(slide["x"] + 16, slide["y"] + 16)
+        w.settle()
+        tb = tbox["bounds"]
+        w.click(tb["x"] + tb["width"] * 0.5, tb["y"] + 1)
+        w.settle()
+        assert focused_role() == ""
+        w.right_click(tb["x"] + tb["width"] * 0.5, tb["y"] + 1)
+        w.settle()
+        assert any(e["role"] == "object.edit_text" and on_screen(e) for e in agent.elements())
+        assert not visible_text_items()
+        w.key("escape")
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        assert any(e["role"] == "object.edit_text" and on_screen(e) for e in agent.elements())
+        assert not visible_text_items()
+        w.key("escape")
+        w.settle()
+
+        # 11. Speaker notes: unfocused right-click on misspelled word focuses notes and opens
+        # combined spelling + text menu; choosing a suggestion fixes it; right-clicking corrected
+        # text opens the text menu alone.
+        notes = agent.one(NOTES_ROLE)
+        notes_pt = (notes["bounds"]["x"] + 28, notes["bounds"]["y"] + 14)
+        w.click(*notes_pt)
+        w.key("ctrl+a")
+        w.text("Recieve note")
+        w.settle()
+        # Move focus away to title, then right-click misspelled word in unfocused notes.
+        w.click(*hl_pt)
+        w.settle()
+        assert focused_role() == HEADLINE_ROLE
+        w.right_click(*notes_pt)
+        w.settle()
+        assert focused_role() == NOTES_ROLE
+        spell, _ = expect_combined_menu(PLAIN_FIELD_ROLES, "Receive")
+        w.click(*middle(next(e for e in spell if e["role"] == "spelling.suggestion" and e["text"] == "Receive")))
+        await_state(lambda: agent.one(NOTES_ROLE)["text"] == "Receive note", "unfocused notes spelling fix")
+
+        # 12. IME composition: Shift+F10, Menu, and right-clicking the composing field or another
+        # document field open nothing and leave composition intact; after Escape cancels preedit,
+        # Shift+F10 opens the text menu again.
+        w.click(*hl_pt)
+        w.settle()
+        w.preedit("ka")
+        w.settle()
+        w.key("shift+f10")
+        w.key("menu")
+        w.settle()
+        assert not visible_text_items() and not visible_spelling_items()
+        w.right_click(*hl_pt)
+        w.right_click(*body_pt)
+        w.settle()
+        assert not visible_text_items() and not visible_spelling_items()
+        assert focused_role() == HEADLINE_ROLE
+        w.key("escape")
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        assert [e["role"] for e in visible_text_items()] == PLAIN_FIELD_ROLES
+        w.key("escape")
+        w.settle()
 
         assert w.quit() == 0
     finally:
         w.close()
-    print("[text menu] text editing right-click menu (Cut/Paste, Select All, Bold checked+undo, Bullets/Indent, Font submenu, Shift+F10/Menu, title/notes, misspelled word) passed")
+    print("[text menu] text editing right-click menu (Cut/Paste, Select All, Bold checked+undo, Bullets/Indent, Font submenu, Shift+F10/Menu below caret, unfocused title/body/box/notes, merged spelling+text, border object menu, IME) passed")
 
 
 def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:

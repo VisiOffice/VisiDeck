@@ -849,7 +849,17 @@ driver_frame :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> dagd
 	testing.expect(t, ok, "two elements share an ID", loc = loc)
 	elements := make([dynamic]dagda.Resolved_Element)
 	append(&elements, ..resolved.elements)
-	item :: proc(out: ^[dynamic]dagda.Resolved_Element, it: sdlhost.Menu_Item) {
+	items_start := len(elements)
+	item :: proc(out: ^[dynamic]dagda.Resolved_Element, items_start: int, it: sdlhost.Menu_Item, dedup := false) {
+		if dedup {
+			// Match Dagda's host_sync_driver_frame: multiple Context_Menu targets
+			// may share the same items slice (e.g. text fields and border strips).
+			for existing in out[items_start:] {
+				if existing.info.id == it.info.id {
+					return
+				}
+			}
+		}
 		append(out, dagda.Resolved_Element {
 			info = it.info,
 			kind = it.enabled ? .Button : .Label,
@@ -860,12 +870,12 @@ driver_frame :: proc(t: ^testing.T, w: ^Window, loc := #caller_location) -> dagd
 	}
 	for menu in app.menus {
 		for it in menu.items {
-			item(&elements, it)
+			item(&elements, items_start, it)
 		}
 	}
 	for row in app.context_menus {
 		for it in row.items {
-			item(&elements, it)
+			item(&elements, items_start, it, true)
 		}
 	}
 	// Every ID the driver sees is one element's.
@@ -1708,7 +1718,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	w := &f.window
 	window_canvas(w)
 	app := window_app(w)
-	testing.expect_value(t, len(app.context_menus), OBJECT_MENU_ROW_START+deck.MAX_LAYERS)
+	testing.expect_value(t, len(app.context_menus), OBJECT_MENU_ROW_START+OBJECT_MENU_ROW_CAP)
 	labels := SLIDE_COMMAND_LABELS
 	roles := SLIDE_COMMAND_ROLES
 	// One menu per slide, aimed at its row; the rest aim at nothing.

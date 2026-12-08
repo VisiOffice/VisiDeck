@@ -8,13 +8,28 @@ import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
-find_object_menu :: proc(w: ^Window, target_id: dagda.Object_Id) -> (sdlhost.Context_Menu, bool) {
+find_context_menu :: proc(w: ^Window, target_id: dagda.Object_Id) -> (sdlhost.Context_Menu, bool) {
+	if target_id == 0 { return {}, false }
 	for row in w.menus.rows[2*OUTLINE_PAGE_SIZE:] {
 		if row.target_id == target_id && len(row.items) > 0 {
 			return row, true
 		}
 	}
 	return {}, false
+}
+
+find_object_menu :: proc(w: ^Window, id: dagda.Object_Id) -> (sdlhost.Context_Menu, bool) {
+	if id == 0 { return {}, false }
+	// Map headline view ID back to the slide's title document ID when looking up
+	// an object menu.
+	owner_id := id
+	if s := deck.slide_by_id(w.doc, w.selected); s != nil && id == headline_id(w, s.title.info.id) {
+		owner_id = s.title.info.id
+	}
+	if target := object_menu_target_id(w, owner_id); target != 0 {
+		return find_context_menu(w, target)
+	}
+	return find_context_menu(w, id)
 }
 
 find_submenu_items :: proc(w: ^Window, parent_id: dagda.Object_Id) -> ([]sdlhost.Menu_Item, bool) {
@@ -152,9 +167,13 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	line_outline, _ := find_menu_item(line_menu.items, "object.outline_menu")
 	testing.expect(t, !line_fill.enabled && line_outline.enabled)
 
-	// 4. Every menu item and submenu item ID is non-zero and globally unique.
+	// 4. Every distinct menu item and submenu item ID is non-zero and globally unique
+	// (targets that intentionally share one Context_Menu items slice, such as text
+	// fields or a text box's four border strips, reuse the same item IDs).
 	seen := make(map[dagda.Object_Id]bool)
 	defer delete(seen)
+	seen_slices := make(map[rawptr]bool)
+	defer delete(seen_slices)
 	app := window_app(w)
 	for m in app.menus {
 		for it in m.items {
@@ -162,11 +181,22 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 			seen[it.info.id] = true
 		}
 	}
-	for row in app.context_menus {
+	for row, idx in app.context_menus {
+		if len(row.items) == 0 { continue }
+		// Text menu rows share text_item_ids across body/plain variants; check
+		// text_top_body once and skip duplicate border-strip slices.
+		if idx >= TEXT_MENU_ROW_START && idx < OBJECT_MENU_ROW_START { continue }
+		ptr := raw_data(row.items)
+		if seen_slices[ptr] { continue }
+		seen_slices[ptr] = true
 		for it in row.items {
 			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
 			seen[it.info.id] = true
 		}
+	}
+	for it in w.menus.objects.text_top_body[:w.menus.objects.text_body_count] {
+		testing.expect(t, it.info.id != 0 && !seen[it.info.id])
+		seen[it.info.id] = true
 	}
 	for sub in app.submenus {
 		// Entry 1 reuses w.slide_layout.submenus[0].items for the slide context menu's Layout submenu.
@@ -969,17 +999,23 @@ test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
 	select_frame(w, box_id)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, box_id)
+	testing.expect_value(t, target, object_menu_target_id(w, box_id))
+	box_m, has_box_m := find_context_menu(w, target)
+	testing.expect(t, has_box_m && box_m.items[0].info.role == "object.cut")
 
 	select_frame(w, s.body.info.id)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, s.body.info.id)
+	testing.expect_value(t, target, object_menu_target_id(w, s.body.info.id))
+	body_m, has_body_m := find_context_menu(w, target)
+	testing.expect(t, has_body_m && body_m.items[0].info.role == "object.cut")
 
 	select_frame(w, s.title.info.id)
 	target, ok = app.context_menu_target(w, 0, false)
 	testing.expect(t, ok)
-	testing.expect_value(t, target, headline_id(w, s.title.info.id))
+	testing.expect_value(t, target, object_menu_target_id(w, s.title.info.id))
+	title_m, has_title_m := find_context_menu(w, target)
+	testing.expect(t, has_title_m && title_m.items[0].info.role == "object.cut")
 
 	// 3. Multi-selection on canvas -> clears selection and opens slide menu.
 	select_objects(w, nil)
@@ -1062,11 +1098,19 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	}
 
 	// 1. Body focused: exact 14-item menu including Bullets/Increase/Decrease Indent, submenus, and shortcuts.
+	// Unfocused visible text fields also already have their text menu bound (for v0.14 right-click focus).
+	unfocused_hl, has_uhl := find_context_menu(w, hl)
+	testing.expect(t, has_uhl && len(unfocused_hl.items) == 11 && unfocused_hl.items[0].info.role == "text.cut")
+	unfocused_body, has_ub := find_context_menu(w, body_id)
+	testing.expect(t, has_ub && len(unfocused_body.items) == 14 && unfocused_body.items[0].info.role == "text.cut")
+	unfocused_box, has_ubx := find_context_menu(w, box_id)
+	testing.expect(t, has_ubx && len(unfocused_box.items) == 11 && unfocused_box.items[0].info.role == "text.cut")
+
 	testing.expect(t, window_commit(w, body_id, "Alpha"))
 	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
 	window_canvas(w)
 
-	bm, has_bm := find_object_menu(w, body_id)
+	bm, has_bm := find_context_menu(w, body_id)
 	testing.expect(t, has_bm)
 	want_body_roles := [?]string{
 		"text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
@@ -1122,6 +1166,8 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	// Global ID uniqueness across all menus, context menus, and submenus while text menu is active.
 	seen := make(map[dagda.Object_Id]bool)
 	defer delete(seen)
+	seen_slices := make(map[rawptr]bool)
+	defer delete(seen_slices)
 	app := window_app(w)
 	for m in app.menus {
 		for it in m.items {
@@ -1129,11 +1175,20 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 			seen[it.info.id] = true
 		}
 	}
-	for row in app.context_menus {
+	for row, idx in app.context_menus {
+		if len(row.items) == 0 { continue }
+		if idx >= TEXT_MENU_ROW_START && idx < OBJECT_MENU_ROW_START { continue }
+		ptr := raw_data(row.items)
+		if seen_slices[ptr] { continue }
+		seen_slices[ptr] = true
 		for it in row.items {
 			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
 			seen[it.info.id] = true
 		}
+	}
+	for it in w.menus.objects.text_top_body[:w.menus.objects.text_body_count] {
+		testing.expect(t, it.info.id != 0 && !seen[it.info.id])
+		seen[it.info.id] = true
 	}
 	for sub in app.submenus {
 		if sub.item_id == w.menus.objects.slide_items[int(Slide_Menu_Action.Layout_Menu)].info.id { continue }
@@ -1149,7 +1204,7 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	// 2. Single-line title focused: omits Bullets/Indent (11 items) and keeps stable item IDs.
 	w.format.selection = {active = true, id = hl, anchor = 0, caret = 4}
 	window_canvas(w)
-	tm, has_tm := find_object_menu(w, hl)
+	tm, has_tm := find_context_menu(w, hl)
 	testing.expect(t, has_tm)
 	want_plain_field_roles := [?]string{
 		"text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
@@ -1164,34 +1219,35 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	testing.expect_value(t, tm.items[8].info.id, font_menu_id)
 	_, has_tb := find_menu_item(tm.items, "text.bullets")
 	testing.expect(t, !has_tb)
-	// Body regained its object menu with the exact same item IDs once focus moved to title.
+	// Body kept its object menu on its border with the exact same item IDs.
 	body_obj_after, has_boa := find_object_menu(w, body_id)
 	testing.expect(t, has_boa && body_obj_after.items[0].info.role == "object.cut")
 	testing.expect_value(t, body_obj_after.items[0].info.id, body_obj_cut_id)
 
-	// 3. Independent text box focused: omits Bullets/Indent (11 items), restores object menu on blur.
+	// 3. Independent text box focused: omits Bullets/Indent (11 items), keeps object menu on border.
 	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
 	window_canvas(w)
-	bxm, has_bxm := find_object_menu(w, box_id)
+	bxm, has_bxm := find_context_menu(w, box_id)
 	testing.expect(t, has_bxm && len(bxm.items) == len(want_plain_field_roles))
 	testing.expect_value(t, bxm.items[5].info.id, bold_id)
 
-	// 4. Speaker notes focused: omits Bullets/Indent (11 items), hidden when notes pane is closed.
+	// 4. Speaker notes: omits Bullets/Indent (11 items), hidden when notes pane is closed,
+	// bound when notes pane is open even before notes is focused.
 	w.notes_shown = false
 	w.format.selection = {active = true, id = notes_id, anchor = 0, caret = 0}
 	window_canvas(w)
-	_, has_nm_hidden := find_object_menu(w, notes_id)
+	_, has_nm_hidden := find_context_menu(w, notes_id)
 	testing.expect(t, !has_nm_hidden)
 
 	w.notes_shown = true
 	window_canvas(w)
-	nm, has_nm := find_object_menu(w, notes_id)
+	nm, has_nm := find_context_menu(w, notes_id)
 	testing.expect(t, has_nm && len(nm.items) == len(want_plain_field_roles))
 	for role, i in want_plain_field_roles {
 		testing.expect_value(t, nm.items[i].info.role, role)
 	}
 	testing.expect_value(t, nm.items[5].info.id, bold_id)
-	// Text box regained its object menu with stable item IDs.
+	// Text box kept its object menu with stable item IDs.
 	box_obj_after, has_bxoa := find_object_menu(w, box_id)
 	testing.expect(t, has_bxoa && box_obj_after.items[0].info.role == "object.cut")
 	testing.expect_value(t, box_obj_after.items[0].info.id, box_obj_cut_id)
@@ -1199,13 +1255,13 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	// 5. Absent in Slide Sorter and Present mode.
 	testing.expect(t, sorter_toggle(w))
 	window_canvas(w)
-	_, in_sorter := find_object_menu(w, notes_id)
+	_, in_sorter := find_context_menu(w, notes_id)
 	testing.expect(t, !in_sorter)
 	testing.expect(t, sorter_toggle(w))
 	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 0}
 	testing.expect(t, command_run(w, .Present, .Local))
 	window_canvas(w)
-	_, in_present := find_object_menu(w, body_id)
+	_, in_present := find_context_menu(w, body_id)
 	testing.expect(t, !in_present)
 }
 
@@ -1224,7 +1280,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
 	window_canvas(w)
 
-	bm, ok := find_object_menu(w, body_id)
+	bm, ok := find_context_menu(w, body_id)
 	testing.expect(t, ok)
 	bold_id := bm.items[5].info.id
 	italic_id := bm.items[6].info.id
@@ -1296,7 +1352,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "  Hello world")
 	window_canvas(w)
-	bm, _ = find_object_menu(w, body_id)
+	bm, _ = find_context_menu(w, body_id)
 	testing.expect(t, bm.items[10].enabled) // Decrease Indent now enabled
 	hist_before = deck.history_len(&f.doc)
 	changed, handled = menu_context_action(w, dec_id, .Local)
@@ -1304,7 +1360,7 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	testing.expect_value(t, string(deck.slide_by_id(&f.doc, w.selected).body.text), "Hello world")
 	window_canvas(w)
-	bm, _ = find_object_menu(w, body_id)
+	bm, _ = find_context_menu(w, body_id)
 	testing.expect(t, !bm.items[10].enabled)
 
 	// 3. Font ▸, Size ▸, Text Color ▸ submenus apply in 1 undo step and update checked marks.
@@ -1354,4 +1410,62 @@ test_text_context_menu_formatting_bullets_submenus_checks_and_undo :: proc(t: ^t
 	c, has = find_menu_check(w, bold_id); testing.expect(t, has && c)
 	testing.expect_value(t, deck.range_state(deck.slide_by_id(&f.doc, w.selected).notes.format, 0, 7, deck.BOLD), dagda.Toggle_State.On)
 	testing.expect(t, undo_for_author(w, PERSON))
+}
+
+@(test)
+test_text_border_strips_object_menu_and_keep_focus :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	hl := headline_id(w, s.title.info.id)
+	body_id := s.body.info.id
+	box_id, berr := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_200_000, 3_000_000, 900_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	c := window_canvas(w)
+
+	// Every visible text object emits four border hit-strips whose IDs map back
+	// to their owning object and bind the object's Context_Menu, while the field
+	// ID itself carries the text menu.
+	for owner_id in ([3]dagda.Object_Id{s.title.info.id, body_id, box_id}) {
+		slot := object_menu_slot_for(w, owner_id)
+		testing.expect(t, slot != nil && slot.kind == .Text)
+		if slot == nil { continue }
+		view_id := owner_id == s.title.info.id ? hl : owner_id
+		tm, has_tm := find_context_menu(w, view_id)
+		testing.expect(t, has_tm && tm.items[0].info.role == "text.cut")
+		for bid in slot.border_ids {
+			testing.expect(t, bid != 0)
+			doc_id, vid, ok := border_owner(w, bid)
+			testing.expect(t, ok && doc_id == owner_id && vid == view_id)
+			om, has_om := find_context_menu(w, bid)
+			testing.expect(t, has_om && om.items[0].info.role == "object.cut")
+			found_el := false
+			for el in c.elements {
+				if el.info.id == bid {
+					testing.expect_value(t, el.kind, dagda.Element_Kind.Rectangle)
+					found_el = true
+					break
+				}
+			}
+			testing.expect(t, found_el)
+		}
+	}
+
+	// Pressing the border of the currently focused text box keeps text editing
+	// active; pressing another box's border allows blur.
+	box_slot := object_menu_slot_for(w, box_id)
+	body_slot := object_menu_slot_for(w, body_id)
+	w.format.selection = {active = true, id = box_id, anchor = 0, caret = 0}
+	testing.expect(t, status_keep_focus(w, {has_target = true, target_id = box_slot.border_ids[0]}))
+	testing.expect(t, !status_keep_focus(w, {has_target = true, target_id = body_slot.border_ids[0]}))
+
+	// border_region distinguishes corners, side handles, and plain borders.
+	snap, _ := box_snapshot(w, box_id)
+	r := box_bounds(w, snap)
+	testing.expect_value(t, border_region(w, box_id, {r.x + 1, r.y + 1}), sdlhost.Edge_Region.NW)
+	testing.expect_value(t, border_region(w, box_id, {r.x + r.width * 0.5, r.y + 1}), sdlhost.Edge_Region.N)
+	testing.expect_value(t, border_region(w, box_id, {r.x + 20, r.y + 1}), sdlhost.Edge_Region.Border)
 }
