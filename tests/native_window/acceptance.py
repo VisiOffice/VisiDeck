@@ -2920,7 +2920,7 @@ class CompactMenu(Duplicate):
         assert [el["text"] for el in items] == list(ROW_TEXTS), items
         assert [el["kind"] for el in items] == [
             "button", "button", "label", "button", "button", "button",
-            "button", "button", "label", "button", "button",
+            "button", "button", "button", "label", "button", "button",
         ], [el["kind"] for el in items]
         deck_revision, depth = agent.status()
         w.key("down")
