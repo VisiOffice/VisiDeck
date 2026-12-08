@@ -2785,7 +2785,7 @@ class CompactMenu(Duplicate):
         before_b = agent.title(b_title)
         deck_revision, depth = agent.status()
         row = self.right_click_row(b_title)
-        items = self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "button", "button"))
+        items = self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "button", "button", "button"))
         assert self.on_slide()[:2] == (a_headline, a_body_id) and agent.one(HEADLINE_ROLE)["text"] == "Progress", "the right click changed the slide on the canvas"
         image = w.screenshot("compact-row-menu")
         for el in items:
@@ -2939,7 +2939,7 @@ class CompactMenu(Duplicate):
         row = agent.title(last)
         w.right_click(row["bounds"]["x"] + 40, row["bounds"]["y"] + row["bounds"]["height"] - 2)
         w.settle()
-        self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "label", "button"))
+        self.expect_popup(row, ("button", "button", "label", "button", "button", "button", "button", "button", "button", "button", "label", "button"))
         w.key("escape")
 
     def check_capacity(self, path: Path) -> None:
@@ -2956,7 +2956,7 @@ class CompactMenu(Duplicate):
         row = self.right_click_row(self.order()[3])
         items = self.expect_popup(
             row,
-            ("button", "button", "label", "label", "label", "button", "button", "button", "button", "button", "button"),
+            ("button", "button", "label", "label", "label", "button", "button", "button", "button", "button", "button", "button"),
         )
         dup = next(el for el in items if el["role"] == "outline.duplicate_slide")
         before = (self.order(), agent.status(), agent.one(HEADLINE_ROLE))
