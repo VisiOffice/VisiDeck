@@ -417,6 +417,11 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		defer xml.destroy(doc)
 		if count >= d.count { if _, e := deck.add_slide(&d, "", {}); e != .None { return false } }
 		s := deck.slide_by_id(&d, d.order[count])
+		// <p:sld show="0"> marks a hidden slide.
+		if len(doc.elements) > 0 && xml_name(doc.elements[0].ident) == "sld" {
+			show := xml_attr(doc, 0, "show")
+			s.hidden = show == "0" || show == "false"
+		}
 		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(&z, part, doc, &d, s) { return false }
 		if sr := part_relations(&z, part); sr != nil {
 			defer xml.destroy(sr)

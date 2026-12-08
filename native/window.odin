@@ -148,7 +148,7 @@ export_error_message :: proc(kind: Export_Kind, err: Export_Error) -> string {
 	case .Invalid_Picture:
 		return CORRUPT_PICTURE_MESSAGE
 	case .Empty_Deck:
-		return "Not exported: the deck has no slides."
+		return kind == .PDF ? "Not exported: every slide is hidden." : "Not exported: the deck has no slides."
 	case .No_Font, .Invalid_Font, .Font_Subset_Failed:
 		return kind == .PNG ? "Not exported: could not prepare a font for PNG export." : "Not exported: could not prepare a PDF font."
 	case .Alloc_Failed, .Write_Failed:
@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 12 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,

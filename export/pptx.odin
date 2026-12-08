@@ -727,7 +727,10 @@ build_slide_xml :: proc(
 ) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
-	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
+	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`)
+	// A hidden slide stays in the file, marked so a show skips it.
+	if slide != nil && slide.hidden { strings.write_string(b, ` show="0"`) }
+	strings.write_string(b, ">\n")
 	strings.write_string(b, `  <p:cSld><p:bg><p:bgPr><a:solidFill>`)
 	write_srgb_clr(b, colors.background)
 	strings.write_string(b, `</a:solidFill><a:effectLst/></p:bgPr></p:bg>` + "\n")

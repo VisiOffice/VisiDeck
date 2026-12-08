@@ -1,5 +1,5 @@
 // Headless CLI PDF exporter for VisiDeck documents.
-// Usage: export-pdf <input.vdeck> <output.pdf> [--font <path.ttf>] [--notes]
+// Usage: export-pdf <input.vdeck> <output.pdf> [--font <path.ttf>] [--notes] [--include-hidden]
 package main
 
 import "core:fmt"
@@ -23,6 +23,8 @@ main :: proc() {
 			opts.font_path = args[i]
 		} else if args[i] == "--notes" {
 			notes_pages = true
+		} else if args[i] == "--include-hidden" {
+			opts.include_hidden = true
 		} else {
 			fmt.eprintf("unknown argument: %s\n", args[i])
 			os.exit(2)

@@ -64,6 +64,22 @@ Options :: struct {
 	// in the primary font (such as symbols). When empty, standard system
 	// symbol/fallback TrueType paths are checked automatically.
 	fallback_font_paths: []string,
+	// Hidden slides are left out unless this is set. A deck whose slides
+	// are all hidden exports nothing (.Empty_Deck) without it.
+	include_hidden:      bool,
+}
+
+// export_slide_order is the deck's presentation order with hidden slides
+// left out unless include_hidden is set.
+export_slide_order :: proc(d: ^deck.Deck, include_hidden: bool) -> (order: [deck.MAX_SLIDES]deck.Slide_Id, count: int) {
+	all, total := deck.slide_order(d)
+	for id in all[:total] {
+		s := deck.slide_by_id(d, id)
+		if s == nil || (s.hidden && !include_hidden) { continue }
+		order[count] = id
+		count += 1
+	}
+	return
 }
 
 DEFAULT_PRIMARY_FONTS :: [?]string {
@@ -1147,6 +1163,10 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	if d == nil || deck.slide_count(d) == 0 {
 		return nil, .Empty_Deck
 	}
+	order, count := export_slide_order(d, opts.include_hidden)
+	if count == 0 {
+		return nil, .Empty_Deck
+	}
 	fonts, font_err := resolve_fonts(opts, allocator, &d.fonts)
 	if font_err != .None {
 		return nil, font_err
@@ -1216,7 +1236,6 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		}
 	}
 
-	order, count := deck.slide_order(d)
 	for slide_id in order[:count] {
 		slide := deck.slide_by_id(d, slide_id)
 		collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(slide.title.text), &slide.title)
