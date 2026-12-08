@@ -8490,6 +8490,268 @@ def check_rail_and_sorter_context_menu(binary: Path, client: Path, sock: Path, c
     print("[rail & sorter menu] rail + sorter 11-item context menus, shortcuts, Shift+F10, Cut/Copy/Paste, Layout, Present, and disabled states passed")
 
 
+def check_format_painter(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    w = Window(binary, sock, capture_dir)
+    agent = Agent(client, sock)
+
+    def toggle(name: str) -> str:
+        return agent.one("toolbar." + name)["toggle"]
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def edit_shape(shape: dict, name: str, *arg: str) -> None:
+        id_str = str(shape["id"])
+        code, info = agent.call("edits", id_str)
+        assert code == 0 and any(e["name"] == name for e in info["edits"]), info
+        code, reply = agent.call("commit", id_str, name, str(info["revision"]), *arg)
+        assert code == 0, reply
+        w.settle()
+
+    def perform(action_name: str) -> dict:
+        code, reply = agent.call("raw", json.dumps({"op": "perform", "action": action_name}))
+        assert code == 0, (action_name, reply)
+        w.settle()
+        return reply
+
+    try:
+        # 1. Availability and keymap bindings: Format Painter starts disabled
+        #    with no selection; Ctrl+Alt+C/V copy/paste formatting while
+        #    Ctrl+Shift+V remains Paste as Plain Text.
+        assert agent.one("edit.format_painter")["kind"] == "label"
+        fp_btn = agent.one("toolbar.format_painter")
+        assert fp_btn["kind"] == "button" and fp_btn.get("disabled") is True
+        code, acts = agent.call("raw", json.dumps({"op": "actions"}))
+        assert code == 0, acts
+        by_name = {a["name"]: a for a in acts["actions"]}
+        assert "edit.format_painter" in by_name
+        assert by_name["edit.copy_format"]["keys"] == "Ctrl+Alt+C", by_name["edit.copy_format"]
+        assert by_name["edit.paste_format"]["keys"] == "Ctrl+Alt+V", by_name["edit.paste_format"]
+        assert by_name["edit.paste_plain"]["keys"] == "Ctrl+Shift+V", by_name["edit.paste_plain"]
+
+        # 2. Text-to-text (single-shot via toolbar button + click a word + undo):
+        #    Bold + Italic + Underline + Center + Bullet + Indent from line 1 to a word on line 2.
+        body = agent.one(BODY_ROLE)
+        w.click(*middle(body))
+        w.text("Source item")
+        w.key("return")
+        w.text("Plain target")
+        w.settle()
+        # Move to line 1 and select "Source".
+        w.key("up")
+        w.key("home")
+        w.key("shift+right", 6)
+        w.key("ctrl+b")
+        w.key("ctrl+i")
+        w.key("ctrl+u")
+        w.key("ctrl+e")
+        command("format.bullets")
+        command("format.increase_indent")
+        w.settle()
+        assert agent.one(BODY_ROLE)["text"] == "  - Source item\nPlain target"
+
+        # Select "Source" and click Format Painter once.
+        w.key("home")
+        w.key("right", 4)
+        w.key("shift+right", 6)
+        w.settle()
+        assert toggle("bold") == "on" and toggle("italic") == "on" and toggle("underline") == "on"
+        assert toggle("align_center") == "on" and toggle("bullets") == "on"
+
+        fp_btn = agent.one("toolbar.format_painter")
+        assert not fp_btn.get("disabled", False)
+        w.click(*middle(fp_btn))
+        w.settle()
+        assert toggle("format_painter") == "on"
+        assert "Format Painter active" in agent.one("deck.save_status")["text"]
+
+        # Click on the word "target" on line 2 (interior click, single-shot).
+        body = agent.one(BODY_ROLE)
+        bb = body["bounds"]
+        rev, depth = agent.status()
+        # Line 2 is below line 1; "target" sits near the center-right of line 2.
+        w.click(bb["x"] + bb["width"] * 0.5, bb["y"] + 46)
+        w.settle()
+        assert toggle("format_painter") == "off"
+        assert "Format Painter" not in agent.one("deck.save_status")["text"]
+        assert agent.status() == (rev + 1, depth + 1), agent.status()
+        assert agent.one(BODY_ROLE)["text"] == "  - Source item\n  - Plain target"
+
+        # Verify line 2 received center + bullet + indent, and "target" got B/I/U while "Plain" stayed plain.
+        w.key("end")
+        w.key("shift+left", 6)
+        w.settle()
+        assert toggle("bold") == "on" and toggle("italic") == "on" and toggle("underline") == "on"
+        assert toggle("align_center") == "on" and toggle("bullets") == "on"
+        w.key("home")
+        w.key("right", 4)
+        w.key("shift+right", 5)
+        w.settle()
+        assert toggle("bold") == "off" and toggle("italic") == "off" and toggle("underline") == "off"
+
+        # One undo reverts character formatting, alignment, and bullet/indent together.
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.status()[1] == depth
+        assert agent.one(BODY_ROLE)["text"] == "  - Source item\nPlain target"
+
+        # 2b. Sticky text-to-text drag-select + Escape after painting text:
+        #     Copy from "Source" via quick double-click on Format Painter, drag-select
+        #     the first part of the headline, verify sticky stays locked, then Escape cancels it.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+home")
+        w.key("right", 4)
+        w.key("shift+right", 6)
+        w.settle()
+        w.double_click(*middle(agent.one("toolbar.format_painter")))
+        w.settle()
+        assert toggle("format_painter") == "on"
+        assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+        hb = agent.one(HEADLINE_ROLE)["bounds"]
+        y_mid = hb["y"] + hb["height"] * 0.5
+        rev, depth = agent.status()
+        w.control(f"down {hb['x'] + 10} {y_mid}")
+        w.control(f"move {hb['x'] + 90} {y_mid}")
+        w.control(f"up {hb['x'] + 90} {y_mid}")
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1)
+        assert toggle("format_painter") == "on"
+        assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+        # Escape cancels sticky Format Painter even right after painting text.
+        w.key("escape")
+        w.settle()
+        assert toggle("format_painter") == "off"
+        assert "Format Painter" not in agent.one("deck.save_status")["text"]
+        # Undo the headline drag-select paint in one step.
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.status()[1] == depth
+
+        # 3. Drag-select text-to-text in title using Format Painter + shortcut pair (Ctrl+Alt+C / Ctrl+Alt+V)
+        #    + verify Ctrl+Shift+V (Paste as Plain Text) still works.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+home")
+        w.key("right", 4)
+        w.key("shift+right", 6)
+        w.settle()
+        # Copy Formatting via keyboard shortcut Ctrl+Alt+C.
+        w.key("ctrl+alt+c")
+        w.settle()
+        assert toggle("format_painter") == "off"
+
+        headline = agent.one(HEADLINE_ROLE)
+        w.click(*middle(headline))
+        w.key("home")
+        w.key("shift+right", 9)
+        w.settle()
+        rev, depth = agent.status()
+        w.key("ctrl+alt+v")
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1)
+        # Title keeps text (no bullets added) and gets Bold + Italic + Underline + Center.
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+        assert toggle("bold") == "on" and toggle("italic") == "on" and toggle("underline") == "on"
+        assert toggle("align_center") == "on"
+
+        # Paste as Plain Text (Ctrl+Shift+V) still pastes unformatted plain text cleanly.
+        w.control("clipboard  Plain")
+        w.key("end")
+        w.settle()
+        w.key("ctrl+shift+v")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results Plain"
+        w.key("shift+left", 5)
+        w.settle()
+        assert toggle("bold") == "off" and toggle("italic") == "off" and toggle("underline") == "off"
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly results"
+
+        # 4. Object-to-object + Sticky mode (double-click) + Escape + Undo.
+        command("insert.rectangle")
+        r1 = agent.elements("shape.rectangle")[-1]
+        edit_shape(r1, "set_rect", "rect", "1000000", "3200000", "2200000", "1400000")
+        edit_shape(r1, "set_fill", "text", "#e03040ff")
+        edit_shape(r1, "set_outline", "text", "#102030ff")
+        edit_shape(r1, "set_outline_width", "text", "45000")
+
+        command("insert.rectangle")
+        r2 = agent.elements("shape.rectangle")[-1]
+        edit_shape(r2, "set_rect", "rect", "4200000", "3200000", "2200000", "1400000")
+        edit_shape(r2, "set_fill", "text", "#20a050ff")
+
+        command("insert.ellipse")
+        el = agent.elements("shape.ellipse")[-1]
+        edit_shape(el, "set_rect", "rect", "7400000", "3200000", "2200000", "1400000")
+        edit_shape(el, "set_fill", "text", "#2060c0ff")
+
+        # Refresh bounds and select r1.
+        rects = agent.elements("shape.rectangle")
+        r1 = next(x for x in rects if x["id"] == r1["id"])
+        r2 = next(x for x in rects if x["id"] == r2["id"])
+        el = agent.one("shape.ellipse")
+        w.click(*middle(r1))
+        w.settle()
+
+        # Double-click Format Painter toolbar button -> sticky mode!
+        w.double_click(*middle(agent.one("toolbar.format_painter")))
+        w.settle()
+        assert toggle("format_painter") == "on"
+        assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+
+        # Click r2 -> painted red fill in 1 undo step, stays locked.
+        rev, depth = agent.status()
+        w.click(*middle(r2))
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1)
+        assert toggle("format_painter") == "on"
+        assert "Format Painter locked" in agent.one("deck.save_status")["text"]
+        assert w.screenshot("fp-r2").count(r2["bounds"], (224, 48, 64)) > 30
+
+        # Click ellipse -> painted red fill in 1 undo step, stays locked.
+        rev, depth = agent.status()
+        w.click(*middle(el))
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1)
+        assert toggle("format_painter") == "on"
+        assert w.screenshot("fp-el").count(el["bounds"], (224, 48, 64)) > 30
+
+        # Escape exits sticky mode.
+        w.key("escape")
+        w.settle()
+        assert toggle("format_painter") == "off"
+        assert "Format Painter" not in agent.one("deck.save_status")["text"]
+
+        # Undo reverses ellipse, then r2, each in one step.
+        w.key("ctrl+z")
+        w.settle()
+        assert w.screenshot("fp-undo-el").count(el["bounds"], (32, 96, 192)) > 30
+        w.key("ctrl+z")
+        w.settle()
+        assert w.screenshot("fp-undo-r2").count(r2["bounds"], (32, 160, 80)) > 30
+
+        # 5. Driver (.Driver) Copy Formatting / Paste Formatting in one undo step.
+        w.click(*middle(r1))
+        w.settle()
+        perform("edit.copy_format")
+        w.click(*middle(r2))
+        w.settle()
+        rev, depth = agent.status()
+        perform("edit.paste_format")
+        assert agent.status() == (rev + 1, depth + 1)
+        assert w.screenshot("fp-driver-r2").count(r2["bounds"], (224, 48, 64)) > 30
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.status()[1] == depth
+        assert w.screenshot("fp-driver-undo").count(r2["bounds"], (32, 160, 80)) > 30
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[format painter] toolbar toggle, Edit menu, text-to-text, object-to-object, sticky double-click, Escape, Ctrl+Alt+C/V, Ctrl+Shift+V preserved, driver, and single-step undo passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -8716,6 +8978,7 @@ def main() -> int:
         check_slide_context_menu(binary, client, sock, capture_dir, tmp)
         check_text_editing_context_menu(binary, client, sock, capture_dir, tmp)
         check_rail_and_sorter_context_menu(binary, client, sock, capture_dir, tmp)
+        check_format_painter(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
