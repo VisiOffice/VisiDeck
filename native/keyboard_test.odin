@@ -383,13 +383,14 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
 		}
 		// Must not clash with Dagda defaults: Primary+Shift+P, Primary+/,
-		// Alt mnemonics, or Ctrl/Option+(Shift+)Up/Down paragraph navigation.
+		// Alt+<letter> mnemonics, or Ctrl+(Shift+)Up/Down paragraph navigation.
+		// Alt+Up/Down is free: a focused text field keeps its arrow keys.
 		if b.keys.count == 1 {
 			ks := b.keys.strokes[0]
 			is_palette := ks.key == "p" && .Shift in ks.mods && (.Ctrl in ks.mods || .Cmd in ks.mods)
 			is_sheet := ks.key == "slash" && (.Ctrl in ks.mods || .Cmd in ks.mods) && .Shift not_in ks.mods
-			is_alt_mnemonic := .Alt in ks.mods && .Ctrl not_in ks.mods && .Cmd not_in ks.mods
-			is_para_nav := (ks.key == "up" || ks.key == "down") && (.Ctrl in ks.mods || .Alt in ks.mods)
+			is_alt_mnemonic := .Alt in ks.mods && .Ctrl not_in ks.mods && .Cmd not_in ks.mods && len(ks.key) == 1 && ks.key[0] >= 'a' && ks.key[0] <= 'z'
+			is_para_nav := (ks.key == "up" || ks.key == "down") && .Ctrl in ks.mods
 			testing.expect(t, !is_palette)
 			testing.expect(t, !is_sheet)
 			testing.expect(t, !is_alt_mnemonic)
