@@ -65,7 +65,7 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
 		return window_choose_file(w, .Picture)
 	}
-	if command == .Text_Box { w.placement.active = true; w.placement.down = false; return true }
+	if command == .Text_Box { painter_cancel(w); w.placement.active = true; w.placement.down = false; return true }
 	if command == .Shape_Delete && actor == PERSON && len(selected_objects(w)) > 1 {
 		changed := deck.group_delete(w.doc, w.selected, selected_objects(w), actor).changed
 		if changed { select_frame(w, 0) }
@@ -133,7 +133,7 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			g.image_id = source.id
 		}
 		w.shapes.graphics[at] = g
-		if editor {
+		if editor && w.painter.mode == .Off {
 			w.shapes.zones[i+2] = {id = sh.id, band = 3, handle_size = BOX_HANDLE_SIZE}
 		}
 	}

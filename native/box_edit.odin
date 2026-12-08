@@ -97,8 +97,10 @@ box_snapshot :: proc(w: ^Window, id: dagda.Object_Id) -> (deck.Field_Snapshot, b
 
 box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.Object_Id) {
 	b := &w.box
-	w.shapes.zones[0] = {id=headline, band=3, handle_size=BOX_HANDLE_SIZE}
-	w.shapes.zones[1] = {id=body.object.id, band=3, handle_size=BOX_HANDLE_SIZE}
+	if w.painter.mode == .Off {
+		w.shapes.zones[0] = {id=headline, band=3, handle_size=BOX_HANDLE_SIZE}
+		w.shapes.zones[1] = {id=body.object.id, band=3, handle_size=BOX_HANDLE_SIZE}
+	}
 	ids := selected_objects(w)
 	n := 0
 	for id in ids {
@@ -161,12 +163,14 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 		return present_pointer_shape(data, ev)
 	}
 	if ev.has_target {
+		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
+		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
+		if w.painter.mode != .Off { return .Auto }
 		if w.box.multi.count > 1 && ev.region != .Interior {
 			if f, ok := box_snapshot(w, ev.target_id); ok && object_selected(w, f.object.id) { return .Move }
 		}
-		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
-		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }
 	}
+	if w.painter.mode != .Off { return .Auto }
 	switch ev.region {
 	case .Interior:
 		if _, sh, _ := deck.find_shape(w.doc, ev.target_id); sh != nil { return .Move }
@@ -272,7 +276,11 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	w.format.selection = selection
 	moved := prior.id!=selection.id || prior.active!=selection.active || prior.anchor!=selection.anchor || prior.caret!=selection.caret
 	if moved { w.format.typing=nil; w.appearance.pending_family=nil }
-	if !selection.active { w.box.ending_edit = 0; return moved }
+	if !selection.active { w.box.ending_edit = 0; w.painter.clear_ending_next = false; return moved }
+	if w.painter.pending_apply {
+		w.painter.pending_apply = false
+		if painter_apply_text_selection(w, PERSON) { return true }
+	}
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
 	if w.box.selected == 0 { return moved }
@@ -305,6 +313,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
+	if w.painter.mode != .Off && key == .Escape && mods == {} { painter_cancel(w); return true }
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }

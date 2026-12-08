@@ -242,6 +242,7 @@ file_do_new :: proc(w: ^Window) {
 	w.doc^ = fresh
 	recovery_watch(w)
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
+	painter_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.keyboard.canvas_active = false
 	w.count = 0
@@ -292,6 +293,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		return false
 	}
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
+	painter_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.box.selected, w.box.drag = 0, {}
 	w.keyboard.canvas_active = false

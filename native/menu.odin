@@ -39,7 +39,7 @@ Command :: enum {
 	Export_PDF,
 	Export_PPTX,
 	Undo,
-	Redo, Cut, Copy, Paste, Paste_Plain,
+	Redo, Cut, Copy, Paste, Paste_Plain, Format_Painter,
 	Shape_Delete, Duplicate_Box,
 	Toggle_Toolbar,
 	Toggle_Notes,
@@ -97,7 +97,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Export_PDF     = .File,
 	.Export_PPTX    = .File,
 	.Undo           = .Edit,
-	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit, .Paste_Plain=.Edit,
+	.Cut=.Edit, .Copy=.Edit, .Paste=.Edit, .Paste_Plain=.Edit, .Format_Painter=.Edit,
 	.Redo           = .Edit,
 	.Toggle_Toolbar = .View,
 	.Toggle_Notes   = .View,
@@ -116,7 +116,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right (Save stays in File menu and Ctrl+S).
-TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
+TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Format_Painter, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -127,7 +127,7 @@ COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
-	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain",
+	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
@@ -160,7 +160,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.undo", "toolbar.redo", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.undo", "toolbar.redo", "toolbar.format_painter", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -257,7 +257,7 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export_PPTX) + 1
-TEXT_CHECKS_START :: len(deck.Theme) + 1 + len(LAYOUT_PRESETS)
+TEXT_CHECKS_START :: len(deck.Theme) + 2 + len(LAYOUT_PRESETS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 
 // The host borrows these arrays for the run. Only visible rows/tiles have a
@@ -277,6 +277,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	switch command {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return &w.appearance.menu_ids[appearance_kind(command)]
 	case .Cut, .Copy, .Paste, .Paste_Plain: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
+	case .Format_Painter: return &w.painter.menu_id
 	case .Slide_Sorter: return &w.sorter.command
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
@@ -363,6 +364,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 			if w.box.selected != 0 { return command == .Copy || len(selected_objects(w)) > 1 || layer_command_available(w, w.box.selected, .Shape_Delete) }
 		}
 		return state.has_field && !state.composing && (command == .Paste || command == .Paste_Plain ? state.has_clipboard : state.has_selection)
+	case .Format_Painter:
+		return painter_can_activate(w)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
@@ -490,6 +493,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Copy: return "Copy"
 	case .Paste: return "Paste"
 	case .Paste_Plain: return "Paste as Plain Text"
+	case .Format_Painter: return "Format Painter"
 	case .Smaller_Text: return "Smaller Text"
 	case .Larger_Text: return "Larger Text"
 	case .Align_Left_Edge: return "Align Left"
@@ -614,6 +618,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return paste_clipboard_picture(w, action_actor(origin))
 	case .Paste_Plain:
 		return paste_plain_text(w)
+	case .Format_Painter:
+		return painter_activate(w, origin)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
@@ -894,7 +900,8 @@ menus_sync :: proc(w: ^Window) {
 		w.menus.checks[int(theme)] = {id=id, checked=w.doc.theme == theme}
 	}
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
-	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+1:TEXT_CHECKS_START])
+	w.menus.checks[len(deck.Theme)+1] = {id=w.painter.menu_id, checked=w.painter.mode != .Off}
+	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+2:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
@@ -1047,9 +1054,12 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 		n^ += 1
 	}
 
-	// Group 0: Undo, Redo.
+	// Group 0: Undo, Redo, Format Painter.
 	add_cmd(w, out, &n, .Undo, 0, "Undo", px, bh, pad_x)
 	add_cmd(w, out, &n, .Redo, 0, "Redo", px, bh, pad_x)
+	if !w.sorter.active {
+		add_cmd(w, out, &n, .Format_Painter, 0, compact ? "Paint" : "Format Painter", px, bh, pad_x, toggle_slot = 8, toggle_state = painter_toggle_state(w))
+	}
 
 	// Group 1: Add Slide + layout dropdown.
 	add_cmd(w, out, &n, .Add_Slide, 1, ADD_SLIDE_LABEL, px, bh, pad_x)

@@ -957,7 +957,7 @@ test_add_slide_button_appends_and_stops_when_full :: proc(t: ^testing.T) {
 	testing.expect_value(t, kind, dagda.Element_Kind.Label)
 	testing.expect_value(t, text, ADD_SLIDE_LABEL)
 	testing.expect(t, .Activate not_in actions)
-	toolbar_add := shown(t, &f.window, f.window.toolbar_ids[2])
+	toolbar_add := shown(t, &f.window, f.window.toolbar_ids[toolbar_cmd_index(.Add_Slide)])
 	testing.expect_value(t, toolbar_add.kind, dagda.Element_Kind.Button)
 	testing.expect(t, toolbar_add.disabled)
 	testing.expect_value(t, toolbar_add.text, DECK_FULL_LABEL)
@@ -1142,7 +1142,7 @@ test_selected_row_stays_on_screen_and_controls_fit :: proc(t: ^testing.T) {
 		undo, redo, add_pos, status_pos: dagda.Point,
 	}
 	placed :: proc(t: ^testing.T, w: ^Window, resolved: dagda.Frame) -> (p: Placed) {
-		ids := [4]dagda.Object_Id{w.toolbar_ids[0], w.toolbar_ids[1], w.toolbar_ids[2], w.status_id}
+		ids := [4]dagda.Object_Id{w.toolbar_ids[0], w.toolbar_ids[1], w.toolbar_ids[toolbar_cmd_index(.Add_Slide)], w.status_id}
 		out := [4]^dagda.Point{&p.undo, &p.redo, &p.add_pos, &p.status_pos}
 		for id, i in ids {
 			el, found := dagda.find(resolved, id)
@@ -1488,7 +1488,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 
 	// Four menus, each listing its commands in order under their roles.
 	testing.expect_value(t, len(app.menus), 9)
-	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
+	want := [9][]Command{{.New, .Open, .Save, .Save_As, .Export_PDF, .Export_PPTX}, {.Undo, .Redo, .Cut, .Copy, .Paste, .Paste_Plain, .Format_Painter, .Shape_Delete, .Duplicate_Box}, {.Toggle_Toolbar, .Toggle_Notes, .Present, .Present_First, .Slide_Sorter}, {.Add_Slide, .Duplicate, .Move_Up, .Move_Down, .Delete, .Layout, .Reset}, {.Rectangle, .Ellipse, .Line, .Picture, .Text_Box}, {.Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Default_Font}, {.Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color, .Shape_Fill, .Shape_Outline}, {.Front, .Back, .Forward, .Backward, .Fill_Slide, .Center_On_Slide, .Middle_On_Slide, .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical}, {.Getting_Started, .Keyboard_Shortcuts, .Report_Problem, .About}}
 	titles := [9]string{"File", "Edit", "View", "Slide", "Insert", "Design", "Format", "Arrange", "Help"}
 	roles := COMMAND_ROLES
 	for menu, i in app.menus {
@@ -1520,7 +1520,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 		testing.expect_value(t, item.kind == .Button, command_available(w, command))
 	}
 
-	// The toolbar: Undo, Redo, Add Slide (+ Layout dropdown), and right-aligned Present.
+	// The toolbar: Undo, Redo, Format Painter, Add Slide (+ Layout dropdown), and right-aligned Present.
 	resolved, _ := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
 	defer dagda.frame_destroy(&resolved)
 	toolbar_roles := TOOLBAR_ROLES
@@ -1528,7 +1528,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 	left := f32(0)
 	for command, i in TOOLBAR_COMMANDS {
 		el, found := dagda.find(resolved, w.toolbar_ids[i])
-		if i >= 4 {
+		if i > TOOLBAR_PRESENT {
 			testing.expect(t, !found) // no field or object is selected
 			continue
 		}
@@ -1605,13 +1605,14 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 	testing.expect(t, window_action(w, w.add_id, .Activate))
 	testing.expect_value(t, deck.slide_count(&f.doc), 3)
 	testing.expect_value(t, f.doc.revision, revision + 1)
+	add_tb := w.toolbar_ids[toolbar_cmd_index(.Add_Slide)]
 	for deck.slide_count(&f.doc) < deck.MAX_SLIDES {
 		testing.expect_value(t, agree(t, w, .Add_Slide), dagda.Element_Kind.Button)
-		testing.expect_value(t, activate(w, w.toolbar_ids[2]), dagda.Invoke_Result.Applied)
+		testing.expect_value(t, activate(w, add_tb), dagda.Invoke_Result.Applied)
 	}
 	testing.expect_value(t, agree(t, w, .Add_Slide), dagda.Element_Kind.Label)
 	testing.expect_value(t, agree(t, w, .Duplicate), dagda.Element_Kind.Label)
-	testing.expect_value(t, shown(t, w, w.toolbar_ids[2]).text, DECK_FULL_LABEL)
+	testing.expect_value(t, shown(t, w, add_tb).text, DECK_FULL_LABEL)
 	testing.expect_value(t, shown(t, w, w.add_id).text, ADD_SLIDE_LABEL)
 	order, count := deck.slide_order(&f.doc)
 	for row in w.menus.rows[:2*OUTLINE_PAGE_SIZE] {
@@ -1620,7 +1621,7 @@ test_toolbar_and_menu_share_commands_and_availability :: proc(t: ^testing.T) {
 		}
 	}
 	full := f.doc.revision
-	for id in ([3]dagda.Object_Id{w.add_id, w.toolbar_ids[2], w.dup_id}) {
+	for id in ([3]dagda.Object_Id{w.add_id, add_tb, w.dup_id}) {
 		testing.expect_value(t, activate(w, id), dagda.Invoke_Result.Unsupported_Action)
 		// Even an activation that reached the handler directly.
 		changed, handled := menu_action(w, id, .Driver)
@@ -1647,7 +1648,8 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	for id, i in before_ids[:before_n] {
 		ids[i] = id^
 	}
-	row, headline, add := shown(t, w, a), shown(t, w, headline_id(w, a)), shown(t, w, w.toolbar_ids[2])
+	add_tb := w.toolbar_ids[toolbar_cmd_index(.Add_Slide)]
+	row, headline, add := shown(t, w, a), shown(t, w, headline_id(w, a)), shown(t, w, add_tb)
 	toggle := shown(t, w, w.toggle_toolbar_id)
 	testing.expect(t, toggle.found && toggle.overlay)
 	testing.expect_value(t, toggle.role, ROLE_TOGGLE_TOOLBAR)
@@ -1678,7 +1680,7 @@ test_view_menu_hides_and_shows_the_toolbar :: proc(t: ^testing.T) {
 	// Show it again: everything is where it was, under the IDs it had.
 	changed, handled = menu_action(w, w.toggle_toolbar_id, .Local)
 	testing.expect(t, handled && changed && !w.toolbar_hidden)
-	testing.expect(t, shown(t, w, w.toolbar_ids[2]).bounds == add.bounds)
+	testing.expect(t, shown(t, w, add_tb).bounds == add.bounds)
 	testing.expect(t, shown(t, w, a).bounds == row.bounds)
 	after_ids, n := view_ids(w)
 	for id, i in after_ids[:n] {

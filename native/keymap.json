@@ -22,6 +22,8 @@
   {"keys": "primary-c", "action": "edit.copy"},
   {"keys": "primary-v", "action": "edit.paste"},
   {"keys": "primary-shift-v", "action": "edit.paste_plain"},
+  {"keys": "primary-alt-c", "action": "edit.copy_format"},
+  {"keys": "primary-alt-v", "action": "edit.paste_format"},
   {"keys": "left", "action": "navigate.left"},
   {"keys": "shift-left", "action": "object.nudge_left_far"},
   {"keys": "right", "action": "navigate.right"},

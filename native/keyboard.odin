@@ -33,9 +33,9 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Go_To_Slide, Black, White, Digit, Jump }
-EXTRA_NAMES := [Extra_Action]string{.Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Change_Picture = "picture.change", .Save_As_Picture = "picture.save_as", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
-EXTRA_LABELS := [Extra_Action]string{.Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Change_Picture = "Change Picture…", .Save_As_Picture = "Save as Picture…", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
+Extra_Action :: enum { Copy_Format, Paste_Format, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Go_To_Slide, Black, White, Digit, Jump }
+EXTRA_NAMES := [Extra_Action]string{.Copy_Format = "edit.copy_format", .Paste_Format = "edit.paste_format", .Next_Object = "object.next", .Previous_Object = "object.previous", .Next_Placeholder = "slide.next_placeholder", .Edit_Text = "object.edit_text", .Change_Picture = "picture.change", .Save_As_Picture = "picture.save_as", .Select_All = "object.select_all", .Go_To_Slide = "slide.go", .Black = "present.black", .White = "present.white", .Digit = "present.digit", .Jump = "present.jump"}
+EXTRA_LABELS := [Extra_Action]string{.Copy_Format = "Copy Formatting", .Paste_Format = "Paste Formatting", .Next_Object = "Next object", .Previous_Object = "Previous object", .Next_Placeholder = "Next placeholder", .Edit_Text = "Edit Text", .Change_Picture = "Change Picture…", .Save_As_Picture = "Save as Picture…", .Select_All = "Select all objects", .Go_To_Slide = "Go to Slide", .Black = "Black screen", .White = "White screen", .Digit = "Enter slide number", .Jump = "Go to numbered slide"}
 
 MENU_ACCESS_KEY_COUNT :: len(Menu) + len(Command) + len(LAYOUT_PRESETS)
 KEY_TIP_COUNT :: len(TOOLBAR_COMMANDS) + 2
@@ -58,6 +58,7 @@ LAYOUT_ACCESS_KEYS :: [len(LAYOUT_PRESETS)]rune{'t', 'c', 's', 'b'}
 TOOLBAR_KEY_TIPS :: [len(TOOLBAR_COMMANDS)]string{
 	"Z",  // Undo
 	"Y",  // Redo
+	"C",  // Format Painter
 	"N",  // Add Slide
 	"P",  // Present
 	"TB", // Bold
@@ -166,7 +167,11 @@ keyboard_sync :: proc(w: ^Window) {
 			continue
 		}
 		active: bool
-		if op == .Go_To_Slide {
+		if op == .Copy_Format {
+			active = editor && painter_can_copy(w)
+		} else if op == .Paste_Format {
+			active = editor && painter_can_paste(w)
+		} else if op == .Go_To_Slide {
 			active = editor
 		} else if op == .Edit_Text {
 			active = editor && !w.sorter.active && object_can_edit_text(w, active_box(w))
@@ -309,6 +314,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	for op in Extra_Action {
 		if inv.name != EXTRA_NAMES[op] { continue }
 		switch op {
+		case .Copy_Format:
+			return painter_copy(w)
+		case .Paste_Format:
+			return painter_paste(w, action_actor(inv.origin))
 		case .Select_All:
 			if inv.origin != .Local || w.format.selection.active { return false }
 			select_objects(w, nil)
@@ -388,6 +397,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Copy:                  return 'c'
 	case .Paste:                 return 'p'
 	case .Paste_Plain:           return 'l'
+	case .Format_Painter:        return 'f'
 	case .Shape_Delete:          return 'd'
 	case .Duplicate_Box:         return 'b'
 	// View
@@ -502,6 +512,8 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Clipboard is empty"
 	case .Paste_Plain:
 		return "Focus a text field with text on the clipboard"
+	case .Format_Painter:
+		return "Select text or an object first"
 	case .Shape_Delete:
 		return "Select a shape or text box first"
 	case .Duplicate_Box:
@@ -555,7 +567,13 @@ palette_sync_info :: proc(w: ^Window) {
 	for op in Extra_Action {
 		cat := "Object"
 		reason := ""
-		if op == .Next_Placeholder || op == .Go_To_Slide {
+		if op == .Copy_Format {
+			cat = "Edit"
+			reason = "Select text or an object first"
+		} else if op == .Paste_Format {
+			cat = "Edit"
+			reason = !w.painter.sample.valid ? "Copy formatting first" : "Select a target text or object first"
+		} else if op == .Next_Placeholder || op == .Go_To_Slide {
 			cat = "Slide"
 		} else if op == .Edit_Text {
 			reason = "Select a text box or placeholder first"

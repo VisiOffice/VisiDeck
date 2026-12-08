@@ -46,7 +46,7 @@ ROLE_PRESENT_NEXT :: "present.next"
 ROLE_PRESENT_EXIT :: "present.exit"
 
 // The Present button's place among the toolbar's.
-TOOLBAR_PRESENT :: 3
+TOOLBAR_PRESENT :: 4
 
 // How long the fullscreen control bar stays visible after pointer motion stops.
 // Overridable at compile time for acceptance tests; production defaults to 2s.
@@ -201,6 +201,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 		return false
 	}
 	w.present.blank, w.present.number = .None, 0
+	painter_cancel(w)
 	w.presenting = true
 	w.keyboard.canvas_active = false
 	w.present.slide = slide

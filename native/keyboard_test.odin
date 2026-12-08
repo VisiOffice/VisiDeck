@@ -297,6 +297,8 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 	testing.expect_value(t, err.message, "")
 
 	found_paste_plain := false
+	found_copy_format := false
+	found_paste_format := false
 	for b in km.bindings {
 		if b.action == "edit.paste_plain" {
 			found_paste_plain = true
@@ -304,15 +306,32 @@ test_default_keymap_parses_cleanly_without_v011_clashes :: proc(t: ^testing.T) {
 			testing.expect_value(t, b.keys.strokes[0].key, "v")
 			testing.expect(t, .Shift in b.keys.strokes[0].mods)
 		}
+		if b.action == "edit.copy_format" {
+			found_copy_format = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "c")
+			testing.expect(t, .Alt in b.keys.strokes[0].mods)
+			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
+		}
+		if b.action == "edit.paste_format" {
+			found_paste_format = true
+			testing.expect_value(t, b.keys.count, 1)
+			testing.expect_value(t, b.keys.strokes[0].key, "v")
+			testing.expect(t, .Alt in b.keys.strokes[0].mods)
+			testing.expect(t, .Ctrl in b.keys.strokes[0].mods || .Cmd in b.keys.strokes[0].mods)
+		}
 		// Must not clash with Dagda v0.11 defaults: Primary+Shift+P, Primary+/, or Alt mnemonics.
 		if b.keys.count == 1 {
 			ks := b.keys.strokes[0]
 			is_palette := ks.key == "p" && .Shift in ks.mods && (.Ctrl in ks.mods || .Cmd in ks.mods)
 			is_sheet := ks.key == "slash" && (.Ctrl in ks.mods || .Cmd in ks.mods) && .Shift not_in ks.mods
+			is_alt_mnemonic := .Alt in ks.mods && .Ctrl not_in ks.mods && .Cmd not_in ks.mods
 			testing.expect(t, !is_palette)
 			testing.expect(t, !is_sheet)
-			testing.expect(t, .Alt not_in ks.mods)
+			testing.expect(t, !is_alt_mnemonic)
 		}
 	}
 	testing.expect(t, found_paste_plain)
+	testing.expect(t, found_copy_format)
+	testing.expect(t, found_paste_format)
 }

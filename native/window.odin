@@ -251,6 +251,8 @@ Window :: struct {
 	viewport:   dagda.Size,
 	chrome:     Chrome_State,
 	format: Format_View,
+	painter: Format_Painter,
+	rebuild_handle: sdlhost.Rebuild_Handle,
 	appearance: Appearance_View,
 	shapes: Shape_View,
 	thumbs: Thumbnails,
@@ -304,7 +306,7 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+1]dagda.Tooltip,
-	notes_toggle: [8]dagda.Toggle_Button,
+	notes_toggle: [9]dagda.Toggle_Button,
 	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -398,7 +400,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
 		&w.sorter.command, &w.sorter.open, &w.sorter.marker,
 		&w.slide_layout.open_id, &w.slide_layout.reset_id, &w.slide_layout.choices[0], &w.slide_layout.choices[1],
-		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.placement.id, &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2], &w.menus.clipboard_ids[3],
+		&w.slide_layout.choices[2], &w.slide_layout.choices[3], &w.placement.id, &w.menus.clipboard_ids[0], &w.menus.clipboard_ids[1], &w.menus.clipboard_ids[2], &w.menus.clipboard_ids[3], &w.painter.menu_id,
 		&w.status_id, &w.add_id, &w.up_id, &w.down_id, &w.save_id, &w.save_as_id, &w.save_status_id, &w.mark_id, &w.dup_id,
 		&w.undo_id, &w.toggle_toolbar_id, &w.toggle_notes_id, &w.export_pdf_id, &w.export_pptx_id,
 	}
@@ -598,8 +600,19 @@ window_sync :: proc(w: ^Window) {
 			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
 		}
 	}
+	if w.painter.clear_ending_next {
+		w.painter.clear_ending_next = false
+		w.box.ending_edit = 0
+	}
 	if w.box.ending_edit != 0 {
 		for &id in w.editable { if id == w.box.ending_edit { id = 0 } }
+		if w.painter.blur_restore {
+			w.painter.blur_restore = false
+			w.painter.clear_ending_next = true
+			if w.rebuild_handle.event_type != 0 {
+				sdlhost.request_rebuild(w.rebuild_handle)
+			}
+		}
 	}
 	for &entry in w.advertised[:w.edit_count] { entry = {} }
 	w.edit_count = bridge.advertise_into(w.doc, w.advertised[:], w.selected)
@@ -1057,7 +1070,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	defer prune_picture_views(w.shapes.picture_views)
 	w.box_styles_used = 0
 	w.format.typing_entry = {}
+	w.notes_toggle = {}
 	w.placeholders = {}
+	_ = painter_flush_pending(w)
 	recovery_flush(w)
 	for i in 0 ..< THUMB_GRAPHIC_START + w.thumbs.graphics_used {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
@@ -1237,6 +1252,11 @@ window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	if !w.presenting && w.file.prompt == .None && chrome_split_pointer(w, ev) { return true }
 	if w.sorter.active && !w.presenting && w.file.prompt == .None { return sorter_pointer(w, ev) }
 	if w.placement.active && !w.presenting && w.file.prompt == .None { return place_pointer(w, ev) }
+	if !w.presenting && w.file.prompt == .None {
+		if painter_changed, painter_handled := painter_pointer(w, ev); painter_handled {
+			return painter_changed
+		}
+	}
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
 	if ev.phase == .Press {
 		w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id)
@@ -1345,6 +1365,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		typing_styles         = w.format.typing_entry[:],
 		menu_shortcuts        = w.shortcuts[:],
 		on_close_request      = window_close_request,
+		rebuild_handle        = &w.rebuild_handle,
 		on_fullscreen         = present_fullscreen,
 		on_hover              = window_hover,
 		pointer_shape         = box_pointer_shape,

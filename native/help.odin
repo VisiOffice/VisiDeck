@@ -274,6 +274,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		if app.text_edit.enabled {
 			append_line(&b, "Cmd+X / Cmd+C / Cmd+V", "Cut / Copy / Paste")
 			append_line(&b, "Cmd+Shift+V", command_label(w, .Paste_Plain))
+			append_line(&b, "Cmd+Alt+C / Cmd+Alt+V", "Copy / Paste Formatting")
 		}
 		if app.command_palette.enabled {
 			append_line(&b, "Cmd+Shift+P / Cmd+/", "Command Palette / Shortcut Sheet")
@@ -289,6 +290,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		if app.text_edit.enabled {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
+			append_line(&b, "Ctrl+Alt+C / Ctrl+Alt+V", "Copy / Paste Formatting")
 		}
 		if app.command_palette.enabled {
 			append_line(&b, "Ctrl+Shift+P / Ctrl+/", "Command Palette / Shortcut Sheet")
@@ -304,6 +306,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 		if app.text_edit.enabled {
 			append_line(&b, "Ctrl+X / Ctrl+C / Ctrl+V", "Cut / Copy / Paste")
 			append_line(&b, "Ctrl+Shift+V", command_label(w, .Paste_Plain))
+			append_line(&b, "Ctrl+Alt+C / Ctrl+Alt+V", "Copy / Paste Formatting")
 		}
 		if app.command_palette.enabled {
 			append_line(&b, "Ctrl+Shift+P / Ctrl+/", "Command Palette / Shortcut Sheet")

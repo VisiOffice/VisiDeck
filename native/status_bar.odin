@@ -11,6 +11,12 @@ ROLE_POSITION :: "status.position"
 // Show the most recent operation while its message applies. A failed
 // operation keeps its reason even if the author continues editing.
 save_status :: proc(w: ^Window) -> string {
+	if w.painter.mode == .Sticky {
+		return "Format Painter locked — click targets or press Esc"
+	}
+	if w.painter.mode == .Once {
+		return "Format Painter active — click a target or press Esc"
+	}
 	if w.shapes.picture_too_large && w.shapes.picture_error_revision == w.doc.revision {
 		return "Picture exceeds the 25 MB limit."
 	}
@@ -134,7 +140,11 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 		text   = status_text,
 		bounds = msg_rect,
 	}
-	chrome_add_label_style(w, w.save_status_id, plain_style)
+	msg_style := plain_style
+	if w.painter.mode != .Off {
+		msg_style.color = t.accent
+	}
+	chrome_add_label_style(w, w.save_status_id, msg_style)
 	n += 1
 
 	w.notes_toggle[0] = {id = w.status_notes_id, state = w.notes_shown ? dagda.Toggle_State.On : dagda.Toggle_State.Off}
@@ -171,6 +181,7 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 	}
 	if hit.has_target {
 		for id in w.appearance.ids[:7] { if hit.target_id == id { return true } }
+		if fp := toolbar_cmd_index(.Format_Painter); fp >= 0 && hit.target_id == w.toolbar_ids[fp] { return true }
 		for id in w.toolbar_ids[TOOLBAR_PRESENT:] { if hit.target_id == id { return true } }
 		if hit.target_id == w.chrome.toolbar_bg_id || hit.target_id == w.chrome.toolbar_border_id {
 			return true
