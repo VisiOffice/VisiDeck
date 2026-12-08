@@ -663,6 +663,9 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Text_Color:            return 'e'
 	case .Shape_Fill:            return 'h'
 	case .Shape_Outline:         return 'o'
+	case .Text_Top:              return 'a'
+	case .Text_Middle:           return 'm'
+	case .Text_Bottom:           return 'x'
 	// Arrange
 	case .Front:                 return 'f'
 	case .Back:                  return 'k'
@@ -772,6 +775,8 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Focus the slide body"
 	case .Shape_Fill, .Shape_Outline:
 		return "Select a shape first"
+	case .Text_Top, .Text_Middle, .Text_Bottom:
+		return "Select a rectangle or ellipse first"
 	case .Zoom_In:
 		return w.sorter.active ? "Available in Normal View" : "Already at maximum zoom"
 	case .Zoom_Out:

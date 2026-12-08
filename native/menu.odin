@@ -60,7 +60,7 @@ Command :: enum {
 	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
-	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
+	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
@@ -92,6 +92,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Align_Left_Edge = .Arrange, .Align_Right_Edge = .Arrange, .Align_Top = .Arrange, .Align_Bottom = .Arrange, .Distribute_Horizontal = .Arrange, .Distribute_Vertical = .Arrange, .Lock = .Arrange,
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
+	.Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
 	.Slide_Sorter = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
@@ -141,6 +142,7 @@ COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical", .Lock = "arrange.lock",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
+	.Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
@@ -314,7 +316,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
-	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
@@ -426,6 +428,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return guides_command_available(w, command)
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
+	case .Text_Top, .Text_Middle, .Text_Bottom:
+		return w.file.prompt == .None && !w.sorter.active && shape_text_target(w) != nil
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil
@@ -574,6 +578,9 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Format_Painter: return "Format Painter"
 	case .Smaller_Text: return "Smaller Text"
 	case .Larger_Text: return "Larger Text"
+	case .Text_Top: return "Text at Top"
+	case .Text_Middle: return "Text in Middle"
+	case .Text_Bottom: return "Text at Bottom"
 	case .Align_Left_Edge: return "Align Left"
 	case .Align_Right_Edge: return "Align Right"
 	case .Align_Top: return "Align Top"
@@ -722,6 +729,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
+	case .Text_Top, .Text_Middle, .Text_Bottom:
+		return shape_text_valign_command(w, command, action_actor(origin))
 	case .Symbol:
 		return symbol_open(w)
 	case .Lock:

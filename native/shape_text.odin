@@ -207,3 +207,29 @@ shape_text_sync :: proc(w: ^Window) {
 		w.shape_text.editing, w.shape_text.pending = 0, false
 	}
 }
+
+// The rectangle or ellipse whose text the Format menu's vertical alignment
+// applies to: the one being edited, else the selected one.
+shape_text_target :: proc(w: ^Window) -> ^deck.Shape {
+	id := w.shape_text.editing
+	if id == 0 && w.box.multi.count <= 1 { id = w.box.selected }
+	if id == 0 { return nil }
+	s, sh, _ := deck.find_shape(w.doc, id)
+	if sh == nil || s.id != w.selected || !deck.shape_takes_text(sh.kind) { return nil }
+	return sh
+}
+
+shape_text_valign_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
+	sh := shape_text_target(w)
+	if sh == nil { return false }
+	valign: deck.Text_V_Align = command == .Text_Top ? .Top : command == .Text_Bottom ? .Bottom : .Middle
+	return deck.set_shape_text_valign(w.doc, {sh.id, sh.revision}, valign, actor).changed
+}
+
+shape_text_valign_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
+	sh := shape_text_target(w)
+	if sh == nil { return .Off }
+	s := deck.slide_by_id(w.doc, w.selected)
+	want: deck.Text_V_Align = command == .Text_Top ? .Top : command == .Text_Bottom ? .Bottom : .Middle
+	return shape_text_valign(w.doc, s, sh) == want ? .On : .Off
+}

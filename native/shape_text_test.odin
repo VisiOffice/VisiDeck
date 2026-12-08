@@ -2,7 +2,6 @@ package main
 
 import "core:testing"
 import "dagda:dagda"
-import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 @(private = "file")
@@ -159,8 +158,13 @@ test_shape_text_draws_in_thumbnails_and_present :: proc(t: ^testing.T) {
 	id := w.box.selected
 	_, sh, _ := deck.find_shape(w.doc, id)
 	testing.expect(t, deck.commit(w.doc, {id, sh.revision}, "Quarter", PERSON).changed)
-	_, sh, _ = deck.find_shape(w.doc, id)
-	testing.expect(t, deck.set_shape_text_valign(w.doc, {id, sh.revision}, .Bottom, PERSON).changed)
+	// Format > Text at Bottom applies to the selected shape, as one step.
+	testing.expect(t, command_available(w, .Text_Bottom))
+	before := deck.history_len(w.doc)
+	testing.expect(t, shape_text_valign_command(w, .Text_Bottom, PERSON))
+	testing.expect_value(t, deck.history_len(w.doc), before + 1)
+	testing.expect_value(t, shape_text_valign_state(w, .Text_Bottom), dagda.Toggle_State.On)
+	testing.expect(t, !shape_text_valign_command(w, .Text_Bottom, PERSON))
 	canvas := window_canvas(w)
 	thumb := 0
 	for el in canvas.elements {
@@ -181,5 +185,4 @@ test_shape_text_draws_in_thumbnails_and_present :: proc(t: ^testing.T) {
 		if el.info.role == "present.shape_text" && el.text == "Quarter" { in_present = true }
 	}
 	testing.expect(t, in_present)
-	_ = sdlhost.Key.Enter
 }
