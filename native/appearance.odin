@@ -40,11 +40,12 @@ appearance_kind :: proc(command: Command) -> Appearance {
 
 appearance_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
 	if w.box.multi.count > 1 && w.box.selected != 0 && sdlhost.current_action_origin() != .Driver {
-		for id in selected_objects(w) { if _, field := deck.text_field_by_id(w.doc, id); field != nil { return field, 0, len(field.text) } }
+		for id in selected_objects(w) { if _, field := deck.field_by_id(w.doc, id); field != nil { return field, 0, len(field.text) } }
 	}
 	f, lo, hi = format_selection(w)
 	if w.box.selected != 0 && (f == nil || f.info.id != w.box.selected) {
-		_, f = deck.text_field_by_id(w.doc, w.box.selected)
+		// A selected rectangle or ellipse is a shape until its text is open.
+		if w.shape_text.editing == w.box.selected { _, f = deck.text_field_by_id(w.doc, w.box.selected) } else { _, f = deck.field_by_id(w.doc, w.box.selected) }
 		if f == nil { return nil, 0, 0 }
 		return f, 0, len(f.text)
 	}
