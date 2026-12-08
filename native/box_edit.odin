@@ -352,7 +352,6 @@ editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -
 	}
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
-	w.selection_pane.focused = false
 	if w.box.selected == 0 { return moved }
 	field, ok := field_snapshot(w, selection.id)
 	if ok && (field.object.id != w.box.selected || w.box.multi.count > 1) {

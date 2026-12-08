@@ -70,7 +70,6 @@ Selection_Pane_Storage :: struct {
 
 Selection_Pane :: struct {
 	open:             bool, // session-only open/closed state
-	focused:          bool, // true when reached via F6 region cycling
 	cursor:           dagda.Object_Id,
 	anchor:           dagda.Object_Id,
 	mask:             dagda.Object_Id, // XOR namespace for stable row button IDs
@@ -340,13 +339,12 @@ selection_pane_has_focus :: proc(w: ^Window) -> bool {
 	if !w.selection_pane.open || w.presenting || w.sorter.active {
 		return false
 	}
-	return w.selection_pane.focused || selection_pane_has_host_focus(w)
+	return selection_pane_has_host_focus(w)
 }
 
 // Clear host focus if it currently sits on a Selection Pane control so arrow
 // keys and canvas Tab cycling work cleanly after leaving the pane.
 selection_pane_blur_host_focus :: proc(w: ^Window) {
-	w.selection_pane.focused = false
 	if !selection_pane_has_host_focus(w) {
 		return
 	}
@@ -355,6 +353,7 @@ selection_pane_blur_host_focus :: proc(w: ^Window) {
 	} else if w.selection_pane.host_focused_id != 0 {
 		w.selection_pane.blur_id = w.selection_pane.host_focused_id
 	}
+	w.selection_pane.host_focused_id = 0
 }
 
 // Return the object the Selection Pane's Move Up / Move Down buttons and
@@ -369,10 +368,6 @@ selection_pane_active_object :: proc(w: ^Window) -> dagda.Object_Id {
 	}
 	if obj, ok := selection_pane_focused_row_object(w); ok {
 		return obj
-	}
-	if w.selection_pane.focused && w.selection_pane.cursor != 0 &&
-	   deck.layer_index(s, w.selection_pane.cursor) >= 0 && deck.layer_visible(s, w.selection_pane.cursor) {
-		return w.selection_pane.cursor
 	}
 	if id := active_box(w); id != 0 && deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) {
 		return id
@@ -585,7 +580,6 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			return false
 		}
 		if obj, ok := selection_pane_object_of_row(w, ev.target_id); ok {
-			sp.focused = false
 			sp.cursor = obj
 			d^ = {
 				object   = obj,
@@ -678,8 +672,9 @@ selection_pane_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.A
 	return false, false
 }
 
-// Keyboard handling inside the Selection Pane when reached via F6 (and Shift+Up/Down
-// multi-select extension even when a row button has host focus).
+// Keyboard handling inside the Selection Pane for Escape (return to canvas)
+// and Shift+Up/Down range selection; plain Up/Down/Home/End/Enter/Space are
+// handled natively by Dagda's vertical .Toolbar focus scope.
 selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -> bool {
 	sp := &w.selection_pane
 	if !selection_pane_has_focus(w) {
@@ -715,39 +710,8 @@ selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods)
 		}
 		selection_pane_select_object(w, vis[next_idx], {.Shift})
 		selection_pane_scroll_to_row(w, next_idx)
+		_ = sdlhost.request_focus(vis[next_idx] ~ sp.mask)
 		return true
-	}
-
-	if !sp.focused {
-		// When Dagda host focus is on a row button inside the .Toolbar scope,
-		// Dagda handles plain Up/Down/Home/End/Enter/Space natively.
-		return false
-	}
-
-	if mods != {} {
-		return false
-	}
-	#partial switch key {
-	case .Up:
-		next_idx := (cur_idx - 1 + n) % n
-		sp.cursor = vis[next_idx]
-		selection_pane_scroll_to_row(w, next_idx)
-		return true
-	case .Down:
-		next_idx := (cur_idx + 1) % n
-		sp.cursor = vis[next_idx]
-		selection_pane_scroll_to_row(w, next_idx)
-		return true
-	case .Home:
-		sp.cursor = vis[0]
-		selection_pane_scroll_to_row(w, 0)
-		return true
-	case .End:
-		sp.cursor = vis[n - 1]
-		selection_pane_scroll_to_row(w, n - 1)
-		return true
-	case .Enter, .Space:
-		return selection_pane_select_object(w, cur_obj, {})
 	}
 	return false
 }
@@ -819,13 +783,17 @@ cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
 	}
 	next := regions[(idx + step + count) % count]
 
-	// Leave current region cleanly.
-	selection_pane_blur_host_focus(w)
+	// Leave current region cleanly. Regions that transfer real Dagda focus
+	// (.Notes and .Selection_Pane) let request_text_focus / request_focus move
+	// focus directly without an intermediate blur rebuild.
+	if next != .Notes && next != .Selection_Pane {
+		selection_pane_blur_host_focus(w)
+		if w.format.selection.active && !sdlhost.blur_text_focus() {
+			w.box.ending_edit = w.format.selection.id
+		}
+	}
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
-	if next != .Notes && w.format.selection.active {
-		w.box.ending_edit = w.format.selection.id
-	}
 
 	switch next {
 	case .Canvas:
@@ -839,20 +807,13 @@ cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
 		return true
 	case .Selection_Pane:
 		sp := &w.selection_pane
-		sp.focused = true
+		w.box.ending_edit = 0
 		s := deck.slide_by_id(w.doc, w.selected)
 		vis: [deck.MAX_LAYERS]dagda.Object_Id
 		n := selection_pane_visible_objects(s, vis[:])
-		if n > 0 {
-			cur_sel := active_box(w)
-			if cur_sel != 0 && selection_pane_row_index(vis[:n], cur_sel) >= 0 {
-				sp.cursor = cur_sel
-			} else if sp.cursor == 0 || selection_pane_row_index(vis[:n], sp.cursor) < 0 {
-				sp.cursor = vis[0]
-			}
-			selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:n], sp.cursor))
-		} else {
-			sp.cursor = 0
+		target := n > 0 ? sp.list_scope_id : sp.close_btn_id
+		if target != 0 {
+			_ = sdlhost.request_focus(target)
 		}
 		return true
 	case .Rail:
@@ -923,7 +884,6 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	w.tooltips[tip_base + 2] = {}
 	if !sp.open || !w.chrome.selection_pane_shown || w.presenting || w.sorter.active || sp.storage == nil {
 		sp.drag = {}
-		sp.focused = false
 		sp.blur_id = 0
 		return 0
 	}
@@ -1081,7 +1041,6 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		}
 
 		is_selected := object_selected(w, obj_id) || (editing_box != 0 && editing_box == obj_id)
-		is_cursor := sp.focused && sp.cursor == obj_id
 		if initial_row_id == 0 && (is_selected || sp.cursor == obj_id) {
 			initial_row_id = row_id
 		}
@@ -1109,8 +1068,6 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			if sp.drag.moving && sp.drag.object == obj_id {
 				st.fill = t.control_pressed
 				st.border = t.border_strong
-			} else if is_cursor {
-				st.border = t.accent
 			}
 			chrome_add_button_style(w, row_id, st)
 		}

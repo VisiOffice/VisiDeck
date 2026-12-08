@@ -194,7 +194,7 @@ canvas_tab_active :: proc(w: ^Window) -> bool {
 	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
 		return false
 	}
-	if w.format.selection.active || w.thumbs.navigating || w.selection_pane.focused {
+	if w.format.selection.active || w.thumbs.navigating || selection_pane_has_host_focus(w) {
 		return false
 	}
 	if _, focused := sdlhost.current_focus_path(); focused {
@@ -208,12 +208,16 @@ window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool 
 	rebuild := false
 	if change.entered {
 		w.keyboard.canvas_active = false
-		w.selection_pane.focused = false
 		if !change.is_scope {
 			if selection_pane_is_control_id(w, change.id) {
 				w.selection_pane.host_focused_id = change.id
 				if obj, ok := selection_pane_object_of_row(w, change.id); ok {
 					w.selection_pane.cursor = obj
+					if w.selection_pane.storage != nil {
+						if idx := selection_pane_row_index(w.selection_pane.storage.row_objects[:w.selection_pane.row_count], obj); idx >= 0 {
+							selection_pane_scroll_to_row(w, idx)
+						}
+					}
 					rebuild = true
 				}
 			} else {

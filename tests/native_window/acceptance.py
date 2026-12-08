@@ -10049,7 +10049,8 @@ def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.click(*middle(agent.one("edit.select_all")))
         await_state(lambda: len(agent.elements("box.frame")) == 6, "Select All selected all 6 objects")
 
-        # 9. F6 cycles Canvas -> Notes -> Selection Pane -> Rail -> Canvas.
+        # 9. F6 / Shift+F6 cycle Canvas -> Notes -> Selection Pane (real Dagda focus on
+        #    the list scope, remembering its row) -> Rail -> Canvas.
         click_command(w, agent, agent.one(TOGGLE_NOTES_ROLE))
         await_state(lambda: agent.any(NOTES_ROLE), "notes opened")
         sb = agent.one(SLIDE_ROLE)["bounds"]
@@ -10058,11 +10059,61 @@ def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.key("f6")
         await_state(lambda: focused_role() == NOTES_ROLE, "F6 reached Notes")
         w.key("f6")
-        await_state(lambda: focused_role() == "", "F6 moved to Selection Pane")
+        await_state(lambda: focused_role() == "selection_pane.row", "F6 gave real Dagda focus to Selection Pane")
+        path = focused_path()
+        assert any(e.get("scope") and e.get("role") == "selection_pane.list" for e in path), path
+        # Home jumps to the first row; Down moves focus inside the vertical .Toolbar scope.
+        first_row_id = pane_rows()[0]["id"]
+        w.key("home")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == first_row_id, "Home focused first row")
         w.key("down")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == pane_rows()[1]["id"], "Down moved real Dagda focus to row 1")
+        remembered_id = focused_path()[0]["id"]
         w.key("enter")
         await_state(lambda: len(agent.elements("box.frame")) == 1, "F6 Selection Pane Down+Enter selected row")
+        # Plain Space activates the focused row; Shift+Down extends multi-selection;
+        # toggle_select / range_select actions act on the real Dagda-focused row.
+        w.key("down")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == pane_rows()[2]["id"], "Down moved to row 2")
+        second_row_id = focused_path()[0]["id"]
+        w.key("space")
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "Space selected focused row")
+        w.key("shift+down")
+        await_state(lambda: len(agent.elements("box.frame")) == 2 and focused_path()[0]["id"] == pane_rows()[3]["id"], "Shift+Down extended selection and moved focus to row 3")
+        w.key("down")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == pane_rows()[4]["id"], "Down moved to row 4")
+        raw("perform", action="selection_pane.toggle_select")
+        await_state(lambda: len(agent.elements("box.frame")) == 3, "toggle_select added focused row")
+        w.key("up")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == pane_rows()[3]["id"], "Up moved back to row 3")
+        raw("perform", action="selection_pane.range_select")
+        await_state(lambda: len(agent.elements("box.frame")) == 2, "range_select applied to focused row")
+        # Alt+Up reorders the focused row in one undo step, then Ctrl+Z restores it.
+        names_before_alt = [r["text"] for r in pane_rows()]
+        w.key("alt+up")
+        await_state(lambda: [r["text"] for r in pane_rows()] != names_before_alt, "Alt+Up reordered focused row")
+        w.key("ctrl+z")
+        await_state(lambda: [r["text"] for r in pane_rows()] == names_before_alt, "Ctrl+Z restored row order")
+        remembered_id = focused_path()[0]["id"]
+        # Tab leaves the list in one stop (same model as Tab entry); Shift+Tab returns.
+        w.key("tab")
+        await_state(lambda: focused_role() != "selection_pane.row", "Tab left Selection Pane list scope")
+        w.key("shift+tab")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == remembered_id, "Shift+Tab returned to remembered row")
+        # F6 moves to Rail (blurs Selection Pane), Shift+F6 returns to the remembered row!
         w.key("f6")
+        await_state(lambda: focused_role() == "", "F6 moved to Rail")
+        w.key("shift+f6")
+        await_state(lambda: focused_path() and focused_path()[0]["id"] == remembered_id, "Shift+F6 returned to Selection Pane remembered row")
+        # Escape returns to Canvas; F6 -> Notes -> F6 -> Selection Pane -> F6 -> Rail -> Down switches slide.
+        w.key("escape")
+        await_state(lambda: focused_role() == "", "Escape left Selection Pane")
+        w.key("f6")
+        await_state(lambda: focused_role() == NOTES_ROLE, "F6 reached Notes again")
+        w.key("f6")
+        await_state(lambda: focused_role() == "selection_pane.row", "F6 reached Selection Pane again")
+        w.key("f6")
+        await_state(lambda: focused_role() == "", "F6 reached Rail again")
         w.key("down")
         await_state(lambda: [r["text"] for r in pane_rows()] == ["Body", "Title"], "F6 reached Rail and Down switched to slide 2")
 

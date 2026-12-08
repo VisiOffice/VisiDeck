@@ -415,21 +415,37 @@ test_selection_pane_f6_and_keyboard_navigation :: proc(t: ^testing.T) {
 
 	testing.expect(t, keyboard_action(w, {name = "region.next", source = .Key, origin = .Local}))
 	w.format.selection = {}
+	// Simulate host honoring sdlhost.request_focus(list_scope_id) -> initial row (rect1).
+	row_rect := rect1 ~ w.selection_pane.mask
+	row_body := s.body.info.id ~ w.selection_pane.mask
+	row_title := s.title.info.id ~ w.selection_pane.mask
+	testing.expect(t, window_focus_change(w, {id = row_rect, entered = true}))
 	testing.expect_value(t, current_editor_region(w), Editor_Region.Selection_Pane)
-	testing.expect(t, w.selection_pane.focused)
 	testing.expect_value(t, w.selection_pane.cursor, rect1) // top (front-most) row
 
-	// Arrow keys move cursor through rows; Enter selects; Ctrl+Space toggles multi-select.
-	testing.expect(t, navigation_key(w, .Down, {}, false, .Local))
+	// Dagda's .Toolbar scope moves focus on Up/Down and activates on Enter/Space.
+	testing.expect(t, window_focus_change(w, {id = row_body, entered = true}))
 	testing.expect_value(t, w.selection_pane.cursor, s.body.info.id)
-	testing.expect(t, navigation_key(w, .Enter, {}, false, .Local))
+	changed, handled := selection_pane_action(w, row_body, .Local)
+	testing.expect(t, handled && changed)
 	testing.expect_value(t, w.box.selected, s.body.info.id)
 
-	testing.expect(t, navigation_key(w, .Down, {}, false, .Local))
+	// Ctrl+Space toggles multi-select on the focused row; Shift+Space extends range
+	// (both via keymap actions and via Space activation with modifier state).
+	testing.expect(t, window_focus_change(w, {id = row_title, entered = true}))
 	testing.expect_value(t, w.selection_pane.cursor, s.title.info.id)
 	testing.expect(t, keyboard_action(w, {name = "selection_pane.toggle_select", source = .Key, origin = .Local}))
 	testing.expect_value(t, len(selected_objects(w)), 2)
 	testing.expect(t, object_selected(w, s.body.info.id) && object_selected(w, s.title.info.id))
+	w.selection_pane.test_mods = sdlhost.Key_Mods{.Ctrl}
+	act_c, act_h := selection_pane_action(w, row_title, .Local)
+	testing.expect(t, act_h && act_c)
+	testing.expect_value(t, len(selected_objects(w)), 1)
+	w.selection_pane.test_mods = sdlhost.Key_Mods{.Shift}
+	act_c, act_h = selection_pane_action(w, row_body, .Local)
+	testing.expect(t, act_h && act_c)
+	testing.expect_value(t, len(selected_objects(w)), 2)
+	w.selection_pane.test_mods = nil
 
 	// Alt+Up reorders Title up past Body in one undo step.
 	depth := deck.history_len(&f.doc)
@@ -441,12 +457,20 @@ test_selection_pane_f6_and_keyboard_navigation :: proc(t: ^testing.T) {
 	testing.expect_value(t, vis[1], s.title.info.id)
 	testing.expect_value(t, vis[2], s.body.info.id)
 
-	// Next F6 goes to Rail; Shift+F6 goes back to Selection Pane; Escape goes to Canvas.
+	// Shift+Down extends selection from the focused row.
+	testing.expect(t, selection_pane_select_object(w, rect1, {}))
+	testing.expect(t, window_focus_change(w, {id = row_rect, entered = true}))
+	testing.expect(t, navigation_key(w, .Down, {.Shift}, false, .Local))
+	testing.expect_value(t, len(selected_objects(w)), 2)
+	testing.expect(t, object_selected(w, rect1) && object_selected(w, s.title.info.id))
+
+	// Next F6 goes to Rail (blurs Selection Pane); Shift+F6 returns; Escape goes to Canvas.
 	testing.expect(t, keyboard_action(w, {name = "region.next", source = .Key, origin = .Local}))
 	testing.expect_value(t, current_editor_region(w), Editor_Region.Rail)
 	testing.expect(t, w.thumbs.navigating)
 
 	testing.expect(t, keyboard_action(w, {name = "region.previous", source = .Key, origin = .Local}))
+	testing.expect(t, window_focus_change(w, {id = row_rect, entered = true}))
 	testing.expect_value(t, current_editor_region(w), Editor_Region.Selection_Pane)
 
 	testing.expect(t, navigation_key(w, .Escape, {}, false, .Local))

@@ -1071,7 +1071,6 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		if s, field := deck.field_by_id(w.doc, id ~ w.thumbs.mask); field != nil && field == &s.notes {
 			w.selected, w.thumbs.navigating = s.id, true
 			w.keyboard.canvas_active = false
-			w.selection_pane.focused = false
 			return true
 		}
 		if changed, handled := selection_pane_action(w, id, sdlhost.current_action_origin()); handled {
