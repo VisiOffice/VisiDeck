@@ -2838,7 +2838,7 @@ class CompactMenu(Duplicate):
         order = self.order()
         deck_revision, depth = agent.status()
         self.right_click_row(b_title)
-        w.key("down", 9)
+        w.key("down", 10)
         w.key("enter")
         w.settle()
         i = order.index(b_title)
@@ -2849,7 +2849,7 @@ class CompactMenu(Duplicate):
         # Return selection to Progress and verify typing still lands in its body.
         self.select(a_title)
         self.caret_in_body("abXYZéü|!cd", 9)
-        print("[compact] row menu by keyboard: Down nine times and Enter selected Schedule and moved it one place down, one deck revision")
+        print("[compact] row menu by keyboard: Down ten times and Enter selected Schedule and moved it one place down, one deck revision")
 
         # Someone else reorders the deck while B's menu is open: Move Up
         # still acts on B, where it is when chosen, selecting B first.
