@@ -136,6 +136,8 @@ run :: proc() -> int {
 	app := window_app(&window)
 	app.user_keymap_path = user_keymap_file()
 	defer delete(app.user_keymap_path)
+	window.symbol.recent_path = user_recent_symbols_file()
+	defer delete(window.symbol.recent_path)
 	choose: Choose_Proc = choose_with_dialog
 	when TEST_ADD_SLIDE {
 		if save_as_file != "" {

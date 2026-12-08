@@ -139,7 +139,7 @@ Keyboard :: struct {
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
-	contexts: [4+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [5+deck.MAX_SLIDE_SHAPES+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
@@ -236,7 +236,7 @@ window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool 
 
 keyboard_sync :: proc(w: ^Window) {
 	k := &w.keyboard
-	editor := !w.presenting && w.file.prompt == .None && w.help.dialog == .None && w.choosing == .None
+	editor := !w.presenting && !dialog_open(w) && w.choosing == .None
 	tab_active := canvas_tab_active(w)
 	k.tab_claimed = tab_active
 	_, k.slide_clip_claimed = slide_clipboard_context(w)
@@ -249,7 +249,8 @@ keyboard_sync :: proc(w: ^Window) {
 	}
 	idx := len(Command)
 	for nav in NAVIGATION {
-		k.actions[idx] = {nav.name, nav.label, !w.presenting && !editor && nav.key != .Escape}
+		nav_enabled := w.presenting || editor || w.symbol.open || nav.key == .Escape
+		k.actions[idx] = {nav.name, nav.label, !nav_enabled}
 		idx += 1
 	}
 	for op in Extra_Action {
@@ -574,6 +575,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Line:                  return 'l'
 	case .Picture:               return 'p'
 	case .Text_Box:              return 't'
+	case .Symbol:                return 's'
 	// Design
 	case .Office_Light:          return 'l'
 	case .Office_Dark:           return 'd'
@@ -710,6 +712,8 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return w.sorter.active ? "Available in Normal View" : "Already at minimum zoom"
 	case .Zoom_Fit:
 		return "Available in Normal View"
+	case .Symbol:
+		return w.sorter.active ? "Available in Normal View" : "Place the caret in a text field first"
 	}
 	return ""
 }

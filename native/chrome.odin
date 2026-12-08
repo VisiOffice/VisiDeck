@@ -33,9 +33,9 @@ SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
 CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS
-CHROME_LABELS_CAP :: 80
+CHROME_LABELS_CAP :: 200
 CHROME_BUTTONS_CAP :: 72 + deck.MAX_LAYERS
-CHROME_A11Y_CAP :: 64
+CHROME_A11Y_CAP :: 96
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -119,11 +119,11 @@ Chrome_State :: struct {
 	thumb_frame_ids:       [OUTLINE_PAGE_SIZE]dagda.Object_Id,
 	placeholder_frame_ids: [2]dagda.Object_Id,
 
-	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog and Selection Pane.
+	// Toolbar focus scopes: History, Slide, Context, Present, plus modal dialog, Selection Pane, and Symbol categories.
 	scope_ids:         [4]dagda.Object_Id,
 	scope_members:     [4][20]dagda.Object_Id,
-	dialog_members:    [8]dagda.Object_Id,
-	scopes:            [6]dagda.Focus_Scope,
+	dialog_members:    []dagda.Object_Id,
+	scopes:            [7]dagda.Focus_Scope,
 	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
@@ -143,6 +143,7 @@ chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
 	c.selection_pane_width = SELECTION_PANE_DEFAULT_WIDTH
 	c.button_styles = storage.button_styles[:]
 	c.a11y_nodes = storage.a11y_nodes[:]
+	c.dialog_members = storage.dialog_members[:]
 	w.viewport = DEFAULT_WINDOW_SIZE
 	chrome_refresh_tokens(w)
 }

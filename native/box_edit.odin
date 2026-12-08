@@ -368,6 +368,9 @@ box_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: 
 navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, repeat: bool, origin: sdlhost.Action_Origin) -> bool {
 	w := (^Window)(data)
 	if dialog_open(w) {
+		if w.symbol.open {
+			return symbol_key(w, key, mods, origin)
+		}
 		if key != .Escape || mods != {} || w.choosing != .None { return false }
 		switch w.file.prompt {
 		case .Guard:    return file_guard_choice(w, .Cancel)

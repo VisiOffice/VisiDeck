@@ -55,7 +55,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset,
-	Rectangle, Ellipse, Line, Picture, Text_Box,
+	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical,
@@ -92,7 +92,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Slide_Sorter = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
-	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert,
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
@@ -139,7 +139,7 @@ COMMAND_ROLES :: [Command]string {
 	.Slide_Sorter = "view.slide_sorter",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
-	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture",
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -349,6 +349,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.help.view_ids[HELP_ID_REPORT_PROBLEM]
 	case .About:
 		return &w.help.view_ids[HELP_ID_ABOUT]
+	case .Symbol:
+		return &w.symbol.storage.view_ids[SYMBOL_ID_MENU]
 	}
 	return nil
 }
@@ -397,6 +399,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
 		s := deck.slide_by_id(w.doc, w.selected)
 		return s != nil && w.file.prompt == .None && w.choosing == .None && deck.layer_count(s) < deck.MAX_LAYERS && !w.sorter.active && (command != .Picture || w.choose != nil)
+	case .Symbol:
+		return symbol_has_caret(w)
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Shape_Delete, .Duplicate_Box, .Forward, .Backward, .Front, .Back, .Fill_Slide:
 		if command == .Shape_Delete && w.box.multi.count > 1 { return true }
 		return layer_command_available(w, active_box(w), command)
@@ -549,6 +553,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Line: return "Line"
 	case .Picture: return "Picture…"
 	case .Text_Box: return "Text Box"
+	case .Symbol: return "Symbol…"
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Select: return "Select"
 	case .Front: return "Bring to Front"
@@ -660,6 +665,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
+	case .Symbol:
+		return symbol_open(w)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Select:

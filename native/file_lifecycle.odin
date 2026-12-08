@@ -243,6 +243,7 @@ file_do_new :: proc(w: ^Window) {
 	recovery_watch(w)
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	painter_reset(w)
+	symbol_close(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.keyboard.canvas_active = false
 	w.count = 0
@@ -294,6 +295,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	}
 	w.format.selection, w.format.typing, w.format.pending_id = {}, nil, 0
 	painter_reset(w)
+	symbol_close(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.box.selected, w.box.drag = 0, {}
 	w.keyboard.canvas_active = false
@@ -489,7 +491,13 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if !dialog_open(w) && file_message(w) == "" { return base }
 	n := copy(w.file.combined, base.elements)
 	n += file_prompt_elements(w, w.file.combined[n:])
-	if w.file.prompt == .None { n += help_elements(w, w.file.combined[n:]) }
+	if w.file.prompt == .None {
+		if w.symbol.open {
+			n += symbol_elements(w, w.file.combined[n:])
+		} else {
+			n += help_elements(w, w.file.combined[n:])
+		}
+	}
 	zoom_append_chrome_ids(w, w.file.combined[len(base.elements):n])
 	return {size = base.size, elements = w.file.combined[:n]}
 }
@@ -497,6 +505,9 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
 	if action == .Activate {
+		if changed, handled := symbol_action(w, id, sdlhost.current_action_origin()); handled {
+			return changed
+		}
 		if changed, handled := help_action(w, id); handled {
 			return changed
 		}

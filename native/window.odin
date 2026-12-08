@@ -260,12 +260,13 @@ Window :: struct {
 	sorter: Sorter,
 	selection_pane: Selection_Pane,
 	help:   Help_State,
+	symbol: Symbol_State,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
 	box_styles_used: int,
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
-	placeholders: [2+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
+	placeholders: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -309,7 +310,7 @@ Window :: struct {
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+5]dagda.Tooltip,
 	notes_toggle: [9]dagda.Toggle_Button,
-	field_colors: [3+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
+	field_colors: [4+deck.MAX_SLIDE_SHAPES]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -355,9 +356,9 @@ Window :: struct {
 	// see file_lifecycle.odin.
 	file:       File_State,
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
-	// Locally editable fields on the selected slide. The host borrows these slots.
-	multiline: [2+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
-	editable:   [3+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
+	// Locally editable fields on the selected slide (plus the symbol search field when open). The host borrows these slots.
+	multiline: [3+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
+	editable:  [4+deck.MAX_SLIDE_SHAPES]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -396,7 +397,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT - 10
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT - 11
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -448,6 +449,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.help.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.symbol.storage.view_ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -610,6 +615,14 @@ window_sync :: proc(w: ^Window) {
 			if b.live { w.editable[3+j], w.multiline[2+j] = b.field.info.id, b.field.info.id; j += 1 }
 		}
 	}
+	if w.symbol.open {
+		sid := symbol_id(w, SYMBOL_ID_SEARCH)
+		w.editable[len(w.editable) - 1] = sid
+		w.multiline[len(w.multiline) - 1] = sid
+	} else {
+		w.editable[len(w.editable) - 1] = body.object.id
+		w.multiline[len(w.multiline) - 1] = body.object.id
+	}
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
 		w.box.ending_edit = 0
@@ -640,6 +653,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.keyboard.controls = storage.controls[:]
 	w.palette = &storage.palette
 	w.selection_pane.storage = &storage.selection_pane
+	w.symbol.storage = &storage.symbol
 	palette_init(w)
 	w.span_storage = &storage.box_spans
 	w.label_styles = storage.labels[:]
@@ -1155,6 +1169,21 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	p_bg := deck.palette(w.doc.theme).background
 	ph_col := (int(p_bg.r) + int(p_bg.g) + int(p_bg.b) < 380) ? sdl.Color{136, 146, 164, 255} : sdl.Color{148, 156, 170, 255}
 	w.placeholders = {0 = {id = headline, text = "Click to add title", color = ph_col}, 1 = {id = body.object.id, text = "Click to add text", color = ph_col}}
+	if w.symbol.open {
+		tok := w.chrome.tokens
+		sid := symbol_id(w, SYMBOL_ID_SEARCH)
+		w.placeholders[len(w.placeholders) - 1] = {
+			id    = sid,
+			text  = "Search symbols…",
+			color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+		}
+		w.field_colors[len(w.field_colors) - 1] = {
+			id         = sid,
+			text       = {tok.text.r, tok.text.g, tok.text.b, tok.text.a},
+			background = {tok.control.r, tok.control.g, tok.control.b, tok.control.a},
+			border     = {tok.border.r, tok.border.g, tok.border.b, tok.border.a},
+		}
+	}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
 		style := canvas_character(bits, slide_bounds.width / 960, &w.doc.fonts)
 		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = family }
@@ -1207,6 +1236,14 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 // revision, as the person at the desk.
 window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: string) -> bool {
 	w := (^Window)(user_data)
+	if w.symbol.open && field == symbol_id(w, SYMBOL_ID_SEARCH) {
+		if w.symbol.submit_on_commit {
+			w.symbol.submit_on_commit = false
+			return symbol_insert_selected(w, PERSON)
+		}
+		symbol_set_query(w, new_text)
+		return true
+	}
 	if w.file.prompt == .Recovery {
 		return false
 	}
@@ -1268,6 +1305,7 @@ window_field_undo :: proc(user_data: rawptr, _: dagda.Object_Id) -> bool {
 // row's menu, and every press while a menu is open.
 window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 	w := (^Window)(user_data)
+	if w.symbol.open { return symbol_pointer(w, ev) }
 	if dialog_open(w) { return false }
 	if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) {
 		w.keyboard.canvas_active = false
@@ -1399,7 +1437,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		},
 		key_tips              = w.palette != nil ? w.palette.key_tips[:] : nil,
 		menu_access_keys      = w.palette != nil ? w.palette.access_keys[:] : nil,
-		spell_check           = {targets=w.editable[:], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
+		spell_check           = {targets=w.editable[:len(w.editable)-1], fallback=spelldict.EN_US, words=SPELL_WORDS[:]},
 		on_undo               = window_undo,
 		on_redo               = window_redo,
 		on_text_redo          = window_field_redo,

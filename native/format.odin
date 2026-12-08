@@ -116,6 +116,10 @@ format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool 
 
 format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdlhost.Text_Edit_Decision {
 	w := (^Window)(data)
+	if w.symbol.open && p.field_id == symbol_id(w, SYMBOL_ID_SEARCH) {
+		w.symbol.submit_on_commit = p.source == .Return
+		return {kind = .Accept}
+	}
 	w.format.pending_id = p.field_id
 	w.format.pending = {start = p.range_start, end = p.range_end, style = w.format.typing}
 	w.format.pending_family = w.appearance.pending_family
