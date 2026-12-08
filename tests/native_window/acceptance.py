@@ -4630,6 +4630,90 @@ def check_theme_exports(tmp: Path) -> None:
             assert pixels.count(rgb * 2) >= 8, (ext, color)
 
 
+def check_placeholder_layouts(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    # The Layout menu lists the deck's layouts. Two Content adds a second
+    # body placeholder that edits, moves, undoes, saves, presents and
+    # exports like the body.
+    doc = tmp / "placeholder-layout.vdeck"
+    custom = (600000, 700000, 8000000, 1100000, 1100000, 3000000, 5000000, 1400000)
+    record = struct.pack("<QQIQI8iQII", 1, 2, 0, 3, 0, *custom, 4, 0, 0)
+    raw = b"VISIDECK" + struct.pack("<II", 4, 1) + record
+    doc.write_bytes(raw + struct.pack("<I", zlib.crc32(raw)))
+    choice = tmp / "placeholder-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    try:
+        command("slide.layout")
+        for name in ("title_content", "title_slide", "section_header", "blank", "title_only", "two_content", "comparison"):
+            assert on_screen(agent.one("layout." + name)), name
+        w.key("escape")
+        w.settle()
+        assert not agent.any("slide.placeholder")
+        rev, depth = agent.status()
+        command("slide.layout")
+        command("layout.two_content")
+        assert agent.one("layout.two_content")["checked"]
+        assert agent.status() == (rev + 1, depth + 1)
+        right = agent.one("slide.placeholder")
+        body = agent.one(BODY_ROLE)
+        # The two columns sit side by side.
+        assert right["canvas_bounds"]["x"] > body["canvas_bounds"]["x"] + body["canvas_bounds"]["width"] - 1
+        assert agent.any("thumbnail.placeholder")
+
+        # Typing into the new placeholder, through the window and a driver.
+        w.click(*middle(right))
+        w.text("Right column")
+        w.settle()
+        assert agent.one("slide.placeholder")["text"] == "Right column"
+        code, info = agent.call("edits", str(right["id"]))
+        assert code == 0, info
+        names = [e["name"] for e in info["edits"]]
+        for name in ("replace_text", "set_rect", "set_character_style", "set_text_color", "restack"):
+            assert name in names, (name, names)
+        code, reply = agent.call("commit", str(right["id"]), "set_character_style", str(info["revision"]), "text", "0,5,bold,on")
+        assert code == 0, reply
+        w.settle()
+
+        # Saved, presented and exported with the slide.
+        w.key("ctrl+s")
+        w.settle()
+        assert b"Right column" in doc.read_bytes()
+        command(PRESENT_ROLE)
+        shown = agent.one("present.placeholder")
+        assert shown["text"] == "Right column"
+        w.key("escape")
+        w.settle()
+        pdf = tmp / "placeholder-layout.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        assert b"Right column" in subprocess.check_output(["pdftotext", str(pdf), "-"])
+        pptx = tmp / "placeholder-layout.pptx"
+        choice.write_text(str(pptx))
+        command("deck.export_pptx")
+        with zipfile.ZipFile(pptx) as ppt:
+            slide = ppt.read("ppt/slides/slide1.xml")
+            assert b'<p:ph type="body" idx="2"/>' in slide and b">Right<" in slide and b" column<" in slide, slide
+
+        # Back to Title and Content: the column has text, so it stays.
+        command("slide.layout")
+        command("layout.title_content")
+        assert agent.one("slide.placeholder")["text"] == "Right column"
+        # Undo returns through each step to the slide as it opened.
+        for _ in range(12):
+            if agent.status()[1] == depth:
+                break
+            w.key("ctrl+z")
+            w.settle()
+        assert agent.status()[1] == depth
+        assert not agent.any("slide.placeholder")
+    finally:
+        w.close()
+
+
 def check_slide_layouts(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     # An independent v4 document with two custom rectangles, empty fields and no shapes.
     doc = tmp / "legacy-layout.vdeck"
@@ -11533,6 +11617,7 @@ def main() -> int:
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
+        check_placeholder_layouts(binary, client, sock, capture_dir, tmp)
         check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
