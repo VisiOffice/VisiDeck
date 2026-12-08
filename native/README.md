@@ -378,7 +378,11 @@ gives its text, and shows "Click to add text" while empty. Thumbnails
 draw it, PPTX export writes it as a placeholder of its type and index, and PPTX
 import keeps the text of every title, body, subtitle and content placeholder
 on a slide. A driver can `replace_text`, `set_rect`, `restack` and apply the
-character and paragraph formatting edits to it.
+character and paragraph formatting edits to it. A body, subtitle or content
+placeholder edits as a list like the body: its text menu has Bullets and
+Indent, Tab and Shift+Tab indent there, Return continues a bullet, and the
+Format Painter carries list formatting into it. A title placeholder has the
+text box's menu.
 
 ### Rail and Slide Sorter menus
 
@@ -810,7 +814,8 @@ item's mnemonic chooses it.
 In canvas object-selection mode (after clicking the slide background or
 selecting an object on the canvas, with no text field focused and no toolbar or
 chrome control focused), **Tab** and **Shift+Tab** cycle the slide's visible
-objects in layer order. Inside a multiline body, **Tab** and **Shift+Tab** keep
+objects in layer order. Inside a multiline body or a further body, subtitle or
+content placeholder, **Tab** and **Shift+Tab** keep
 indenting and outdenting bullets; everywhere else — including when focus is on
 the toolbar even while an object stays selected on the slide — **Tab** and
 **Shift+Tab** perform normal keyboard focus traversal. **Ctrl+Enter**
@@ -854,7 +859,8 @@ to Dictionary** appear at the top of the same menu, separated above VisiDeck's
 text items: Cut (**Ctrl+X**), Copy (**Ctrl+C**), Paste (**Ctrl+V**), Paste as
 Plain Text (**Ctrl+Shift+V**), Select All (**Ctrl+A**), Bold (**Ctrl+B**),
 Italic (**Ctrl+I**), Underline (**Ctrl+U**), Bullets, Increase Indent and
-Decrease Indent (in the slide body only), and **Font ▸**, **Size ▸** and
+Decrease Indent (in the slide body and further body, subtitle and content
+placeholders only), and **Font ▸**, **Size ▸** and
 **Text Color ▸** submenus offering the same choices as Format. Bold, Italic,
 Underline, Bullets and the Font/Size/Text Color choices show checked states,
 formatting changes apply at the caret or to the selection in one undo step, and

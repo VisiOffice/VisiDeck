@@ -274,7 +274,8 @@ painter_sample_from_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, from_
 	line_end := dagda.line_end_offset(text, lo)
 	line := text[line_start:line_end]
 	level, content_at, is_bullet := bullet_prefix(line)
-	if f.info.role == deck.ROLE_BODY {
+	takes_list := field_takes_bullets(w, f)
+	if takes_list {
 		spaces := 0
 		for spaces < len(line) && line[spaces] == ' ' {
 			spaces += 1
@@ -295,9 +296,9 @@ painter_sample_from_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, from_
 	} else if len(text) > 0 {
 		at := 0
 		if from_object {
-			at = (f.info.role == deck.ROLE_BODY && is_bullet && line_start + content_at < line_end) ? line_start + content_at : 0
+			at = (takes_list && is_bullet && line_start + content_at < line_end) ? line_start + content_at : 0
 		} else if lo < hi {
-			at = (f.info.role == deck.ROLE_BODY && is_bullet && lo < line_start + content_at && line_start + content_at < hi) ? line_start + content_at : lo
+			at = (takes_list && is_bullet && lo < line_start + content_at && line_start + content_at < hi) ? line_start + content_at : lo
 		} else {
 			if lo < len(text) && lo > 0 &&
 			   (text[lo - 1] == ' ' || text[lo - 1] == '\n' || text[lo - 1] == '\t') &&
@@ -431,7 +432,7 @@ painter_shape_color_for_text :: proc(s: ^Format_Sample) -> (color: dagda.Color, 
 	return {}, false
 }
 
-painter_build_field_op :: proc(sample: ^Format_Sample, f: ^deck.Field, lo, hi: int, target_box: ^deck.Text_Box, from_object: bool) -> (op: deck.Format_Paint, family: string, ok: bool) {
+painter_build_field_op :: proc(sample: ^Format_Sample, f: ^deck.Field, lo, hi: int, target_box: ^deck.Text_Box, from_object: bool, takes_list: bool) -> (op: deck.Format_Paint, family: string, ok: bool) {
 	if !sample.valid {
 		return {}, "", false
 	}
@@ -453,7 +454,7 @@ painter_build_field_op :: proc(sample: ^Format_Sample, f: ^deck.Field, lo, hi: i
 			char_style   = style,
 			apply_align  = sample.has_paragraph,
 			align        = sample.align,
-			apply_list   = sample.has_list && f.info.role == deck.ROLE_BODY,
+			apply_list   = sample.has_list && takes_list,
 			bulleted     = sample.bulleted,
 			indent_level = sample.indent_level,
 		}
@@ -542,7 +543,7 @@ painter_apply_to_field :: proc(w: ^Window, f: ^deck.Field, lo, hi: int, actor: d
 		}
 	}
 
-	op, family, ok := painter_build_field_op(sample, f, eff_lo, eff_hi, target_box, from_object)
+	op, family, ok := painter_build_field_op(sample, f, eff_lo, eff_hi, target_box, from_object, field_takes_bullets(w, f))
 	if !ok {
 		return false, false
 	}
@@ -598,7 +599,7 @@ painter_paste :: proc(w: ^Window, actor: deck.Actor) -> bool {
 			}
 		} else if _, f := deck.field_by_id(w.doc, id); f != nil {
 			tbox := s != nil ? deck.text_box(s, id) : nil
-			if op, family, ok := painter_build_field_op(&w.painter.sample, f, 0, len(f.text), tbox, true); ok {
+			if op, family, ok := painter_build_field_op(&w.painter.sample, f, 0, len(f.text), tbox, true, field_takes_bullets(w, f)); ok {
 				items[count] = {id = id, is_shape = false, field_op = op, family_name = family}
 				count += 1
 			}

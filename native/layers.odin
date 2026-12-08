@@ -557,7 +557,7 @@ text_menu_sync :: proc(w: ^Window) {
 	fmt_ok := has_focused
 	bullets_ok, inc_indent_ok, dec_indent_ok := false, false, false
 	bullets_checked := false
-	is_body_focused := has_focused && f != nil && f.info.role == deck.ROLE_BODY
+	is_body_focused := has_focused && field_takes_bullets(w, f)
 	if is_body_focused {
 		if lf, lo, hi := list_selection(w); lf != nil {
 			bullets_ok = true
@@ -689,10 +689,13 @@ text_menu_sync :: proc(w: ^Window) {
 		w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = deck.body_field(s).info.id, items = objs.text_top_body[:objs.text_body_count]}
 		row_idx += 1
 	}
+	// Further body, subtitle and content placeholders get the body's menu.
 	it := 0
 	for t in deck.next_free_text(w.doc, s, &it) {
 		if deck.layer_visible(s, t.field.info.id) && row_idx < TEXT_MENU_ROW_CAP - 1 {
-			w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = t.field.info.id, items = objs.text_top_plain[:objs.text_plain_count]}
+			list := t.placeholder != nil && deck.is_primary_body_kind(t.placeholder.kind)
+			items := list ? objs.text_top_body[:objs.text_body_count] : objs.text_top_plain[:objs.text_plain_count]
+			w.menus.rows[TEXT_MENU_ROW_START + row_idx] = {target_id = t.field.info.id, items = items}
 			row_idx += 1
 		}
 	}

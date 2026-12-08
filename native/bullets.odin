@@ -164,8 +164,14 @@ bullet_label :: proc(layout: ^Bullet_Layout, source: string, bounds_width: f32, 
 body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdlhost.Text_Edit_Decision {
 	w := (^Window)(user_data)
 	w.list_proposal = 0
-	if p.field_id != w.multiline[0] || (p.source != .Return && p.source != .Tab && p.source != .Shift_Tab) {
+	if p.source != .Return && p.source != .Tab && p.source != .Shift_Tab {
 		return {kind = .Accept}
+	}
+	if p.field_id != w.multiline[0] {
+		_, f := deck.field_by_id(w.doc, p.field_id)
+		if f == nil || f.info.role != deck.ROLE_PLACEHOLDER || !field_takes_bullets(w, f) {
+			return {kind = .Accept}
+		}
 	}
 
 	text := p.current_text
@@ -201,9 +207,19 @@ body_before_commit :: proc(user_data: rawptr, p: sdlhost.Text_Edit_Proposal) -> 
 	return {kind = .Replace, text = strings.to_string(out^), anchor = anchor, caret = caret, has_selection = anchor != caret}
 }
 
+// field_takes_bullets reports whether a field edits as a list: the body,
+// or a further body, subtitle or content placeholder on the selected slide.
+field_takes_bullets :: proc(w: ^Window, f: ^deck.Field) -> bool {
+	if f == nil { return false }
+	if f.info.role == deck.ROLE_BODY { return true }
+	if f.info.role != deck.ROLE_PLACEHOLDER { return false }
+	ph := deck.placeholder_of_field(deck.slide_by_id(w.doc, w.selected), f)
+	return ph != nil && deck.is_primary_body_kind(ph.kind)
+}
+
 list_selection :: proc(w: ^Window) -> (field: ^deck.Field, lo, hi: int) {
 	field, lo, hi = appearance_selection(w)
-	if field == nil || field.info.role != deck.ROLE_BODY || w.file.prompt != .None || w.sorter.active {
+	if !field_takes_bullets(w, field) || w.file.prompt != .None || w.sorter.active {
 		return nil, 0, 0
 	}
 	return

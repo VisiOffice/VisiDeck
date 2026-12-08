@@ -75,10 +75,12 @@ test_notes_pane_toggle_geometry_placeholder_and_undo_redo :: proc(t: ^testing.T)
 	app := window_app(w)
 	testing.expect_value(t, app.label_styles[2].id, w.notes_placeholder_id)
 	testing.expect_value(t, app.label_styles[2].style.box, Maybe(dagda.Label_Box)(.None))
-	// Notes is multiline editable, while Tab bullet indent stays on body only.
+	// Notes is multiline editable, while Tab bullet indent stays on the body
+	// (and any further body placeholder, none on this slide).
 	testing.expect_value(t, w.multiline[1], notes0.object.id)
-	testing.expect_value(t, len(app.tab_text_targets), 1)
-	testing.expect_value(t, app.tab_text_targets[0], w.multiline[0])
+	for id in app.tab_text_targets {
+		testing.expect_value(t, id, w.multiline[0])
+	}
 
 	// Committing notes hides placeholder, marks dirty, and supports undo/redo.
 	testing.expect(t, !window_is_dirty(w))

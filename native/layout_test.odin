@@ -1,7 +1,9 @@
 package main
 
+import "core:strings"
 import "core:testing"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 // layout_choice finds the Layout menu item with this role.
@@ -120,4 +122,52 @@ test_rail_layout_submenu_applies_the_decks_layouts :: proc(t: ^testing.T) {
 	window_canvas(w)
 	checked, ok := find_menu_check(w, w.menus.objects.row_layout_items[slot][5].info.id)
 	testing.expect(t, ok && checked)
+}
+
+// A further body placeholder gets the body's text menu, Bullets and
+// Indent included, and its Bullets makes a list in one undo step; a
+// title placeholder keeps the plain menu.
+@(test)
+test_body_placeholders_get_the_body_text_menu :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	defer strings.builder_destroy(&w.bullet_edit_text)
+	window_canvas(w)
+	id, _ := layout_choice(w, "layout.two_content")
+	testing.expect(t, layout_action(w, id, PERSON))
+	s := deck.slide_by_id(&f.doc, w.selected)
+	right := deck.extra_placeholders(s)[0].field.info.id
+	testing.expect(t, window_commit(w, right, "Hello"))
+	w.format.selection = {active = true, id = right, anchor = 0, caret = 0}
+	window_canvas(w)
+	menu, ok := find_context_menu(w, right)
+	testing.expect(t, ok)
+	testing.expect_value(t, len(menu.items), 14)
+	testing.expect_value(t, menu.items[8].info.role, "text.bullets")
+	testing.expect(t, menu.items[8].enabled && menu.items[9].enabled)
+
+	hist := deck.history_len(&f.doc)
+	changed, handled := menu_context_action(w, menu.items[8].info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist + 1)
+	testing.expect_value(t, string(deck.extra_placeholders(s)[0].field.text), "- Hello")
+	window_canvas(w)
+	checked, has := find_menu_check(w, menu.items[8].info.id)
+	testing.expect(t, has && checked)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, string(deck.extra_placeholders(s)[0].field.text), "Hello")
+
+	// Tab indents there, and Return continues a bulleted line.
+	window_canvas(w)
+	app := window_app(w)
+	in_tab := false
+	for id in app.tab_text_targets { in_tab ||= id == right }
+	testing.expect(t, in_tab)
+	dec := format_before_commit(w, {field_id = right, source = .Tab, current_text = "Hello", anchor = 0, caret = 0})
+	testing.expect_value(t, dec.kind, sdlhost.Text_Edit_Decision_Kind.Replace)
+	testing.expect_value(t, dec.text, "  Hello")
+	dec = format_before_commit(w, {field_id = right, source = .Return, current_text = "- Hi", range_start = 4, range_end = 4})
+	testing.expect_value(t, dec.text, "- Hi\n- ")
 }

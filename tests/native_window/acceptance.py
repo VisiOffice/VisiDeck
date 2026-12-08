@@ -4678,6 +4678,29 @@ def check_placeholder_layouts(binary: Path, client: Path, sock: Path, capture: P
         assert code == 0, reply
         w.settle()
 
+        # The column has the body's text menu: Bullets makes it a list in
+        # one step, and Tab there indents rather than leaving the field.
+        before = agent.status()
+        w.right_click(*middle(agent.one("slide.placeholder")))
+        w.settle()
+        items = {e["role"]: e for e in agent.elements() if e["role"].startswith("text.") and on_screen(e)}
+        for role in ("text.bullets", "text.increase_indent", "text.decrease_indent"):
+            assert role in items, (role, sorted(items))
+        w.click(*middle(items["text.bullets"]))
+        w.settle()
+        assert agent.one("slide.placeholder")["text"] == "- Right column"
+        assert agent.status() == (before[0] + 1, before[1] + 1)
+        w.click(*middle(agent.one("slide.placeholder")))
+        w.settle()
+        w.key("home")
+        w.key("tab")
+        w.settle()
+        assert agent.one("slide.placeholder")["text"] == "  - Right column", agent.one("slide.placeholder")
+        for _ in range(2):
+            w.key("ctrl+z")
+            w.settle()
+        assert agent.one("slide.placeholder")["text"] == "Right column"
+
         # Saved, presented and exported with the slide.
         w.key("ctrl+s")
         w.settle()

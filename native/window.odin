@@ -379,6 +379,10 @@ Window :: struct {
 	shortcuts:  [FILE_SHORTCUT_SLOTS]sdlhost.Menu_Shortcut,
 	// Locally editable fields on the selected slide (plus the symbol search and find/replace fields when open). The host borrows these slots.
 	multiline: [3+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
+	// Fields in which Tab and Shift+Tab indent: the body and further body,
+	// subtitle and content placeholders. The host keeps the whole array,
+	// so unused slots repeat the body.
+	tab_targets: [1+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	editable:  [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
@@ -650,12 +654,18 @@ window_sync :: proc(w: ^Window) {
 	w.editable = {0 = w.fields[deck.slide_index(w.doc, w.selected)].headline, 1 = body.object.id,
 	              2 = w.notes_shown ? notes.object.id : body.object.id}
 	for &id in w.editable[3:] { id = body.object.id }
+	for &id in w.tab_targets { id = body.object.id }
+	tabs := 1
 	if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
 		j := 0
 		it := 0
 		for t in deck.next_free_text(w.doc, s, &it) {
 			w.editable[3+j], w.multiline[2+j] = t.field.info.id, t.field.info.id
 			j += 1
+			if t.placeholder != nil && deck.is_primary_body_kind(t.placeholder.kind) && tabs < len(w.tab_targets) {
+				w.tab_targets[tabs] = t.field.info.id
+				tabs += 1
+			}
 		}
 		if w.shape_text.editing != 0 {
 			view := shape_text_view_id(w, w.shape_text.editing)
@@ -1645,7 +1655,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		text_edit             = {enabled = true, on_commit = window_commit, on_undo = window_field_undo},
 		editable_text_targets = w.editable[:],
 		multiline_text_targets = w.multiline[:],
-		tab_text_targets      = w.multiline[:1],
+		tab_text_targets      = w.tab_targets[:],
 		styled_texts          = w.format.styled[:],
 		text_families         = w.format.families[:],
 		on_text_before_commit = format_before_commit,
