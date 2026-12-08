@@ -480,26 +480,38 @@ v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
 	}
 	objs: [MAX_LAYERS]Wire_Obj
 	count := slide_wire_objects(s, &objs)
+	ph_n := 0
+	obj_n := 0
 	for obj in objs[:count] {
 		switch obj.kind {
 		case .Title:
+			ph_n += 1
+			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			tn, ok := name_from_string(string(s.title_name))
 			if !ok { return 0, .Invalid_Text }
 			sz := v10_placeholder_size(s.title.text, s.title.format, s.title_meta.has_rect, s.title_meta.body_props, false, tn, s.title_meta.hidden) or_return
 			n += sz
 		case .Body:
+			ph_n += 1
+			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			bn, ok := name_from_string(string(s.body_name))
 			if !ok { return 0, .Invalid_Text }
 			sz := v10_placeholder_size(s.body.text, s.body.format, s.body_meta.has_rect, s.body_meta.body_props, false, bn, s.body_meta.hidden) or_return
 			n += sz
 		case .Extra_PH:
+			ph_n += 1
+			if ph_n > MAX_PLACEHOLDERS { return 0, .Document_Too_Large }
 			ph := &s.extra_placeholders[obj.index]
 			sz := v10_placeholder_size(ph.field.text, ph.field.format, ph.has_rect, ph.body_props, ph.has_image, ph.name, ph.hidden) or_return
 			n += sz
 		case .Shape:
+			obj_n += 1
+			if obj_n > MAX_SLIDE_OBJECTS { return 0, .Document_Too_Large }
 			sz := v10_shape_size(&s.shapes[obj.index]) or_return
 			n += sz
 		case .Box:
+			obj_n += 1
+			if obj_n > MAX_SLIDE_OBJECTS { return 0, .Document_Too_Large }
 			sz := v10_text_box_size(&s.boxes[obj.index]) or_return
 			n += sz
 		}

@@ -178,7 +178,7 @@ Change :: struct {
 	before:          []u8,
 	geometry:        bool,
 	before_rect:     Box_Rect,
-	before_has_rect: bool,
+	before_meta:     Placeholder_Meta,
 }
 
 // One undone change that redo can reapply. text is the field's text
@@ -200,7 +200,7 @@ Redo_Entry :: struct {
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect: Box_Rect,
-	has_rect, expected_has_rect: bool,
+	meta, expected_meta: Placeholder_Meta,
 	actor:             Actor,
 	object:            dagda.Object_Id,
 	expected_revision: dagda.Revision,
@@ -1326,6 +1326,16 @@ commit :: proc(deck: ^Deck, target: dagda.Action_Target, new_text: string, actor
 }
 
 commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, geometry: bool, actor: Actor, format: Formatting = {}) -> Commit_Result {
+	owner, _ := field_by_id(deck, field.info.id)
+	if !geometry && owner != nil && len(storage) > 0 {
+		activating := (field == &owner.title && !owner.title_meta.present) ||
+		              (field == &owner.body && !owner.body_meta.present)
+		if activating && slide_placeholder_count(owner) >= MAX_PLACEHOLDERS {
+			free_format(format)
+			delete(storage, deck.allocator)
+			return {err = .Deck_Full, revision = field.revision}
+		}
+	}
 	// Make room for the history entry before changing anything, so a
 	// failed allocation cannot leave a commit without its undo step.
 	if len(deck.history) == cap(deck.history) {
@@ -1340,11 +1350,10 @@ commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, 
 		delete(storage, deck.allocator)
 		return {err = .Alloc_Failed, revision = field.revision}
 	}
-	owner, _ := field_by_id(deck, field.info.id)
-	before_has_rect := false
+	before_meta: Placeholder_Meta
 	if owner != nil {
-		if field == &owner.title { before_has_rect = owner.title_meta.has_rect }
-		else if field == &owner.body { before_has_rect = owner.body_meta.has_rect }
+		if field == &owner.title { before_meta = owner.title_meta }
+		else if field == &owner.body { before_meta = owner.body_meta }
 	}
 	clear_redo(deck, actor.author)
 	append(
@@ -1356,15 +1365,34 @@ commit_field :: proc(deck: ^Deck, field: ^Field, storage: []u8, rect: Box_Rect, 
 			after_revision = field.revision + 1,
 			format = geometry ? Formatting{} : field.format,
 			before = geometry ? nil : field.text,
-			before_rect = field.rect, geometry = geometry, before_has_rect = before_has_rect,
+			before_rect = field.rect, geometry = geometry, before_meta = before_meta,
 		},
 	)
 	if !geometry {
 		field.text = storage
 		field.format = format
 		if owner != nil && len(storage) > 0 {
-			if field == &owner.title { owner.title_meta.present = true }
-			else if field == &owner.body { owner.body_meta.present = true }
+			if field == &owner.title && !owner.title_meta.present {
+				k, idx, _ := unique_placeholder_key(
+					owner, owner.title_meta.kind, owner.title_meta.index,
+					owner.title_meta.kind, owner.title_meta.index,
+					has_sibling = owner.body_meta.present,
+					sibling_kind = owner.body_meta.kind, sibling_index = owner.body_meta.index,
+				)
+				owner.title_meta.present = true
+				owner.title_meta.kind = k
+				owner.title_meta.index = idx
+			} else if field == &owner.body && !owner.body_meta.present {
+				k, idx, _ := unique_placeholder_key(
+					owner, owner.body_meta.kind, owner.body_meta.index,
+					owner.body_meta.kind, owner.body_meta.index,
+					has_sibling = owner.title_meta.present,
+					sibling_kind = owner.title_meta.kind, sibling_index = owner.title_meta.index,
+				)
+				owner.body_meta.present = true
+				owner.body_meta.kind = k
+				owner.body_meta.index = idx
+			}
 		}
 	} else if owner != nil {
 		if field == &owner.title { owner.title_meta.has_rect = true }
@@ -1509,17 +1537,19 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	redo_format: Formatting
 	redo_text: []u8
 	redo_rect := title.rect
-	redo_has_rect := false
-	if title == &owner.title { redo_has_rect = owner.title_meta.has_rect }
-	else if title == &owner.body { redo_has_rect = owner.body_meta.has_rect }
+	redo_meta: Placeholder_Meta
+	if title == &owner.title { redo_meta = owner.title_meta }
+	else if title == &owner.body { redo_meta = owner.body_meta }
 	if change.geometry {
 		title.rect = change.before_rect
-		if title == &owner.title { owner.title_meta.has_rect = change.before_has_rect }
-		else if title == &owner.body { owner.body_meta.has_rect = change.before_has_rect }
+		if title == &owner.title { owner.title_meta = change.before_meta }
+		else if title == &owner.body { owner.body_meta = change.before_meta }
 	} else {
 		redo_format, title.format = title.format, change.format
 		redo_text = title.text
 		title.text = change.before
+		if title == &owner.title { owner.title_meta = change.before_meta }
+		else if title == &owner.body { owner.body_meta = change.before_meta }
 	}
 	title.revision += 1
 	deck.revision += 1
@@ -1535,7 +1565,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 			expected_text_len = len(title.text),
 			expected_hash = field_hash(title),
 			geometry = change.geometry, rect = redo_rect, expected_rect = title.rect,
-			has_rect = redo_has_rect, expected_has_rect = change.before_has_rect,
+			meta = redo_meta, expected_meta = change.before_meta,
 			text = redo_text, format = redo_format,
 		},
 	)
@@ -1611,18 +1641,25 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	old_format: Formatting
 	before: []u8
 	before_rect := title.rect
-	before_has_rect := false
-	if title == &owner.title { before_has_rect = owner.title_meta.has_rect }
-	else if title == &owner.body { before_has_rect = owner.body_meta.has_rect }
+	before_meta: Placeholder_Meta
+	if title == &owner.title { before_meta = owner.title_meta }
+	else if title == &owner.body { before_meta = owner.body_meta }
+	if !entry.geometry && (title == &owner.title || title == &owner.body) && !before_meta.present && entry.meta.present {
+		if slide_placeholder_count(owner) >= MAX_PLACEHOLDERS {
+			return {err = .Redo_Conflict, object = entry.object, revision = title.revision}
+		}
+	}
 	before_revision := title.revision
 	if entry.geometry {
 		title.rect = entry.rect
-		if title == &owner.title { owner.title_meta.has_rect = entry.has_rect }
-		else if title == &owner.body { owner.body_meta.has_rect = entry.has_rect }
+		if title == &owner.title { owner.title_meta = entry.meta }
+		else if title == &owner.body { owner.body_meta = entry.meta }
 	} else {
 		old_format, title.format = title.format, entry.format
 		before = title.text
 		title.text = entry.text
+		if title == &owner.title { owner.title_meta = entry.meta }
+		else if title == &owner.body { owner.body_meta = entry.meta }
 	}
 	title.revision += 1
 	deck.revision += 1
@@ -1634,7 +1671,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 			object = entry.object,
 			before_revision = before_revision,
 			after_revision = title.revision,
-			format = old_format, before = before, geometry = entry.geometry, before_rect = before_rect, before_has_rect = before_has_rect,
+			format = old_format, before = before, geometry = entry.geometry, before_rect = before_rect, before_meta = before_meta,
 		},
 	)
 	// A redo entry waiting on the state this change originally

@@ -142,6 +142,10 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if (f != nil ? f.rect : sh.rect) != item.expected_rect { return .Stale_Revision }
 		case .Format, .Clear, .Paint:
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
+			if item.kind == .Paint && len(item.text) > 0 {
+				activating := (f == &s.title && !s.title_meta.present) || (f == &s.body && !s.body_meta.present)
+				if activating && slide_placeholder_count(s) >= MAX_PLACEHOLDERS { return .Deck_Full }
+			}
 		case .Shape:
 			if sh == nil { return .Unknown_Object }
 			if !shape_equal(item.expected_shape, sh^, ignore_revision = true) { return .Stale_Revision }

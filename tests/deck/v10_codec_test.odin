@@ -809,3 +809,108 @@ test_v10_object_placeholder_becomes_primary_body :: proc(t: ^testing.T) {
 	defer delete(file2)
 	testing.expect_value(t, string(file2), string(file))
 }
+
+@(test)
+test_v10_max_placeholders_cap_enforced :: proc(t: ^testing.T) {
+	// 1. Slide with 16 Object placeholders and no Title loads cleanly (Object(10) becomes primary body,
+	//    15 remain in extra_placeholders), refuses activating a 17th placeholder, and stays readable.
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	order, _ := deck.slide_order(&d)
+	s := deck.slide_by_id(&d, order[1])
+	s.title_meta.present = false
+	s.body_meta.present = false
+	delete(s.title.text, d.allocator)
+	s.title.text = nil
+	s.extra_placeholders.allocator = d.allocator
+	for i in 0 ..< deck.MAX_PLACEHOLDERS {
+		id := deck.fresh_shape_id(&d)
+		testing.expect(t, deck.reserve_shape_ids(&d, 1))
+		d.shape_ids[u64(id)] = true
+		d.shape_cursor = u64(id) + 1
+		append(&s.extra_placeholders, deck.Slide_Placeholder{
+			field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT},
+			kind = .Object, index = u32(10 + i), has_rect = true,
+		})
+	}
+	file, err := deck.save(&d)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	defer delete(file)
+
+	e: deck.Deck
+	testing.expect_value(t, deck.load(&e, file), deck.Codec_Error.None)
+	defer deck.destroy(&e)
+	o2, _ := deck.slide_order(&e)
+	s2 := deck.slide_by_id(&e, o2[1])
+	testing.expect(t, !s2.title_meta.present)
+	testing.expect(t, s2.body_meta.present)
+	testing.expect_value(t, s2.body_meta.kind, deck.Placeholder_Type.Object)
+	testing.expect_value(t, s2.body_meta.index, u32(10))
+	testing.expect_value(t, len(s2.extra_placeholders), deck.MAX_PLACEHOLDERS - 1)
+	testing.expect_value(t, deck.slide_placeholder_count(s2), deck.MAX_PLACEHOLDERS)
+
+	// Unmodified re-save is byte-identical.
+	resaved, rserr := deck.save(&e)
+	testing.expect_value(t, rserr, deck.Codec_Error.None)
+	testing.expect_value(t, string(resaved), string(file))
+	delete(resaved)
+
+	// Typing into the absent stand-in title must be refused with Deck_Full.
+	res := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, &s2.title)), "Typed title", PERSON)
+	testing.expect_value(t, res.err, deck.Error.Deck_Full)
+	testing.expect(t, !res.changed)
+
+	// Switching layout to Title and Content (would activate title as 17th) is also refused.
+	lres := deck.apply_layout(&e, o2[1], .Title_Slide, PERSON)
+	testing.expect_value(t, lres.err, deck.Error.Deck_Full)
+	testing.expect(t, !lres.changed)
+
+	// Editing the existing Object(10) primary body still succeeds (stays at 16 placeholders).
+	bres := deck.commit(&e, deck.target_of(deck.field_snapshot(s2, &s2.body)), "Edited object", PERSON)
+	testing.expect(t, bres.changed)
+	file2, err2 := deck.save(&e)
+	testing.expect_value(t, err2, deck.Codec_Error.None)
+	defer delete(file2)
+	f: deck.Deck
+	testing.expect_value(t, deck.load(&f, file2), deck.Codec_Error.None)
+	deck.destroy(&f)
+
+	// 2. Slide with 15 non-Title/Body placeholders allows activating 1 stand-in (reaching 16),
+	//    refuses the 2nd (would be 17), and undo releases the slot back to 15.
+	d15: deck.Deck
+	testing.expect_value(t, deck.init(&d15, {"A", "B"}), deck.Error.None)
+	defer deck.destroy(&d15)
+	o15, _ := deck.slide_order(&d15)
+	s15 := deck.slide_by_id(&d15, o15[1])
+	s15.title_meta.present = false
+	s15.body_meta.present = false
+	delete(s15.title.text, d15.allocator)
+	s15.title.text = nil
+	s15.extra_placeholders.allocator = d15.allocator
+	for i in 0 ..< deck.MAX_PLACEHOLDERS - 1 {
+		id := deck.fresh_shape_id(&d15)
+		testing.expect(t, deck.reserve_shape_ids(&d15, 1))
+		d15.shape_ids[u64(id)] = true
+		d15.shape_cursor = u64(id) + 1
+		append(&s15.extra_placeholders, deck.Slide_Placeholder{
+			field = {info = {id = id, role = deck.ROLE_PLACEHOLDER}, rect = deck.DEFAULT_BODY_RECT},
+			kind = .Picture, index = u32(20 + i), has_rect = true,
+		})
+	}
+	// First activation succeeds (15 -> 16).
+	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.title)), "16th", PERSON).changed)
+	testing.expect_value(t, deck.slide_placeholder_count(s15), deck.MAX_PLACEHOLDERS)
+	// Second activation refused (would be 17).
+	testing.expect_value(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.body)), "17th", PERSON).err, deck.Error.Deck_Full)
+	// Undo releases the 16th slot back to 15 so body activation succeeds.
+	testing.expect_value(t, deck.undo(&d15, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_placeholder_count(s15), deck.MAX_PLACEHOLDERS - 1)
+	testing.expect(t, deck.commit(&d15, deck.target_of(deck.field_snapshot(s15, &s15.body)), "Now 16th", PERSON).changed)
+	b15, s15err := deck.save(&d15)
+	testing.expect_value(t, s15err, deck.Codec_Error.None)
+	defer delete(b15)
+	r15: deck.Deck
+	testing.expect_value(t, deck.load(&r15, b15), deck.Codec_Error.None)
+	deck.destroy(&r15)
+}
