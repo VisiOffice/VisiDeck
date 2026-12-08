@@ -12,8 +12,9 @@ import deck "../deck"
 LOCK_LABEL :: "Lock"
 UNLOCK_LABEL :: "Unlock"
 
+// Objects the editor acts on are on the selected slide, so only it is searched.
 object_locked :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	return deck.object_locked(w.doc, id)
+	return deck.slide_object_locked(deck.slide_by_id(w.doc, w.selected), id)
 }
 
 // The objects a lock command acts on: the person's whole selection, or the

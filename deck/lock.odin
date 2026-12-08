@@ -12,15 +12,24 @@ lock_flag :: proc(d: ^Deck, id: dagda.Object_Id) -> (s: ^Slide, flag: ^bool) {
 	if d == nil || id == 0 { return nil, nil }
 	for &slide in d.slides {
 		if slide.id == 0 { continue }
-		if slide.title.info.id == id { return &slide, &slide.title_meta.locked }
-		if slide.body.info.id == id { return &slide, &slide.body_meta.locked }
-	}
-	if !d.shape_ids[u64(id)] { return nil, nil }
-	if owner, sh, _ := find_shape(d, id); sh != nil { return owner, &sh.locked }
-	for &slide in d.slides {
-		if b := text_box(&slide, id); b != nil && b.live { return &slide, &b.locked }
+		if flag := slide_lock_flag(&slide, id); flag != nil { return &slide, flag }
 	}
 	return nil, nil
+}
+
+// slide_lock_flag is lock_flag limited to one slide's objects.
+slide_lock_flag :: proc(s: ^Slide, id: dagda.Object_Id) -> ^bool {
+	if s == nil || id == 0 { return nil }
+	if s.title.info.id == id { return &s.title_meta.locked }
+	if s.body.info.id == id { return &s.body_meta.locked }
+	for &sh in s.shapes { if sh.id == id { return &sh.locked } }
+	for &b in s.boxes { if b.live && b.field.info.id == id { return &b.locked } }
+	return nil
+}
+
+slide_object_locked :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
+	flag := slide_lock_flag(s, id)
+	return flag != nil && flag^
 }
 
 // object_locked reports whether an object is locked. Unknown objects are not.
