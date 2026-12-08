@@ -1706,7 +1706,7 @@ test_each_row_has_a_menu_bound_to_its_slide :: proc(t: ^testing.T) {
 	w := &f.window
 	window_canvas(w)
 	app := window_app(w)
-	testing.expect_value(t, len(app.context_menus), 2*OUTLINE_PAGE_SIZE+deck.MAX_LAYERS)
+	testing.expect_value(t, len(app.context_menus), 2*OUTLINE_PAGE_SIZE+1+deck.MAX_LAYERS)
 	labels := SLIDE_COMMAND_LABELS
 	roles := SLIDE_COMMAND_ROLES
 	// One menu per slide, aimed at its row; the rest aim at nothing.

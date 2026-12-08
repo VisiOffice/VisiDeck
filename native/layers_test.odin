@@ -168,6 +168,8 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 		}
 	}
 	for sub in app.submenus {
+		// Entry 1 reuses w.slide_layout.submenus[0].items for the slide context menu's Layout submenu.
+		if sub.item_id == w.menus.objects.slide_items[int(Slide_Menu_Action.Layout_Menu)].info.id { continue }
 		for it in sub.items {
 			testing.expect(t, it.info.id != 0 && !seen[it.info.id])
 			seen[it.info.id] = true
@@ -684,4 +686,339 @@ test_object_context_menu_submenus_on_crowded_slide :: proc(t: ^testing.T) {
 		_, bound := find_submenu_items(w, parent.info.id)
 		testing.expect(t, bound)
 	}
+}
+
+@(test)
+test_slide_context_menu_items_enabled_states_and_shortcuts :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.test_object_clipboard = []u8{}
+	defer cleanup_test_object_clipboard(w)
+
+	window_canvas(w)
+
+	sm, has_sm := find_object_menu(w, w.slide_id)
+	testing.expect(t, has_sm)
+	want_roles := [?]string{
+		"canvas.paste", "canvas.select_all",
+		"canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
+		"canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+	}
+	want_labels := [?]string{
+		"Paste", "Select All",
+		"New Slide", "Duplicate Slide", "Delete Slide",
+		"Layout", "Reset Slide", "Present from This Slide",
+	}
+	testing.expect_value(t, len(sm.items), len(want_roles))
+	for role, i in want_roles {
+		testing.expect_value(t, sm.items[i].info.role, role)
+		testing.expect_value(t, sm.items[i].text, want_labels[i])
+	}
+
+	// Enabled states on a 2-slide Title Slide with empty clipboard.
+	testing.expect(t, !sm.items[int(Slide_Menu_Action.Paste)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Select_All)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.New_Slide)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Duplicate_Slide)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Delete_Slide)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Layout_Menu)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Reset_Slide)].enabled)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Present)].enabled)
+
+	// Layout reuses Slide > Layout's submenu items slice without building a second copy.
+	testing.expect_value(t, w.menus.objects.submenus[0].item_id, w.slide_layout.open_id)
+	layout_sub, has_layout_sub := find_submenu_items(w, sm.items[int(Slide_Menu_Action.Layout_Menu)].info.id)
+	testing.expect(t, has_layout_sub && len(layout_sub) == len(LAYOUT_PRESETS))
+	testing.expect_value(t, raw_data(layout_sub), raw_data(w.slide_layout.submenus[0].items))
+
+	// Action-control mappings bind items to the existing named actions for shortcut display.
+	control_action :: proc(w: ^Window, id: dagda.Object_Id) -> string {
+		for c in w.keyboard.controls[:w.keyboard.used] {
+			if c.id == id { return c.action }
+		}
+		return ""
+	}
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Paste)].info.id), "edit.paste")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Select_All)].info.id), "object.select_all")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.New_Slide)].info.id), "deck.add_slide")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Duplicate_Slide)].info.id), "deck.duplicate_slide")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Delete_Slide)].info.id), "deck.delete_slide")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Reset_Slide)].info.id), "slide.reset")
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Present)].info.id), "view.present")
+
+	// Empty Blank slide (no text in placeholders, no shapes) disables Select All; adding a shape re-enables it.
+	s0 := deck.slide_by_id(&f.doc, w.selected)
+	testing.expect(t, window_commit(w, headline_id(w, s0.title.info.id), ""))
+	testing.expect(t, deck.apply_layout(&f.doc, w.selected, .Blank, PERSON).changed)
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	testing.expect(t, !sm.items[int(Slide_Menu_Action.Select_All)].enabled)
+	rect_id, rerr := deck.insert_shape(&f.doc, w.selected, default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Select_All)].enabled)
+
+	// Copying an object enables Paste.
+	testing.expect(t, copy_object_ids(w, []dagda.Object_Id{rect_id}))
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	testing.expect(t, sm.items[int(Slide_Menu_Action.Paste)].enabled)
+	testing.expect_value(t, control_action(w, sm.items[int(Slide_Menu_Action.Paste)].info.id), "edit.paste")
+
+	// Delete Slide is shown disabled on a one-slide deck.
+	order, _ := deck.slide_order(&f.doc)
+	testing.expect(t, window_delete(w, order[1], PERSON))
+	testing.expect_value(t, deck.slide_count(&f.doc), 1)
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	testing.expect(t, !sm.items[int(Slide_Menu_Action.Delete_Slide)].enabled)
+	// Invoking disabled Delete Slide does nothing.
+	changed, handled := menu_context_action(w, sm.items[int(Slide_Menu_Action.Delete_Slide)].info.id, .Local)
+	testing.expect(t, !changed && handled)
+	testing.expect_value(t, deck.slide_count(&f.doc), 1)
+
+	// Slide menu is absent in Slide Sorter and in Present mode.
+	testing.expect(t, sorter_toggle(w))
+	window_canvas(w)
+	_, in_sorter := find_object_menu(w, w.slide_id)
+	testing.expect(t, !in_sorter)
+	testing.expect(t, sorter_toggle(w))
+	testing.expect(t, command_run(w, .Present, .Local))
+	window_canvas(w)
+	_, in_present := find_object_menu(w, w.slide_id)
+	testing.expect(t, !in_present)
+}
+
+@(test)
+test_slide_context_menu_actions_paste_layout_insert_after_and_undo :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.test_object_clipboard = []u8{}
+	defer cleanup_test_object_clipboard(w)
+
+	order0, _ := deck.slide_order(&f.doc)
+	slide1, slide2 := order0[0], order0[1]
+	rect_id, rerr := deck.insert_shape(&f.doc, slide1, default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	window_canvas(w)
+
+	// 1. Paste via slide menu (both .Local and .Driver): 1 undo step each.
+	testing.expect(t, copy_object_ids(w, []dagda.Object_Id{rect_id}))
+	window_canvas(w)
+	sm, ok := find_object_menu(w, w.slide_id)
+	testing.expect(t, ok)
+	paste_id := sm.items[int(Slide_Menu_Action.Paste)].info.id
+
+	select_frame(w, rect_id)
+	hist_before := deck.history_len(&f.doc)
+	changed, handled := menu_context_action(w, paste_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, len(deck.slide_by_id(&f.doc, slide1).shapes), 2)
+	testing.expect(t, w.box.selected != rect_id && w.box.selected != 0)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, len(deck.slide_by_id(&f.doc, slide1).shapes), 1)
+	window_canvas(w)
+
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, paste_id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, len(deck.slide_by_id(&f.doc, slide1).shapes), 2)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, len(deck.slide_by_id(&f.doc, slide1).shapes), 1)
+	window_canvas(w)
+
+	// 2. Select All selects every visible object on the slide (title, body, rect).
+	sm, _ = find_object_menu(w, w.slide_id)
+	changed, handled = menu_context_action(w, sm.items[int(Slide_Menu_Action.Select_All)].info.id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, len(selected_objects(w)), 3)
+
+	// 3. Layout choice via reused Slide > Layout submenu applies in 1 undo step and clears selection locally.
+	layout_sub, has_layout := find_submenu_items(w, sm.items[int(Slide_Menu_Action.Layout_Menu)].info.id)
+	testing.expect(t, has_layout)
+	section_id := layout_sub[2].info.id // Section Header
+	hist_before = deck.history_len(&f.doc)
+	testing.expect(t, layout_action(w, section_id, PERSON))
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, deck.slide_by_id(&f.doc, slide1).layout, deck.Slide_Layout.Section_Header)
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_by_id(&f.doc, slide1).layout, deck.Slide_Layout.Title_Slide)
+	window_canvas(w)
+
+	// 4. New Slide inserts after slide1 (index 1, before slide2) in 1 undo step, from both .Local and .Driver.
+	select_frame(w, rect_id)
+	sm, _ = find_object_menu(w, w.slide_id)
+	new_slide_id := sm.items[int(Slide_Menu_Action.New_Slide)].info.id
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, new_slide_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+	order1, count1 := deck.slide_order(&f.doc)
+	testing.expect_value(t, count1, 3)
+	testing.expect_value(t, order1[0], slide1)
+	testing.expect_value(t, order1[1], w.selected) // .Local selected the inserted slide
+	testing.expect_value(t, order1[2], slide2)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+	testing.expect_value(t, w.selected, slide1)
+	window_canvas(w)
+
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, new_slide_id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	order2, count2 := deck.slide_order(&f.doc)
+	testing.expect_value(t, count2, 3)
+	testing.expect_value(t, order2[0], slide1)
+	testing.expect_value(t, order2[2], slide2)
+	testing.expect_value(t, w.selected, slide1) // .Driver kept slide1 selected
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+	window_canvas(w)
+
+	// 5. Duplicate Slide and Delete Slide via slide menu (1 undo step each).
+	sm, _ = find_object_menu(w, w.slide_id)
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, sm.items[int(Slide_Menu_Action.Duplicate_Slide)].info.id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, deck.slide_count(&f.doc), 3)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+	window_canvas(w)
+
+	sm, _ = find_object_menu(w, w.slide_id)
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, sm.items[int(Slide_Menu_Action.Delete_Slide)].info.id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, deck.slide_count(&f.doc), 1)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_count(&f.doc), 2)
+	window_canvas(w)
+
+	// 6. Reset Slide via slide menu restores moved title in 1 undo step.
+	s := deck.slide_by_id(&f.doc, w.selected)
+	orig_title_rect := s.title.rect
+	moved_rect := orig_title_rect
+	moved_rect.x += 500_000
+	testing.expect_value(t, deck.set_box_rect(&f.doc, {s.title.info.id, s.title.revision}, moved_rect, PERSON).err, deck.Error.None)
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	hist_before = deck.history_len(&f.doc)
+	changed, handled = menu_context_action(w, sm.items[int(Slide_Menu_Action.Reset_Slide)].info.id, .Driver)
+	testing.expect(t, changed && handled)
+	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
+	testing.expect_value(t, deck.slide_by_id(&f.doc, w.selected).title.rect, orig_title_rect)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.slide_by_id(&f.doc, w.selected).title.rect, moved_rect)
+	window_canvas(w)
+
+	// 7. Present from This Slide enters Present on current slide for .Local, ignored for .Driver.
+	w.selected = slide2
+	window_canvas(w)
+	sm, _ = find_object_menu(w, w.slide_id)
+	present_id := sm.items[int(Slide_Menu_Action.Present)].info.id
+	changed, handled = menu_context_action(w, present_id, .Driver)
+	testing.expect(t, !changed && handled)
+	testing.expect(t, !w.presenting)
+	changed, handled = menu_context_action(w, present_id, .Local)
+	testing.expect(t, changed && handled)
+	testing.expect(t, w.presenting)
+	testing.expect_value(t, w.present.slide, slide2)
+}
+
+@(test)
+test_context_menu_target_shift_f10_resolution :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+
+	s := deck.slide_by_id(&f.doc, w.selected)
+	rect_id, rerr := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+	testing.expect_value(t, rerr, deck.Error.None)
+	box_id, berr := deck.insert_text_box(&f.doc, s.id, {1_000_000, 1_000_000, 2_500_000, 800_000}, PERSON)
+	testing.expect_value(t, berr, deck.Error.None)
+	window_canvas(w)
+
+	app := window_app(w)
+	testing.expect(t, app.context_menu_target != nil)
+
+	// 1. Canvas with nothing selected -> slide menu target.
+	target, ok := app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, w.slide_id)
+
+	// 2. Single border-selected object (shape, text box, body, title) -> that object's menu target.
+	select_frame(w, rect_id)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, rect_id)
+
+	select_frame(w, box_id)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, box_id)
+
+	select_frame(w, s.body.info.id)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, s.body.info.id)
+
+	select_frame(w, s.title.info.id)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, headline_id(w, s.title.info.id))
+
+	// 3. Multi-selection on canvas -> clears selection and opens slide menu.
+	select_objects(w, nil)
+	testing.expect(t, len(selected_objects(w)) > 1)
+	target, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, ok)
+	testing.expect_value(t, target, w.slide_id)
+	testing.expect_value(t, w.box.selected, dagda.Object_Id(0))
+	testing.expect_value(t, w.box.multi.count, 0)
+
+	// 4. Opt out when focus is on toolbar, notes, outline, or dialog.
+	_, ok = app.context_menu_target(w, w.toolbar_ids[0], true)
+	testing.expect(t, !ok)
+	_, ok = app.context_menu_target(w, s.notes.info.id, true)
+	testing.expect(t, !ok)
+
+	w.thumbs.navigating = true
+	_, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, !ok)
+	w.thumbs.navigating = false
+
+	w.format.selection = {active = true, id = s.notes.info.id}
+	_, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, !ok)
+	w.format.selection = {}
+
+	w.help.dialog = .About
+	_, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, !ok)
+	w.help.dialog = .None
+
+	// 5. Opt out in Slide Sorter and Present.
+	testing.expect(t, sorter_toggle(w))
+	window_canvas(w)
+	_, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, !ok)
+	testing.expect(t, sorter_toggle(w))
+
+	testing.expect(t, command_run(w, .Present, .Local))
+	window_canvas(w)
+	_, ok = app.context_menu_target(w, 0, false)
+	testing.expect(t, !ok)
 }

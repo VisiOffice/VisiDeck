@@ -7754,6 +7754,211 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
     print("[picture menu] picture context menu (submenus, Change Picture, Save as Picture, Fill Slide, Copy/Paste, Delete, shortcuts, undo) passed")
 
 
+def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    fixtures = Path(__file__).resolve().parent.parent / "fixtures"
+    png_path = fixtures / "shape-tile.png"
+    choice = tmp / "slide-menu-choice"
+    choice.write_text(str(png_path))
+
+    w = Window(binary, sock, capture_dir, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def raw(op, **kwargs):
+        code, reply = agent.call("raw", json.dumps({"op": op, **kwargs}))
+        assert code == 0 and reply.get("ok"), reply
+        return reply
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def actions_map() -> dict[str, dict]:
+        return {a["name"]: a for a in raw("actions")["actions"]}
+
+    SLIDE_MENU_ROLES = {
+        "canvas.paste", "canvas.select_all",
+        "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
+        "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+    }
+
+    def visible_slide_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"] in SLIDE_MENU_ROLES and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    def visible_object_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    def set_rect(obj_id: int, x: int, y: int, width: int, height: int) -> None:
+        code, edits = agent.call("edits", str(obj_id))
+        assert code == 0, edits
+        code, res = agent.call("commit", str(obj_id), "set_rect", str(edits["revision"]),
+                               "rect", str(x), str(y), str(width), str(height))
+        assert code == 0, res
+        w.settle()
+
+    try:
+        # Prepare a Blank slide with a picture placed top-left so lower-right is empty slide space.
+        command("slide.layout")
+        command("layout.blank")
+        command("insert.picture")
+        pic = agent.one("shape.picture")
+        pic_id = pic["id"]
+        set_rect(pic_id, 400_000, 400_000, 2_800_000, 1_800_000)
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        pic = agent.one("shape.picture")
+        empty_pt = (slide["x"] + slide["width"] * 0.85, slide["y"] + slide["height"] * 0.85)
+
+        # 1. Right-click empty slide space: inspect exact 8 items, labels, enabled states, submenu, shortcuts.
+        w.right_click(*empty_pt)
+        w.settle()
+        items = visible_slide_items()
+        assert [e["role"] for e in items] == [
+            "canvas.paste", "canvas.select_all",
+            "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+        ], [e["role"] for e in items]
+        assert [e["text"] for e in items] == [
+            "Paste", "Select All",
+            "New Slide", "Duplicate Slide", "Delete Slide",
+            "Layout", "Reset Slide", "Present from This Slide",
+        ], [e["text"] for e in items]
+        by_role = {e["role"]: e for e in items}
+        assert by_role["canvas.paste"]["kind"] == "label"  # clipboard empty
+        assert by_role["canvas.select_all"]["kind"] == "button"
+        assert by_role["canvas.new_slide"]["kind"] == "button"
+        assert by_role["canvas.duplicate_slide"]["kind"] == "button"
+        assert by_role["canvas.delete_slide"]["kind"] == "button"
+        assert by_role["canvas.layout_menu"]["kind"] == "button" and by_role["canvas.layout_menu"].get("submenu")
+        assert by_role["canvas.reset_slide"]["kind"] == "button"
+        assert by_role["canvas.present"]["kind"] == "button"
+        acts = actions_map()
+        for act_name, role, expected_key in (
+            ("edit.paste", "canvas.paste", "Ctrl+V"),
+            ("object.select_all", "canvas.select_all", "Ctrl+A"),
+            ("deck.add_slide", "canvas.new_slide", "Ctrl+M"),
+            ("deck.duplicate_slide", "canvas.duplicate_slide", "Ctrl+D"),
+            ("view.present", "canvas.present", "Shift+F5"),
+        ):
+            ctrl = next(c for c in acts[act_name]["controls"] if c["id"] == by_role[role]["id"])
+            assert ctrl["shown"] == expected_key, (act_name, ctrl)
+        w.key("escape")
+        w.settle()
+
+        # Right-click on the picture still opens the picture menu, never the slide menu.
+        w.right_click(*middle(pic))
+        w.settle()
+        assert any(e["role"] == "object.change_picture" for e in visible_object_items())
+        assert not visible_slide_items()
+        # Copy the picture via its menu so Paste becomes enabled on the slide menu.
+        w.click(*middle(next(e for e in visible_object_items() if e["role"] == "object.copy")))
+        w.settle()
+
+        # 2. Paste via empty-slide right-click menu pastes the copied picture in 1 undo step.
+        status_before = agent.status()
+        w.right_click(*empty_pt)
+        w.settle()
+        paste_row = next(e for e in visible_slide_items() if e["role"] == "canvas.paste")
+        assert paste_row["kind"] == "button"
+        w.click(*middle(paste_row))
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 2
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert len(agent.elements("shape.picture")) == 1
+
+        # 3. New Slide inserts after the current slide in 1 undo step.
+        orig_titles = [e["id"] for e in agent.elements(TITLE_ROLE)]
+        assert len(orig_titles) == 2
+        status_before = agent.status()
+        w.right_click(*empty_pt)
+        w.settle()
+        w.click(*middle(next(e for e in visible_slide_items() if e["role"] == "canvas.new_slide")))
+        w.settle()
+        after_titles = [e["id"] for e in agent.elements(TITLE_ROLE)]
+        assert len(after_titles) == 3 and after_titles[0] == orig_titles[0] and after_titles[2] == orig_titles[1]
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert [e["id"] for e in agent.elements(TITLE_ROLE)] == orig_titles
+
+        # 4. Layout ▸ submenu choice from empty-slide menu applies in 1 undo step.
+        status_before = agent.status()
+        w.right_click(*empty_pt)
+        w.settle()
+        layout_row = next(e for e in visible_slide_items() if e["role"] == "canvas.layout_menu")
+        w.click(*middle(layout_row))
+        w.settle()
+        sec_item = agent.one("layout.section_header")
+        assert on_screen(sec_item)
+        w.click(*middle(sec_item))
+        w.settle()
+        assert agent.one("layout.section_header")["checked"]
+        assert agent.any(HEADLINE_ROLE) and agent.any(BODY_ROLE)
+        assert agent.status() == (status_before[0] + 1, status_before[1] + 1)
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.one("layout.blank")["checked"]
+
+        # 5. Present from This Slide via empty-slide menu on slide 2 starts Present on slide 2 (not slide 1).
+        slide1_row, slide2_row = agent.elements(TITLE_ROLE)
+        w.click(*middle(slide2_row))
+        w.settle()
+        slide2_empty = (slide["x"] + slide["width"] * 0.96, slide["y"] + slide["height"] * 0.96)
+        w.right_click(*slide2_empty)
+        w.settle()
+        w.click(*middle(next(e for e in visible_slide_items() if e["role"] == "canvas.present")))
+        w.settle()
+        assert agent.any("present.slide")
+        assert agent.one("present.title")["text"] == "Next steps"
+        w.key("escape")
+        w.settle()
+        assert not agent.any("present.slide")
+        w.click(*middle(slide1_row))
+        w.settle()
+
+        # 6. Shift+F10 on the canvas (nothing selected) opens the slide menu.
+        w.click(*empty_pt)
+        w.settle()
+        w.key("shift+f10")
+        w.settle()
+        assert [e["role"] for e in visible_slide_items()] == [
+            "canvas.paste", "canvas.select_all",
+            "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.present",
+        ]
+        w.key("escape")
+        w.settle()
+        assert not visible_slide_items()
+
+        # 7. Shift+F10 with the picture selected opens the picture's context menu.
+        pic_now = agent.one("shape.picture")
+        w.click(*middle(pic_now))
+        w.settle()
+        assert agent.one("box.frame")["canvas_bounds"] == pic_now["canvas_bounds"]
+        w.key("shift+f10")
+        w.settle()
+        assert [e["role"] for e in visible_object_items()] == [
+            "object.cut", "object.copy", "object.paste",
+            "object.change_picture", "object.save_as_picture",
+            "object.bring_to_front_menu", "object.send_to_back_menu",
+            "object.align_menu", "object.fill_slide", "object.delete",
+        ]
+        assert not visible_slide_items()
+        w.key("escape")
+        w.settle()
+        assert not visible_object_items()
+
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[slide menu] empty-slide right-click menu (items, shortcuts, Paste, New Slide, Layout, Present, Shift+F10 canvas & picture) passed")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
@@ -7977,6 +8182,7 @@ def main() -> int:
         check_dagda_v011_keyboard(binary, client, sock, capture_dir, tmp)
         check_text_box_context_menu(binary, client, sock, capture_dir, tmp)
         check_picture_context_menu(binary, client, sock, capture_dir, tmp)
+        check_slide_context_menu(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
