@@ -52,6 +52,7 @@ Command :: enum {
 	Present,
 	Present_First,
 	Slide_Sorter,
+	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
 	Add_Slide,
 	Duplicate,
 	Move_Up,
@@ -92,6 +93,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Slide_Sorter = .View,
+	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert,
@@ -141,6 +143,8 @@ COMMAND_ROLES :: [Command]string {
 	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter",
+	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
+	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU,
@@ -280,10 +284,11 @@ THUMBNAIL_LAYOUT_ROLES :: [len(LAYOUT_PRESETS)]string{
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
 // Check marks: themes, three View toggles, the Layout submenu, Slide > Hide
-// Slide and the slide context menu's Hide Slide, the text context menu, then
+// Slide and the slide context menu's Hide Slide, Grid and Guides, the text context menu, then
 // each visible row's and thumbnail's Layout submenu and Hide Slide.
 HIDE_CHECK :: len(deck.Theme) + 3 + len(LAYOUT_PRESETS)
-TEXT_CHECKS_START :: HIDE_CHECK + 2
+GUIDE_CHECKS_START :: HIDE_CHECK + 2
+TEXT_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*len(LAYOUT_PRESETS)
 
@@ -306,6 +311,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Cut, .Copy, .Paste, .Paste_Plain: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Format_Painter: return &w.painter.menu_id
 	case .Slide_Sorter: return &w.sorter.command
+	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
+		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return &w.shapes.commands[command]
@@ -415,6 +422,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Format_Painter:
 		return painter_can_activate(w)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
+	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
+		return guides_command_available(w, command)
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
@@ -552,6 +561,12 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return APPEARANCE_NAMES[appearance_kind(command)]
 	case .Slide_Sorter: return w.sorter.active ? "Normal View" : "Slide Sorter"
+	case .Grid_Guides: return "Grid and Guides"
+	case .Show_Grid: return "Show Grid"
+	case .Show_Guides: return "Show Guides"
+	case .Grid_Spacing: return "Grid Spacing"
+	case .Add_Vertical_Guide: return "Add Vertical Guide"
+	case .Add_Horizontal_Guide: return "Add Horizontal Guide"
 	case .Cut: return "Cut"
 	case .Copy: return "Copy"
 	case .Paste: return "Paste"
@@ -702,6 +717,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Format_Painter:
 		return painter_activate(w, origin)
 	case .Slide_Sorter: return sorter_toggle(w)
+	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
+		return guides_command_run(w, command, origin)
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
@@ -1003,6 +1020,9 @@ menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Orig
 	if changed, handled := present_action(w, id, origin); handled {
 		return changed, true
 	}
+	if changed, handled := guides_action(w, id, origin); handled {
+		return changed, true
+	}
 	return menu_context_action(w, id, origin)
 }
 
@@ -1022,6 +1042,8 @@ menus_init :: proc(w: ^Window) {
 			}
 		}
 		items := w.menus.bar_items[:]
+		// Grid and Guides opens a submenu holding the View commands after it.
+		if menu == .View { last = int(Command.Grid_Guides) }
 		w.menus.bar[int(menu)] = {text = titles[menu], items = items[first:last + 1]}
 	}
 }
@@ -1046,6 +1068,7 @@ menus_sync :: proc(w: ^Window) {
 	layout_menu_sync(w, w.menus.checks[len(deck.Theme)+3:HIDE_CHECK])
 	w.menus.checks[HIDE_CHECK] = {id=w.slide_layout.hide_id, checked=slide_is_hidden(w, w.selected)}
 	w.menus.checks[HIDE_CHECK + 1] = {} // set by slide_menu_sync when the slide context menu is live
+	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
@@ -1123,6 +1146,7 @@ menus_sync :: proc(w: ^Window) {
 		}
 	}
 	object_menu_sync(w)
+	guides_menu_sync(w)
 	select_menu_sync(w)
 	file_sync(w)
 }

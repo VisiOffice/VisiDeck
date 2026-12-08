@@ -7,6 +7,8 @@
   {"keys": "primary-shift-equal", "action": "view.zoom_in"},
   {"keys": "primary-minus", "action": "view.zoom_out"},
   {"keys": "primary-0", "action": "view.zoom_fit"},
+  {"keys": "shift-f9", "action": "view.show_grid"},
+  {"keys": "alt-f9", "action": "view.show_guides"},
   {"keys": "primary-e", "action": "format.align_center"},
   {"keys": "primary-l", "action": "format.align_left"},
   {"keys": "primary-r", "action": "format.align_right"},

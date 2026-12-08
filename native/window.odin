@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + GUIDE_ELEMENT_COUNT + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -276,6 +276,7 @@ Window :: struct {
 	symbol: Symbol_State,
 	png_export: PNG_Export_State,
 	find:   Find_State,
+	guides: Guides_View,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
@@ -416,7 +417,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT - 13
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -480,6 +481,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.find.storage.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.guides.ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -1323,6 +1328,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
 	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
 	n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
+	n += guides_elements(w, slide_bounds, w.elements[n:])
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	for id, i in selected_objects(w) {
 		field, _ := box_snapshot(w, id)
@@ -1452,6 +1458,9 @@ window_pointer :: proc(user_data: rawptr, ev: sdlhost.Pointer_Event) -> bool {
 		}
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if guide_changed, guide_handled := guides_pointer(w, ev); guide_handled {
+			return guide_changed
+		}
 		if painter_changed, painter_handled := painter_pointer(w, ev); painter_handled {
 			return painter_changed
 		}

@@ -177,6 +177,7 @@ box_pointer_shape :: proc(data: rawptr, ev: sdlhost.Hover_Event) -> sdlhost.Poin
 	if w.presenting {
 		return present_pointer_shape(data, ev)
 	}
+	if shape, ok := guide_pointer_shape(w, ev.target_id); ok { return shape }
 	if ev.has_target {
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
 		if ev.target_id == w.chrome.notes_divider_id { return .Resize_NS }

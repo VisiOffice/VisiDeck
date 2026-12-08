@@ -617,6 +617,12 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
 	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
+	case .Grid_Guides:           return 'g'
+	case .Show_Grid:             return 'g'
+	case .Show_Guides:           return 'u'
+	case .Grid_Spacing:          return 's'
+	case .Add_Vertical_Guide:    return 'v'
+	case .Add_Horizontal_Guide:  return 'h'
 	// Slide
 	case .Add_Slide:             return 'a'
 	case .Duplicate:             return 'p'
