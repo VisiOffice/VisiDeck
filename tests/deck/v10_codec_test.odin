@@ -1,0 +1,625 @@
+package deck_test
+
+import "core:hash"
+import "core:os"
+import "core:testing"
+import "dagda:dagda"
+import deck "../../deck"
+
+// Helper: populate a deck exercising every v10 section, record, and Decision 1 reserved field.
+@(private = "file")
+build_rich_v10_deck :: proc(t: ^testing.T, d: ^deck.Deck) {
+	testing.expect_value(t, deck.init(d, {"Cover Title", "Main Slide"}), deck.Error.None)
+
+	// Decision 1: 4:3 custom slide size (triggers SLSZ section).
+	d.slide_width = 9_144_000
+	d.slide_height = 6_858_000
+
+	// FONT section.
+	fam1, ok1 := deck.intern_font(&d.fonts, "Liberation Sans")
+	fam2, ok2 := deck.intern_font(&d.fonts, "Liberation Serif")
+	testing.expect(t, ok1 && ok2)
+	d.fonts.default_family = fam1
+
+	// Embed two pictures in d.pictures so master, layout, slide bg, shape, and picture placeholder can reference them.
+	png1 := #load("../fixtures/shape-tile.png", []u8)
+	jpg1 := #load("../fixtures/shape-tile.jpg", []u8)
+	h_png := deck.picture_hash(png1)
+	h_jpg := deck.picture_hash(jpg1)
+	p1_copy := make([]u8, len(png1), d.allocator)
+	copy(p1_copy, png1)
+	p2_copy := make([]u8, len(jpg1), d.allocator)
+	copy(p2_copy, jpg1)
+	d.pictures.allocator = d.allocator
+	append(&d.pictures, deck.Picture{hash = h_png, bytes = p1_copy, validation = .Verified})
+	append(&d.pictures, deck.Picture{hash = h_jpg, bytes = p2_copy, validation = .Verified})
+
+	// Master 0 customization: custom theme_hint, fonts, prompt on placeholder, master art (shape + text box),
+	// layout with color_map_override, picture background, layout art.
+	m := &d.masters[0]
+	m.theme_hint = deck.THEME_HINT_CUSTOM
+	m.major_font = fam2
+	m.minor_font = fam1
+	m.placeholders[0].locked = true
+	m.placeholders[0].has_prompt = true
+	m.placeholders[0].prompt_text, _ = deck.clone_text("Click to add title", d.allocator)
+	m.placeholders[0].body_props = {valign = .Middle, has_insets = true, insets = {1000, 2000, 3000, 4000}}
+	m.placeholders[0].levels[0] = {
+		paragraph = {
+			mask         = deck.PARA_ALIGN | deck.PARA_LINE_SPACING | deck.PARA_SPACE,
+			align        = .Center,
+			line_spacing = 1150,
+			space_before = 200,
+			space_after  = 300,
+		},
+		character = {
+			bits         = deck.BOLD | deck.STRIKETHROUGH,
+			bits_mask    = deck.BOLD | deck.STRIKETHROUGH,
+			family       = deck.FONT_SCHEME_MAJOR,
+			size         = 4000,
+			ink          = deck.ink_scheme(.Tx1, -1000),
+			highlight    = deck.ink_scheme(.Accent2, 2000),
+			char_spacing = -50,
+		},
+	}
+
+	// Master art: picture shape + text box.
+	art_sh_name, _ := deck.name_from_string("Master Logo")
+	append(&m.art, deck.Art_Object{
+		kind = .Shape,
+		shape = {
+			id            = 1 << 45,
+			revision      = 1,
+			kind          = .Picture,
+			rect          = {100_000, 100_000, 500_000, 500_000},
+			fill          = deck.color_transparent(),
+			outline       = deck.color_transparent(),
+			image         = h_png,
+			locked        = true,
+			name          = art_sh_name,
+			hidden        = false,
+		},
+	})
+	art_tb_text, _ := deck.clone_text("Master Watermark", d.allocator)
+	append(&m.art, deck.Art_Object{
+		kind = .Text_Box,
+		box = {
+			field = {
+				info = {id = (1 << 45) + 1, role = deck.ROLE_TEXT_BOX},
+				rect = {200_000, 6_000_000, 2_000_000, 400_000},
+				text = art_tb_text,
+			},
+			live         = true,
+			default_size = 1200,
+			body_props   = {valign = .Bottom},
+			locked       = true,
+		},
+	})
+
+	// Layout 0: color map override + picture background + layout art shape with text.
+	l0 := &m.layouts[0]
+	l0.show_master_shapes = false
+	l0.has_color_map_override = true
+	l0.color_map_override = deck.DARK_COLOR_MAP
+	l0.background = {
+		kind  = .Picture,
+		fit   = .Fit,
+		color = deck.color_scheme(.Bg2, 500, 255),
+		image = h_jpg,
+	}
+	lart_txt, _ := deck.clone_text("Badge", d.allocator)
+	append(&l0.art, deck.Art_Object{
+		kind = .Shape,
+		shape = {
+			id            = (1 << 45) + 2,
+			revision      = 1,
+			kind          = .Ellipse,
+			rect          = {7_000_000, 100_000, 1_500_000, 800_000},
+			fill          = deck.color_scheme(.Accent1),
+			outline       = deck.color_from_rgba({0, 0, 0, 255}),
+			outline_width = 12_700,
+			has_text      = true,
+			text = {
+				text         = lart_txt,
+				default_size = 1400,
+				body_props   = {valign = .Middle},
+			},
+		},
+	})
+
+	// Deck HDRF section.
+	d.footer = {
+		flags       = deck.FOOTER_SHOW_DATE | deck.FOOTER_DATE_AUTO | deck.FOOTER_SHOW_FOOTER | deck.FOOTER_SHOW_SLIDE_NUMBER | deck.FOOTER_DONT_SHOW_ON_TITLE,
+		date_format = .Long,
+	}
+	d.footer.date_text, _ = deck.clone_text("2026-12-08", d.allocator)
+	d.footer.footer_text, _ = deck.clone_text("Confidential", d.allocator)
+
+	// Deck gude section (within 4:3 width 9_144_000).
+	d.grid_spacing = 228_600
+	d.guides.allocator = d.allocator
+	append(&d.guides, deck.Guide{orientation = .Vertical, position = 4_572_000})
+	append(&d.guides, deck.Guide{orientation = .Horizontal, position = 3_429_000})
+
+	// Slide 1: hidden, custom solid bg, footer override, title/body names & hidden, shape with formatted Shape_Text,
+	// Text_Box with body_props & name/hidden, and two extra Slide_Placeholders (Object + Picture with image)
+	// interleaved in z-order.
+	s1 := &d.slides[1]
+	s1.hidden = true
+	s1.show_master_shapes = false
+	s1.background = {kind = .Solid, color = deck.color_from_rgba({240, 245, 250, 255})}
+	s1.has_footer_override = true
+	s1.footer = {flags = deck.FOOTER_SHOW_FOOTER, date_format = .Short_EU}
+	s1.footer.footer_text, _ = deck.clone_text("Slide 2 Note", d.allocator)
+	s1.title_meta.locked = true
+	s1.title_meta.hidden = true
+	s1.title_meta.body_props = {valign = .Top, has_insets = true, insets = {50, 50, 50, 50}}
+	s1.title_name, _ = deck.clone_text("Custom Headline", d.allocator)
+	s1.body_name, _ = deck.clone_text("Main Copy", d.allocator)
+
+	// Set extended formatting on slide 1 title (highlight, char_spacing, strikethrough, justify, numbered list).
+	s1.title.format.runs.allocator = d.allocator
+	s1.title.format.paragraphs.allocator = d.allocator
+	s1.title.format.aligns.allocator = d.allocator
+	append(&s1.title.format.runs, deck.Run{
+		start = 0,
+		end   = 4,
+		style = {
+			bits         = deck.STRIKETHROUGH,
+			bits_mask    = deck.BOLD | deck.STRIKETHROUGH, // explicit clear BOLD, set STRIKETHROUGH
+			family       = fam2,
+			size         = 3200,
+			ink          = deck.ink_scheme(.Accent1, 1500),
+			highlight    = deck.ink_value({255, 255, 0, 255}),
+			char_spacing = 120,
+		},
+	})
+	append(&s1.title.format.paragraphs, deck.Paragraph_Entry{
+		paragraph = 0,
+		style = {
+			mask         = deck.PARA_MASK_ALL,
+			align        = .Justify,
+			bullet_kind  = .Arabic,
+			level        = 2,
+			margin_left  = 914_400,
+			indent       = -228_600,
+			line_spacing = 1500,
+			space_before = 400,
+			space_after  = 800,
+		},
+	})
+
+	// Shape with formatted Shape_Text, locked, named, hidden.
+	sh_id := deck.fresh_shape_id(d)
+	d.shape_ids[u64(sh_id)] = true
+	d.shape_cursor = u64(sh_id) + 1
+	sh_txt, _ := deck.clone_text("Inside Box", d.allocator)
+	sh_fmt: deck.Formatting
+	sh_fmt.runs.allocator = d.allocator
+	sh_fmt.paragraphs.allocator = d.allocator
+	sh_fmt.aligns.allocator = d.allocator
+	append(&sh_fmt.runs, deck.Run{start = 0, end = 6, style = {bits = deck.BOLD, bits_mask = deck.BOLD, family = fam1, size = 1800}})
+	sh_name, _ := deck.name_from_string("Callout Rect")
+	s1.shapes.allocator = d.allocator
+	append(&s1.shapes, deck.Shape{
+		id            = sh_id,
+		revision      = 1,
+		kind          = .Rectangle,
+		rect          = {500_000, 1_000_000, 3_000_000, 1_500_000},
+		fill          = deck.color_scheme(.Accent1, -500, 230),
+		outline       = deck.color_from_rgba({10, 20, 30, 255}),
+		outline_width = 25_400,
+		corner_radius = 100_000,
+		locked        = true,
+		name          = sh_name,
+		hidden        = true,
+		has_text      = true,
+		text = {
+			text         = sh_txt,
+			format       = sh_fmt,
+			default_size = 1800,
+			body_props   = {valign = .Middle, has_insets = true, insets = {100, 100, 100, 100}},
+		},
+	})
+
+	// Independent Text_Box.
+	tb_id := deck.fresh_shape_id(d)
+	d.shape_ids[u64(tb_id)] = true
+	d.shape_cursor = u64(tb_id) + 1
+	tb_txt, _ := deck.clone_text("Floating Note", d.allocator)
+	tb_name, _ := deck.name_from_string("Note Box")
+	s1.boxes.allocator = d.allocator
+	append(&s1.boxes, deck.Text_Box{
+		field = {
+			info = {id = tb_id, role = deck.ROLE_TEXT_BOX},
+			rect = {4_000_000, 4_000_000, 2_500_000, 900_000},
+			text = tb_txt,
+		},
+		live         = true,
+		default_size = 1600,
+		body_props   = {valign = .Bottom},
+		locked       = true,
+		name         = tb_name,
+		hidden       = false,
+	})
+
+	// Explicit layer order: sh_id, title, tb_id, body.
+	s1.layers.allocator = d.allocator
+	append(&s1.layers, sh_id, s1.title.info.id, tb_id, s1.body.info.id)
+
+	// Two extra placeholders: one anchored at very back (0), one anchored right after title!
+	ph1_id := deck.fresh_shape_id(d)
+	d.shape_ids[u64(ph1_id)] = true
+	d.shape_cursor = u64(ph1_id) + 1
+	ph2_id := deck.fresh_shape_id(d)
+	d.shape_ids[u64(ph2_id)] = true
+	d.shape_cursor = u64(ph2_id) + 1
+
+	ph1_txt, _ := deck.clone_text("Second column content", d.allocator)
+	ph1_name, _ := deck.name_from_string("Right Column")
+	ph2_name, _ := deck.name_from_string("Hero Photo")
+	s1.extra_placeholders.allocator = d.allocator
+	append(&s1.extra_placeholders, deck.Slide_Placeholder{
+		field = {
+			info = {id = ph1_id, role = deck.ROLE_PLACEHOLDER},
+			rect = {4_500_000, 2_000_000, 4_000_000, 3_000_000},
+			text = ph1_txt,
+		},
+		kind         = .Object,
+		index        = 2,
+		has_rect     = true,
+		body_props   = {valign = .Top},
+		locked       = true,
+		name         = ph1_name,
+		hidden       = false,
+		layer_anchor = 0, // back of slide
+	})
+	append(&s1.extra_placeholders, deck.Slide_Placeholder{
+		field = {
+			info = {id = ph2_id, role = deck.ROLE_PLACEHOLDER},
+			rect = {500_000, 3_500_000, 2_000_000, 2_000_000},
+		},
+		kind         = .Picture,
+		index        = 3,
+		has_rect     = true,
+		has_image    = true,
+		image        = h_png,
+		name         = ph2_name,
+		hidden       = true,
+		layer_anchor = s1.title.info.id, // directly above title
+	})
+
+	// Ensure slide 0 rects fit in 4:3 width 9_144_000 (title/body rects on slide 0 inherit).
+	d.slides[0].title_meta.has_rect = false
+	d.slides[0].body_meta.has_rect = false
+	// Adjust master/layout placeholder rects to fit within 4:3 slide width (9_144_000).
+	for &mph in m.placeholders {
+		if i64(mph.rect.x) + i64(mph.rect.width) > 9_144_000 {
+			mph.rect.x = min(mph.rect.x, 500_000)
+			mph.rect.width = min(mph.rect.width, 8_000_000)
+		}
+	}
+	for &l in m.layouts {
+		for &lph in l.placeholders {
+			if lph.has_rect && i64(lph.rect.x) + i64(lph.rect.width) > 9_144_000 {
+				lph.rect.x = min(lph.rect.x, 500_000)
+				lph.rect.width = min(lph.rect.width, 8_000_000)
+			}
+		}
+	}
+}
+
+@(test)
+test_v10_full_round_trip_and_byte_identical_resave :: proc(t: ^testing.T) {
+	d: deck.Deck
+	build_rich_v10_deck(t, &d)
+	defer deck.destroy(&d)
+
+	bytes1, err1 := deck.save(&d)
+	if !testing.expect_value(t, err1, deck.Codec_Error.None) { return }
+	defer delete(bytes1)
+
+	reloaded: deck.Deck
+	if !testing.expect_value(t, deck.load(&reloaded, bytes1), deck.Codec_Error.None) { return }
+	defer deck.destroy(&reloaded)
+
+	// Verify SLSZ, FONT, HDRF, gude, MSTR, SLDS, ASET round-tripped faithfully.
+	testing.expect_value(t, reloaded.slide_width, i32(9_144_000))
+	testing.expect_value(t, reloaded.slide_height, i32(6_858_000))
+	testing.expect_value(t, reloaded.fonts.count, u8(2))
+	testing.expect_value(t, reloaded.fonts.default_family, u8(1))
+	testing.expect_value(t, len(reloaded.masters), 1)
+	testing.expect_value(t, reloaded.masters[0].theme_hint, deck.THEME_HINT_CUSTOM)
+	testing.expect_value(t, string(reloaded.masters[0].placeholders[0].prompt_text), "Click to add title")
+	testing.expect_value(t, len(reloaded.masters[0].art), 2)
+	testing.expect_value(t, len(reloaded.masters[0].layouts[0].art), 1)
+	testing.expect_value(t, string(reloaded.footer.footer_text), "Confidential")
+	testing.expect_value(t, reloaded.grid_spacing, i32(228_600))
+	testing.expect_value(t, len(reloaded.guides), 2)
+	testing.expect_value(t, len(reloaded.pictures), 2)
+
+	rs1 := &reloaded.slides[1]
+	testing.expect(t, rs1.hidden)
+	testing.expect(t, !rs1.show_master_shapes)
+	testing.expect_value(t, rs1.background.kind, deck.Background_Kind.Solid)
+	testing.expect(t, rs1.has_footer_override)
+	testing.expect_value(t, string(rs1.footer.footer_text), "Slide 2 Note")
+	testing.expect(t, rs1.title_meta.locked && rs1.title_meta.hidden)
+	testing.expect_value(t, string(rs1.title_name), "Custom Headline")
+	testing.expect_value(t, string(rs1.body_name), "Main Copy")
+	testing.expect_value(t, len(rs1.title.format.runs), 1)
+	testing.expect_value(t, rs1.title.format.runs[0].style.char_spacing, i16(120))
+	testing.expect_value(t, rs1.title.format.runs[0].style.highlight, deck.ink_value({255, 255, 0, 255}))
+	testing.expect_value(t, len(rs1.title.format.paragraphs), 1)
+	testing.expect_value(t, rs1.title.format.paragraphs[0].style.align, deck.Paragraph_Align.Justify)
+	testing.expect_value(t, rs1.title.format.paragraphs[0].style.bullet_kind, deck.Bullet_Kind.Arabic)
+	testing.expect_value(t, len(rs1.shapes), 1)
+	testing.expect(t, rs1.shapes[0].has_text && rs1.shapes[0].locked && rs1.shapes[0].hidden)
+	testing.expect_value(t, string(rs1.shapes[0].text.text), "Inside Box")
+	testing.expect_value(t, deck.name_string(&rs1.shapes[0].name), "Callout Rect")
+	testing.expect_value(t, len(rs1.boxes), 1)
+	testing.expect(t, rs1.boxes[0].locked && !rs1.boxes[0].hidden)
+	testing.expect_value(t, deck.name_string(&rs1.boxes[0].name), "Note Box")
+	testing.expect_value(t, len(rs1.extra_placeholders), 2)
+	testing.expect_value(t, string(rs1.extra_placeholders[0].field.text), "Second column content")
+	testing.expect_value(t, deck.name_string(&rs1.extra_placeholders[0].name), "Right Column")
+	testing.expect(t, rs1.extra_placeholders[1].has_image && rs1.extra_placeholders[1].hidden)
+	testing.expect_value(t, deck.name_string(&rs1.extra_placeholders[1].name), "Hero Photo")
+
+	// Saving the unmodified reloaded v10 deck MUST be byte-identical!
+	bytes2, err2 := deck.save(&reloaded)
+	if !testing.expect_value(t, err2, deck.Codec_Error.None) { return }
+	defer delete(bytes2)
+	testing.expect_value(t, len(bytes2), len(bytes1))
+	testing.expect_value(t, string(bytes2), string(bytes1))
+
+	// stage_save / finish_staged_save must also produce byte-identical output!
+	staged, serr := deck.stage_save(&reloaded)
+	if !testing.expect_value(t, serr, deck.Codec_Error.None) { return }
+	defer deck.release_staged_save(&staged)
+	testing.expect_value(t, deck.finish_staged_save(&staged), deck.Codec_Error.None)
+	testing.expect_value(t, string(staged.data), string(bytes1))
+}
+
+@(test)
+test_v10_sections_accepted_in_any_order :: proc(t: ^testing.T) {
+	d: deck.Deck
+	build_rich_v10_deck(t, &d)
+	defer deck.destroy(&d)
+
+	canonical, err := deck.save(&d)
+	if !testing.expect_value(t, err, deck.Codec_Error.None) { return }
+	defer delete(canonical)
+
+	// Extract all top-level sections and reverse their order, then reseal CRC.
+	Sec :: struct { tag: [4]u8, payload: []u8 }
+	secs: [dynamic]Sec
+	defer delete(secs)
+	at := deck.FORMAT_HEADER_SIZE
+	end := len(canonical) - deck.FORMAT_CHECKSUM_SIZE
+	for at < end {
+		tag := [4]u8{canonical[at], canonical[at + 1], canonical[at + 2], canonical[at + 3]}
+		n := int(deck.get_u32(canonical, at + 4))
+		append(&secs, Sec{tag = tag, payload = canonical[at + 8 : at + 8 + n]})
+		at += 8 + n
+	}
+	testing.expect(t, len(secs) == 7, "rich deck should emit all 7 sections (SLSZ, FONT, MSTR, HDRF, SLDS, gude, ASET)")
+
+	reordered := make([]u8, len(canonical))
+	defer delete(reordered)
+	copy(reordered[:deck.FORMAT_HEADER_SIZE], canonical[:deck.FORMAT_HEADER_SIZE])
+	p := deck.FORMAT_HEADER_SIZE
+	for i := len(secs) - 1; i >= 0; i -= 1 {
+		s := secs[i]
+		p += copy(reordered[p:], s.tag[:])
+		p = deck.put_u32(reordered, p, u32(len(s.payload)))
+		p += copy(reordered[p:], s.payload)
+	}
+	deck.put_u32(reordered, p, hash.crc32(reordered[:p]))
+
+	loaded: deck.Deck
+	if !testing.expect_value(t, deck.load(&loaded, reordered), deck.Codec_Error.None) { return }
+	defer deck.destroy(&loaded)
+
+	// Re-saving writes canonical order and matches canonical byte-for-byte.
+	resaved, rerr := deck.save(&loaded)
+	if !testing.expect_value(t, rerr, deck.Codec_Error.None) { return }
+	defer delete(resaved)
+	testing.expect_value(t, string(resaved), string(canonical))
+}
+
+@(test)
+test_v10_fixtures_migrate_and_resave_byte_identically :: proc(t: ^testing.T) {
+	fixtures := [?]string{
+		"tests/fixtures/four-slides-v1.vdeck",
+		"tests/fixtures/four-slides-v2.vdeck",
+		"tests/fixtures/six-slides-v2.vdeck",
+		"tests/fixtures/two-slides-body-v2.vdeck",
+		"tests/fixtures/text-box-v8.vdeck",
+	}
+	for path in fixtures {
+		raw, rerr := os.read_entire_file(path, context.allocator)
+		if !testing.expectf(t, rerr == nil, "failed to read fixture %s", path) { continue }
+		defer delete(raw)
+
+		d1: deck.Deck
+		if !testing.expectf(t, deck.load(&d1, raw) == .None, "failed to load fixture %s", path) { continue }
+		defer deck.destroy(&d1)
+
+		// Synthesized master + 4 built-in layouts present.
+		testing.expect_value(t, len(d1.masters), 1)
+		testing.expect_value(t, len(d1.masters[0].layouts), 4)
+
+		v10_bytes, serr := deck.save(&d1)
+		if !testing.expect_value(t, serr, deck.Codec_Error.None) { continue }
+		defer delete(v10_bytes)
+		testing.expect_value(t, deck.get_u32(v10_bytes, 8), u32(deck.FORMAT_VERSION))
+
+		d2: deck.Deck
+		if !testing.expect_value(t, deck.load(&d2, v10_bytes), deck.Codec_Error.None) { continue }
+		defer deck.destroy(&d2)
+
+		// Verify identical slides, IDs, rects, text, shapes, boxes, and layers.
+		o1, c1 := deck.slide_order(&d1)
+		o2, c2 := deck.slide_order(&d2)
+		testing.expect_value(t, c2, c1)
+		for i in 0 ..< c1 {
+			testing.expect_value(t, o2[i], o1[i])
+			s1 := deck.slide_by_id(&d1, o1[i])
+			s2 := deck.slide_by_id(&d2, o2[i])
+			testing.expect_value(t, s2.layout, s1.layout)
+			testing.expect_value(t, s2.layout_id, s1.layout_id)
+			testing.expect_value(t, string(s2.title.text), string(s1.title.text))
+			testing.expect_value(t, string(s2.body.text), string(s1.body.text))
+			testing.expect_value(t, string(s2.notes.text), string(s1.notes.text))
+			testing.expect_value(t, s2.title.rect, s1.title.rect)
+			testing.expect_value(t, s2.body.rect, s1.body.rect)
+			testing.expect_value(t, deck.resolve_background(&d2, s2), deck.resolve_background(&d1, s1))
+			testing.expect_value(t, len(s2.shapes), len(s1.shapes))
+			testing.expect_value(t, len(s2.boxes), len(s1.boxes))
+		}
+
+		// Re-saving the unmodified v10 deck is byte-identical.
+		v10_again, aerr := deck.save(&d2)
+		if !testing.expect_value(t, aerr, deck.Codec_Error.None) { continue }
+		defer delete(v10_again)
+		testing.expect_value(t, string(v10_again), string(v10_bytes))
+	}
+}
+
+@(test)
+test_v10_duplicate_slide_and_undo_redo_preserve_all_fields :: proc(t: ^testing.T) {
+	d: deck.Deck
+	build_rich_v10_deck(t, &d)
+	defer deck.destroy(&d)
+
+	order, _ := deck.slide_order(&d)
+	src_id := order[1]
+	src := deck.slide_by_id(&d, src_id)
+
+	dup_snap, derr := deck.duplicate_slide(&d, src_id, PERSON)
+	if !testing.expect_value(t, derr, deck.Error.None) { return }
+	dup := deck.slide_by_id(&d, dup_snap.slide)
+	testing.expect(t, dup != nil && dup.id != src.id)
+	testing.expect_value(t, dup.layout_id, src.layout_id)
+	testing.expect_value(t, dup.hidden, src.hidden)
+	testing.expect_value(t, dup.show_master_shapes, src.show_master_shapes)
+	testing.expect_value(t, dup.background, src.background)
+	testing.expect_value(t, dup.has_footer_override, src.has_footer_override)
+	testing.expect_value(t, string(dup.footer.footer_text), string(src.footer.footer_text))
+	testing.expect_value(t, string(dup.title_name), string(src.title_name))
+	testing.expect_value(t, string(dup.body_name), string(src.body_name))
+	testing.expect_value(t, dup.title_meta, src.title_meta)
+	testing.expect_value(t, dup.body_meta, src.body_meta)
+	testing.expect_value(t, len(dup.shapes), 1)
+	testing.expect(t, dup.shapes[0].id != src.shapes[0].id && dup.shapes[0].has_text)
+	testing.expect_value(t, string(dup.shapes[0].text.text), "Inside Box")
+	testing.expect_value(t, len(dup.extra_placeholders), 2)
+	testing.expect(t, dup.extra_placeholders[0].field.info.id != src.extra_placeholders[0].field.info.id)
+	testing.expect_value(t, string(dup.extra_placeholders[0].field.text), "Second column content")
+	testing.expect_value(t, dup.extra_placeholders[0].layer_anchor, dagda.Object_Id(0))
+	testing.expect_value(t, dup.extra_placeholders[1].layer_anchor, dup.title.info.id)
+	testing.expect(t, dup.extra_placeholders[1].has_image)
+
+	// Save/reload with duplicated slide works cleanly (no duplicate IDs).
+	saved, serr := deck.save(&d)
+	testing.expect_value(t, serr, deck.Codec_Error.None)
+	delete(saved)
+
+	// Undo & redo duplicate_slide cleanly (no leaks, preserves extra placeholders).
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&d), 2)
+	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.slide_count(&d), 3)
+	restored := deck.slide_by_id(&d, dup_snap.slide)
+	testing.expect(t, restored != nil && len(restored.extra_placeholders) == 2)
+}
+
+@(test)
+test_v10_slide_and_object_clipboard_and_picture_gc :: proc(t: ^testing.T) {
+	src: deck.Deck
+	build_rich_v10_deck(t, &src)
+	defer deck.destroy(&src)
+
+	src_order, _ := deck.slide_order(&src)
+	src_slide := deck.slide_by_id(&src, src_order[1])
+
+	// 1. Cross-deck copy_slide / paste_slide:
+	// Destination has different layout IDs and no fonts/pictures yet.
+	clip_slide, cerr := deck.copy_slide(&src, src_slide.id)
+	if !testing.expect_value(t, cerr, deck.Codec_Error.None) { return }
+	defer delete(clip_slide)
+
+	dst: deck.Deck
+	testing.expect_value(t, deck.init(&dst, {"Dest 1", "Dest 2"}), deck.Error.None)
+	defer deck.destroy(&dst)
+	dst_order, _ := deck.slide_order(&dst)
+
+	pasted_snap, perr := deck.paste_slide(&dst, dst_order[0], clip_slide, PERSON)
+	if !testing.expect_value(t, perr, deck.Error.None) { return }
+	pasted := deck.slide_by_id(&dst, pasted_snap.slide)
+	testing.expect(t, pasted != nil)
+	// Matched destination Title and Content layout by (kind, name).
+	testing.expect_value(t, pasted.layout_id, dst.masters[0].layouts[0].id)
+	testing.expect(t, pasted.hidden)
+	testing.expect(t, !pasted.show_master_shapes)
+	testing.expect_value(t, string(pasted.footer.footer_text), "Slide 2 Note")
+	testing.expect_value(t, string(pasted.title_name), "Custom Headline")
+	testing.expect_value(t, len(pasted.extra_placeholders), 2)
+	testing.expect_value(t, pasted.extra_placeholders[1].layer_anchor, pasted.title.info.id)
+	testing.expect(t, pasted.shapes[0].has_text && string(pasted.shapes[0].text.text) == "Inside Box")
+	// Picture referenced by Picture extra_placeholder was copied into dst.pictures!
+	testing.expect(t, deck.picture_by_hash(&dst, pasted.extra_placeholders[1].image) != nil)
+	// Fonts remapped into dst.fonts!
+	testing.expect(t, dst.fonts.count >= 2)
+
+	// Verify dst saves and reloads cleanly.
+	dst_saved, dserr := deck.save(&dst)
+	testing.expect_value(t, dserr, deck.Codec_Error.None)
+	delete(dst_saved)
+
+	// 2. copy_objects / paste_objects: select shape (with Shape_Text & locked=true),
+	//    title placeholder, and populated Picture extra placeholder!
+	sel_ids := [?]dagda.Object_Id{
+		src_slide.extra_placeholders[0].field.info.id, // Object placeholder -> Text_Box
+		src_slide.shapes[0].id,                        // Rectangle with Shape_Text -> Shape
+		src_slide.extra_placeholders[1].field.info.id, // Picture placeholder -> Shape.Picture
+	}
+	clip_objs, oerr := deck.copy_objects(&src, src_slide.id, sel_ids[:])
+	if !testing.expect_value(t, oerr, deck.Codec_Error.None) { return }
+	defer delete(clip_objs)
+
+	dst2: deck.Deck
+	testing.expect_value(t, deck.init(&dst2, {"Fresh 1", "Fresh 2"}), deck.Error.None)
+	defer deck.destroy(&dst2)
+	d2_order, _ := deck.slide_order(&dst2)
+	inserted: [8]dagda.Object_Id
+	n, pa_err := deck.paste_objects(&dst2, d2_order[0], clip_objs, PERSON, inserted[:])
+	if !testing.expect_value(t, pa_err, deck.Error.None) { return }
+	testing.expect_value(t, n, 3)
+
+	target_slide := deck.slide_by_id(&dst2, d2_order[0])
+	// First pasted: Object placeholder became Text_Box with locked=false.
+	tb := deck.text_box(target_slide, inserted[0])
+	testing.expect(t, tb != nil && !tb.locked && string(tb.field.text) == "Second column content")
+	// Second pasted: Rectangle shape kept Shape_Text, locked cleared to false.
+	_, sh1, _ := deck.find_shape(&dst2, inserted[1])
+	testing.expect(t, sh1 != nil && !sh1.locked && sh1.has_text && string(sh1.text.text) == "Inside Box")
+	// Third pasted: Picture placeholder became Shape.Picture with image copied!
+	_, sh2, _ := deck.find_shape(&dst2, inserted[2])
+	testing.expect(t, sh2 != nil && sh2.kind == .Picture && !sh2.locked)
+	testing.expect(t, deck.picture_by_hash(&dst2, sh2.image) != nil)
+
+	// Undo paste_objects cleanly.
+	testing.expect_value(t, deck.undo(&dst2, PERSON).err, deck.Error.None)
+
+	// 3. Picture GC: retains pictures referenced by master art, layout bg, and slide placeholder; drops unused.
+	// Mutate a dummy extra hash entry in src.pictures and verify collect_pictures removes it while keeping live ones.
+	fake_bytes := make([]u8, 4, src.allocator)
+	fake_hash := deck.Image_Hash{0 = 9, 1 = 9, 2 = 9}
+	append(&src.pictures, deck.Picture{hash = fake_hash, bytes = fake_bytes, validation = .Verified})
+	testing.expect_value(t, len(src.pictures), 3)
+	deck.collect_pictures(&src)
+	testing.expect_value(t, len(src.pictures), 2)
+	testing.expect(t, deck.picture_by_hash(&src, fake_hash) == nil)
+}

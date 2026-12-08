@@ -392,8 +392,8 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	_, err := deck.insert_shape(&d, order[0], {
 		kind          = .Rectangle,
 		rect          = {600_000, 1_800_000, 2_400_000, 1_200_000},
-		fill          = {57, 137, 81, 200},
-		outline       = {20, 60, 35, 255},
+		fill          = deck.color_from_rgba({57, 137, 81, 200}),
+		outline       = deck.color_from_rgba({20, 60, 35, 255}),
 		outline_width = 25_400,
 		corner_radius = 0,
 	}, actor)
@@ -403,8 +403,8 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	_, err = deck.insert_shape(&d, order[0], {
 		kind          = .Rectangle,
 		rect          = {3_400_000, 1_800_000, 2_400_000, 1_200_000},
-		fill          = {220, 120, 40, 255},
-		outline       = {120, 60, 15, 255},
+		fill          = deck.color_from_rgba({220, 120, 40, 255}),
+		outline       = deck.color_from_rgba({120, 60, 15, 255}),
 		outline_width = 25_400,
 		corner_radius = 180_000,
 	}, actor)
@@ -414,8 +414,8 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	_, err = deck.insert_shape(&d, order[0], {
 		kind          = .Ellipse,
 		rect          = {6_200_000, 1_800_000, 2_200_000, 1_200_000},
-		fill          = {45, 115, 210, 255},
-		outline       = {20, 50, 110, 255},
+		fill          = deck.color_from_rgba({45, 115, 210, 255}),
+		outline       = deck.color_from_rgba({20, 50, 110, 255}),
 		outline_width = 25_400,
 	}, actor)
 	testing.expect_value(t, err, deck.Error.None)
@@ -424,7 +424,7 @@ test_export_pdf_and_pptx_shapes_and_pictures :: proc(t: ^testing.T) {
 	_, err = deck.insert_shape(&d, order[0], {
 		kind          = .Line,
 		rect          = {600_000, 3_400_000, 3_000_000, 1_000_000},
-		outline       = {200, 30, 50, 255},
+		outline       = deck.color_from_rgba({200, 30, 50, 255}),
 		outline_width = 38_100,
 		line_ends     = 0b1001,
 	}, actor)
@@ -579,7 +579,7 @@ independent_text_box_pptx_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t,deck.font_name(&reopened.fonts,style.family),"Liberation Serif")
 		testing.expect_value(t,style.size,u16(4000-2600*i))
 		testing.expect_value(t,style.ink,u32(0x01ffffff))
-		testing.expect_value(t, b.default_points, u16(24-10*i))
+		testing.expect_value(t, deck.box_points(b), u16(24-10*i))
 		testing.expect_value(t, b.field.rect.y, 200+i32(i)*1000000)
 		testing.expect_value(t, deck.style_at(b.field.format, 0), deck.ITALIC)
 	}
@@ -714,5 +714,55 @@ test_export_pdf_embeds_fallback_font_for_symbols :: proc(t: ^testing.T) {
 			}
 		}
 		testing.expectf(t, covered, "embedded fallback font must cover symbol U+%04X", u32(sym))
+	}
+}
+
+@(test)
+test_v10_migration_preserves_pdf_and_pptx_output :: proc(t: ^testing.T) {
+	fixtures := [?]string{
+		"tests/fixtures/four-slides-v1.vdeck",
+		"tests/fixtures/four-slides-v2.vdeck",
+		"tests/fixtures/six-slides-v2.vdeck",
+		"tests/fixtures/two-slides-body-v2.vdeck",
+		"tests/fixtures/text-box-v8.vdeck",
+	}
+	for path in fixtures {
+		raw, rerr := os.read_entire_file(path, context.allocator)
+		if !testing.expectf(t, rerr == nil, "read fixture %s", path) { continue }
+		defer delete(raw)
+
+		before: deck.Deck
+		if !testing.expectf(t, deck.load(&before, raw) == .None, "load fixture %s", path) { continue }
+		defer deck.destroy(&before)
+
+		pdf_before, pe1 := exporter.export_pdf_bytes(&before)
+		if !testing.expect_value(t, pe1, exporter.Error.None) { continue }
+		defer delete(pdf_before)
+		pptx_before, xe1 := exporter.export_pptx_bytes(&before)
+		if !testing.expect_value(t, xe1, exporter.Error.None) { continue }
+		defer delete(pptx_before)
+
+		v10_bytes, serr := deck.save(&before)
+		if !testing.expect_value(t, serr, deck.Codec_Error.None) { continue }
+		defer delete(v10_bytes)
+
+		after: deck.Deck
+		if !testing.expect_value(t, deck.load(&after, v10_bytes), deck.Codec_Error.None) { continue }
+		defer deck.destroy(&after)
+
+		v10_again, aerr := deck.save(&after)
+		if !testing.expect_value(t, aerr, deck.Codec_Error.None) { continue }
+		defer delete(v10_again)
+		testing.expect_value(t, string(v10_again), string(v10_bytes))
+
+		pdf_after, pe2 := exporter.export_pdf_bytes(&after)
+		if !testing.expect_value(t, pe2, exporter.Error.None) { continue }
+		defer delete(pdf_after)
+		pptx_after, xe2 := exporter.export_pptx_bytes(&after)
+		if !testing.expect_value(t, xe2, exporter.Error.None) { continue }
+		defer delete(pptx_after)
+
+		testing.expectf(t, string(pdf_after) == string(pdf_before), "%s: PDF bytes differ after v10 round-trip", path)
+		testing.expectf(t, string(pptx_after) == string(pptx_before), "%s: PPTX bytes differ after v10 round-trip", path)
 	}
 }

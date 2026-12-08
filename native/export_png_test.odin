@@ -106,8 +106,8 @@ test_export_slide_png_renders_slide_without_chrome :: proc(t: ^testing.T) {
 	rect_shape := deck.Shape{
 		kind          = .Rectangle,
 		rect          = {6_096_000, 2_286_000, 3_657_600, 2_286_000}, // x: 50%..80%, y: 33%..67%
-		fill          = rect_fill,
-		outline       = {0, 0, 0, 0},
+		fill          = deck.color_from_rgba(rect_fill),
+		outline       = deck.color_transparent(),
 		outline_width = 0,
 	}
 	_, rect_err := deck.insert_shape(&doc, slide1, rect_shape, PERSON)
@@ -412,7 +412,7 @@ test_export_png_shares_present_layout_and_preserves_editor_state :: proc(t: ^tes
 	_, rect_err := deck.insert_shape(&f.doc, slide, {
 		kind = .Rectangle,
 		rect = {6_096_000, 2_286_000, 2_438_400, 1_714_500},
-		fill = {210, 48, 60, 255},
+		fill = deck.color_from_rgba({210, 48, 60, 255}),
 	}, PERSON)
 	testing.expect_value(t, rect_err, deck.Error.None)
 	box_id, box_err := deck.insert_text_box(&f.doc, slide, {914_400, 4_572_000, 3_810_000, 914_400}, PERSON)
@@ -519,4 +519,43 @@ test_export_png_shares_present_layout_and_preserves_editor_state :: proc(t: ^tes
 	testing.expect_value(t, save_status(w), export_png_error_message(.Write_Failed))
 	testing.expect_value(t, w.format.selection, saved_sel)
 	_ = s
+}
+
+@(test)
+test_v10_migration_preserves_present_pixels :: proc(t: ^testing.T) {
+	fixtures := [?]string{
+		"tests/fixtures/four-slides-v1.vdeck",
+		"tests/fixtures/four-slides-v2.vdeck",
+		"tests/fixtures/six-slides-v2.vdeck",
+		"tests/fixtures/two-slides-body-v2.vdeck",
+		"tests/fixtures/text-box-v8.vdeck",
+	}
+	for path in fixtures {
+		raw, rerr := os.read_entire_file(path, context.allocator)
+		if !testing.expectf(t, rerr == nil, "read fixture %s", path) { continue }
+		defer delete(raw)
+
+		before: deck.Deck
+		if !testing.expectf(t, deck.load(&before, raw) == .None, "load fixture %s", path) { continue }
+		defer deck.destroy(&before)
+
+		v10_bytes, serr := deck.save(&before)
+		if !testing.expect_value(t, serr, deck.Codec_Error.None) { continue }
+		defer delete(v10_bytes)
+
+		after: deck.Deck
+		if !testing.expect_value(t, deck.load(&after, v10_bytes), deck.Codec_Error.None) { continue }
+		defer deck.destroy(&after)
+
+		order, count := deck.slide_order(&before)
+		for i in 0 ..< count {
+			png1, e1 := export_slide_png_bytes(&before, order[i], {960, 540})
+			if !testing.expect_value(t, e1, exporter.Error.None) { break }
+			defer delete(png1)
+			png2, e2 := export_slide_png_bytes(&after, order[i], {960, 540})
+			if !testing.expect_value(t, e2, exporter.Error.None) { break }
+			defer delete(png2)
+			testing.expectf(t, string(png1) == string(png2), "%s slide %d: Present PNG differs after v10 round-trip", path, i)
+		}
+	}
 }
