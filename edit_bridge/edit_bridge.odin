@@ -128,6 +128,13 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				{object_id = slide.title.info.id, edit = "restack", argument = .Text},
 				{object_id = slide.body.info.id, edit = "restack", argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
+			// The window offers the deck's guide edits on the slide it shows.
+			if body_on != 0 {
+				for name in GUIDE_EDITS {
+					edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = name, argument = .Text}
+					extra_at += 1
+				}
+			}
 			for box in slide.boxes {
 				if !box.live { continue }
 				for op in ([10]Shape_Edit{{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}}) {

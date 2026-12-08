@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [len(LAYOUT_PRESETS)]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 13 + len(bridge.GUIDE_EDITS) + (1 + len(bridge.SHAPE_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,

@@ -134,7 +134,7 @@ test_one_document_target_per_title :: proc(t: ^testing.T) {
 		if edit.object_id == 0 {
 			continue
 		}
-		if edit.edit == "insert_text_box" || edit.edit == "set_default_font" || edit.edit == bridge.EDIT_REPLACE_ALL || edit.edit == bridge.EDIT_SET_HIDDEN {
+		if edit.edit == "insert_text_box" || edit.edit == "set_default_font" || edit.edit == bridge.EDIT_REPLACE_ALL || edit.edit == bridge.EDIT_SET_HIDDEN || bridge.is_guide_edit(edit.edit) {
 			testing.expect_value(t, edit.object_id, dagda.Object_Id(f.window.selected))
 			testing.expect_value(t, edit.object_id, f.window.slide_id)
 			continue

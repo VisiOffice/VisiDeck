@@ -640,3 +640,48 @@ text_box_edits_preview_and_refuse_stale_targets :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, deck.layer_count(slide), 2)
 }
+
+@(test)
+guide_edits_preview_commit_and_undo :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Guides","End"}), deck.Error.None)
+	defer deck.destroy(&d)
+	slide := deck.slide_by_id(&d, d.order[1])
+	// The window offers the deck's guide edits on the slide it shows.
+	table: [bridge.MAX_EDITS]dagda.Advertised_Edit
+	n := bridge.advertise_into(&d, table[:], slide.id)
+	edits := table[:n]
+	for name in bridge.GUIDE_EDITS {
+		found := 0
+		for e in edits { if e.edit == name { found += 1; testing.expect_value(t, e.object_id, dagda.Object_Id(slide.id)) } }
+		testing.expectf(t, found == 1, "%s offered once", name)
+	}
+	commit :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, target: dagda.Action_Target, name, arg: string) -> bridge.Commit_Outcome {
+		return bridge.commit_declared(d, edits, target, name, dagda.argument_text(arg), AGENT)
+	}
+	target := dagda.Action_Target{dagda.Object_Id(slide.id), slide.layer_revision}
+	before := d.revision
+	check := bridge.guide_edit(&d, target, "add_guide", "vertical", AGENT, false)
+	testing.expect_value(t, check.err, deck.Error.None)
+	testing.expect_value(t, d.revision, before)
+	testing.expect(t, commit(&d, edits, target, "add_guide", "vertical").changed)
+	testing.expect_value(t, d.guides[0], deck.Guide{.Vertical, deck.SLIDE_WIDTH_EMU / 2})
+	// Guide edits leave slide targets current.
+	testing.expect(t, commit(&d, edits, target, "add_guide", "horizontal 100").changed)
+	testing.expect(t, commit(&d, edits, target, "move_guide", "1 200").changed)
+	testing.expect_value(t, d.guides[1], deck.Guide{.Horizontal, 200})
+	testing.expect(t, commit(&d, edits, target, "set_grid_spacing", "360000").changed)
+	testing.expect_value(t, d.grid_spacing, 360_000)
+	testing.expect(t, commit(&d, edits, target, "remove_guide", "0").changed)
+	testing.expect_value(t, len(d.guides), 1)
+	for bad in ([?]struct{name, arg: string}{
+		{"add_guide", "diagonal"}, {"add_guide", "vertical -5"}, {"move_guide", "0"},
+		{"move_guide", "7 10"}, {"remove_guide", "x"}, {"set_grid_spacing", "3"},
+	}) {
+		testing.expectf(t, !commit(&d, edits, target, bad.name, bad.arg).changed, "%s %s refused", bad.name, bad.arg)
+	}
+	testing.expect_value(t, deck.undo(&d, AGENT).err, deck.Error.None)
+	testing.expect_value(t, len(d.guides), 2)
+	stale := dagda.Action_Target{dagda.Object_Id(slide.id), slide.layer_revision + 1}
+	testing.expect_value(t, commit(&d, edits, stale, "remove_guide", "0").result, dagda.Edit_Result.Stale_Revision)
+}
