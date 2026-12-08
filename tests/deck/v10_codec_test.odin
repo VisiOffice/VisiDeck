@@ -367,6 +367,7 @@ test_v10_full_round_trip_and_byte_identical_resave :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.name_string(&rs1.extra_placeholders[1].name), "Hero Photo")
 
 	// Saving the unmodified reloaded v10 deck MUST be byte-identical!
+	testing.expect(t, deck.VERIFY_V10_SAVE, "write-side v10 reparse check must be enabled in test builds")
 	bytes2, err2 := deck.save(&reloaded)
 	if !testing.expect_value(t, err2, deck.Codec_Error.None) { return }
 	defer delete(bytes2)

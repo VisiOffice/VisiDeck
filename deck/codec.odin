@@ -270,9 +270,19 @@ release_staged_save :: proc(s: ^Staged_Save) {
 	s^ = {}
 }
 
+// In test suites, acceptance builds, and debug builds, every finalized v10 save
+// is reparsed with the v10 reader so any writer/model mismatch fails loudly.
+VERIFY_V10_SAVE :: #config(VISIDECK_VERIFY_SAVE, ODIN_TEST || ODIN_DEBUG || #config(VISIDECK_TEST_ADD_SLIDE, false))
+
 finish_save_snapshot :: proc(data: []u8) {
 	at := len(data) - FORMAT_CHECKSUM_SIZE
 	put_u32(data, at, hash.crc32(data[:at]))
+	when VERIFY_V10_SAVE {
+		_, parse_err := parse_v10(data, .On_Use)
+		if parse_err != .Alloc_Failed {
+			assert(parse_err == .None, "v10 writer produced bytes rejected by parse_v10")
+		}
+	}
 }
 
 @(private = "file")
