@@ -70,8 +70,10 @@ until it has checked and written its recovery copy.
 - A bar in the margin marks the row of the slide that is on the canvas.
 - The caret goes to the character boundary nearest the click, in either field.
 - Type, or use an input method. Left, Right, Home and End move the caret, with
-  Shift to select. Ctrl+A selects all. Backspace and Delete remove a character
-  or the selection.
+  Shift to select. Ctrl+Up and Ctrl+Down (Option+Up and Option+Down on macOS)
+  move between hard paragraphs, with Shift to extend the selection, in titles,
+  bodies, independent text boxes and speaker notes. Ctrl+A selects all.
+  Backspace and Delete remove a character or the selection.
 - Ctrl+Z undoes the desktop author's most recent change, whether a person or a
   local agent made it.
 - Escape cancels a composition.
@@ -109,6 +111,17 @@ Click the title or body border to select its box. Drag the border to move it,
 or drag one of the eight handles to resize it. Escape cancels a drag.
 Releasing the mouse records one undo step. Click the slide background to
 clear the selection. Text inside the box stays editable during a drag.
+
+**Shift+click** or **Ctrl+click** (**Cmd+click** on macOS) on a shape, picture,
+text box or placeholder toggles that object in or out of a multi-selection
+(marquee dragging on the slide background and **Ctrl+A** with no text field
+focused also select multiple objects). **Ctrl+click** inside an editable text
+box or placeholder selects it as an object and leaves text editing instead of
+placing the caret; **Shift+click** inside an unfocused text box does the same,
+while **Shift+click** inside the field currently being edited keeps extending
+its text selection. Plain clicks inside editable text boxes still place the
+caret as before. Multi-selected objects can be moved, aligned, distributed,
+formatted, copied or deleted together in one undo step.
 
 With a box selected and text editing inactive, each arrow key moves it by
 one pixel at 96 dpi. Hold Shift for ten pixels. Undo reverses one nudge.
@@ -508,10 +521,6 @@ Run the same checks with the offscreen driver using
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
-- Dragging does not select text.
-- Opening a row's menu does not mark the row it belongs to: the host draws
-  the menu at the pointer and does not tell the window that a menu is open or
-  for which element, so the window cannot draw the row as the target.
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
@@ -555,13 +564,19 @@ toolbar **KeyTips** (**Z** Undo, **Y** Redo, **N** Add Slide, **L** Layout,
 arrangement). `Alt+<letter>` opens a top-level menu directly, and typing an
 item's mnemonic chooses it.
 
-On the canvas with no text field focused (after clicking the slide or selecting
-an object), **Tab** and **Shift+Tab** cycle the slide's visible objects in layer
-order. Inside a multiline body, **Tab** and **Shift+Tab** keep indenting and
-outdenting bullets; elsewhere they traverse keyboard focus. **Ctrl+Enter**
+In canvas object-selection mode (after clicking the slide background or
+selecting an object on the canvas, with no text field focused and no toolbar or
+chrome control focused), **Tab** and **Shift+Tab** cycle the slide's visible
+objects in layer order. Inside a multiline body, **Tab** and **Shift+Tab** keep
+indenting and outdenting bullets; everywhere else — including when focus is on
+the toolbar even while an object stays selected on the slide — **Tab** and
+**Shift+Tab** perform normal keyboard focus traversal. **Ctrl+Enter**
 (`Cmd+Enter` on macOS) moves editing focus to the next visible text field on the
 slide (title, body, then any independent text boxes) via
 `sdlhost.request_text_focus`, placing the caret at the end of its text.
+**Ctrl+Up** and **Ctrl+Down** (`Option+Up/Down` on macOS), with optional
+**Shift** to extend the selection, navigate by hard paragraph in titles, bodies,
+independent text boxes and speaker notes.
 
 Menu-bar rows, toolbar tooltips, and right-click context menus whose items map
 to a named action (such as Duplicate Slide on an outline row, or Cut, Copy,
