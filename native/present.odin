@@ -401,6 +401,196 @@ present_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_O
 	return false, false
 }
 
+// Present_Slide_Target holds the borrowed per-frame buffers filled by
+// present_slide_elements. Both Present mode (backed by Window's buffers) and
+// PNG export (backed by its own offscreen buffers) draw through the same
+// slide-building path without duplicating layout or style logic.
+Present_Slide_Target :: struct {
+	doc:             ^deck.Deck,
+	slide:           deck.Slide_Id,
+	sheet_id:        dagda.Object_Id,
+	title_id:        dagda.Object_Id,
+	body_id:         dagda.Object_Id,
+	box_mask:        dagda.Object_Id,
+	// Output pixel scale relative to PRESENT_CANVAS_SIZE for sampling cropped
+	// pictures (1 for the live Present canvas; out_width/920 for PNG export).
+	picture_scale:   f32,
+	// Style table slot where independent text boxes begin (THUMB_STYLES_START +
+	// 2*OUTLINE_PAGE_SIZE in Window; 2 in standalone export).
+	box_style_start: int,
+	elements:        []dagda.Canvas_Element,
+	graphics:        []sdlhost.Graphic,
+	images:          []sdlhost.Image_Source,
+	label_styles:    []dagda.Label_Style_Entry,
+	styled_texts:    []dagda.Styled_Text_Entry,
+	text_families:   []dagda.Text_Family_Entry,
+	span_storage:    [][dynamic]dagda.Text_Style_Span,
+	bullets:         ^Bullet_Layout,
+	picture_views:   ^Picture_Views,
+}
+
+@(private = "file")
+present_set_styled :: proc(target: ^Present_Slide_Target, slot: int, id: dagda.Object_Id, f: deck.Formatting, scale: f32) {
+	spans := &target.span_storage[slot]
+	clear(spans)
+	for run in f.runs {
+		append(spans, dagda.Text_Style_Span{run.start, run.end, canvas_character(run.style, scale, &target.doc.fonts)})
+	}
+	target.text_families[slot] = {id = id, family = deck.font_name(&target.doc.fonts, target.doc.fonts.default_family)}
+	target.styled_texts[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
+}
+
+// present_slide_elements builds the 16:9 Present slide into target: theme
+// background, shapes, pictures, title, body (with Present bullet wrapping),
+// and independent text boxes in document layer order. Empty placeholders emit
+// box = .None labels with empty text so they draw nothing, and no Present
+// corner controls, blank/end screens, or editor chrome are added.
+present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, corrupt_picture: bool) {
+	doc := target.doc
+	s := deck.slide_by_id(doc, target.slide)
+	if s == nil {
+		return 0, false
+	}
+	sheet := PRESENT_SHEET
+	colors := deck.palette(doc.theme)
+	emu_scale := sheet.width / deck.SLIDE_WIDTH_EMU
+	text_scale := sheet.width / 960
+	pic_scale := target.picture_scale > 0 ? target.picture_scale : f32(1)
+
+	n := 0
+	target.graphics[deck.MAX_SLIDE_SHAPES] = {id = target.sheet_id, fill = colors.background}
+	target.elements[n] = {info = {id = target.sheet_id, role = ROLE_PRESENT_SLIDE}, kind = .Rectangle, bounds = sheet}
+	n += 1
+
+	first_layer := n
+	roles := deck.SHAPE_ROLES
+	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
+	for sh, i in s.shapes {
+		bounds := deck.slide_bounds(sh.rect, sheet)
+		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
+		g := sdlhost.Graphic{
+			id            = sh.id,
+			fill          = sh.fill,
+			stroke        = sh.outline,
+			stroke_width  = f32(sh.outline_width) * emu_scale,
+			corner_radius = f32(sh.corner_radius) * emu_scale,
+			start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
+			end           = {f32((sh.line_ends >> 2) & 1), f32((sh.line_ends >> 3) & 1)},
+		}
+		if sh.kind == .Picture {
+			pic := deck.picture_by_hash(doc, sh.image)
+			visible := deck.visible_picture_rect(sh.rect)
+			bounds = deck.slide_bounds(visible, sheet)
+			target.elements[n].bounds = bounds
+			source: sdlhost.Image_Source
+			was_pending := pic != nil && pic.validation == .Pending
+			if pic != nil && pic.validation != .Invalid {
+				sample_bounds := dagda.Rect{
+					x      = bounds.x * pic_scale,
+					y      = bounds.y * pic_scale,
+					width  = bounds.width * pic_scale,
+					height = bounds.height * pic_scale,
+				}
+				source = picture_view(target.picture_views, pic, sh.rect, visible, sample_bounds)
+			}
+			if was_pending && pic.validation == .Invalid {
+				corrupt_picture = true
+			}
+			if len(source.bytes) == 0 {
+				target.elements[n].kind = .Rectangle
+				g.fill = colors.outline
+			}
+			target.images[i] = source
+			g.image_id = source.id
+		}
+		target.graphics[i] = g
+		n += 1
+	}
+
+	target.label_styles[0] = {
+		id = target.title_id,
+		style = {
+			box       = .None,
+			color     = colors.title,
+			font_size = PRESENT_TITLE_FONT_SIZE,
+			align     = .Left,
+			valign    = .Middle,
+		},
+	}
+	present_set_styled(target, 0, target.title_id, s.title.format, text_scale)
+	title_bounds := deck.project_box(s.title.rect, deck.DEFAULT_TITLE_RECT, sheet, PRESENT_TITLE)
+	target.elements[n] = {info = {id = target.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = string(s.title.text), bounds = title_bounds}
+	n += 1
+
+	body_bounds := deck.project_box(s.body.rect, deck.DEFAULT_BODY_RECT, sheet, PRESENT_BODY)
+	body_label := bullet_label(target.bullets, string(s.body.text), body_bounds.width, s.body.format)
+	body_format := target.bullets.transformed ? target.bullets.format : s.body.format
+	target.label_styles[1] = {
+		id = target.body_id,
+		style = {
+			box       = .None,
+			color     = colors.body,
+			font_size = PRESENT_BODY_FONT_SIZE,
+			align     = .Left,
+			valign    = .Top,
+		},
+	}
+	present_set_styled(target, 1, target.body_id, body_format, text_scale)
+	target.elements[n] = {info = {id = target.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = body_label, bounds = body_bounds}
+	n += 1
+
+	box_idx := 0
+	for &box in s.boxes {
+		if !box.live {
+			continue
+		}
+		f := &box.field
+		id := f.info.id ~ target.box_mask
+		bounds := deck.slide_bounds(f.rect, sheet)
+		at := target.box_style_start + box_idx
+		box_idx += 1
+		target.label_styles[at] = {
+			id = id,
+			style = {
+				box       = .None,
+				color     = colors.body,
+				font_size = max(4, f32(box.default_points) * text_scale),
+				valign    = .Top,
+				align     = .Left,
+			},
+		}
+		present_set_styled(target, at, id, f.format, text_scale)
+		target.elements[n] = {info = {id = id, role = "present.text_box"}, kind = .Label, text = string(f.text), bounds = bounds}
+		n += 1
+	}
+
+	ordered: [deck.MAX_LAYERS]dagda.Canvas_Element
+	k := 0
+	for i in 0 ..< deck.layer_count(s) {
+		id := deck.layer_id(s, i)
+		if !deck.layer_visible(s, id) {
+			continue
+		}
+		view_id := id
+		if id == s.title.info.id {
+			view_id = target.title_id
+		} else if id == s.body.info.id {
+			view_id = target.body_id
+		} else if target.box_mask != 0 && deck.text_box(s, id) != nil {
+			view_id = id ~ target.box_mask
+		}
+		for e in target.elements[first_layer:n] {
+			if e.info.id == view_id {
+				ordered[k] = e
+				k += 1
+				break
+			}
+		}
+	}
+	copy(target.elements[first_layer:], ordered[:k])
+	return first_layer + k, corrupt_picture
+}
+
 // present_canvas describes the presentation: a 16:9 canvas filled by the
 // slide (or the "End of slide show" screen), plus the compact corner control
 // bar when windowed or while pointer motion keeps it visible in full screen.
@@ -442,45 +632,32 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		}
 		n += 1
 	} else {
-		w.present.label_styles = {
-			{
-				id = w.present.title_id,
-				style = {
-					box       = .None,
-					color     = deck.palette(w.doc.theme).title,
-					font_size = PRESENT_TITLE_FONT_SIZE,
-					align     = .Left,
-					valign    = .Middle,
-				},
-			},
-			{
-				id = w.present.body_id,
-				style = {
-					box       = .None,
-					color     = deck.palette(w.doc.theme).body,
-					font_size = PRESENT_BODY_FONT_SIZE,
-					align     = .Left,
-					valign    = .Top,
-				},
-			},
+		target := Present_Slide_Target{
+			doc             = w.doc,
+			slide           = w.present.slide,
+			sheet_id        = w.present.sheet_id,
+			title_id        = w.present.title_id,
+			body_id         = w.present.body_id,
+			box_mask        = w.thumbs.mask,
+			picture_scale   = 1,
+			box_style_start = THUMB_STYLES_START + 2 * OUTLINE_PAGE_SIZE,
+			elements        = w.elements,
+			graphics        = w.shapes.graphics,
+			images          = w.shapes.images,
+			label_styles    = w.label_styles,
+			styled_texts    = w.format.styled,
+			text_families   = w.format.families,
+			span_storage    = w.span_storage[:],
+			bullets         = &w.present.bullets,
+			picture_views   = w.shapes.picture_views,
 		}
-		w.elements[n] = slide_background(w, w.present.sheet_id, ROLE_PRESENT_SLIDE, PRESENT_SHEET)
-		n += 1
-		first_layer := n
-		n += shape_elements(w, w.present.slide, PRESENT_SHEET, w.elements[n:], false)
-		s := deck.slide_by_id(w.doc,w.present.slide)
-		set_styled(w,0,w.present.title_id,s.title.format,PRESENT_SHEET.width/960)
-		title, _ := deck.find_title(w.doc, w.present.slide, deck.ROLE_TITLE)
-		w.elements[n] = {info = {id = w.present.title_id, role = ROLE_PRESENT_TITLE}, kind = .Label, text = title.text, bounds = deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, PRESENT_SHEET, PRESENT_TITLE)}
-		n += 1
-		body, _ := deck.find_body(w.doc, w.present.slide)
-		bounds := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, PRESENT_SHEET, PRESENT_BODY)
-		label := bullet_label(&w.present.bullets, body.text, bounds.width, s.body.format)
-		body_format := w.present.bullets.transformed ? w.present.bullets.format : s.body.format
-		set_styled(w,1,w.present.body_id, body_format,PRESENT_SHEET.width/960)
-		w.elements[n] = {info = {id = w.present.body_id, role = ROLE_PRESENT_BODY}, kind = .Label, text = label, bounds = bounds}
-		n += 1
-		n = first_layer+finish_layers(w, s, PRESENT_SHEET, w.elements[first_layer:], n-first_layer, w.present.title_id, w.present.body_id, .Present)
+		corrupt: bool
+		n, corrupt = present_slide_elements(&target)
+		if corrupt {
+			file_set_message(w, CORRUPT_PICTURE_MESSAGE)
+		}
+		w.present.label_styles[0] = w.label_styles[0]
+		w.present.label_styles[1] = w.label_styles[1]
 	}
 	w.label_styles[0] = w.present.label_styles[0]
 	w.label_styles[1] = w.present.label_styles[1]

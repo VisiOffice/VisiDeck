@@ -6,7 +6,7 @@ import sdl "vendor:sdl3"
 import deck "../deck"
 
 LAYER_STYLES :: THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+(1+OUTLINE_PAGE_SIZE)*deck.MAX_SLIDE_SHAPES
-Layer_View :: enum { Editor, Thumbnail, Present }
+Layer_View :: enum { Editor, Thumbnail }
 Placement :: struct { id: dagda.Object_Id, active, down: bool, press: dagda.Point }
 
 place_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
@@ -103,12 +103,10 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		if !box.live { continue }
 		f := &box.field
 		id := f.info.id~mask
-		rect := f.rect
-		if view != .Present { rect = preview_rect(w, f.info.id, rect) }
+		rect := preview_rect(w, f.info.id, f.rect)
 		bounds := deck.slide_bounds(rect, sheet)
 		role := deck.ROLE_TEXT_BOX
 		if view == .Thumbnail { bounds = thumbnail_clip(bounds, sheet); role = "thumbnail.text_box" }
-		if view == .Present { role = "present.text_box" }
 		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
@@ -134,7 +132,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		if !deck.layer_visible(s, id) { continue }
 		view_id := id
 		if id == s.title.info.id { view_id = title } else if id == s.body.info.id { view_id = body }
-		else if view == .Thumbnail || (view == .Present && deck.text_box(s, id) != nil) { view_id = id~mask }
+		else if view == .Thumbnail { view_id = id~mask }
 		for e in out[:n] {
 			if e.info.id == view_id { ordered[k] = e; k += 1; break }
 		}
