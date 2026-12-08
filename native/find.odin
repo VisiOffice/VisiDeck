@@ -216,7 +216,6 @@ find_open :: proc(w: ^Window, replace_mode: bool, origin: sdlhost.Action_Origin)
 	}
 	w.keyboard.canvas_active = false
 	w.thumbs.navigating = false
-	w.selection_pane.focused = false
 	find_ensure_matches(w)
 	window_sync(w)
 	if replace_mode && w.find.query_len > 0 {
@@ -357,7 +356,6 @@ find_select_current :: proc(w: ^Window, backward := false) -> bool {
 	w.box.ending_edit = 0
 	w.thumbs.navigating = false
 	w.keyboard.canvas_active = false
-	w.selection_pane.focused = false
 	if m.is_notes && !w.notes_shown {
 		w.notes_shown = true
 		w.find.opened_notes = true
