@@ -11181,8 +11181,17 @@ def check_grid_and_guides(binary: Path, client: Path, sock: Path, capture_dir: P
         w.settle()
         assert len(guides()) == 2 and agent.status()[1] == status[1] + 3
 
-        # Hiding guides is view state too; the guides stay in the deck.
+        # Escape during a drag puts the guide back without a change.
         before = agent.status()
+        pointer("down", hx, hy)
+        pointer("move", hx, hy + 60)
+        assert agent.any("slide.guide_position")
+        w.key("escape")
+        pointer("up", hx, hy + 60)
+        w.settle()
+        assert not agent.any("slide.guide_position") and agent.status() == before
+
+        # Hiding guides is view state too; the guides stay in the deck.
         command("view.show_guides")
         assert not agent.any("slide.guide") and agent.status() == before
         command("view.show_guides")

@@ -275,6 +275,11 @@ anything to undo.
 | View | Fit Slide | `view.zoom_fit` | in Normal View |
 | View | Present | `view.present` | editing |
 | View | Present from First Slide | `view.present_first` | editing |
+| View | Grid and Guides ▸ Show Grid | `view.show_grid` | in Normal View |
+| View | Grid and Guides ▸ Show Guides | `view.show_guides` | in Normal View |
+| View | Grid and Guides ▸ Grid Spacing ▸ | `view.grid_spacing.*` | in Normal View |
+| View | Grid and Guides ▸ Add Vertical Guide | `view.add_vertical_guide` | in Normal View, fewer than 32 guides |
+| View | Grid and Guides ▸ Add Horizontal Guide | `view.add_horizontal_guide` | in Normal View, fewer than 32 guides |
 | Slide | Delete Slide | `deck.delete_slide` | more than one slide |
 | Slide | Add Slide | `deck.add_slide` | fewer than 200 slides |
 | Slide | Duplicate | `deck.duplicate_slide` | fewer than 200 slides |
@@ -587,6 +592,39 @@ driver activations).
 - **Closing and focus restoration.** **Escape** or **×** closes the bar, clears highlights, and returns to the slide, field, selection, and scroll position left before opening Find.
 - **Drivers.** `edit.find`, `edit.replace`, `edit.find_next`, and `edit.find_previous` are available through the command palette, shortcut sheet, and driver `perform`. Drivers can also run deck-wide replacements directly via the advertised `replace_all` edit on a slide ID (`{"find":"…","replace":"…","match_case":false,"whole_word":false}`), recorded with agent origin as one undo step.
 
+### Grid and guides
+
+**View > Grid and Guides ▸** (also **Grid and Guides ▸** on the empty-slide
+context menu) holds **Show Grid** (**Shift+F9**), **Show Guides**
+(**Alt+F9**), **Grid Spacing ▸** (0.25, 0.5 or 1 inch; 0.5, 1 or 2 cm),
+**Add Vertical Guide** and **Add Horizontal Guide**. All of them are in the
+command palette and the shortcut sheet.
+
+- **The grid** is drawn over the slide in Normal View at the deck's spacing
+  (half an inch unless chosen otherwise), one device pixel wide and on whole
+  device pixels at every display scale. Lines closer than 4 pixels on screen
+  are thinned out rather than drawn as a solid tint.
+- **Guides** are amber lines across the whole slide. Adding one puts it at the
+  slide's centre. Point at a guide and the pointer becomes a resize arrow;
+  drag it to move it, with its position in inches shown beside the pointer.
+  Drag it off the slide (the readout says **Remove guide**) to delete it.
+  **Escape** during the drag puts it back. A deck holds up to 32 guides.
+- **What is saved.** Guide positions and the grid spacing are part of the
+  deck: each add, move, removal or spacing choice is one undo step and marks
+  the file changed. Whether the grid and guides are shown is view state: the
+  toggles never mark the file changed or enter undo, the grid starts hidden
+  and guides start shown whenever the deck has any. A driver cannot toggle
+  them.
+- **Where they appear.** Only on the editor's slide, under selection frames
+  and handles and never catching a click meant for an object. Present, the
+  rail and Slide Sorter thumbnails, and PDF, PNG and PPTX exports never draw
+  them.
+- **Drivers.** The shown slide advertises `add_guide` (`vertical` or
+  `horizontal`, optionally followed by a position in EMU; the centre by
+  default), `move_guide` (`<index> <position>`), `remove_guide` (`<index>`)
+  and `set_grid_spacing` (`<spacing>` in EMU, `0` for the default) against the
+  slide's revision. Each is one undo step recorded with the driver's origin.
+
 ### Insert Symbol
 
 **Insert > Symbol…** (`insert.symbol`, also in the command palette) opens a
@@ -764,8 +802,9 @@ Right-clicking empty slide space opens the slide context menu: **Paste**
 (objects or a clipboard picture onto the slide, matching Edit > Paste with
 nothing selected), **Select All**, **New Slide** (inserts after the current
 slide), **Duplicate Slide**, **Delete Slide** (disabled on a one-slide deck),
-**Layout ▸** (reusing Slide > Layout), **Reset Slide**, **Hide Slide**, and
-**Present from This Slide** (**Shift+F5**). Choosing a command clears any object selection first,
+**Layout ▸** (reusing Slide > Layout), **Reset Slide**, **Hide Slide**,
+**Grid and Guides ▸** (reusing View > Grid and Guides), and **Present from
+This Slide** (**Shift+F5**). Choosing a command clears any object selection first,
 and every deck-changing command runs in one undo step from either local input
 or a driver. With keyboard focus on the slide canvas, **Shift+F10** or the
 **Menu** key opens the selected object's context menu when a single object is
