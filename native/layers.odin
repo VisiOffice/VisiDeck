@@ -782,7 +782,7 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 	w := (^Window)(data)
 	_ = focused_id
 	if w == nil || w.presenting || dialog_open(w) || w.choosing != .None ||
-	   w.appearance.panel != nil || w.chrome.layout_menu_open {
+	   w.appearance.panel != nil || w.chrome.layout_menu_open || ribbon_popover_open(w) {
 		return 0, false
 	}
 	if has_focus || w.format.selection.active {

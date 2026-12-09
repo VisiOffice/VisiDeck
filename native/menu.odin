@@ -1466,6 +1466,10 @@ toolbar_body_height :: proc(w: ^Window) -> f32 {
 		w.chrome.toolbar_rows = 0
 		return 0
 	}
+	if w.layout == .Ribbon {
+		w.chrome.toolbar_rows = 1
+		return ribbon_body_height(w)
+	}
 	// Reset appearance dropdown/picker tables once before measuring.
 	w.appearance.dropdowns, w.appearance.pickers = {}, {}
 	items: [24]Toolbar_Item
@@ -1534,6 +1538,11 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	chrome_add_graphic(w, {id = w.chrome.toolbar_border_id, fill = t.border})
 	out[n] = {info = {id = w.chrome.toolbar_border_id}, kind = .Rectangle, bounds = {bar.x, bar.y + bar.height - 1, bar.width, 1}}
 	n += 1
+	if w.layout == .Ribbon {
+		n += ribbon_body_elements(w, out[n:], bar)
+		n += ribbon_popover_elements(w, out[n:])
+		return n
+	}
 
 	items: [24]Toolbar_Item
 	gap := f32(4)

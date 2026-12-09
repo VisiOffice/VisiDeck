@@ -191,6 +191,7 @@ is_chrome_control :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	}
 	if find_is_bar_control(w, id) { return true }
 	if _, is_tab := ribbon_is_tab(w, id); is_tab { return true }
+	if ribbon_is_control(w, id) { return true }
 	return false
 }
 

@@ -39,7 +39,9 @@ Canvas_Storage :: struct {
 	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Canvas_Element,
 	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
-	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS]sdlhost.Image_Source,
+	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS + RIBBON_IMAGES]sdlhost.Image_Source,
+	// Decoded ribbon icons, kept across frames.
+	ribbon_icons:  Ribbon_Icon_Store,
 	zones:         [5 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
 }
 

@@ -104,13 +104,14 @@ test_switching_to_the_ribbon_is_live_kept_and_leaves_the_deck_alone :: proc(t: ^
 	testing.expect(t, toolbar_test_checked(w, .Toolbar_Ribbon) && !toolbar_test_checked(w, .Toolbar_Compact))
 	testing.expect(t, command_available(w, .Collapse_Ribbon))
 
-	// The ribbon adds its tab row over the same commands.
-	testing.expect_value(t, toolbar_required_height(w), compact_h + ribbon_tab_row_height(w))
+	// The ribbon is its tab row over the groups of the current tab.
+	testing.expect_value(t, toolbar_required_height(w), ribbon_tab_row_height(w) + ribbon_body_height(w))
+	testing.expect(t, compact_h > 0)
 	tab, has_tab := toolbar_test_role(t, w, RIBBON_TAB_ROLES[.Home])
 	testing.expect(t, has_tab)
 	testing.expect_value(t, tab.text, "Home")
-	undo_el, has_undo := toolbar_test_role(t, w, "toolbar.undo")
-	testing.expect(t, has_undo, "the ribbon shows the toolbar's commands")
+	undo_el, has_undo := toolbar_test_role(t, w, ribbon_role(.Undo))
+	testing.expect(t, has_undo, "Home shows Undo")
 	testing.expect(t, undo_el.bounds.y >= tab.bounds.y + tab.bounds.height, "commands sit below the tabs")
 
 	// The deck, its undo history and the selection are untouched.
@@ -161,7 +162,7 @@ test_collapsed_ribbon_shows_tabs_and_peeks_at_a_tab :: proc(t: ^testing.T) {
 	testing.expect(t, tabs_h < full_h)
 	_, has_tab := toolbar_test_role(t, w, RIBBON_TAB_ROLES[.Home])
 	testing.expect(t, has_tab)
-	_, has_undo := toolbar_test_role(t, w, "toolbar.undo")
+	_, has_undo := toolbar_test_role(t, w, ribbon_role(.Undo))
 	testing.expect(t, !has_undo)
 	saved, err := os.read_entire_file(path, context.allocator)
 	testing.expect(t, err == nil)
@@ -173,7 +174,7 @@ test_collapsed_ribbon_shows_tabs_and_peeks_at_a_tab :: proc(t: ^testing.T) {
 	testing.expect(t, window_action(w, home, .Activate))
 	testing.expect(t, w.ribbon.peek)
 	testing.expect_value(t, toolbar_required_height(w), full_h)
-	_, has_undo = toolbar_test_role(t, w, "toolbar.undo")
+	_, has_undo = toolbar_test_role(t, w, ribbon_role(.Undo))
 	testing.expect(t, has_undo)
 	_ = window_action(w, command_id(w, .Toggle_Notes)^, .Activate)
 	testing.expect(t, !w.ribbon.peek)

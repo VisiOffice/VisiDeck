@@ -8,8 +8,7 @@
 // collapses the ribbon to its tab row; clicking a tab then shows its
 // commands until one is used or the tab is clicked again.
 //
-// The ribbon has one tab, Home, holding the toolbar's commands. Its tabs
-// and groups (Home, Insert, Design, Slide Show, View) come with #68.
+// The ribbon's tabs and groups are in ribbon.odin.
 package main
 
 import "core:math"
@@ -34,14 +33,26 @@ RIBBON_COLLAPSED_WORD :: "collapsed"
 
 Ribbon_Tab :: enum u8 {
 	Home,
+	Insert,
+	Design,
+	Slide_Show,
+	View,
 }
 
 RIBBON_TAB_LABELS :: [Ribbon_Tab]string {
-	.Home = "Home",
+	.Home       = "Home",
+	.Insert     = "Insert",
+	.Design     = "Design",
+	.Slide_Show = "Slide Show",
+	.View       = "View",
 }
 
 RIBBON_TAB_ROLES :: [Ribbon_Tab]string {
-	.Home = "ribbon.tab.home",
+	.Home       = "ribbon.tab.home",
+	.Insert     = "ribbon.tab.insert",
+	.Design     = "ribbon.tab.design",
+	.Slide_Show = "ribbon.tab.slide_show",
+	.View       = "ribbon.tab.view",
 }
 
 ROLE_TOOLBAR_LAYOUT_MENU :: "view.toolbar_layout"
@@ -141,6 +152,7 @@ toolbar_layout_choose :: proc(w: ^Window, layout: Toolbar_Layout) -> bool {
 	if w.layout == layout { return false }
 	w.layout = layout
 	w.ribbon.peek = false
+	ribbon_close_popover(w)
 	w.chrome.layout_menu_open = false
 	toolbar_layout_save(w)
 	return true
@@ -150,6 +162,7 @@ ribbon_set_collapsed :: proc(w: ^Window, collapsed: bool) -> bool {
 	if w.ribbon.collapsed == collapsed { return false }
 	w.ribbon.collapsed = collapsed
 	w.ribbon.peek = false
+	ribbon_close_popover(w)
 	if collapsed { w.chrome.layout_menu_open = false }
 	toolbar_layout_save(w)
 	return true
@@ -195,6 +208,7 @@ ribbon_tab_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, ha
 	if w.ribbon.collapsed {
 		w.ribbon.peek = !(w.ribbon.peek && w.ribbon.tab == tab)
 	}
+	if w.ribbon.tab != tab { ribbon_close_popover(w) }
 	w.ribbon.tab = tab
 	return true, true
 }
@@ -204,6 +218,7 @@ ribbon_tab_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, ha
 ribbon_end_peek :: proc(w: ^Window, id: dagda.Object_Id) {
 	if !w.ribbon.peek { return }
 	if _, is_tab := ribbon_is_tab(w, id); is_tab { return }
+	if ribbon_is_control(w, id) || ribbon_owns(w, id) { return }
 	w.ribbon.peek = false
 }
 

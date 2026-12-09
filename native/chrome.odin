@@ -32,10 +32,10 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT
-CHROME_LABELS_CAP :: 200
-CHROME_BUTTONS_CAP :: 72 + deck.MAX_LAYERS
-CHROME_A11Y_CAP :: 112
+CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT
+CHROME_LABELS_CAP :: 200 + RIBBON_LABELS
+CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 72 + deck.MAX_LAYERS
+CHROME_A11Y_CAP :: 112 + RIBBON_A11Y
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -127,7 +127,7 @@ Chrome_State :: struct {
 	scope_ids:         [4]dagda.Object_Id,
 	scope_members:     [4][20]dagda.Object_Id,
 	dialog_members:    []dagda.Object_Id,
-	scopes:            [8]dagda.Focus_Scope,
+	scopes:            [RIBBON_SCOPE_BASE + RIBBON_SCOPES]dagda.Focus_Scope,
 	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
@@ -869,6 +869,10 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	}
 
 	changed := next_thumb != c.hovered_thumb
+	// A ribbon button draws its own hover beneath it.
+	if target != c.hovered_id && w.layout == .Ribbon && (ribbon_is_control(w, target) || ribbon_is_control(w, c.hovered_id)) {
+		changed = true
+	}
 	c.hovered_id = target
 	c.hovered_thumb = next_thumb
 	if changed && w.file.handle.id != 0 {
