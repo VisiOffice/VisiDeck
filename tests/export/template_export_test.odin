@@ -1,6 +1,8 @@
 package export_test
 
+import "core:archive/zip"
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import deck "../../deck"
 import exporter "../../export"
@@ -245,3 +247,121 @@ daylight_round_trip :: proc(t: ^testing.T) { round_trip(t, "daylight", DAYLIGHT)
 
 @(test)
 duo_round_trip :: proc(t: ^testing.T) { round_trip(t, "duo", DUO) }
+
+// part is the text of one part of a package.
+@(private = "file")
+part :: proc(t: ^testing.T, pkg: []u8, name: string) -> string {
+	z: zip.Reader
+	if !testing.expect(t, zip.open(&z, pkg) == nil, "package opens") { return "" }
+	defer zip.close(&z)
+	entry, e := zip.find(&z, name)
+	if !testing.expectf(t, e == nil, "%s is in the package", name) { return "" }
+	data := make([dynamic]u8, context.temp_allocator)
+	if !testing.expect(t, zip.extract(&z, entry.handle, &data) == nil, "part reads") { return "" }
+	return string(data[:])
+}
+
+// The sp of a slide's title placeholder.
+@(private = "file")
+title_sp :: proc(xml_text: string) -> string {
+	at := strings.index(xml_text, `<p:ph type="title"/>`)
+	if at < 0 { return "" }
+	start := strings.last_index(xml_text[:at], "<p:sp>")
+	end := strings.index(xml_text[at:], "</p:sp>")
+	return xml_text[start:at + end]
+}
+
+// A placeholder the slide inherits is written with no place and an empty
+// list style; one moved or restyled keeps its own place and run.
+@(test)
+inherited_placeholders_carry_no_overrides :: proc(t: ^testing.T) {
+	d: deck.Deck
+	defer deck.destroy(&d)
+	if !testing.expect(t, exporter.import_pptx(&d, MIDNIGHT), "imports") { return }
+	s3 := deck.slide_by_id(&d, d.order[2])
+	title := &s3.placeholders[deck.TITLE_SLOT]
+	testing.expect_value(t, title.has_rect, false)
+	title.has_rect, title.field.rect = true, {609_600, 457_200, 7_315_200, 1_143_000}
+	restyled := deck.Character{bits = deck.ITALIC, bits_mask = deck.ITALIC | deck.BOLD, ink = deck.ink_value({0x11, 0x22, 0x33, 255})}
+	testing.expect(t, deck.add_character(&title.field.format, 0, 3, restyled), "restyled")
+	data, err := exporter.export_pptx_bytes(&d)
+	defer delete(data)
+	if !testing.expect_value(t, err, exporter.Error.None) { return }
+	inherited := title_sp(part(t, data, "ppt/slides/slide2.xml"))
+	testing.expect(t, strings.contains(inherited, `<p:spPr/>`), "an inherited title has no place of its own")
+	testing.expect(t, strings.contains(inherited, `<a:lstStyle/>`), "nor a list style")
+	testing.expect(t, !strings.contains(inherited, `sz=`), "nor a size")
+	moved := title_sp(part(t, data, "ppt/slides/slide3.xml"))
+	testing.expect(t, strings.contains(moved, `<a:off x="609600" y="457200"/><a:ext cx="7315200" cy="1143000"/>`), "a moved title keeps its place")
+	testing.expect(t, strings.contains(moved, `<a:rPr lang="en-US" b="0" i="1"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:rPr>`), "and its run its style, bold turned off")
+	// Slide 4's title has its own place in the template, kept.
+	testing.expect(t, strings.contains(title_sp(part(t, data, "ppt/slides/slide4.xml")), `<a:off x="1066800" y="304800"/>`), "an own place is kept")
+	// Each slide names its own layout.
+	testing.expect(t, strings.contains(part(t, data, "ppt/slides/_rels/slide1.xml.rels"), `Target="../slideLayouts/slideLayout1.xml"`), "slide 1 on Title Slide")
+	testing.expect(t, strings.contains(part(t, data, "ppt/slides/_rels/slide3.xml.rels"), `Target="../slideLayouts/slideLayout3.xml"`), "slide 3 on Section Header")
+	back: deck.Deck
+	defer deck.destroy(&back)
+	if !testing.expect(t, exporter.import_pptx(&back, data), "imports again") { return }
+	p := &deck.slide_by_id(&back, back.order[2]).placeholders[deck.TITLE_SLOT]
+	testing.expect_value(t, p.has_rect, true)
+	testing.expect_value(t, p.field.rect, deck.Box_Rect{609_600, 457_200, 7_315_200, 1_143_000})
+	testing.expect_value(t, deck.character_at(p.field.format, 0), restyled)
+}
+
+// Hidden slides and headers and footers keep working with a template.
+@(test)
+template_hidden_slides_and_footers :: proc(t: ^testing.T) {
+	d: deck.Deck
+	defer deck.destroy(&d)
+	if !testing.expect(t, exporter.import_pptx(&d, DAYLIGHT), "imports") { return }
+	testing.expect(t, deck.set_slide_hidden(&d, d.order[2], true, {}).changed, "hidden")
+	hf := deck.Header_Footer{flags = deck.FOOTER_SHOW_FOOTER | deck.FOOTER_SHOW_SLIDE_NUMBER | deck.FOOTER_SHOW_DATE | deck.FOOTER_DATE_AUTO, date_format = .Long, footer_text = transmute([]u8)string("Board pack")}
+	testing.expect(t, deck.apply_header_footer_to_all(&d, d.order[0], hf, {}).err == .None, "footers on")
+	data, err := exporter.export_pptx_bytes(&d, today = {2026, 12, 9})
+	defer delete(data)
+	if !testing.expect_value(t, err, exporter.Error.None) { return }
+	testing.expect(t, strings.contains(part(t, data, "ppt/slides/slide3.xml"), `show="0"`), "slide 3 hidden")
+	master := part(t, data, "ppt/slideMasters/slideMaster1.xml")
+	testing.expect(t, strings.contains(master, `<p:hf hdr="0">`), "the master says which items show")
+	testing.expect(t, strings.contains(master, `Board pack`), "and holds the footer")
+	testing.expect(t, strings.contains(part(t, data, "ppt/slides/slide2.xml"), `type="slidenum"><a:rPr lang="en-US" sz=`), "slide numbers are fields")
+	back: deck.Deck
+	defer deck.destroy(&back)
+	if !testing.expect(t, exporter.import_pptx(&back, data), "imports again") { return }
+	for i in 0 ..< d.count {
+		a, b := deck.slide_by_id(&d, d.order[i]), deck.slide_by_id(&back, back.order[i])
+		testing.expect_value(t, b.hidden, a.hidden)
+		testing.expect_value(t, deck.resolve_header_footer(&back, b), deck.resolve_header_footer(&d, a))
+	}
+}
+
+// A new deck is on the built-in template, whatever its theme; once its
+// master is edited it is its own, and every layout is written.
+@(test)
+edited_builtin_template_exports_its_layouts :: proc(t: ^testing.T) {
+	d: deck.Deck
+	defer deck.destroy(&d)
+	if !testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None) { return }
+	testing.expect(t, exporter.pptx_template_is_builtin(&d), "a new deck")
+	testing.expect(t, deck.set_theme(&d, .Ocean, {}).err == .None, "themed")
+	testing.expect(t, exporter.pptx_template_is_builtin(&d), "a new deck in another theme")
+	layouts := len(d.masters[0].layouts)
+	_, res := deck.add_layout(&d, u64(d.masters[0].id), "Agenda", {})
+	if !testing.expect_value(t, res.err, deck.Error.None) { return }
+	testing.expect(t, !exporter.pptx_template_is_builtin(&d), "an edited master is the deck's own")
+	data, err := exporter.export_pptx_bytes(&d)
+	defer delete(data)
+	if !testing.expect_value(t, err, exporter.Error.None) { return }
+	testing.expect_value(t, strings.count(part(t, data, "ppt/slideMasters/slideMaster1.xml"), "<p:sldLayoutId "), layouts + 1)
+	testing.expect(t, strings.contains(part(t, data, fmt.tprintf("ppt/slideLayouts/slideLayout%d.xml", layouts + 1)), `<p:cSld name="Agenda">`), "the new layout")
+	testing.expect(t, strings.contains(part(t, data, "ppt/theme/theme1.xml"), `name="Ocean"`), "the theme is the master's")
+	back: deck.Deck
+	defer deck.destroy(&back)
+	report: exporter.Import_Report
+	if !testing.expect(t, exporter.import_pptx_report(&back, data, &report), "imports again") { return }
+	testing.expect(t, report.template, "as a template")
+	s := Same{t = t, a = &d, b = &back, ok = true}
+	same_slides(&s)
+	testing.expect_value(t, len(back.masters[0].layouts), layouts + 1)
+	testing.expect_value(t, back.masters[0].colors, d.masters[0].colors)
+}
