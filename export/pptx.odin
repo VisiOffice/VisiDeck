@@ -740,6 +740,27 @@ write_latin :: proc(b:^strings.Builder,name:string) {
 	strings.write_string(b,`"/>`)
 }
 
+// pptx_autonum_type is the DrawingML buAutoNum scheme of a numbering.
+pptx_autonum_type :: proc(kind: deck.Bullet_Kind) -> string {
+	#partial switch kind {
+	case .Alpha_Lower: return "alphaLcPeriod"
+	case .Alpha_Upper: return "alphaUcPeriod"
+	case .Roman_Lower: return "romanLcPeriod"
+	case .Roman_Upper: return "romanUcPeriod"
+	}
+	return "arabicPeriod"
+}
+
+// pptx_anchor_body_pr writes a bodyPr with attrs and the anchor an object
+// sets itself; an inherited one is left to the layout.
+@(private)
+pptx_anchor_body_pr :: proc(b: ^strings.Builder, valign: deck.Text_V_Align, attrs := "") {
+	anchors := [deck.Text_V_Align]string{.Inherit = "", .Top = "t", .Middle = "ctr", .Bottom = "b"}
+	fmt.sbprintf(b, `<a:bodyPr%s`, attrs)
+	if anchors[valign] != "" { fmt.sbprintf(b, ` anchor="%s"`, anchors[valign]) }
+	strings.write_string(b, `/>`)
+}
+
 // write_field_paragraphs writes a field's text with its look (size, colour
 // and font) as the list style its runs inherit. With exact, each run is
 // written with everything it sets, including what it turns off, and font
@@ -765,10 +786,14 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 		aligns := [dagda.Label_H_Align]string{.Left="l",.Center="ctr",.Right="r"}
 		fmt.sbprintf(b,`<a:p><a:pPr algn="%s"`,aligns[align])
 		at := start
-		level,prefix,bullet := bullet_prefix(text[start:end])
+		level,prefix,_,bullet := deck.paragraph_list_item(field.format,paragraph,text[start:end])
 		if bullets && bullet {
 			level = min(level,8)
-			fmt.sbprintf(b,` lvl="%d" marL="%d" indent="%d"><a:buChar char="•"/></a:pPr>`,level,PPTX_BULLET_BASE_MARL+i64(level)*PPTX_BULLET_STEP_MARL,PPTX_BULLET_INDENT)
+			fmt.sbprintf(b,` lvl="%d" marL="%d" indent="%d">`,level,PPTX_BULLET_BASE_MARL+i64(level)*PPTX_BULLET_STEP_MARL,PPTX_BULLET_INDENT)
+			// A numbered item's number is PowerPoint's to count.
+			ps := deck.paragraph_style_at(field.format,paragraph)
+			if deck.is_numbered(ps) { fmt.sbprintf(b,`<a:buAutoNum type="%s"/></a:pPr>`,pptx_autonum_type(ps.bullet_kind)) }
+			else { strings.write_string(b,`<a:buChar char="•"/></a:pPr>`) }
 			at+=prefix
 		} else if bullets {
 			strings.write_string(b,` marL="0" indent="0"><a:buNone/></a:pPr>`)
@@ -796,6 +821,11 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 				strings.write_string(b,"<a:solidFill>")
 				write_srgb_clr(b,deck.ink_color(style.ink,color))
 				strings.write_string(b,"</a:solidFill>")
+			}
+			if style.highlight!=0 {
+				strings.write_string(b,"<a:highlight>")
+				write_srgb_clr(b,deck.ink_color(style.highlight,{}))
+				strings.write_string(b,"</a:highlight>")
 			}
 			write_latin(b,deck.font_name(fonts,style.family))
 			strings.write_string(b,"</a:rPr><a:t>")
@@ -896,13 +926,15 @@ build_slide_xml :: proc(
 		case deck.title_field(slide).info.id:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.title_ph(slide).locked))
 			write_xfrm(b, placement.title)
-			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+			strings.write_string(b, `</p:spPr><p:txBody>`)
+			pptx_anchor_body_pr(b, deck.title_ph(slide).body_props.valign)
 			write_field_paragraphs(b, deck.title_field(slide), 3600, colors.title,fonts)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case deck.body_field(slide).info.id:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.body_ph(slide).locked))
 			write_xfrm(b, placement.body)
-			strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+			strings.write_string(b, `</p:spPr><p:txBody>`)
+			pptx_anchor_body_pr(b, deck.body_ph(slide).body_props.valign)
 			write_field_paragraphs(b, deck.body_field(slide), 2200, colors.body,fonts,true)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case:
@@ -914,7 +946,8 @@ build_slide_xml :: proc(
 					4+len(shapes)+at, shape_names[ph.kind], 4+len(shapes)+at-1, lock_attrs(ph.locked), type_names[ph.kind], ph.index)
 				r := t.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
-				strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/>`)
+				strings.write_string(b, `</p:spPr><p:txBody>`)
+				pptx_anchor_body_pr(b, ph.body_props.valign)
 				write_field_paragraphs(b, t.field, int(t.default_size), colors.body, fonts, ph.kind != .Title)
 				strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 			} else if box := deck.text_box(slide, id); box != nil {
@@ -925,7 +958,8 @@ build_slide_xml :: proc(
 				}
 				r := box.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
-				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"/>`)
+				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody>`)
+				pptx_anchor_body_pr(b, box.body_props.valign, ` lIns="0" tIns="0" rIns="0" bIns="0"`)
 				write_field_paragraphs(b, &box.field, int(box.default_size != 0 ? box.default_size : 2200), colors.body,fonts)
 				strings.write_string(b,`</p:txBody></p:sp>`)
 			} else {

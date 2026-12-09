@@ -645,14 +645,28 @@ write_slide_placeholder :: proc(b: ^strings.Builder, d: ^deck.Deck, s: ^deck.Sli
 		for end < len(text) && text[end] != '\n' && text[end] != '\r' { end += 1 }
 		own := deck.paragraph_style_at(field.format, paragraph)
 		level, prefix, bullet := 0, 0, false
-		if bullets { level, prefix, bullet = bullet_prefix(text[start:end]) }
+		if bullets { level, prefix, _, bullet = deck.list_item(text[start:end], deck.is_numbered(own)) }
 		level = min(level, deck.MAX_TEXT_LEVELS - 1)
 		inherited := deck.resolve_paragraph_style(d, s, u8(level), {}, is_placeholder = true, ph_kind = ph.kind, ph_index = ph.index)
 		shows := inherited.bullet_kind != .None
 		ps := deck.Paragraph_Style{mask = own.mask & (deck.PARA_ALIGN | deck.PARA_LINE_SPACING | deck.PARA_SPACE)}
 		ps.align, ps.line_spacing, ps.space_before, ps.space_after = own.align, own.line_spacing, own.space_before, own.space_after
 		extra := bullet && level > 0 ? fmt.tprintf(` lvl="%d"`, level) : ""
-		if bullet && !shows {
+		numbered := bullet && deck.is_numbered(own)
+		if numbered {
+			// The number is PowerPoint's to count; the text keeps only the item.
+			ps.mask |= deck.PARA_BULLET
+			ps.bullet_kind = own.bullet_kind
+			if !shows {
+				ps.mask |= deck.PARA_MARGIN_LEFT | deck.PARA_INDENT
+				ps.margin_left = i32(PPTX_BULLET_BASE_MARL + i64(level) * PPTX_BULLET_STEP_MARL)
+				ps.indent = i32(PPTX_BULLET_INDENT)
+			}
+		} else if bullet && shows && inherited.bullet_kind != .Char {
+			// A bullet where its style numbers.
+			ps.mask |= deck.PARA_BULLET
+			ps.bullet_kind, ps.bullet_char = .Char, '•'
+		} else if bullet && !shows {
 			// A bullet its style does not have.
 			ps.mask |= deck.PARA_BULLET | deck.PARA_MARGIN_LEFT | deck.PARA_INDENT
 			ps.bullet_kind, ps.bullet_char = .Char, '•'

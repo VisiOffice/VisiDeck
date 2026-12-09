@@ -324,6 +324,7 @@ Body_Line :: struct {
 	level:     int,
 	is_bullet: bool,
 	text:      string,
+	marker:    string, // drawn before a list item's first line: "• " or its number
 }
 
 // wrap_at_grapheme matches native/bullets.odin's bullet_wrap_at: prefer the
@@ -359,19 +360,22 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 		return
 	}
 	space := max(f32(1), measure_rune_pt(fonts, ' ', font_pt))
-	marker := measure_text_pt(fonts, "• ", font_pt)
-	hanging := max(1, int(math.round(marker / space)))
 	plain_lines := make([dynamic]string, 0, 8, out.allocator)
 	defer delete(plain_lines)
 
-	start := 0
+	start, paragraph := 0, 0
 	for start < len(source) {
 		end := start
 		for end < len(source) && source[end] != '\n' && source[end] != '\r' {
 			end += 1
 		}
 		line := source[start:end]
-		if level, at, is_bullet := bullet_prefix(line); is_bullet {
+		// A numbered item draws its number where a bullet draws "• ".
+		level, at, marker_text, is_bullet := deck.list_item(line, false)
+		if field != nil { level, at, marker_text, is_bullet = deck.paragraph_list_item(field.format, paragraph, line) }
+		if is_bullet {
+			marker := measure_text_pt(fonts, marker_text, font_pt)
+			hanging := max(1, int(math.round(marker / space)))
 			indent := min(2 * level, max(0, int((max_w - marker - font_pt) / space)))
 			available := max_w - f32(indent) * space
 			remaining := line[at:]
@@ -382,6 +386,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 					level     = level,
 					is_bullet = true,
 					text      = "",
+					marker    = marker_text,
 				})
 			} else {
 				first := true
@@ -395,6 +400,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 						level     = level,
 						is_bullet = first,
 						text      = remaining[:cut],
+						marker    = first ? marker_text : "",
 					})
 					remaining = strings.trim_left(remaining[cut:], " ")
 					if first {
@@ -419,6 +425,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 			if source[end] == '\r' && start < len(source) && source[start] == '\n' {
 				start += 1
 			}
+			paragraph += 1
 		}
 	}
 }
@@ -432,6 +439,7 @@ layout_body :: proc(
 	max_w := CONTENT_WIDTH,
 	font_pt := BODY_FONT_PT,
 	allocator := context.allocator,
+	field: ^deck.Field = nil, // the field text is from, for its numbered items
 ) -> (lines: []Body_Line, space_pt: f32, err: Error) {
 	fonts, font_err := resolve_fonts(opts, allocator)
 	if font_err != .None {
@@ -446,7 +454,7 @@ layout_body :: proc(
 	}
 	space_pt = max(f32(1), measure_rune_pt(fonts[:], ' ', font_pt))
 	out := make([dynamic]Body_Line, 0, 16, allocator)
-	layout_body_lines(fonts[:], text, font_pt, max_w, &out)
+	layout_body_lines(fonts[:], text, font_pt, max_w, &out, field)
 	return out[:], space_pt, .None
 }
 
@@ -773,6 +781,11 @@ emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Act
 		points:=c.size==0 ? pt : f32(c.size)/100
 		ink:=deck.ink_color(c.ink,color)
 		w := measure_text_pt(fonts,part,points,c.family)
+		if c.highlight!=0 {
+			// The highlight fills the run's line box behind its glyphs.
+			hl:=deck.ink_color(c.highlight,{})
+			fmt.sbprintf(b,"q %.5f %.5f %.5f rg %.3f %.3f %.3f %.3f re f Q\n",f32(hl.r)/255,f32(hl.g)/255,f32(hl.b)/255,pen,y-points*0.25,w,points*1.2)
+		}
 		fmt.sbprintf(b,"q %.4f %.4f %.4f RG\n",f32(ink.r)/255,f32(ink.g)/255,f32(ink.b)/255)
 		write_pdf_color(b,ink)
 		emit_text_line(b,fonts,active,part,pen,y,points,bits=bits,family=c.family)
@@ -1125,6 +1138,18 @@ emit_pdf_art_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builde
 	}
 }
 
+// pdf_valign_offset is how far below its box's top a text block of the
+// given height starts, for the object's vertical alignment.
+@(private = "file")
+pdf_valign_offset :: proc(d: ^deck.Deck, slide: ^deck.Slide, id: dagda.Object_Id, box_height, block: f32) -> f32 {
+	valign, _ := deck.text_valign(d, slide, id)
+	#partial switch valign {
+	case .Middle: return max(0, (box_height - block) * 0.5)
+	case .Bottom: return max(0, box_height - block)
+	}
+	return 0
+}
+
 @(private = "file")
 write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
 	fmt.sbprintf(cb, "%.5f %.5f %.5f rg\n", f32(color.r)/255, f32(color.g)/255, f32(color.b)/255)
@@ -1221,7 +1246,9 @@ emit_slide_stream :: proc(
 		case deck.title_field(slide).info.id:
 
 		// Title text.
-			y := PAGE_HEIGHT - title_box.y - title_pt * primary_ascent_ratio
+			block: f32
+			for line in title_lines^ { block += title_line_pt * line_points(deck.title_field(slide), line, title_pt) / title_pt }
+			y := PAGE_HEIGHT - title_box.y - title_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, title_box.height, block)
 			write_pdf_color(cb, title_look.color)
 			for line in title_lines^ {
 				if y < PAGE_HEIGHT - title_box.y - title_box.height {
@@ -1238,14 +1265,16 @@ emit_slide_stream :: proc(
 
 		case deck.body_field(slide).info.id:
 			// Body text.
-			body_y := PAGE_HEIGHT - body_box.y - body_pt * primary_ascent_ratio
+			block: f32
+			for line in body_lines^ { block += body_line_pt * line_points(deck.body_field(slide), line.text, body_pt) / body_pt }
+			body_y := PAGE_HEIGHT - body_box.y - body_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, body_box.height, block)
 			write_pdf_color(cb, body_look.color)
 			for line in body_lines^ {
 				if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
 					break
 				}
 				if line.is_bullet {
-					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,body_pt)-body_pt)*primary_ascent_ratio, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = "• ")
+					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,body_pt)-body_pt)*primary_ascent_ratio, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = line.marker)
 				} else if len(line.text) > 0 {
 					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,body_pt)-body_pt)*primary_ascent_ratio, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color)
 				}
@@ -1261,7 +1290,9 @@ emit_slide_stream :: proc(
 				write_pdf_color(cb, look.color)
 				lines: [dynamic]string
 				wrap_text(fonts, string(t.field.text), size, r.width, &lines,t.field)
-				top := PAGE_HEIGHT-r.y
+				block: f32
+				for line in lines { block += line_points(t.field, line, size) * 1.2 }
+				top := PAGE_HEIGHT-r.y-pdf_valign_offset(d, slide, id, r.height, block)
 				for line in lines {
 					height:=line_points(t.field,line,size)
 					y:=top-height*primary_ascent_ratio
