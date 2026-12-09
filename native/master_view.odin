@@ -404,7 +404,9 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
 				end           = {f32((sh.line_ends >> 2) & 1), f32((sh.line_ends >> 3) & 1)},
 			}
-			if sh.kind == .Picture {
+			if sh.kind == .Line {
+				bounds = line_bounds(bounds, g.stroke_width)
+			} else if sh.kind == .Picture {
 				pic := deck.picture_by_hash(d, sh.image)
 				if pic == nil || w.shapes.picture_views == nil { continue }
 				full := rect

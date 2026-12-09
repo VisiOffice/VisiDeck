@@ -6197,6 +6197,65 @@ def check_shape_text(binary: Path, client: Path, sock: Path, capture: Path, tmp:
     print("[shape text] type into an ellipse, Escape, move with its text, undo, Enter, driver edits passed")
 
 
+def check_level_line(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """A level line, 1 EMU tall as the deck stores it, draws at its stroke
+    width on the slide, its rail thumbnail and in Present (dagda#320)."""
+    doc = tmp / "level-line.vdeck"
+    write_document(doc, [(1, 2, "")])
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, doc)
+
+    def ink(shot, role, index=0):
+        # The largest change from the empty slide along the line's middle,
+        # a few rows either side: a thumbnail's stroke is under a pixel.
+        b = agent.elements(role)[index]["bounds"]
+        best = 0
+        for fx in (0.3, 0.5, 0.7):
+            x = int(b["x"] + b["width"] * fx)
+            for dy in range(-2, 3):
+                y = int(b["y"] + b["height"] * 0.5) + dy
+                i = x * shot.bpp
+                got, was = shot.rows[y][i:i+3], empty[role].rows[y][i:i+3]
+                best = max(best, max(abs(a - c) for a, c in zip(got, was)))
+        return best
+
+    try:
+        click_command(w, agent, agent.one("slide.layout"))
+        click_command(w, agent, agent.one("layout.blank"))
+        w.settle()
+        empty = {}
+        empty[SLIDE_ROLE] = empty["thumbnail.background"] = w.screenshot("level-line-empty")
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
+        w.settle()
+        empty["present.slide"] = w.screenshot("level-line-empty-present")
+        w.key("escape")
+        w.settle()
+        click_command(w, agent, agent.one("insert.line"))
+        w.settle()
+        line = agent.one("shape.line")
+        code, edits = agent.call("edits", str(line["id"]))
+        assert code == 0, edits
+        code, reply = agent.call("commit", str(line["id"]), "set_rect", str(edits["revision"]),
+                                 "rect", "1219200", "3429000", "9753600", "1")
+        assert code == 0, reply
+        w.settle()
+        shot = w.screenshot("level-line")
+        assert ink(shot, SLIDE_ROLE) > 100, shot.path
+        assert ink(shot, "thumbnail.background") > 30, shot.path
+        line = agent.one("shape.line")
+        assert line["bounds"]["height"] == 0, line
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
+        w.settle()
+        shown = w.screenshot("level-line-present")
+        assert ink(shown, "present.slide") > 100, shown.path
+        w.key("escape")
+        w.settle()
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[level line] a 1 EMU tall line draws on the slide, its thumbnail and in Present")
+
+
 def check_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     doc = tmp / "shapes.vdeck"
     write_document(doc, [(1, 2, "Shapes")])
@@ -13316,6 +13375,7 @@ def main() -> int:
         check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_header_footer(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
+        check_level_line(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)

@@ -338,6 +338,9 @@ dimensions use decimal EMU. Rectangles also accept `set_corner_radius`.
 For a line, `set_line_points` takes four comma-separated EMU coordinates in
 start-x, start-y, end-x, end-y order. All edits support preview and stale-target
 checks. The native editor and Present draw the stored graphics through Dagda.
+A level or upright line is stored 1 EMU tall or wide; the editor, thumbnails,
+Present and PNG export hand Dagda a zero-height or zero-width box for it, which
+Dagda (v0.17 and later) draws at the line's stroke width.
 Press **Delete** or choose **Edit > Delete** to remove a selected shape.
 
 Rectangles and ellipses hold text; lines and pictures do not. Double-click a
@@ -1202,7 +1205,7 @@ a driver.
 - The editor's slide and the rail's thumbnails share 128 labels a frame for
   master and layout art text; past that, thumbnails leave the rest of it
   out (shapes and pictures still draw).
-- Dagda v0.16's text styles have no strikethrough, character spacing,
+- Dagda v0.17's text styles have no strikethrough, character spacing,
   justified alignment, line spacing or space before and after paragraphs,
   so VisiDeck offers none of them yet. Highlight uses one colour, yellow;
   an imported highlight keeps its own colour.

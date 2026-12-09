@@ -187,7 +187,7 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			} else if t.clip {
 				bounds = thumbnail_clip(bounds, sheet)
 			}
-			if sh.kind == .Line { bounds, g.start, g.end = art_line_bounds(bounds, g) }
+			if sh.kind == .Line { bounds = line_bounds(bounds, g.stroke_width) }
 			t.graphics[slot] = g
 			out[n] = {info = {id = id, role = t.art_role}, kind = kind, bounds = bounds}
 			n += 1
@@ -239,19 +239,16 @@ backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 	}
 }
 
-// art_line_bounds gives a level or upright line a box as wide as its
-// stroke, drawn through the middle: the host clips a line to its bounds,
-// and a horizontal line's bounds are no taller than a pixel's sliver.
-art_line_bounds :: proc(b: dagda.Rect, g: sdlhost.Graphic) -> (dagda.Rect, dagda.Point, dagda.Point) {
-	out, start, end := b, g.start, g.end
-	pad := max(g.stroke_width, 1)
-	if b.height < pad {
-		out.y, out.height = b.y + b.height / 2 - pad / 2, pad
-		start.y, end.y = 0.5, 0.5
-	}
-	if b.width < pad {
-		out.x, out.width = b.x + b.width / 2 - pad / 2, pad
-		start.x, end.x = 0.5, 0.5
-	}
-	return out, start, end
+// line_bounds lets the host draw a level or upright line. The deck keeps
+// every box at least 1 EMU tall and wide, so a level line's box is a sliver
+// of a pixel, and the host clips a line to its box: it would paint almost
+// nothing. An extent thinner than the stroke becomes exactly zero, through
+// the middle of the box, and since Dagda v0.17 (dagda#320) the host then
+// clips such a line to its stroke band instead.
+line_bounds :: proc(b: dagda.Rect, stroke_width: f32) -> dagda.Rect {
+	out := b
+	thin := max(stroke_width, 1)
+	if b.height < thin { out.y, out.height = b.y + b.height / 2, 0 }
+	if b.width < thin { out.x, out.width = b.x + b.width / 2, 0 }
+	return out
 }

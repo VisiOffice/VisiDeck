@@ -1179,7 +1179,9 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
 			end           = {f32((sh.line_ends >> 2) & 1), f32((sh.line_ends >> 3) & 1)},
 		}
-		if sh.kind == .Picture {
+		if sh.kind == .Line {
+			target.elements[n].bounds = line_bounds(bounds, g.stroke_width)
+		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(doc, sh.image)
 			visible := deck.visible_picture_rect(sh.rect)
 			bounds = deck.slide_bounds(visible, sheet)

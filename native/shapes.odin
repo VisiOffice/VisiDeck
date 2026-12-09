@@ -125,7 +125,9 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			if preview.property==.Fill { g.fill=preview.color }
 			if preview.property==.Outline { g.stroke=preview.color }
 		}
-		if sh.kind == .Picture {
+		if sh.kind == .Line {
+			out[i].bounds = line_bounds(bounds, g.stroke_width)
+		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
 			visible := deck.visible_picture_rect(rect)
 			bounds = deck.slide_bounds(visible, sheet)
