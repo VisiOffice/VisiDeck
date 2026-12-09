@@ -1,9 +1,10 @@
 // Headless CLI PowerPoint (.pptx) exporter for VisiDeck documents.
-// Usage: export-pptx <input.vdeck> <output.pptx>
+// Usage: export-pptx <input.vdeck or input.pptx> <output.pptx>
 package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import deck "../../deck"
 import exporter "../../export"
 
@@ -23,8 +24,14 @@ main :: proc() {
 	}
 	defer delete(raw)
 
+	// A PowerPoint file is imported, so its template can be exported again.
 	d: deck.Deck
-	if load_err := deck.load(&d, raw); load_err != .None {
+	if strings.has_suffix(input_path, ".pptx") {
+		if !exporter.import_pptx(&d, raw) {
+			fmt.eprintf("cannot import %s\n", input_path)
+			os.exit(1)
+		}
+	} else if load_err := deck.load(&d, raw); load_err != .None {
 		fmt.eprintf("cannot load %s: %v\n", input_path, load_err)
 		os.exit(1)
 	}

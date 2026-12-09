@@ -438,6 +438,132 @@ def check_shapes_and_pictures(cli: Path, tmp: Path) -> None:
     print("PASS  shapes-pptx (rect/roundRect/ellipse/line + PNG/JPEG media + LibreOffice PDF & ODP round-trip verified)")
 
 
+R_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+PKG_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+CT_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+TEMPLATES = FIXTURES / "templates"
+
+
+def rels_name(part: str) -> str:
+    folder, _, name = part.rpartition("/")
+    return f"{folder}/_rels/{name}.rels" if folder else f"_rels/{name}.rels"
+
+
+def resolve_target(part: str, target: str) -> str:
+    parts = part.split("/")[:-1]
+    for piece in target.split("/"):
+        if piece == "..":
+            parts.pop()
+        elif piece not in ("", "."):
+            parts.append(piece)
+    return "/".join(parts)
+
+
+def verify_package(pptx_path: Path) -> dict[str, dict[str, tuple[str, str]]]:
+    """Checks an OPC package: every part has a content type and every
+    override names a part; every relationship targets a part and its IDs
+    are unique; every r:id, r:embed and r:link names a relationship of its
+    part; master and layout IDs are unique and at least 2147483648; each
+    layout is listed by the master it names; each slide names one layout.
+    Returns each part's relationships (ID -> type, target)."""
+    with zipfile.ZipFile(pptx_path, "r") as zf:
+        names = set(zf.namelist())
+        types = ET.fromstring(zf.read("[Content_Types].xml"))
+        defaults = {d.get("Extension").lower() for d in types.iter(f"{CT_NS}Default")}
+        overrides = {o.get("PartName").lstrip("/") for o in types.iter(f"{CT_NS}Override")}
+        for o in overrides:
+            assert o in names, f"{pptx_path.name}: content type for missing part {o}"
+        for n in names:
+            assert n in overrides or n.rsplit(".", 1)[-1].lower() in defaults, f"{pptx_path.name}: {n} has no content type"
+        rels: dict[str, dict[str, tuple[str, str]]] = {}
+        for n in sorted(names):
+            if not n.endswith(".rels"):
+                continue
+            folder, _, file = n.rpartition("/")
+            source = (folder[: -len("_rels")] + file[: -len(".rels")]).lstrip("/")
+            table: dict[str, tuple[str, str]] = {}
+            for r in ET.fromstring(zf.read(n)).iter(f"{PKG_NS}Relationship"):
+                rid = r.get("Id")
+                assert rid not in table, f"{pptx_path.name}: {n} repeats {rid}"
+                target = resolve_target(source, r.get("Target")) if source else r.get("Target").lstrip("/")
+                if r.get("TargetMode") != "External":
+                    assert target in names, f"{pptx_path.name}: {n} {rid} targets missing {target}"
+                table[rid] = (r.get("Type").rsplit("/", 1)[-1], target)
+            rels[source] = table
+        for n in sorted(names):
+            if not n.endswith(".xml") or n == "[Content_Types].xml":
+                continue
+            own = rels.get(n, {})
+            for el in ET.fromstring(zf.read(n)).iter():
+                for key, value in el.attrib.items():
+                    if key in (f"{R_NS}id", f"{R_NS}embed", f"{R_NS}link"):
+                        assert value in own, f"{pptx_path.name}: {n} uses {value}, which its relationships lack"
+        ids: list[int] = []
+        pres = ET.fromstring(zf.read("ppt/presentation.xml"))
+        masters = [rels["ppt/presentation.xml"][m.get(f"{R_NS}id")][1] for m in pres.iter(f"{P_NS}sldMasterId")]
+        ids += [int(m.get("id")) for m in pres.iter(f"{P_NS}sldMasterId")]
+        listed: dict[str, str] = {}
+        for master in masters:
+            for l in ET.fromstring(zf.read(master)).iter(f"{P_NS}sldLayoutId"):
+                ids.append(int(l.get("id")))
+                kind, layout = rels[master][l.get(f"{R_NS}id")]
+                assert kind == "slideLayout", f"{pptx_path.name}: {master} lists a {kind} as a layout"
+                listed[layout] = master
+        assert all(i >= 2147483648 for i in ids), f"{pptx_path.name}: master or layout ID below 2147483648: {ids}"
+        assert len(set(ids)) == len(ids), f"{pptx_path.name}: master and layout IDs repeat: {ids}"
+        for n in names:
+            if n.startswith("ppt/slideLayouts/") and n.endswith(".xml"):
+                to = [t for k, t in rels[n].values() if k == "slideMaster"]
+                assert len(to) == 1 and listed.get(n) == to[0], f"{pptx_path.name}: {n} is not listed by its master"
+            if n.startswith("ppt/slides/") and n.endswith(".xml"):
+                to = [t for k, t in rels[n].values() if k == "slideLayout"]
+                assert len(to) == 1 and to[0] in listed, f"{pptx_path.name}: {n} does not name one layout"
+        return rels
+
+
+def slide_titles(pptx_path: Path) -> list[list[str]]:
+    """Each slide's title text, in presentation order."""
+    with zipfile.ZipFile(pptx_path, "r") as zf:
+        rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels")).iter(f"{PKG_NS}Relationship")}
+        pages = []
+        for s in ET.fromstring(zf.read("ppt/presentation.xml")).iter(f"{P_NS}sldId"):
+            slide = ET.fromstring(zf.read("ppt/" + rels[s.get(f"{R_NS}id")]))
+            titles = []
+            for sp in slide.iter(f"{P_NS}sp"):
+                ph = sp.find(f".//{P_NS}ph")
+                if ph is not None and ph.get("type") in ("title", "ctrTitle"):
+                    titles.append("".join(t.text or "" for t in sp.iter(f"{A_NS}t")))
+            pages.append([t for t in titles if t])
+        return pages
+
+
+def check_templates(cli: Path, tmp: Path) -> None:
+    """Each template imported and exported again keeps its masters and
+    layouts as parts of their own, in a valid package LibreOffice opens."""
+    for name, masters, layouts in (("daylight", 1, 5), ("duo", 2, 4), ("midnight", 1, 4)):
+        src = TEMPLATES / f"{name}.pptx"
+        out1 = tmp / f"{name}-exported.pptx"
+        out2 = tmp / f"{name}-exported-second.pptx"
+        run([str(cli), str(src), str(out1)])
+        run([str(cli), str(src), str(out2)])
+        assert out1.read_bytes() == out2.read_bytes(), f"{name}: export is not deterministic"
+        verify_zip_and_xml(out1, len(slide_titles(src)))
+        rels = verify_package(out1)
+        got_masters = [p for p in rels if p.startswith("ppt/slideMasters/")]
+        got_layouts = [p for p in rels if p.startswith("ppt/slideLayouts/")]
+        assert len(got_masters) == masters and len(got_layouts) == layouts, (name, got_masters, got_layouts)
+        verify_libreoffice_pdf(out1, tmp, slide_titles(src), f"{name}-template")
+        print(f"PASS  {name}-template ({masters} master(s), {layouts} layouts, package and LibreOffice verified)")
+    # The built-in template is written as before: one master, one layout.
+    src = FIXTURES / "six-slides-v2.vdeck"
+    out = tmp / "six-slides-builtin.pptx"
+    run([str(cli), str(src), str(out)])
+    rels = verify_package(out)
+    assert sum(p.startswith("ppt/slideMasters/") for p in rels) == 1 and sum(p.startswith("ppt/slideLayouts/") for p in rels) == 1, list(rels)
+    print("PASS  builtin-template (one generic master and layout)")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="visideck-pptx-test-") as td:
         tmp = Path(td)
@@ -449,6 +575,7 @@ def main() -> int:
         check_bullets_and_escaping(cli, tmp)
         check_speaker_notes(cli, tmp)
         check_shapes_and_pictures(cli, tmp)
+        check_templates(cli, tmp)
     return 0
 
 
