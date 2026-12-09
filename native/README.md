@@ -86,6 +86,37 @@ until it has checked and written its recovery copy.
   `showMasterSp="0"`. Import reads a slide's own `p:bg` (an sRGB or theme
   colour, or a picture) and `showMasterSp`. Masters and layouts themselves
   are not exported or imported yet, so their art does not reach PowerPoint.
+- Insert > Header & Footer… opens a dialog for the selected slide's date,
+  footer and slide number; **Date and Time…** and **Slide Number…** open
+  the same dialog with that item focused. The date updates by itself in
+  one of five formats (each button shows today's date in it) or is
+  **Fixed** text; the footer is text; **Don't show on title slide** keeps
+  all three off slides with a Title Slide layout. A small slide shows which
+  items are on. Nothing changes until **Apply** (this slide gets settings
+  of its own) or **Apply to All** (they become the deck's and every slide
+  follows them), each one undo step; **Cancel** or Escape closes it
+  changing nothing. Tab and Shift+Tab move through it and Space turns the
+  focused item on or off.
+- The resolved date, footer and slide number draw as labels in the
+  layout's (or master's) date, footer and slide-number placeholders,
+  aligned and sized as they say (left, centre and right in 12-point text
+  by default), beneath the slide's own content: in the editor (under the
+  clear slide surface, so clicks still reach the slide), the rail, Slide
+  Sorter, Present, Presenter View (current and next slide, and the audience
+  window), PNG export and PDF. Slide numbers count hidden slides. Drivers
+  see `slide.date`, `slide.footer` and `slide.number`
+  (`thumbnail.slide_*` and `present.slide_*` likewise). A deck with no
+  header or footer settings draws, saves and exports exactly what it did
+  before. An agent uses the slide's advertised `set_header_footer`
+  (`inherit`, or items such as `date=auto:long;footer=on:Text;number=on;title=hide`)
+  and `apply_header_footer_to_all` edits.
+- PPTX export of a deck with header or footer settings writes `dt`, `ftr`
+  and `sldNum` placeholders on each slide that shows them, the slide number
+  as an `a:fld type="slidenum"` and an updating date as a `datetime` field;
+  the master gets the deck's own settings in its placeholders and `p:hf`,
+  with "Don't show on title slide" in a VisiDeck extension. Import reads
+  them back, giving a slide settings of its own only where it differs from
+  the master's, so a VisiDeck round trip gives the same file.
 - Slide > Delete Slide removes the selection. The next slide is selected,
   or the previous slide at the end. Ctrl+Z restores and selects the deleted
   slide. Delete Slide (and slide Cut) are disabled on the last remaining slide.
@@ -351,6 +382,9 @@ anything to undo.
 | Slide | Hide Slide (checked while hidden) | `slide.hide` | editing, no modal prompt or file dialog |
 | Design | Format Background… | `design.format_background` | in Normal View, editing, no modal prompt or file dialog |
 | Insert | Symbol… | `insert.symbol` | a text field (title, body, text box or speaker notes) has caret focus |
+| Insert | Header & Footer… | `insert.header_footer` | in Normal View, a slide selected, no modal prompt or file dialog |
+| Insert | Date and Time… | `insert.date_time` | as Header & Footer… |
+| Insert | Slide Number… | `insert.slide_number` | as Header & Footer… |
 
 Save, Undo, Add Slide and Present are also on the toolbar. Present mode hides the editor menus.
 
