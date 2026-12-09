@@ -6651,6 +6651,239 @@ def check_export_pptx(binary: Path, client: Path, sock: Path, capture_dir: Path,
     print("[export pptx] shared chooser, disabled in Present, error status, and valid PPTX with bullet levels passed")
 
 
+MASTER_ART = Path(__file__).resolve().parent.parent / "fixtures" / "master-art-v10.vdeck"
+ART_GREEN = (20, 160, 40)
+ART_RED = (200, 10, 10)
+TILE_MAGENTA = (226, 52, 131)
+
+
+def rgb_at_fraction(img: "Image", bounds: dict, fx: float, fy: float) -> tuple[int, int, int]:
+    x = min(img.width - 1, int(bounds["x"] + bounds["width"] * fx))
+    y = min(img.height - 1, int(bounds["y"] + bounds["height"] * fy))
+    row = img.rows[y]
+    i = x * img.bpp
+    return (row[i], row[i + 1], row[i + 2])
+
+
+def export_current_png(w: "Window", agent: "Agent", choice: Path, out: Path) -> "Image":
+    choice.write_text(str(out), encoding="utf-8")
+    click_command(w, agent, agent.one("deck.export_png"))
+    w.click(*middle(agent.one("export_png.confirm")))
+    w.settle()
+    deadline = time.monotonic() + 5
+    while agent.one("deck.save_status")["text"] != "Exported PNG":
+        assert time.monotonic() < deadline, agent.one("deck.save_status")
+        time.sleep(0.01)
+    return Image(out)
+
+
+def check_slide_backgrounds(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Design > Format Background… sets a theme colour and then a picture
+    (filled, then fitted) as the slide's background, each one undo step, and
+    the editor, the rail, Present and PNG export all draw it; the picture
+    lies exactly on the slide; an agent sets a colour through the advertised
+    edit."""
+    doc = tmp / "backgrounds.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "backgrounds-choice"
+    tile = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def surfaces(name: str, want, fx: float = 0.03, fy: float = 0.03) -> None:
+        """The slide's corner in the editor, its thumbnail, Present and a PNG."""
+        shot = w.screenshot(name)
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        thumb = agent.elements("thumbnail.background")[0]["bounds"]
+        for where, box in (("editor", slide), ("thumbnail", thumb)):
+            got = rgb_at_fraction(shot, box, fx, fy)
+            assert close(got, want, 10), (where, got, want, shot.path)
+        w.key("f5")
+        w.settle()
+        sheet = agent.one("present.slide")["bounds"]
+        shown = w.screenshot(name + "-present")
+        got = rgb_at_fraction(shown, sheet, fx, fy)
+        assert close(got, want, 10), ("present", got, want, shown.path)
+        w.key("escape")
+        w.settle()
+        png = export_current_png(w, agent, choice, tmp / f"{name}.png")
+        got = rgb_at_fraction(png, {"x": 0, "y": 0, "width": png.width, "height": png.height}, fx, fy)
+        assert close(got, want, 6), ("png", got, want)
+
+    try:
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        command("design.format_background")
+        assert agent.any("background.panel")
+        swatch = agent.one("background.swatch.accent2")
+        palette = w.screenshot("background-dialog")
+        colour = rgb_at_fraction(palette, swatch["bounds"], 0.5, 0.5)
+        rev, depth = agent.status()
+        w.click(*middle(swatch))
+        w.settle()
+        assert agent.status() == (rev + 1, depth + 1), "a swatch is one undo step"
+        w.click(*middle(agent.one("background.close")))
+        w.settle()
+        assert not agent.any("background.panel")
+        surfaces("background-solid", colour)
+
+        # A picture fills the slide; the clear hit surface keeps the slide's ID.
+        choice.write_text(str(tile), encoding="utf-8")
+        command("design.format_background")
+        assert agent.one("background.fill")["toggle"] == "on"
+        w.click(*middle(agent.one("background.picture")))
+        w.settle()
+        assert agent.status()[1] == depth + 2
+        w.click(*middle(agent.one("background.close")))
+        w.settle()
+        slide = agent.one(SLIDE_ROLE)
+        picture = agent.one("slide.background_picture")
+        assert same_box(picture["bounds"], slide["bounds"]), (picture, slide)
+        assert same_box(agent.one("slide.sheet")["bounds"], slide["bounds"])
+        surfaces("background-picture", TILE_MAGENTA)
+
+        # Fit leaves the slide's own colour above and below the 2:1 picture.
+        command("design.format_background")
+        w.click(*middle(agent.one("background.fit")))
+        w.settle()
+        assert agent.one("background.fit")["toggle"] == "on"
+        w.click(*middle(agent.one("background.close")))
+        w.settle()
+        shot = w.screenshot("background-fit")
+        box = agent.one(SLIDE_ROLE)["bounds"]
+        assert close(rgb_at_fraction(shot, box, 0.5, 0.5), TILE_MAGENTA, 10)
+        assert not close(rgb_at_fraction(shot, box, 0.5, 0.01), TILE_MAGENTA, 40), shot.path
+        fitted = agent.one("slide.background_picture")["bounds"]
+        assert same_box({"x": box["x"], "y": fitted["y"], "width": box["width"], "height": fitted["height"]}, fitted), (fitted, box)
+        assert fitted["height"] < box["height"] - 4, (fitted, box)
+
+        # Undo goes back through fit, picture and colour.
+        for _ in range(3):
+            w.key("ctrl+z")
+            w.settle()
+        assert not agent.any("slide.background_picture")
+        assert agent.status()[1] == depth
+
+        # An agent colours the second slide.
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        slide_id = agent.one(SLIDE_ROLE)["id"]
+        code, edits = agent.call("edits", str(slide_id))
+        assert code == 0 and {"name": "set_background", "argument": "text"} in edits["edits"], edits
+        assert {"name": "apply_background_to_all", "argument": "none"} in edits["edits"], edits
+        code, reply = agent.call("commit", str(slide_id), "set_background", str(edits["revision"]), "text", "#1E90FF")
+        assert code == 0, reply
+        w.settle()
+        shot = w.screenshot("background-agent")
+        thumb = agent.elements("thumbnail.background")[1]["bounds"]
+        assert close(rgb_at_fraction(shot, thumb, 0.04, 0.04), (0x1E, 0x90, 0xFF), 10), shot.path
+    finally:
+        w.close()
+
+
+def check_background_graphics(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """On a deck whose master draws a band and whose layout draws a disc,
+    every surface shows them; a click on the art still reaches the slide's
+    context menu, which opens Format Background…; Hide Background Graphics
+    takes them off one slide; Apply to All gives every slide the slide's
+    colour and setting in one undo step, and they survive save and reopen."""
+    doc = tmp / "master-art.vdeck"
+    shutil.copyfile(MASTER_ART, doc)
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    BAND = (0.5, 0.97)
+    DISC = (0.9575, 0.0778)
+
+    def thumbs(shot) -> list[tuple[int, int, int]]:
+        return [rgb_at_fraction(shot, t["bounds"], *BAND) for t in agent.elements("thumbnail.background")]
+
+    try:
+        shot = w.screenshot("art-before")
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        assert close(rgb_at_fraction(shot, slide, *BAND), ART_GREEN, 10), shot.path
+        assert close(rgb_at_fraction(shot, slide, *DISC), ART_RED, 10), shot.path
+        assert all(close(p, ART_GREEN, 12) for p in thumbs(shot)), thumbs(shot)
+        art = agent.elements("slide.background_art")
+        assert len(art) == 2, art
+        band = next(a for a in art if a["kind"] == "rectangle")
+        assert same_box(band["bounds"], {"x": slide["x"], "y": slide["y"] + slide["height"] * 6_400_800 / 6_858_000,
+                                         "width": slide["width"], "height": slide["height"] * 457_200 / 6_858_000}), band
+
+        # A right-click on the band is a right-click on the slide.
+        w.right_click(slide["x"] + slide["width"] * BAND[0], slide["y"] + slide["height"] * BAND[1])
+        w.settle()
+        item = next(e for e in agent.elements("canvas.format_background") if on_screen(e))
+        assert item["text"] == "Format Background…", item
+        w.click(*middle(item))
+        w.settle()
+        assert agent.any("background.panel")
+        assert agent.one("background.hide_graphics")["toggle"] == "off"
+        rev, depth = agent.status()
+        w.click(*middle(agent.one("background.hide_graphics")))
+        w.settle()
+        assert agent.one("background.hide_graphics")["toggle"] == "on"
+        assert agent.status() == (rev + 1, depth + 1)
+        swatch = agent.one("background.swatch.accent4")
+        colour = rgb_at_fraction(w.screenshot("art-dialog"), swatch["bounds"], 0.5, 0.5)
+        w.click(*middle(swatch))
+        w.settle()
+        w.click(*middle(agent.one("background.close")))
+        w.settle()
+        shot = w.screenshot("art-hidden")
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        assert close(rgb_at_fraction(shot, slide, *BAND), colour, 10), shot.path
+        assert close(rgb_at_fraction(shot, slide, *DISC), colour, 10), shot.path
+        assert not agent.any("slide.background_art")
+        got = thumbs(shot)
+        assert close(got[0], colour, 12) and all(close(p, ART_GREEN, 12) for p in got[1:]), got
+        w.key("f5")
+        w.settle()
+        shown = w.screenshot("art-hidden-present")
+        sheet = agent.one("present.slide")["bounds"]
+        assert close(rgb_at_fraction(shown, sheet, *BAND), colour, 10), shown.path
+        w.key("right")
+        w.settle()
+        shown = w.screenshot("art-present-second")
+        assert close(rgb_at_fraction(shown, agent.one("present.slide")["bounds"], *BAND), ART_GREEN, 10), shown.path
+        w.key("escape")
+        w.settle()
+
+        # Apply to All, one step; undo; redo; save.
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        command_depth = agent.status()[1]
+        click_command(w, agent, agent.one("design.format_background"))
+        w.click(*middle(agent.one("background.apply_all")))
+        w.settle()
+        assert agent.status()[1] == command_depth + 1
+        w.click(*middle(agent.one("background.close")))
+        w.settle()
+        assert all(close(p, colour, 12) for p in thumbs(w.screenshot("art-applied"))), "Apply to All"
+        w.key("ctrl+z")
+        w.settle()
+        got = thumbs(w.screenshot("art-apply-undone"))
+        assert close(got[0], colour, 12) and all(close(p, ART_GREEN, 12) for p in got[1:]), got
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert all(close(p, colour, 12) for p in thumbs(w.screenshot("art-apply-redone")))
+        w.key("ctrl+s")
+        w.settle()
+    finally:
+        w.close()
+
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        shot = w.screenshot("art-reopened")
+        assert all(close(p, colour, 12) for p in thumbs(shot)), thumbs(shot)
+        assert not agent.any("slide.background_art")
+    finally:
+        w.close()
+
+
 def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """File > Export > Current Slide as PNG…: size dialog (1920x1080 default,
     1280x720 and 3840x2160 offered), command palette entry, disabled in Present,
@@ -12010,6 +12243,8 @@ def main() -> int:
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_placeholder_layouts(binary, client, sock, capture_dir, tmp)
         check_hide_slides(binary, client, sock, capture_dir, tmp)
+        check_slide_backgrounds(binary, client, sock, capture_dir, tmp)
+        check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)

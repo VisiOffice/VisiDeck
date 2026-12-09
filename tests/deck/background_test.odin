@@ -336,3 +336,26 @@ test_picture_header_sizes_and_placement :: proc(t: ^testing.T) {
 	fit, _ := deck.background_picture_rect(.Fit, 100, 100)
 	testing.expect_value(t, fit, deck.Box_Rect{(deck.SLIDE_WIDTH_EMU - deck.SLIDE_HEIGHT_EMU) / 2, 0, deck.SLIDE_HEIGHT_EMU, deck.SLIDE_HEIGHT_EMU})
 }
+
+// The committed master-art fixture (written by tests/master_art_fixture)
+// opens with its band on the master and its disc on the first slide's
+// layout, and every slide following them.
+@(test)
+test_master_art_fixture_opens :: proc(t: ^testing.T) {
+	d: deck.Deck
+	if !testing.expect_value(t, deck.load(&d, #load("../fixtures/master-art-v10.vdeck", []u8)), deck.Codec_Error.None) { return }
+	defer deck.destroy(&d)
+	order, count := deck.slide_order(&d)
+	testing.expect_value(t, count, 3)
+	first := deck.slide_by_id(&d, order[0])
+	art := deck.resolve_art(&d, first)
+	testing.expect_value(t, len(art.master_art), 1)
+	testing.expect_value(t, len(art.layout_art), 1)
+	testing.expect_value(t, art.master_art[0].shape.rect, deck.Box_Rect{0, 6_400_800, 12_192_000, 457_200})
+	for id in order[:count] {
+		s := deck.slide_by_id(&d, id)
+		testing.expect_value(t, s.background.kind, deck.Background_Kind.Inherit)
+		testing.expect(t, s.show_master_shapes)
+		testing.expect(t, deck.slide_has_backdrop(&d, s))
+	}
+}

@@ -81,3 +81,16 @@ open. Such a reader reports `Unsupported_Slide_Count`, or
 A `/` in the Body column is one line feed (0x0A); no body ends with one.
 The dashes are em dashes (U+2014). Titles are 27, 5, 8, 8, 6 and 10
 bytes of UTF-8 in file order, and bodies 28, 54, 30, 31, 22 and 43.
+
+## master-art-v10.vdeck
+
+Format version 10, 1764 bytes, written by `tests/master_art_fixture`
+(`odin build tests/master_art_fixture -collection:dagda=.deps/dagda`,
+then run it with the path). Three slides, `Master art`, `Second slide`
+and `Third slide`, on the default master, none with a background of its
+own. The master's art is one rectangle, a green (20, 160, 40) band along
+the bottom of every slide at (0, 6400800) EMU, 12192000 by 457200. The
+first slide's layout adds a red (200, 10, 10) ellipse at (11125200,
+152400), 762000 across. The background acceptance checks open it to test
+Hide Background Graphics and Apply to All, and `tests/deck` checks it
+still opens with that art.
