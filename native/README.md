@@ -155,6 +155,15 @@ until it has checked and written its recovery copy.
   text field, selection and IME composition. A restored deck reads “Recovered, not saved yet” until saved.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
+- View > Toolbar Layout chooses **Compact** (the default) or **Ribbon**, which
+  puts a row of tabs over the toolbar's commands. **Ctrl+F1** (View > Toolbar
+  Layout > Collapse Ribbon) collapses the ribbon to its tabs; clicking a tab
+  then shows its commands until one is used. The layout and whether the
+  ribbon is collapsed are kept in `~/.config/visideck/toolbar.txt` and change
+  the window at once, keeping the selection, the caret and undo. A headless
+  run starts in Compact unless `VISIDECK_TOOLBAR_SETTINGS` names a file to
+  use instead. The ribbon has a Home tab today; its other tabs and groups
+  are tracked in #68.
 - View > Zoom In (**Ctrl+=** or **Ctrl++**), View > Zoom Out (**Ctrl+-**), and
   View > Fit Slide (**Ctrl+0**) zoom the slide between 25% and 400% relative to
   its 960×540 logical point size without changing the document, undo history,
@@ -334,8 +343,9 @@ The driver can edit every title by ID across pages and the selected body.
 ## The Compact layout
 
 This is the first of two layouts named as VisiGrid names its own: Compact, a
-classic menu bar over a short toolbar, and Ribbon, which is not built yet.
-`menu.odin` holds it.
+classic menu bar over a short toolbar, and Ribbon, tabs over the same
+commands. `menu.odin` holds the commands and the Compact toolbar;
+`toolbar_layout.odin` holds the choice and the ribbon's tabs.
 
 A command is one entry in `Command`. It has one role, one availability rule
 (`command_available`) and one place it runs (`command_run`). The toolbar and
@@ -361,6 +371,8 @@ anything to undo.
 | Edit | Replace… | `edit.replace` | in Normal View |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
+| View | Toolbar Layout ▸ Compact / Ribbon | `view.toolbar_compact` / `view.toolbar_ribbon` | always (the person's, not a driver's) |
+| View | Toolbar Layout ▸ Collapse Ribbon | `view.collapse_ribbon` | the ribbon is shown |
 | View | Notes | `view.toggle_notes` | in Normal View |
 | View | Zoom In | `view.zoom_in` | in Normal View, below 400% |
 | View | Zoom Out | `view.zoom_out` | in Normal View, above 25% |
@@ -408,7 +420,8 @@ have roles of their own (`toolbar.save`, `toolbar.undo`,
 host also lists each menu title, role `menu.title`, under an ID it makes up.
 
 A driver's activation runs the command and nothing else: it does not open,
-close or move the person's menu, and it cannot hide the toolbar or start,
+close or move the person's menu, and it cannot hide the toolbar, change its
+layout or collapse the ribbon, or start,
 move or end a presentation, which are the person's view and not the deck.
 
 ### Layouts and placeholders
