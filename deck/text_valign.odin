@@ -60,3 +60,18 @@ set_text_valign :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, valig
 	}
 	return commit_group(d, g, actor)
 }
+
+// explicit_text_valign is where an object's text sits when the object, its
+// layout or its master chooses; ok is false when none does, and a view keeps
+// its own default (Present centres a one-line title, for example).
+explicit_text_valign :: proc(d: ^Deck, s: ^Slide, id: dagda.Object_Id) -> (valign: Text_V_Align, ok: bool) {
+	stored, _ := stored_text_valign(s, id)
+	if stored == nil { return .Top, false }
+	if stored^ != .Inherit { return stored^, true }
+	if ph := placeholder_by_id(s, id); ph != nil {
+		m, l := slide_master_layout(d, s)
+		if lph := match_layout_placeholder(l, ph.kind, ph.index); lph != nil && lph.body_props.valign != .Inherit { return lph.body_props.valign, true }
+		if mph := match_master_placeholder(m, ph.kind, for_text = true); mph != nil && mph.body_props.valign != .Inherit { return mph.body_props.valign, true }
+	}
+	return .Top, false
+}

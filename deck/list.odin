@@ -13,16 +13,33 @@ import "dagda:dagda"
 commit_list :: proc(d: ^Deck, target: dagda.Action_Target, next: string, actor: Actor, numbering := List_Numbering.Keep, first := 0, last := -1) -> Commit_Result {
 	field, check := resolve(d, target)
 	if check != .None { return {err=check} }
+	if string(field.text) == next && numbering == .Keep { return {revision=field.revision} }
+	text, format, err := list_result(d, field, next, numbering, first, last)
+	if err != .None { return {err=err} }
+	return commit_text_format(d, field, text, format, actor)
+}
+
+// commit_text_format publishes text with formatting built for it, taking
+// ownership of format. Nothing is recorded when neither changes.
+commit_text_format :: proc(d: ^Deck, field: ^Field, text: string, format: Formatting, actor: Actor) -> Commit_Result {
+	if text == string(field.text) && format_equal(format, field.format) { free_format(format); return {revision=field.revision} }
+	storage, err := clone_text(text, d.allocator)
+	if err != .None { free_format(format); return {err=err} }
+	return commit_field(d, field, storage, field.rect, false, actor, format)
+}
+
+// list_result is what commit_list publishes for next, without publishing
+// it: the text (in the temp allocator, or next itself) and its formatting,
+// which the caller owns. offsets in next move with the renumbered text.
+list_result :: proc(d: ^Deck, field: ^Field, next: string, numbering := List_Numbering.Keep, first := 0, last := -1, offsets: []^int = nil) -> (result: string, format: Formatting, err: Error) {
 	old := string(field.text)
-	if old == next && numbering == .Keep { return {revision=field.revision} }
-	if !utf8.valid_string(next) { return {err=.Invalid_Text} }
-	if strings.count(old, "\n") != strings.count(next, "\n") { return {err=.Invalid_Text} }
-	format: Formatting
+	if !utf8.valid_string(next) { return "", {}, .Invalid_Text }
+	if strings.count(old, "\n") != strings.count(next, "\n") { return "", {}, .Invalid_Text }
 	format.runs.allocator, format.aligns.allocator, format.paragraphs.allocator = d.allocator, d.allocator, d.allocator
 	transferred := false
-	defer { if !transferred { free_format(format) } }
-	if _, err := append(&format.paragraphs, ..field.format.paragraphs[:]); err != nil { return {err=.Alloc_Failed} }
-	if !list_numbering_styles(&format, old, next, numbering, first, last < 0 ? max(int) : last) { return {err=.Alloc_Failed} }
+	defer { if !transferred { free_format(format); format = {} } }
+	if _, e := append(&format.paragraphs, ..field.format.paragraphs[:]); e != nil { return "", {}, .Alloc_Failed }
+	if !list_numbering_styles(&format, old, next, numbering, first, last < 0 ? max(int) : last) { return "", {}, .Alloc_Failed }
 	i, j := 0, 0
 	for {
 		a, b := dagda.line_end_offset(old, i), dagda.line_end_offset(next, j)
@@ -42,18 +59,18 @@ commit_list :: proc(d: ^Deck, target: dagda.Action_Target, next: string, actor: 
 			source := i + at
 			if at >= len(after) - tail { source = i + at - len(after) + len(before) }
 			else if at >= same { source = i + min(same, max(len(before) - 1, 0)) }
-			if !add_character(&format, j+at, j+at+len(cluster), character_at(field.format, source)) { return {err=.Alloc_Failed} }
+			if !add_character(&format, j+at, j+at+len(cluster), character_at(field.format, source)) { return "", {}, .Alloc_Failed }
 		}
 		i, j = a, b
 		if j == len(next) && i == len(old) { break }
 	}
-	result := next
+	result = next
 	if field_has_numbering(format) {
 		b := strings.builder_make(context.temp_allocator)
 		numbered: Formatting
 		numbered.runs.allocator, numbered.aligns.allocator, numbered.paragraphs.allocator = d.allocator, d.allocator, d.allocator
-		changed, ok := renumber_list(&b, next, {runs = format.runs, paragraphs = format.paragraphs}, &numbered)
-		if !ok { free_format(numbered); return {err=.Alloc_Failed} }
+		changed, ok := renumber_list(&b, next, {runs = format.runs, paragraphs = format.paragraphs}, &numbered, offsets)
+		if !ok { free_format(numbered); return "", {}, .Alloc_Failed }
 		if changed {
 			free_format(format)
 			format = numbered
@@ -62,11 +79,26 @@ commit_list :: proc(d: ^Deck, target: dagda.Action_Target, next: string, actor: 
 			free_format(numbered)
 		}
 	}
-	if result == old && format_equal(format, field.format) { return {revision=field.revision} }
-	storage, err := clone_text(result, d.allocator)
-	if err != .None { return {err=err} }
 	transferred = true
-	return commit_field(d, field, storage, field.rect, false, actor, format)
+	return result, format, .None
+}
+
+// renumbered_edit is an ordinary edit of a field holding a numbered list,
+// counted again: the text (temp allocator) and the formatting the edit
+// gives it, owned by the caller. changed is false when the numbers were
+// already right, so the edit can go ahead as it is.
+renumbered_edit :: proc(d: ^Deck, field: ^Field, next: string, hint: Maybe(Text_Splice), offsets: []^int = nil) -> (result: string, format: Formatting, changed: bool, err: Error) {
+	if !field_has_numbering(field.format) { return next, {}, false, .None }
+	spliced, e := splice_format(field, next, hint, d.allocator)
+	if e != .None { return next, {}, false, e }
+	defer free_format(spliced)
+	if !field_has_numbering(spliced) { return next, {}, false, .None }
+	b := strings.builder_make(context.temp_allocator)
+	format.runs.allocator, format.aligns.allocator, format.paragraphs.allocator = d.allocator, d.allocator, d.allocator
+	ok: bool
+	changed, ok = renumber_list(&b, next, spliced, &format, offsets)
+	if !ok || !changed { free_format(format); return next, {}, false, ok ? .None : .Alloc_Failed }
+	return strings.to_string(b), format, true, .None
 }
 
 // Numbered lists keep their numbers in the text, like bullets keep "- ",
