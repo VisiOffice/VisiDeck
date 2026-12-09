@@ -11,7 +11,7 @@ EDIT_REPLACE_TEXT :: "replace_text"
 EDIT_SET_RECT :: "set_rect"
 EDIT_SET_HIDDEN :: "set_hidden"
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (26 + len(BACKGROUND_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (26 + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
 PLACEHOLDER_EDIT_COUNT :: 3 + len(FORMAT_EDITS)
 
@@ -134,6 +134,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = op.name, argument = op.argument}
 				extra_at += 1
 			}
+			for op in HEADER_FOOTER_EDITS {
+				edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = op.name, argument = op.argument}
+				extra_at += 1
+			}
 			// The window offers the deck's guide edits on the slide it shows.
 			if body_on != 0 {
 				for name in GUIDE_EDITS {
@@ -182,7 +186,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (26 + len(BACKGROUND_EDITS))*b.d.count + (1 + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (26 + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
 		max_edits += 10*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s))

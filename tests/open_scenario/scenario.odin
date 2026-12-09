@@ -116,7 +116,7 @@ State :: struct {
 	deck_rev:   dagda.Revision,
 	history:    int,
 	last:       deck.Change_Info,
-	advertised: [29 * deck.SLIDE_COUNT]dagda.Advertised_Edit,
+	advertised: [31 * deck.SLIDE_COUNT]dagda.Advertised_Edit,
 }
 
 state_of :: proc(l: ^Live) -> (s: State) {
@@ -157,7 +157,7 @@ same_state :: proc(x, y: State) -> (deck_same: bool, advertised_same: bool) {
 advertises :: proc(b: ^bridge.Bridge, want: [deck.SLIDE_COUNT]dagda.Object_Id) -> bool {
 	edits := bridge.advertised_edits(b)
 	// A title and a body for each slide, the title first.
-	if len(edits) != 29 * len(want) {
+	if len(edits) != 31 * len(want) {
 		return false
 	}
 	for id, i in want {
