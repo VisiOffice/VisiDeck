@@ -86,8 +86,9 @@ until it has checked and written its recovery copy.
   `showMasterSp="0"`. Import reads a slide's own `p:bg` (an sRGB or theme
   colour, or a picture) and `showMasterSp`, and a PowerPoint template's
   master and layout backgrounds and art (see "Opening PowerPoint
-  templates"). Masters and layouts are not exported yet, so their art does
-  not reach PowerPoint.
+  templates"). A deck with a template of its own exports its masters' and
+  layouts' backgrounds and art too (see "Exporting templates to
+  PowerPoint").
 - Insert > Header & Footer… opens a dialog for the selected slide's date,
   footer and slide number; **Date and Time…** and **Slide Number…** open
   the same dialog with that item focused. The date updates by itself in
@@ -573,6 +574,33 @@ difference", `import.summary`); **Details** (`import.details`) lists each
 kind of difference with how many there were and where the first was
 (`import.lines`), and **×** (`import.dismiss`) closes it. It does not
 block editing and does not come back for that file.
+
+### Exporting templates to PowerPoint
+
+Export PowerPoint of a deck whose template is its own (one opened from a
+PowerPoint template, or whose master was edited) writes that template: a
+`slideMaster` part for every master, with its background, art,
+placeholders, colour map and title, body and other text styles for levels
+1 to 9; a theme for each master with its colours and heading and body
+fonts; and a `slideLayout` part for every layout, with its name, type,
+placeholders, art, background, colour map override and "show master
+shapes". Each slide names its own layout. A placeholder a slide inherits
+is written with no place or style of its own, so moving it on the layout
+in PowerPoint moves it on the slide; one the slide moved or restyled keeps
+its place, list style and runs. Scheme colours stay scheme colours, lines
+are connectors, and hidden slides and dates, footers and slide numbers work
+as before. Opening the exported file brings the same masters, layouts,
+theme and slides back.
+
+A deck on the built-in master, in any theme, still exports the single
+generic master and layout it always has, at the same size and speed.
+
+Some things are not written: a picture placeholder's picture, gradients,
+effects and other PowerPoint features VisiDeck has no model for, and the
+slide size, which is always 16:9. Text boxes and shapes on masters and
+layouts are written with their look in full rather than inherited, and a
+master named exactly "VisiDeck Theme" with one layout and no art opens
+again on the built-in master.
 
 ### Rail and Slide Sorter menus
 
@@ -1102,9 +1130,9 @@ Run the same checks with the offscreen driver using
   turned on. A placeholder after the title and body draws at its
   physical size, which is smaller than the title and body, as before.
 - PDF export draws a placeholder in its master's colour and size but not
-  in the master's font family or base bold, italic and underline; PPTX
-  export does not yet write the master or layouts (format v10 slices 11
-  and 12), so their edits reach PPTX only through the slides' own text.
+  in the master's font family or base bold, italic and underline. PPTX
+  export writes an edited master and all its layouts (see "Exporting
+  templates to PowerPoint").
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
