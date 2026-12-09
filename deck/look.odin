@@ -33,9 +33,11 @@ placeholder_look_in :: proc(d: ^Deck, m: ^Master, l: ^Layout, kind: Placeholder_
 	rc := resolve_character_in(d, m, l, 0, {}, is_placeholder = true, ph_kind = kind, ph_index = index)
 	base: f32 = kind == .Title ? 3600 : 2200
 	look := Placeholder_Look{color = rc.color, scale = f32(rc.size) / base, bold = rc.bold, italic = rc.italic, underline = rc.underline}
-	// The theme fonts are the deck's default font: only a font picked for
-	// the master or layout changes it.
-	if m == nil || (rc.family_index != m.major_font && rc.family_index != m.minor_font && rc.family_index != d.fonts.default_family) {
+	// A built-in theme's fonts are the deck's default font: only a font
+	// picked for the master or layout changes it. A theme of its own (one
+	// imported from PowerPoint) shows its heading and body fonts.
+	theme_font := m != nil && m.theme_hint != THEME_HINT_CUSTOM && (rc.family_index == m.major_font || rc.family_index == m.minor_font)
+	if m == nil || (!theme_font && rc.family_index != d.fonts.default_family) {
 		look.family = rc.family
 	}
 	return look

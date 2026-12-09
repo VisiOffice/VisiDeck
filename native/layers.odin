@@ -122,7 +122,9 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		w.box_styles_used += 1
 		look := deck.Placeholder_Look{color = colors.body, scale = 1}
 		if t.placeholder != nil { look = deck.placeholder_look(w.doc, s, t.placeholder.kind, t.placeholder.index) }
-		box_pt := f32(t.default_size) / 100.0 * look.scale
+		// A placeholder's default size is already the size its master and
+		// layout give it.
+		box_pt := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
 		w.label_styles[at] = {id = id, style = {box = .None, color = look.color, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0

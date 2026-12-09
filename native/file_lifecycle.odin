@@ -247,6 +247,7 @@ file_do_new :: proc(w: ^Window) {
 	painter_reset(w)
 	symbol_close(w)
 	find_reset(w)
+	import_notice_reset(w)
 	guides_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.keyboard.canvas_active = false
@@ -270,9 +271,9 @@ is_pptx :: proc(path: string) -> bool {
 	return len(path) >= 5 && strings.equal_fold(path[len(path)-5:], ".pptx")
 }
 
-load_document_bytes :: proc(doc: ^deck.Deck, path: string, bytes: []u8) -> deck.Codec_Error {
+load_document_bytes :: proc(doc: ^deck.Deck, path: string, bytes: []u8, report: ^exporter.Import_Report = nil) -> deck.Codec_Error {
 	if is_pptx(path) {
-		if exporter.import_pptx(doc, bytes) { return .None }
+		if exporter.import_pptx_report(doc, bytes, report) { return .None }
 		return .Corrupt
 	}
 	return deck.load(doc, bytes, picture_check=.On_Use)
@@ -293,7 +294,8 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 		return false
 	}
 	defer delete(bytes)
-	if err := load_document_bytes(w.doc, path, bytes); err != .None {
+	report: exporter.Import_Report
+	if err := load_document_bytes(w.doc, path, bytes, &report); err != .None {
 		file_set_message(w, "That file is not a VisiDeck document this build can open.")
 		return false
 	}
@@ -318,6 +320,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	w.file.prompt = .None
 	w.file.pending = .None
 	file_set_message(w, "")
+	import_notice_show(w, imported ? &report : nil)
 	window_sync(w)
 	if !imported { recovery_offer(w) }
 	return true
@@ -494,8 +497,9 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	base := file_attach_state.canvas(user_data)
 	w := file_attach_state.window
 	w.file.menus_hidden = (w.presenting && !w.present.show_windows) || dialog_open(w)
-	if !dialog_open(w) && file_message(w) == "" { return base }
+	if !dialog_open(w) && file_message(w) == "" && !import_notice_visible(w) { return base }
 	n := copy(w.file.combined, base.elements)
+	n += import_notice_elements(w, w.file.combined[n:])
 	n += file_prompt_elements(w, w.file.combined[n:])
 	if w.file.prompt == .None {
 		if w.symbol.open {
@@ -514,6 +518,9 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action) -> bool {
 	w := (^Window)(user_data)
 	if action == .Activate {
+		if changed, handled := import_notice_action(w, id); handled {
+			return changed
+		}
 		if changed, handled := symbol_action(w, id, sdlhost.current_action_origin()); handled {
 			return changed
 		}

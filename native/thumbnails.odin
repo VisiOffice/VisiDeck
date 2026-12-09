@@ -37,7 +37,7 @@ Canvas_Storage :: struct {
 	// The slide's text (format.families), then the chrome's labels.
 	families:      [LAYER_STYLES + CHROME_LABELS_CAP]sdlhost.Text_Family_Entry,
 	elements:        [ELEMENT_COUNT]dagda.Canvas_Element,
-	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Canvas_Element,
+	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS + IMPORT_NOTICE_VIEW_ID_COUNT]dagda.Canvas_Element,
 	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
 	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS]sdlhost.Image_Source,

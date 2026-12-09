@@ -1256,7 +1256,7 @@ emit_slide_stream :: proc(
 				r := deck.slide_bounds(t.field.rect, page)
 				look := deck.Placeholder_Look{color = colors.body, scale = 1}
 				if t.placeholder != nil { look = deck.placeholder_look(d, slide, t.placeholder.kind, t.placeholder.index) }
-				size := f32(t.default_size) / 100.0 * look.scale
+				size := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
 				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, look.color)
 				lines: [dynamic]string

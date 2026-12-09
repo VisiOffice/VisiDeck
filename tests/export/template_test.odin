@@ -172,6 +172,11 @@ daylight_fonts_title_bar_and_custom_layout :: proc(t: ^testing.T) {
 	testing.expect_value(t, title.color, rgb(0xFFFFFF))
 	testing.expect_value(t, title.family_index, m.major_font)
 	testing.expect_value(t, title.size, 3600)
+	// The editor, thumbnails, Present and PDF draw it in the heading font,
+	// and the body in the deck's default font, which is the body font.
+	testing.expect_value(t, deck.slide_title_look(&d, s2).family, "Liberation Serif")
+	testing.expect_value(t, deck.slide_body_look(&d, s2).family, "")
+	for r in deck.title_field(s2).format.runs { testing.expect_value(t, r.style.family, 0) }
 	testing.expect_value(t, len(deck.resolve_art(&d, s2).layout_art), 1)
 	testing.expect_value(t, deck.resolve_background(&d, s2).color, rgb(0xFFFFFF))
 	// Two Content: two placeholders by idx.

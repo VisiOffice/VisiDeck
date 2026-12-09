@@ -1287,7 +1287,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			style = {
 				box       = .None,
 				color     = look.color,
-				font_size = max(4, (f32(t.default_size) / 100.0) * text_scale * look.scale),
+				font_size = max(4, (f32(t.default_size) / 100.0) * text_scale * (t.placeholder != nil ? 1 : look.scale)),
 				valign    = .Top,
 				align     = .Left,
 			},

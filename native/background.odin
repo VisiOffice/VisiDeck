@@ -155,7 +155,7 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 				// A text box is only its text.
 				box := &obj.box
 				if len(box.field.text) == 0 { continue }
-				rc := deck.resolve_character(d, s, 0, {}, default_size = box.default_size)
+				rc := deck.resolve_character(d, s, 0, deck.character_at(box.field.format, 0), default_size = box.default_size)
 				px := max(f32(4), f32(rc.size) / 100 * sheet.width / 960)
 				bounds := deck.slide_bounds(box.field.rect, sheet)
 				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
@@ -187,6 +187,7 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			} else if t.clip {
 				bounds = thumbnail_clip(bounds, sheet)
 			}
+			if sh.kind == .Line { bounds, g.start, g.end = art_line_bounds(bounds, g) }
 			t.graphics[slot] = g
 			out[n] = {info = {id = id, role = t.art_role}, kind = kind, bounds = bounds}
 			n += 1
@@ -236,4 +237,21 @@ backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 	for i in 0 ..< BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS {
 		used^[base + dagda.Object_Id(i)] = true
 	}
+}
+
+// art_line_bounds gives a level or upright line a box as wide as its
+// stroke, drawn through the middle: the host clips a line to its bounds,
+// and a horizontal line's bounds are no taller than a pixel's sliver.
+art_line_bounds :: proc(b: dagda.Rect, g: sdlhost.Graphic) -> (dagda.Rect, dagda.Point, dagda.Point) {
+	out, start, end := b, g.start, g.end
+	pad := max(g.stroke_width, 1)
+	if b.height < pad {
+		out.y, out.height = b.y + b.height / 2 - pad / 2, pad
+		start.y, end.y = 0.5, 0.5
+	}
+	if b.width < pad {
+		out.x, out.width = b.x + b.width / 2 - pad / 2, pad
+		start.x, end.x = 0.5, 0.5
+	}
+	return out, start, end
 }
