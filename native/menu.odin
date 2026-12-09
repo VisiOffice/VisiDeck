@@ -1489,7 +1489,7 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 			if lf, lo, hi := list_selection(w); lf != nil {
 				nstate, _ = field_list_state(lf, lo, hi, true)
 			}
-			add_cmd(w, out, &n, .Numbering, 2, compact ? "1." : "Numbering", px, bh, pad_x, square = compact, toggle_slot = TOOLBAR_TOGGLE_NUMBERING, toggle_state = nstate)
+			add_cmd(w, out, &n, .Numbering, 2, "1.", px, bh, pad_x, square = true, toggle_slot = TOOLBAR_TOGGLE_NUMBERING, toggle_state = nstate)
 			add_cmd(w, out, &n, .Increase_Indent, 2, "→", px, bh, pad_x, square = true)
 			add_cmd(w, out, &n, .Decrease_Indent, 2, "←", px, bh, pad_x, square = true)
 		} else if shape != nil {
