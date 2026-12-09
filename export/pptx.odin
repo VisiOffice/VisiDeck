@@ -54,12 +54,12 @@ pptx_slide_placement :: proc(d: ^deck.Deck, slide_id: deck.Slide_Id) -> PPTX_Sli
 
 // --- Stored (uncompressed) deterministic ZIP writer ---
 
-@(private = "file")
+@(private)
 ZIP_DOS_TIME :: u16(0x0000) // 00:00:00
-@(private = "file")
+@(private)
 ZIP_DOS_DATE :: u16(0x0021) // 1980-01-01 (constant, valid DOS date, no timestamps)
 
-@(private = "file")
+@(private)
 Zip_Entry :: struct {
 	name:         string,
 	crc:          u32,
@@ -67,21 +67,21 @@ Zip_Entry :: struct {
 	local_offset: u32,
 }
 
-@(private = "file")
+@(private)
 Zip_Writer :: struct {
 	allocator: mem.Allocator,
 	buf:       [dynamic]u8,
 	entries:   [dynamic]Zip_Entry,
 }
 
-@(private = "file")
+@(private)
 zip_init :: proc(z: ^Zip_Writer, allocator := context.allocator) {
 	z.allocator = allocator
 	z.buf = make([dynamic]u8, 0, 16384, allocator)
 	z.entries = make([dynamic]Zip_Entry, 0, 24, allocator)
 }
 
-@(private = "file")
+@(private)
 zip_destroy :: proc(z: ^Zip_Writer) {
 	for e in z.entries {
 		delete(e.name, z.allocator)
@@ -91,17 +91,17 @@ zip_destroy :: proc(z: ^Zip_Writer) {
 	z^ = {}
 }
 
-@(private = "file")
+@(private)
 zip_put_u16 :: proc(buf: ^[dynamic]u8, v: u16) {
 	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF))
 }
 
-@(private = "file")
+@(private)
 zip_put_u32 :: proc(buf: ^[dynamic]u8, v: u32) {
 	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF), u8((v >> 16) & 0xFF), u8((v >> 24) & 0xFF))
 }
 
-@(private = "file")
+@(private)
 zip_add_stored :: proc(z: ^Zip_Writer, name: string, data: []u8) {
 	local_offset := u32(len(z.buf))
 	crc := hash.crc32(data)
@@ -131,12 +131,12 @@ zip_add_stored :: proc(z: ^Zip_Writer, name: string, data: []u8) {
 	})
 }
 
-@(private = "file")
+@(private)
 zip_add_string :: proc(z: ^Zip_Writer, name: string, text: string) {
 	zip_add_stored(z, name, transmute([]u8)text)
 }
 
-@(private = "file")
+@(private)
 zip_finish :: proc(z: ^Zip_Writer) -> []u8 {
 	cd_offset := u32(len(z.buf))
 	for e in z.entries {
@@ -215,14 +215,14 @@ write_xfrm :: proc(b: ^strings.Builder, box: PPTX_Box) {
 
 // --- Package XML builders ---
 
-@(private = "file")
+@(private)
 PPTX_ROOT_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
 </Relationships>
 `
 
-@(private = "file")
+@(private)
 PPTX_SLIDE_MASTER_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
@@ -230,21 +230,21 @@ PPTX_SLIDE_MASTER_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"
 </Relationships>
 `
 
-@(private = "file")
+@(private)
 PPTX_SLIDE_LAYOUT_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
 </Relationships>
 `
 
-@(private = "file")
+@(private)
 PPTX_NOTES_MASTER_RELS :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>
 </Relationships>
 `
 
-@(private = "file")
+@(private)
 PPTX_NOTES_MASTER_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:notesMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld>
@@ -270,7 +270,7 @@ PPTX_NOTES_MASTER_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 </p:notesMaster>
 `
 
-@(private = "file")
+@(private)
 PPTX_Media :: struct {
 	hash:   deck.Image_Hash,
 	target: string, // "media/image1.png"
@@ -279,13 +279,13 @@ PPTX_Media :: struct {
 	is_png: bool,
 }
 
-@(private = "file")
+@(private)
 PPTX_Slide_Media :: struct {
 	media_idx: int,
 	rid:       int,
 }
 
-@(private = "file")
+@(private)
 find_pptx_media :: proc(media: []PPTX_Media, hash: deck.Image_Hash) -> (idx: int, ok: bool) {
 	for m, i in media {
 		if m.hash == hash {
@@ -305,20 +305,48 @@ write_srgb_clr :: proc(b: ^strings.Builder, c: dagda.Color) {
 	}
 }
 
-@(private = "file")
-write_shape_fill_and_line :: proc(b: ^strings.Builder, d: ^deck.Deck, slide: ^deck.Slide, sh: deck.Shape, allow_fill: bool) {
-	fill := deck.resolve_color(d, slide, sh.fill)
-	outline := deck.resolve_color(d, slide, sh.outline)
+// How a part's shapes are painted: the master and layout their scheme
+// colours resolve through, and whether scheme colours are written as they
+// are (in a deck exported with its own template) or as the RGB they show.
+@(private)
+Pptx_Paint :: struct {
+	d:      ^deck.Deck,
+	m:      ^deck.Master,
+	l:      ^deck.Layout,
+	scheme: bool,
+}
+
+@(private)
+slide_paint :: proc(d: ^deck.Deck, slide: ^deck.Slide, scheme := false) -> Pptx_Paint {
+	m, l := deck.slide_master_layout(d, slide)
+	return {d = d, m = m, l = l, scheme = scheme}
+}
+
+// write_paint_color writes a visible colour: as a scheme colour when p
+// keeps them, else as the RGB it resolves to.
+@(private)
+write_paint_color :: proc(b: ^strings.Builder, p: Pptx_Paint, cv: deck.Color_Value) {
+	if p.scheme && cv.kind == .Scheme {
+		write_scheme_clr(b, cv.role, cv.tint, cv.rgba.a)
+	} else {
+		write_srgb_clr(b, deck.resolve_color_in(p.m, p.l, cv))
+	}
+}
+
+@(private)
+write_shape_fill_and_line :: proc(b: ^strings.Builder, p: Pptx_Paint, sh: deck.Shape, allow_fill: bool) {
+	fill := deck.resolve_color_in(p.m, p.l, sh.fill)
+	outline := deck.resolve_color_in(p.m, p.l, sh.outline)
 	if allow_fill && fill.a > 0 {
 		strings.write_string(b, `<a:solidFill>`)
-		write_srgb_clr(b, fill)
+		write_paint_color(b, p, sh.fill)
 		strings.write_string(b, `</a:solidFill>`)
 	} else {
 		strings.write_string(b, `<a:noFill/>`)
 	}
 	if outline.a > 0 && sh.outline_width > 0 {
 		fmt.sbprintf(b, `<a:ln w="%d"><a:solidFill>`, sh.outline_width)
-		write_srgb_clr(b, outline)
+		write_paint_color(b, p, sh.outline)
 		strings.write_string(b, `</a:solidFill></a:ln>`)
 	} else {
 		fmt.sbprintf(b, `<a:ln w="%d"><a:noFill/></a:ln>`, sh.outline_width)
@@ -326,13 +354,13 @@ write_shape_fill_and_line :: proc(b: ^strings.Builder, d: ^deck.Deck, slide: ^de
 }
 
 // The no-move and no-resize locks of a locked object, as spLocks/picLocks attributes.
-@(private = "file")
+@(private)
 lock_attrs :: proc(locked: bool) -> string {
 	return locked ? ` noMove="1" noResize="1"` : ""
 }
 
 // A shape's cNvSpPr, with its locks when it is locked.
-@(private = "file")
+@(private)
 write_shape_nv :: proc(b: ^strings.Builder, locked: bool) {
 	if locked {
 		strings.write_string(b, `<p:cNvSpPr><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr>`)
@@ -344,24 +372,36 @@ write_shape_nv :: proc(b: ^strings.Builder, locked: bool) {
 // Text inside a rectangle or ellipse: wrapped in the shape less its insets,
 // anchored top, middle or bottom, centred unless a paragraph says otherwise,
 // in the colour that contrasts with the fill unless a run sets one.
-@(private = "file")
-write_shape_text :: proc(b: ^strings.Builder, d: ^deck.Deck, slide: ^deck.Slide, shape: deck.Shape) {
+@(private)
+write_shape_text :: proc(b: ^strings.Builder, p: Pptx_Paint, shape: deck.Shape) {
 	if !shape.has_text || len(shape.text.text) == 0 { return }
 	sh := shape
 	field := deck.shape_text_field(&sh)
 	if field == nil { return }
-	body := deck.shape_text_body(d, slide, &sh)
+	d := p.d
+	// Shape text's insets and anchor do not depend on the slide.
+	body := deck.resolve_body_props(d, nil, sh.text.body_props, is_shape = true)
 	anchors := [deck.Text_V_Align]string{.Inherit = "ctr", .Top = "t", .Middle = "ctr", .Bottom = "b"}
-	fmt.sbprintf(b, `<p:txBody><a:bodyPr wrap="square" lIns="%d" tIns="%d" rIns="%d" bIns="%d" anchor="%s" rtlCol="0"/>`,
-		body.insets[0], body.insets[1], body.insets[2], body.insets[3], anchors[body.valign])
-	write_field_paragraphs(b, field, int(deck.shape_text_points(&sh)) * 100, deck.shape_text_color(d, slide, &sh), &d.fonts)
+	look := deck.resolve_character_in(d, p.m, p.l, 0, {}, is_shape = true, shape_fill = sh.fill)
+	if p.scheme {
+		// Insets only when the shape sets its own (PowerPoint's default is
+		// VisiDeck's); the anchor always, as PowerPoint's default (top) is
+		// not VisiDeck's (middle).
+		strings.write_string(b, `<p:txBody><a:bodyPr wrap="square"`)
+		if sh.text.body_props.has_insets { write_insets(b, body.insets) }
+		fmt.sbprintf(b, ` anchor="%s" rtlCol="0"/>`, anchors[body.valign])
+		write_field_paragraphs(b, field, int(deck.shape_text_points(&sh)) * 100, look.color, &d.fonts, exact = true, font = look.family)
+	} else {
+		fmt.sbprintf(b, `<p:txBody><a:bodyPr wrap="square" lIns="%d" tIns="%d" rIns="%d" bIns="%d" anchor="%s" rtlCol="0"/>`,
+			body.insets[0], body.insets[1], body.insets[2], body.insets[3], anchors[body.valign])
+		write_field_paragraphs(b, field, int(deck.shape_text_points(&sh)) * 100, look.color, &d.fonts)
+	}
 	strings.write_string(b, `</p:txBody>`)
 }
 
-@(private = "file")
+@(private)
 write_slide_shapes :: proc(
-	d: ^deck.Deck,
-	slide: ^deck.Slide,
+	p: Pptx_Paint,
 	b: ^strings.Builder,
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
@@ -383,9 +423,9 @@ write_slide_shapes :: proc(
 			} else {
 				strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`)
 			}
-			write_shape_fill_and_line(b, d, slide, sh, true)
+			write_shape_fill_and_line(b, p, sh, true)
 			strings.write_string(b, `</p:spPr>`)
-			write_shape_text(b, d, slide, sh)
+			write_shape_text(b, p, sh)
 			strings.write_string(b, `</p:sp>` + "\n")
 		case .Ellipse:
 			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Ellipse %d"/>`, sp_id, i + 1)
@@ -393,9 +433,9 @@ write_slide_shapes :: proc(
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
 			strings.write_string(b, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`)
-			write_shape_fill_and_line(b, d, slide, sh, true)
+			write_shape_fill_and_line(b, p, sh, true)
 			strings.write_string(b, `</p:spPr>`)
-			write_shape_text(b, d, slide, sh)
+			write_shape_text(b, p, sh)
 			strings.write_string(b, `</p:sp>` + "\n")
 		case .Line:
 			sx := sh.line_ends & 1
@@ -427,7 +467,7 @@ write_slide_shapes :: proc(
 				strings.write_string(b, ` flipV="1"`)
 			}
 			fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>`, box.x, box.y, box.cx, box.cy)
-			write_shape_fill_and_line(b, d, slide, sh, false)
+			write_shape_fill_and_line(b, p, sh, false)
 			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
 		case .Picture:
 			midx, found := find_pptx_media(media, sh.image)
@@ -458,7 +498,7 @@ write_slide_shapes :: proc(
 	}
 }
 
-@(private = "file")
+@(private)
 build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, media: []PPTX_Media, slide_media: []PPTX_Slide_Media) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -471,7 +511,7 @@ build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, media: []PPTX_Medi
 	strings.write_string(b, `</Relationships>` + "\n")
 }
 
-@(private = "file")
+@(private)
 build_notes_slide_rels :: proc(b: ^strings.Builder, slide_num: int) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -481,7 +521,7 @@ build_notes_slide_rels :: proc(b: ^strings.Builder, slide_num: int) {
 	strings.write_string(b, `</Relationships>` + "\n")
 }
 
-@(private = "file")
+@(private)
 PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="VisiDeck Theme">
   <a:themeElements>
@@ -537,8 +577,10 @@ PPTX_THEME_XML :: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </a:theme>
 `
 
-@(private = "file")
-build_content_types :: proc(b: ^strings.Builder, slide_count: int, has_png, has_jpg: bool) {
+// build_content_types lists the package's parts: masters masters (each
+// with its theme) and layouts layouts in all.
+@(private)
+build_content_types :: proc(b: ^strings.Builder, slide_count: int, has_png, has_jpg: bool, masters := 1, layouts := 1) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` + "\n")
@@ -551,9 +593,15 @@ build_content_types :: proc(b: ^strings.Builder, slide_count: int, has_png, has_
 		strings.write_string(b, `  <Default Extension="jpg" ContentType="image/jpeg"/>` + "\n")
 	}
 	strings.write_string(b, `  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` + "\n")
-	strings.write_string(b, `  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` + "\n")
-	strings.write_string(b, `  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` + "\n")
-	strings.write_string(b, `  <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` + "\n")
+	for i in 1 ..= masters {
+		fmt.sbprintf(b, `  <Override PartName="/ppt/slideMasters/slideMaster%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>` + "\n", i)
+	}
+	for i in 1 ..= layouts {
+		fmt.sbprintf(b, `  <Override PartName="/ppt/slideLayouts/slideLayout%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>` + "\n", i)
+	}
+	for i in 1 ..= masters {
+		fmt.sbprintf(b, `  <Override PartName="/ppt/theme/theme%d.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>` + "\n", i)
+	}
 	strings.write_string(b, `  <Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>` + "\n")
 	for i in 1 ..= slide_count {
 		fmt.sbprintf(b, `  <Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>` + "\n", i)
@@ -562,16 +610,28 @@ build_content_types :: proc(b: ^strings.Builder, slide_count: int, has_png, has_
 	strings.write_string(b, `</Types>` + "\n")
 }
 
-@(private = "file")
-build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int) {
+// PPTX_FIRST_MASTER_ID is the first slide master's ID. Masters and layouts
+// share one sequence from it: each master, then its layouts.
+@(private)
+PPTX_FIRST_MASTER_ID :: 2147483648
+
+// build_presentation_xml lists the masters (rId1 on, IDs master_ids),
+// the slides after them and then the notes master.
+@(private)
+build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int, master_ids: []int = {PPTX_FIRST_MASTER_ID}) {
+	masters := len(master_ids)
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
-	strings.write_string(b, `  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` + "\n")
-	fmt.sbprintf(b, `  <p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst>` + "\n", slide_count + 2)
+	strings.write_string(b, `  <p:sldMasterIdLst>`)
+	for id, i in master_ids {
+		fmt.sbprintf(b, `<p:sldMasterId id="%d" r:id="rId%d"/>`, id, 1 + i)
+	}
+	strings.write_string(b, `</p:sldMasterIdLst>` + "\n")
+	fmt.sbprintf(b, `  <p:notesMasterIdLst><p:notesMasterId r:id="rId%d"/></p:notesMasterIdLst>` + "\n", slide_count + masters + 1)
 	strings.write_string(b, `  <p:sldIdLst>` + "\n")
 	for i in 0 ..< slide_count {
-		fmt.sbprintf(b, `    <p:sldId id="%d" r:id="rId%d"/>` + "\n", 256 + i, 2 + i)
+		fmt.sbprintf(b, `    <p:sldId id="%d" r:id="rId%d"/>` + "\n", 256 + i, masters + 1 + i)
 	}
 	strings.write_string(b, `  </p:sldIdLst>` + "\n")
 	fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d" type="screen16x9"/>` + "\n", PPTX_SLIDE_CX, PPTX_SLIDE_CY)
@@ -579,20 +639,22 @@ build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int) {
 	strings.write_string(b, `</p:presentation>` + "\n")
 }
 
-@(private = "file")
-build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int) {
+@(private)
+build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int, masters := 1) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
-	strings.write_string(b, `  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>` + "\n")
-	for i in 1 ..= slide_count {
-		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>` + "\n", 1 + i, i)
+	for i in 1 ..= masters {
+		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster%d.xml"/>` + "\n", i, i)
 	}
-	fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>` + "\n", slide_count + 2)
+	for i in 1 ..= slide_count {
+		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>` + "\n", masters + i, i)
+	}
+	fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>` + "\n", slide_count + masters + 1)
 	strings.write_string(b, `</Relationships>` + "\n")
 }
 
-@(private = "file")
+@(private)
 build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, d: ^deck.Deck, today: deck.Calendar_Date) {
 	header_footer := deck.deck_uses_header_footer(d)
 	strings.builder_reset(b)
@@ -631,7 +693,7 @@ build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 	strings.write_string(b, `</p:sldMaster>` + "\n")
 }
 
-@(private = "file")
+@(private)
 build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -652,7 +714,7 @@ build_slide_layout_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 	strings.write_string(b, `</p:sldLayout>` + "\n")
 }
 
-@(private = "file")
+@(private)
 write_latin :: proc(b:^strings.Builder,name:string) {
 	if name=="" { return }
 	strings.write_string(b,`<a:latin typeface="`)
@@ -660,7 +722,11 @@ write_latin :: proc(b:^strings.Builder,name:string) {
 	strings.write_string(b,`"/>`)
 }
 
-write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, fonts:^deck.Font_Table, bullets := false) {
+// write_field_paragraphs writes a field's text with its look (size, colour
+// and font) as the list style its runs inherit. With exact, each run is
+// written with everything it sets, including what it turns off, and font
+// names the list style's font in place of the deck's default.
+write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: int, color: dagda.Color, fonts:^deck.Font_Table, bullets := false, exact := false, font := "") {
 	// Each DrawingML list level inherits independently from the slide master.
 	// Body bullets can use all nine. Other text only uses the first level.
 	strings.write_string(b, "<a:lstStyle>")
@@ -668,7 +734,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 		fmt.sbprintf(b, `<a:lvl%dpPr><a:defRPr sz="%d"><a:solidFill>`, level, size)
 		write_srgb_clr(b, color)
 		strings.write_string(b, "</a:solidFill>")
-		write_latin(b, deck.font_name(fonts, fonts.default_family))
+		write_latin(b, exact && font != "" ? font : deck.font_name(fonts, fonts.default_family))
 		fmt.sbprintf(b, "</a:defRPr></a:lvl%dpPr>", level)
 	}
 	strings.write_string(b, "</a:lstStyle>")
@@ -692,6 +758,15 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 		if at==end { fmt.sbprintf(b,`<a:endParaRPr lang="en-US" sz="%d"/>`,size) }
 		for at<end {
 			style,next := deck.character_segment(field.format,at,end)
+			if exact {
+				strings.write_string(b,`<a:r>`)
+				write_character(b,"a:rPr",style,fonts,lang = true)
+				strings.write_string(b,"<a:t>")
+				xml_write_escaped(b,text[at:next])
+				strings.write_string(b,"</a:t></a:r>")
+				at=next
+				continue
+			}
 			bits := style.bits
 			strings.write_string(b,`<a:r><a:rPr lang="en-US"`)
 			if style.size!=0 { fmt.sbprintf(b,` sz="%d"`,style.size) }
@@ -718,7 +793,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 	}
 }
 
-@(private = "file")
+@(private)
 build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field, fonts:^deck.Font_Table) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -740,7 +815,7 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field, fonts:^de
 // The slide's background as it resolves through its layout and master
 // (which are not exported): a solid colour, or a picture that fills the
 // slide (cropped) or fits inside it (inset), on the colour it lies on.
-@(private = "file")
+@(private)
 write_slide_background :: proc(d: ^deck.Deck, b: ^strings.Builder, slide: ^deck.Slide, media: []PPTX_Media, slide_media: []PPTX_Slide_Media) {
 	bg := deck.resolve_background(d, slide)
 	rid := 0
@@ -769,7 +844,7 @@ write_slide_background :: proc(d: ^deck.Deck, b: ^strings.Builder, slide: ^deck.
 	strings.write_string(b, `</a:blipFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
 }
 
-@(private = "file")
+@(private)
 build_slide_xml :: proc(
 	d: ^deck.Deck,
 	colors: deck.Palette,
@@ -837,7 +912,7 @@ build_slide_xml :: proc(
 				strings.write_string(b,`</p:txBody></p:sp>`)
 			} else {
 				for sh, i in shapes {
-					if sh.id == id { write_slide_shapes(d, slide, b, shapes[i: i+1], media, slide_media, i); break }
+					if sh.id == id { write_slide_shapes(slide_paint(d, slide), b, shapes[i: i+1], media, slide_media, i); break }
 				}
 			}
 		}
@@ -860,6 +935,10 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today :
 	}
 	order, count := deck.slide_order(d)
 	today := deck.deck_uses_header_footer(d) ? today_or_local(today) : today
+	// A deck with a template of its own writes its masters and layouts
+	// (pptx_master.odin); one on the built-in template is written as it
+	// always has been.
+	if !pptx_template_is_builtin(d) { return export_pptx_template(d, allocator, today) }
 
 	z: Zip_Writer
 	zip_init(&z, allocator)

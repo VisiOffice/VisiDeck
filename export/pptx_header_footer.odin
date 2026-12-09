@@ -147,6 +147,37 @@ write_master_header_footer :: proc(b: ^strings.Builder, d: ^deck.Deck, today: de
 	}
 }
 
+// The deck's own header and footer settings, as a master shows them.
+@(private = "file")
+deck_header_footer :: proc(d: ^deck.Deck) -> deck.Resolved_Header_Footer {
+	f := d.footer
+	return {
+		date_auto = f.flags & deck.FOOTER_DATE_AUTO != 0, date_format = f.date_format,
+		date_text = string(f.date_text), footer_text = string(f.footer_text),
+	}
+}
+
+// pptx_hf_slot is a date, footer or slide number placeholder kind's place
+// among them, or -1 for any other kind.
+pptx_hf_slot :: proc(kind: deck.Placeholder_Type) -> int {
+	kinds := PPTX_HF_KINDS
+	for k, i in kinds { if k == kind { return i } }
+	return -1
+}
+
+// write_master_hf_paragraph writes the text a master's date, footer or
+// slide number placeholder holds: the deck's own settings.
+write_master_hf_paragraph :: proc(b: ^strings.Builder, d: ^deck.Deck, kind: deck.Placeholder_Type, today: deck.Calendar_Date) {
+	write_hf_paragraph(b, kind, deck_header_footer(d), today, nil)
+}
+
+// write_master_hf_placeholder writes a date, footer or slide number
+// placeholder (slot as pptx_hf_slot gives it) with the deck's settings,
+// for a master that has none of its own.
+write_master_hf_placeholder :: proc(b: ^strings.Builder, d: ^deck.Deck, shape_id, slot: int, rect: deck.Box_Rect, today: deck.Calendar_Date) {
+	write_hf_placeholder(b, shape_id, slot, rect, deck_header_footer(d), today, nil)
+}
+
 // write_master_hf writes <p:hf>: which items new slides show, and in a
 // VisiDeck extension what PowerPoint has no place for: whether the title
 // slide shows none, the date's format when it is fixed text, and its text
