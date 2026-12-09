@@ -200,6 +200,25 @@ range_state :: proc(f: Formatting, lo, hi: int, bit: u8) -> dagda.Toggle_State {
 	return marked == 0 ? .Off : marked == hi - lo ? .On : .Mixed
 }
 
+// highlight_state reports whether [lo, hi) is highlighted, and the colour
+// of its first highlighted character. At a caret it reads the character
+// before it.
+highlight_state :: proc(f: Formatting, lo, hi: int) -> (state: dagda.Toggle_State, highlight: u32) {
+	if lo == hi {
+		c := character_at(f, max(0, lo - 1))
+		return c.highlight != 0 ? .On : .Off, c.highlight
+	}
+	marked := 0
+	for r in f.runs {
+		if r.start >= hi { break }
+		if r.style.highlight == 0 || r.end <= lo { continue }
+		if highlight == 0 { highlight = r.style.highlight }
+		marked += max(0, min(hi, r.end) - max(lo, r.start))
+	}
+	state = marked == 0 ? .Off : marked == hi - lo ? .On : .Mixed
+	return
+}
+
 add_run :: proc(f: ^Formatting, start, end: int, bits: u8) -> bool {
 	return add_character(f, start, end, {bits = bits, bits_mask = bits})
 }
@@ -220,9 +239,16 @@ Format_Edit :: struct {
 	bit: u8, // zero sets the alignment of the selected paragraphs
 	enabled: bool,
 	align: dagda.Label_H_Align,
-	property: enum {None, Family, Size, Ink},
+	// Highlight sets value.highlight. Clear returns the characters to the
+	// field's defaults and drops the paragraphs' own alignment and spacing;
+	// list markers and levels stay. Clear also works at a caret, on its
+	// paragraph.
+	property: enum {None, Family, Size, Ink, Highlight, Clear},
 	value: Character,
 }
+
+// Paragraph properties Clear Formatting removes.
+PARA_CLEARED :: PARA_ALIGN | PARA_LINE_SPACING | PARA_SPACE
 
 edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, actor: Actor, apply := true) -> Commit_Result {
 	field, err := resolve(d, target)
@@ -235,7 +261,7 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 	if !valid_character(op.value, d.fonts.count, require_mask = false) {
 		return {err=.Invalid_Position, revision=field.revision}
 	}
-	if !apply || (lo == hi && op.property != .None) { return {revision = field.revision} }
+	if !apply || (lo == hi && op.property != .None && op.property != .Clear) { return {revision = field.revision} }
 	f, changed, format_err := updated_format(d, field, op)
 	if format_err != .None || !changed { return {err = format_err, revision = field.revision} }
 	storage, e := clone_text(text, d.allocator)
@@ -272,6 +298,8 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 			case .Family: style.family = op.value.family
 			case .Size: style.size = op.value.size
 			case .Ink: style.ink = op.value.ink
+			case .Highlight: style.highlight = op.value.highlight
+			case .Clear: style = {}
 			}
 			changed = changed || before != style
 		}
@@ -291,6 +319,12 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 				ps.mask |= PARA_ALIGN
 				ps.align = label_to_para_align(op.align)
 			}
+			changed = changed || ps != before_ps
+		} else if op.property == .Clear && first <= i && i <= last {
+			ps.mask &~= PARA_CLEARED
+			if ps.mask & PARA_ALIGN == 0 { ps.align = .Inherit }
+			if ps.mask & PARA_LINE_SPACING == 0 { ps.line_spacing = 0 }
+			if ps.mask & PARA_SPACE == 0 { ps.space_before, ps.space_after = 0, 0 }
 			changed = changed || ps != before_ps
 		}
 		if !add_paragraph_style(&f, i, ps) { free_format(f); return {}, false, .Alloc_Failed }

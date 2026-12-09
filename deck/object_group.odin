@@ -6,7 +6,7 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign},
 	rect, expected_rect: Box_Rect,
 	has_rect: bool,
 	format: Formatting,
@@ -16,6 +16,7 @@ Object_Edit :: struct {
 	box: Text_Box,
 	is_box, insert: bool,
 	locked: bool, // .Lock: the state the next swap installs
+	valign: Text_V_Align, // .Valign: the stored value the next swap installs
 	position, shape_position: int,
 	previous, next: dagda.Object_Id,
 	shape_previous, shape_next: dagda.Object_Id,
@@ -146,6 +147,10 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			_, flag := lock_flag(d, item.id)
 			if flag == nil { return .Unknown_Object }
 			if flag^ == item.locked { return .Stale_Revision }
+		case .Valign:
+			stored, _ := stored_text_valign(s, item.id)
+			if stored == nil { return .Unknown_Object }
+			if stored^ == item.valign { return .Stale_Revision }
 		case .Format, .Clear, .Paint:
 			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
@@ -212,6 +217,10 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 		case .Lock:
 			_, flag := lock_flag(d, item.id)
 			flag^, item.locked = item.locked, flag^
+		case .Valign:
+			stored, shape := stored_text_valign(s, item.id)
+			stored^, item.valign = item.valign, stored^
+			if shape != nil { shape.has_text = shape_text_used(shape.text) }
 		case .Shape:
 			next_sh := item.shape
 			next_sh.revision = sh.revision
