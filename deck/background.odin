@@ -301,7 +301,7 @@ slide_has_backdrop :: proc(d: ^Deck, s: ^Slide) -> bool {
 // backdrop_shapes appends what slide s draws between its background colour
 // and its content, bottom first: a picture background as a picture shape
 // placed by its fill or fit, then the master's art and the layout's art.
-// Text in master and layout art is left out.
+// Text boxes, and the text of the art, are drawn by each renderer itself.
 backdrop_shapes :: proc(d: ^Deck, s: ^Slide, out: ^[dynamic]Shape) {
 	if bg := resolve_background(d, s); bg.kind == .Picture {
 		if _, rect, ok := resolved_background_picture(d, s); ok {

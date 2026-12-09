@@ -32,6 +32,7 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 	n, corrupt := backdrop_elements(w.doc, s, bounds, {
 		graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
 		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
+		labels = backdrop_labels(w, 0), text_role = ROLE_BACKGROUND_TEXT,
 	}, out[1:len(out) - 1])
 	if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
 	n += footer_elements(w.doc, s, bounds, window_footer_target(w, 0, EDITOR_FOOTER_ROLES), out[1 + n:len(out) - 1])
@@ -51,11 +52,16 @@ slide_field_background :: proc(w: ^Window, s: ^deck.Slide) -> dagda.Color {
 theme_editor_fields :: proc(w: ^Window, headline, body, notes: dagda.Object_Id) {
 	p := deck.palette(w.doc.theme)
 	as_sdl :: proc(c: dagda.Color) -> sdl.Color { return {c.r, c.g, c.b, c.a} }
-	bg := as_sdl(slide_field_background(w, deck.slide_by_id(w.doc, w.selected)))
+	s := deck.slide_by_id(w.doc, w.selected)
+	bg := as_sdl(slide_field_background(w, s))
 	no_border := sdl.Color{0, 0, 0, 0}
+	title, text := p.title, p.body
+	if s != nil {
+		title, text = deck.slide_title_look(w.doc, s).color, deck.slide_body_look(w.doc, s).color
+	}
 	w.field_colors = {
-		0 = {id = headline, text = as_sdl(p.title), background = bg, border = no_border},
-		1 = {id = body, text = as_sdl(p.body), background = bg, border = no_border},
+		0 = {id = headline, text = as_sdl(title), background = bg, border = no_border},
+		1 = {id = body, text = as_sdl(text), background = bg, border = no_border},
 		2 = {id = notes, text = as_sdl(p.body), background = bg},
 	}
 }

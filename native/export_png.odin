@@ -145,16 +145,16 @@ png_preset_label :: proc(
 @(private = "file")
 PNG_Render_Context :: struct {
 	target:        Present_Slide_Target,
-	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS + FOOTER_IDS]dagda.Canvas_Element,
+	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Canvas_Element,
 	footer_texts:  Footer_Texts,
 	// The slide's shapes and sheet, then its backdrop's run.
 	graphics:      [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
 	images:        [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
-	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Label_Style_Entry,
-	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Styled_Text_Entry,
-	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Text_Family_Entry,
-	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Style_Span,
-	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Paragraph_Align,
+	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Label_Style_Entry,
+	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Styled_Text_Entry,
+	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Text_Family_Entry,
+	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Style_Span,
+	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
 }

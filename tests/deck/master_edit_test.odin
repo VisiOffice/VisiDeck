@@ -495,3 +495,32 @@ test_restored_slide_whose_layout_was_deleted_takes_another :: proc(t: ^testing.T
 	// Bob's delete still undoes: the restored slide is on another layout.
 	testing.expect_value(t, deck.undo(&d, BOB).err, deck.Error.None)
 }
+
+@(test)
+test_unedited_master_looks_like_the_theme :: proc(t: ^testing.T) {
+	d: deck.Deck
+	order, ok := two_slides(t, &d)
+	if !ok { return }
+	defer deck.destroy(&d)
+	for theme in deck.Theme {
+		testing.expect(t, deck.set_theme(&d, theme, ALICE).err == .None)
+		for sid in order[:2] {
+			s := deck.slide_by_id(&d, sid)
+			title, body := deck.slide_title_look(&d, s), deck.slide_body_look(&d, s)
+			testing.expect_value(t, title, deck.Placeholder_Look{color = deck.palette(theme).title, scale = 1})
+			testing.expect_value(t, body, deck.Placeholder_Look{color = deck.palette(theme).body, scale = 1})
+		}
+	}
+	// A new default font is still no master font.
+	testing.expect(t, deck.set_default_font(&d, "DejaVu Serif", ALICE).changed)
+	testing.expect_value(t, deck.slide_title_look(&d, deck.slide_by_id(&d, order[0])).family, "")
+
+	// The master's title style shows on every slide's look.
+	title_ph: dagda.Object_Id
+	for mph in d.masters[0].placeholders { if mph.kind == .Title { title_ph = mph.id } }
+	testing.expect(t, deck.set_text_style(&d, title_ph, 0, {family = "Liberation Mono", size = u16(7200), ink = deck.ink_value({1, 2, 3, 255}), italic = true}, ALICE).changed)
+	for sid in order[:2] {
+		look := deck.slide_title_look(&d, deck.slide_by_id(&d, sid))
+		testing.expect_value(t, look, deck.Placeholder_Look{color = {1, 2, 3, 255}, family = "Liberation Mono", scale = 2, italic = true})
+	}
+}

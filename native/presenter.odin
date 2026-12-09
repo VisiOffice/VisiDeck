@@ -76,8 +76,9 @@ PRES_DANGER_PRESSED :: dagda.Color{142, 38, 46, 255}
 SHOW_ACTION_COUNT :: 14
 
 // Slots for one slide drawn by present_slide_elements (box_style_start 2).
-SHOW_SLIDE_STYLES :: 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + FOOTER_IDS
-SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + BACKDROP_SLOTS + FOOTER_IDS
+// Art text from the master and layout takes up to BACKDROP_ART_CAP more.
+SHOW_SLIDE_STYLES :: 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + FOOTER_IDS + BACKDROP_ART_CAP
+SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + BACKDROP_SLOTS + FOOTER_IDS + BACKDROP_ART_CAP
 // One graphic per shape, the sheet, and a run for the backdrop; images
 // share the indices.
 SHOW_SLIDE_GRAPHICS :: deck.MAX_SLIDE_SHAPES + 1 + BACKDROP_IDS

@@ -1326,8 +1326,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
 	slide_text_px := max(f32(12), 24.0 * slide_bounds.width / 824.89)
-	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.title_field(s).text))
-	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.body_field(s).text))
+	title_look, body_look := deck.slide_title_look(w.doc, s), deck.slide_body_look(w.doc, s)
+	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px * title_look.scale, len(deck.title_field(s).text), &title_look)
+	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px * body_look.scale, len(deck.body_field(s).text), &body_look)
 	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
 	box_sync(w, title, body, headline)
 	if w.chrome.rail_shown {

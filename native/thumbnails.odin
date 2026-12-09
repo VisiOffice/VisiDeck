@@ -12,7 +12,8 @@ THUMB_PARTS :: 8 // outer card border, number, sheet, two text labels, the hidde
 THUMB_GRAPHICS :: OUTLINE_PAGE_SIZE * (deck.MAX_SLIDE_SHAPES + 1)
 THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
 CHROME_GRAPHICS_START :: BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS
-CHROME_LABELS_START :: LAYER_STYLES
+BACKDROP_LABELS_START :: LAYER_STYLES
+CHROME_LABELS_START :: BACKDROP_LABELS_START + BACKDROP_LABELS
 
 // The host borrows stable slices. One allocation covers the largest visible
 // page; neither changing page nor dragging resizes these buffers.
@@ -29,7 +30,7 @@ Canvas_Storage :: struct {
 	shape_aligns:  [LAYER_STYLES][dynamic]dagda.Text_Paragraph_Align,
 	paste_runs:    [dynamic]deck.Run,
 	paste_buf:     strings.Builder,
-	labels:        [LAYER_STYLES + CHROME_LABELS_CAP]dagda.Label_Style_Entry,
+	labels:        [CHROME_LABELS_START + CHROME_LABELS_CAP]dagda.Label_Style_Entry,
 	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
@@ -171,15 +172,17 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 			graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
 			thumbnail = s.id != w.selected || w.sorter.active, clip = true,
 			picture_role = "thumbnail.background_picture", art_role = "thumbnail.background_art",
+			labels = backdrop_labels(w, 1 + slot), text_role = "thumbnail.background_text",
 		}, out[n:])
 		n += drawn
 	}
 	n += footer_elements(w.doc, s, sheet, window_footer_target(w, 1 + slot, THUMBNAIL_FOOTER_ROLES, clip = true), out[n:])
 
 	layers_start := n
+	looks := [2]deck.Placeholder_Look{deck.slide_title_look(w.doc, s), deck.slide_body_look(w.doc, s)}
 	for field, i in ([2]^deck.Field{deck.title_field(s), deck.body_field(s)}) {
 		id := field.info.id ~ mask
-		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960)
+		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960, length = len(field.text), look = &looks[i])
 		rect := field.rect
 		rect = preview_rect(w, field.info.id, rect)
 		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)
@@ -191,8 +194,8 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 				box       = .None,
 				align     = .Left,
 				valign    = i == 0 ? .Middle : .Top,
-				color     = i == 0 ? colors.title : colors.body,
-				font_size = max(5, sheet.width * (i == 0 ? 0.051 : 0.035)),
+				color     = looks[i].color,
+				font_size = max(5, sheet.width * (i == 0 ? 0.051 : 0.035) * looks[i].scale),
 			},
 		}
 		n += 1

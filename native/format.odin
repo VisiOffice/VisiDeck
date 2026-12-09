@@ -28,6 +28,24 @@ canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) ->
 	return s
 }
 
+// append_look_span adds the master's emphasis for a placeholder under the
+// slide's own runs. An unedited master adds nothing.
+append_look_span :: proc(spans: ^[dynamic]dagda.Text_Style_Span, look: ^deck.Placeholder_Look, length: int) {
+	if look == nil || length <= 0 || !(look.bold || look.italic || look.underline) { return }
+	st: dagda.Text_Style
+	if look.bold { st.bold = true }
+	if look.italic { st.italic = true }
+	if look.underline { st.underline = true }
+	append(spans, dagda.Text_Style_Span{0, length, st})
+}
+
+// look_family is the font a placeholder's text is drawn in: the master's
+// pick, else the deck's default font.
+look_family :: proc(doc: ^deck.Deck, look: ^deck.Placeholder_Look) -> string {
+	if look != nil && look.family != "" { return look.family }
+	return deck.font_name(&doc.fonts, doc.fonts.default_family)
+}
+
 // set_styled_into projects deck formatting into an arbitrary window's styled
 // text tables (used by both the editor and multi-window Present views).
 set_styled_into :: proc(
@@ -42,6 +60,7 @@ set_styled_into :: proc(
 	override_size: f32 = 0,
 	length: int = 0,
 	keep_run_sizes := true,
+	look: ^deck.Placeholder_Look = nil,
 ) {
 	if slot < 0 || slot >= len(styled) || slot >= len(families) || slot >= len(span_storage) {
 		return
@@ -51,6 +70,7 @@ set_styled_into :: proc(
 	if override_size > 0 && length > 0 {
 		append(spans, dagda.Text_Style_Span{0, length, {font_size = override_size}})
 	}
+	append_look_span(spans, look, length)
 	for run in f.runs {
 		st := canvas_character(run.style, scale, &doc.fonts)
 		if !keep_run_sizes {
@@ -58,15 +78,16 @@ set_styled_into :: proc(
 		}
 		append(spans, dagda.Text_Style_Span{run.start, run.end, st})
 	}
-	families[slot] = {id = id, family = deck.font_name(&doc.fonts, doc.fonts.default_family)}
+	families[slot] = {id = id, family = look_family(doc, look)}
 	styled[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
 }
 
 // Each slot owns its projected spans for as long as the host borrows this frame.
-set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, scale:f32, size:f32=0, length:int=0) {
+set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, scale:f32, size:f32=0, length:int=0, look: ^deck.Placeholder_Look = nil) {
 	spans := &w.span_storage[slot]
 	clear(spans)
 	if size>0 && length>0 { append(spans,dagda.Text_Style_Span{0,length,{font_size=size}}) }
+	append_look_span(spans, look, length)
 	for run in f.runs {
 		append(spans,dagda.Text_Style_Span{run.start,run.end,canvas_character(run.style,scale,&w.doc.fonts)})
 	}
@@ -79,7 +100,7 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 	if w.find.open {
 		find_append_highlights(w, id, spans)
 	}
-	w.format.families[slot] = {id=id, family=deck.font_name(&w.doc.fonts, w.doc.fonts.default_family)}
+	w.format.families[slot] = {id=id, family=look_family(w.doc, look)}
 	w.format.styled[slot] = {id=id,spans=spans[:],paragraph_aligns=f.aligns[:]}
 }
 
