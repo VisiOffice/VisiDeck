@@ -126,6 +126,11 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		// layout give it.
 		box_pt := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
 		w.label_styles[at] = {id = id, style = {box = .None, color = look.color, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
+		if view == .Thumbnail {
+			// The editor's own fields are editable and lay out from the
+			// top; a thumbnail is a label and can sit where the text does.
+			out[n-1].bounds, w.label_styles[at].style.valign = place_text(w, w.doc, s, f.info.id, out[n-1].bounds, string(f.text), max(4, box_pt*sheet.width/960), .Top)
+		}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
 		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text), &look)
@@ -223,7 +228,9 @@ AUDIENCE_SUBMENU_INDEX :: 7     // View > Audience Display
 APPEARANCE_SUBMENU_INDEX :: 8   // View > Appearance
 TOOLBAR_LAYOUT_SUBMENU_INDEX :: 9 // View > Toolbar Layout
 MASTER_PLACEHOLDER_SUBMENU_INDEX :: 10 // Insert > Placeholder (master_view.odin)
-TEXT_SUBMENU_BASE :: 11
+CHANGE_CASE_SUBMENU_INDEX :: 11 // Format > Change Case
+TEXT_VALIGN_SUBMENU_INDEX :: 12 // Format > Vertical Alignment
+TEXT_SUBMENU_BASE :: 13
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 

@@ -25,6 +25,9 @@ canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) ->
 	if c.family != 0 { s.font_family = deck.font_name(fonts, c.family) }
 	if c.size != 0 { s.font_size = f32(c.size)*scale/100 }
 	if c.ink != 0 { s.color = deck.ink_color(c.ink,{}) }
+	if c.highlight != 0 {
+		if bg := deck.ink_color(c.highlight, {}); bg.a != 0 { s.background = bg }
+	}
 	return s
 }
 
@@ -198,4 +201,77 @@ format_before_commit :: proc(data: rawptr, p: sdlhost.Text_Edit_Proposal) -> sdl
 		return paste_before_commit(w, p)
 	}
 	return body_before_commit(data, p)
+}
+
+// Format > Highlight marks text with a highlighter colour, or takes the
+// highlight off when the whole selection already has one.
+HIGHLIGHT_COLOR :: dagda.Color{255, 255, 0, 255}
+
+highlight_button_state :: proc(w: ^Window) -> dagda.Toggle_State {
+	if w.box.multi.count > 1 {
+		state: Maybe(dagda.Toggle_State)
+		for id in selected_objects(w) {
+			_, field := deck.text_field_by_id(w.doc, id)
+			if field == nil || len(field.text) == 0 { continue }
+			v, _ := deck.highlight_state(field.format, 0, len(field.text))
+			if known, ok := state.?; ok && known != v { return .Mixed }
+			state = v
+		}
+		return state.? or_else .Off
+	}
+	f, lo, hi := appearance_selection(w)
+	if f == nil { return .Off }
+	if c, ok := w.format.typing.?; ok && lo == hi { return c.highlight != 0 ? .On : .Off }
+	state, _ := deck.highlight_state(f.format, lo, hi)
+	return state
+}
+
+highlight_command :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	f, lo, hi := appearance_selection(w)
+	if f == nil { return false }
+	value := deck.Character{}
+	if highlight_button_state(w) != .On { value.highlight = deck.ink_value(HIGHLIGHT_COLOR) }
+	if actor == PERSON && w.box.multi.count > 1 {
+		return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Highlight, value = value}, actor).changed
+	}
+	if lo == hi {
+		c := caret_character(w, f, lo)
+		c.highlight = value.highlight
+		w.format.typing = c
+		return true
+	}
+	return deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Highlight, value = value}, actor).changed
+}
+
+// Format > Clear Formatting returns the selected characters to the field's
+// defaults and drops their paragraphs' own alignment. At a caret it clears
+// the caret's paragraph and the style the next typed text takes.
+clear_formatting_command :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	f, lo, hi := appearance_selection(w)
+	if f == nil { return false }
+	if actor == PERSON && w.box.multi.count > 1 {
+		return deck.group_format(w.doc, w.selected, selected_objects(w), {property = .Clear}, actor).changed
+	}
+	typing := false
+	if lo == hi && w.format.typing != nil {
+		w.format.typing = deck.Character{}
+		w.appearance.pending_family = nil
+		typing = true
+	}
+	return deck.edit_format(w.doc, {f.info.id, f.revision}, {start = lo, end = hi, property = .Clear}, actor).changed || typing
+}
+
+// Change Case applies to selected text, or to the whole text of a selected
+// box; a caret alone has nothing to change.
+change_case_available :: proc(w: ^Window) -> bool {
+	if w.file.prompt != .None || w.box.multi.count > 1 { return false }
+	f, lo, hi := appearance_selection(w)
+	return f != nil && lo < hi
+}
+
+change_case_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
+	if !change_case_available(w) { return false }
+	f, lo, hi := appearance_selection(w)
+	mode := deck.Text_Case(int(command) - int(Command.Sentence_Case))
+	return deck.change_case(w.doc, {f.info.id, f.revision}, lo, hi, mode, actor).changed
 }

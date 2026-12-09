@@ -128,6 +128,8 @@ TOOLBAR_KEY_TIPS :: [len(TOOLBAR_COMMANDS)]string{
 	"GW", // Bring Forward
 	"GD", // Send Backward
 	"GS", // Fill Slide
+	"TH", // Highlight
+	"TE", // Numbering
 }
 
 Palette_Storage :: struct {
@@ -667,19 +669,28 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Bold:                  return 'b'
 	case .Italic:                return 'i'
 	case .Underline:             return 'u'
+	case .Highlight:             return 'h'
+	case .Clear_Formatting:      return 'f'
+	case .Change_Case:           return 'g'
+	case .Sentence_Case:         return 's'
+	case .Lowercase:             return 'l'
+	case .Uppercase:             return 'u'
+	case .Capitalize_Words:      return 'c'
 	case .Align_Left:            return 'l'
 	case .Align_Center:          return 'c'
 	case .Align_Right:           return 'r'
 	case .Bullets:               return 't'
+	case .Numbering:             return 'm'
 	case .Increase_Indent:       return 'n'
 	case .Decrease_Indent:       return 'd'
 	case .Smaller_Text:          return 's'
-	case .Larger_Text:           return 'g'
-	case .Font_Family:           return 'f'
+	case .Larger_Text:           return 'x'
+	case .Font_Family:           return 'y'
 	case .Point_Size:            return 'p'
 	case .Text_Color:            return 'e'
-	case .Shape_Fill:            return 'h'
+	case .Shape_Fill:            return 'a'
 	case .Shape_Outline:         return 'o'
+	case .Text_Valign:           return 'v'
 	case .Text_Top:              return 'a'
 	case .Text_Middle:           return 'm'
 	case .Text_Bottom:           return 'x'
@@ -785,14 +796,16 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Select at least three objects"
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide:
 		return "Select an object first"
-	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
+	case .Bold, .Italic, .Underline, .Highlight, .Clear_Formatting, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
 		return "Select text or a text box first"
-	case .Bullets, .Increase_Indent, .Decrease_Indent:
+	case .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
+		return "Select text first"
+	case .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
 		return "Focus the slide body"
 	case .Shape_Fill, .Shape_Outline:
 		return "Select a shape first"
-	case .Text_Top, .Text_Middle, .Text_Bottom:
-		return "Select a rectangle or ellipse first"
+	case .Text_Valign, .Text_Top, .Text_Middle, .Text_Bottom:
+		return "Select a text box, placeholder or shape first"
 	case .Zoom_In:
 		return w.sorter.active ? "Available in Normal View" : "Already at maximum zoom"
 	case .Zoom_Out:

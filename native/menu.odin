@@ -63,7 +63,7 @@ Command :: enum {
 	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
-	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Top, Text_Middle, Text_Bottom,
+	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
@@ -95,7 +95,8 @@ COMMAND_MENU :: [Command]Menu {
 	.Align_Left_Edge = .Arrange, .Align_Right_Edge = .Arrange, .Align_Top = .Arrange, .Align_Bottom = .Arrange, .Distribute_Horizontal = .Arrange, .Distribute_Vertical = .Arrange, .Lock = .Arrange,
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
-	.Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
+	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
+	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
@@ -138,7 +139,7 @@ COMMAND_MENU :: [Command]Menu {
 }
 
 // The toolbar's commands, left to right (Save stays in File menu and Ctrl+S).
-TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Format_Painter, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide}
+TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Format_Painter, .Add_Slide, .Present, .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent, .Front, .Back, .Forward, .Backward, .Fill_Slide, .Highlight, .Numbering}
 
 // The role a driver finds a command by: its menu item's. The six that
 // were controls before there was a menu keep the roles they had. A
@@ -149,7 +150,8 @@ COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical", .Lock = "arrange.lock",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
-	.Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
+	.Text_Valign=ROLE_TEXT_VALIGN_MENU, .Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
+	.Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
@@ -195,7 +197,7 @@ COMMAND_ROLES :: [Command]string {
 
 // A toolbar button is a second place to reach a command, with a role of
 // its own so that a command's role still names one element.
-TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.undo", "toolbar.redo", "toolbar.format_painter", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide"}
+TOOLBAR_ROLES :: [len(TOOLBAR_COMMANDS)]string{"toolbar.undo", "toolbar.redo", "toolbar.format_painter", "toolbar.add_slide", "toolbar.present", "toolbar.bold", "toolbar.italic", "toolbar.underline", "toolbar.align_left", "toolbar.align_center", "toolbar.align_right", "toolbar.bullets", "toolbar.increase_indent", "toolbar.decrease_indent", "toolbar.front", "toolbar.back", "toolbar.forward", "toolbar.backward", "toolbar.fill_slide", "toolbar.highlight", "toolbar.numbering"}
 
 ROLE_UNDO :: "deck.undo"
 ROLE_REDO :: "deck.redo"
@@ -204,6 +206,30 @@ ROLE_OPEN :: "file.open"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
 ROLE_PRESENT :: "view.present"
 ROLE_APPEARANCE_MENU :: "view.appearance"
+ROLE_CHANGE_CASE_MENU :: "format.change_case"
+ROLE_TEXT_VALIGN_MENU :: "format.vertical_alignment"
+
+FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.Shape_Outline) - int(Command.Align_Left) + 1 + 1
+
+// format_menu_sync lists Format's items, gives Change Case and Vertical
+// Alignment their submenus, and checks Highlight and Numbering.
+format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
+	items := w.menus.bar_items[:]
+	n := copy(w.menus.format_items[:], items[int(Command.Bold):int(Command.Change_Case) + 1])
+	n += copy(w.menus.format_items[n:], items[int(Command.Align_Left):int(Command.Shape_Outline) + 1])
+	w.menus.format_items[n] = items[int(Command.Text_Valign)]
+	checks[0] = {id = command_id(w, .Highlight)^, checked = highlight_button_state(w) == .On}
+	numbered := false
+	if lf, lo, hi := list_selection(w); lf != nil {
+		state, _ := field_list_state(lf, lo, hi, true)
+		numbered = state == .On
+	}
+	checks[1] = {id = command_id(w, .Numbering)^, checked = numbered}
+	if objs := w.menus.objects; objs != nil {
+		objs.submenus[CHANGE_CASE_SUBMENU_INDEX] = {item_id = command_id(w, .Change_Case)^, items = items[int(Command.Sentence_Case):int(Command.Capitalize_Words) + 1]}
+		objs.submenus[TEXT_VALIGN_SUBMENU_INDEX] = {item_id = command_id(w, .Text_Valign)^, items = items[int(Command.Text_Top):int(Command.Text_Bottom) + 1]}
+	}
+}
 
 DELETE_LABEL :: "Delete Slide"
 UNDO_LABEL :: "Undo"
@@ -295,7 +321,8 @@ AUDIENCE_CHECKS_START :: PRESENTER_VIEW_CHECK + 1
 HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
-APPEARANCE_CHECKS_START :: VALIGN_CHECKS_START + 3
+FORMAT_CHECKS_START :: VALIGN_CHECKS_START + 3 // Highlight, Numbering
+APPEARANCE_CHECKS_START :: FORMAT_CHECKS_START + 2
 TOOLBAR_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
 TEXT_CHECKS_START :: TOOLBAR_CHECKS_START + len(TOOLBAR_LAYOUT_COMMANDS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
@@ -313,6 +340,9 @@ Menus :: struct {
 	// Toolbar Layout; each
 	// opens a submenu of the commands after it.
 	view_items:    [VIEW_MENU_COUNT]sdlhost.Menu_Item,
+	// Format lists its commands with Change Case and Vertical Alignment
+	// each opening a submenu of the commands after it.
+	format_items:  [FORMAT_MENU_COUNT]sdlhost.Menu_Item,
 	rows:          []sdlhost.Context_Menu,
 	objects:       ^Object_Menus,
 }
@@ -332,7 +362,12 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Insert_Placeholder: return &w.master_view.placeholder_command
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
-	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
+	case .Bold, .Italic, .Underline: return &w.format.ids[int(command)-int(Command.Bold)]
+	case .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[3+int(command)-int(Command.Align_Left)]
+	case .Bullets: return &w.format.ids[6]
+	case .Increase_Indent, .Decrease_Indent: return &w.format.ids[7+int(command)-int(Command.Increase_Indent)]
+	case .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign:
+		return &w.shapes.commands[command]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
@@ -421,11 +456,16 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		if available, handled := master_view_command_available(w, command); handled { return available }
 	}
 	switch command {
-	case .Bullets, .Increase_Indent, .Decrease_Indent:
+	case .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
 		field, lo, hi := list_selection(w)
 		if field == nil { return false }
 		_, indented := list_state(string(field.text), lo, hi)
 		return command != .Decrease_Indent || indented
+	case .Highlight, .Clear_Formatting:
+		f,_,_ := appearance_selection(w)
+		return w.file.prompt == .None && f != nil
+	case .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
+		return change_case_available(w)
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return appearance_available(w,appearance_kind(command))
 	case .Cut, .Copy, .Paste, .Paste_Plain:
 		state := sdlhost.current_text_command_state()
@@ -456,8 +496,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return guides_command_available(w, command)
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
-	case .Text_Top, .Text_Middle, .Text_Bottom:
-		return w.file.prompt == .None && !w.sorter.active && shape_text_target(w) != nil
+	case .Text_Valign, .Text_Top, .Text_Middle, .Text_Bottom:
+		return w.file.prompt == .None && !w.sorter.active && len(text_valign_targets(w)) > 0
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil
@@ -623,6 +663,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Format_Painter: return "Format Painter"
 	case .Smaller_Text: return "Smaller Text"
 	case .Larger_Text: return "Larger Text"
+	case .Text_Valign: return "Vertical Alignment"
 	case .Text_Top: return "Text at Top"
 	case .Text_Middle: return "Text in Middle"
 	case .Text_Bottom: return "Text at Bottom"
@@ -642,6 +683,14 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Align_Center: return "Align Center"
 	case .Align_Right: return "Align Right"
 	case .Bullets: return "Bullets"
+	case .Numbering: return "Numbering"
+	case .Highlight: return "Highlight"
+	case .Clear_Formatting: return "Clear Formatting"
+	case .Change_Case: return "Change Case"
+	case .Sentence_Case: return "Sentence case"
+	case .Lowercase: return "lowercase"
+	case .Uppercase: return "UPPERCASE"
+	case .Capitalize_Words: return "Capitalize Each Word"
 	case .Increase_Indent: return "Increase Indent"
 	case .Decrease_Indent: return "Decrease Indent"
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
@@ -746,8 +795,16 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Slide_Master: return master_view_toggle(w)
 	case .Insert_Placeholder: return false // The host opens the submenu.
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: w.appearance.panel=appearance_kind(command); return true
-	case .Bullets, .Increase_Indent, .Decrease_Indent:
+	case .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
 		return list_command(w, command, action_actor(origin))
+	case .Highlight:
+		return highlight_command(w, action_actor(origin))
+	case .Clear_Formatting:
+		return clear_formatting_command(w, action_actor(origin))
+	case .Change_Case, .Text_Valign:
+		return false // The host opens the submenu.
+	case .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
+		return change_case_command(w, command, action_actor(origin))
 	case .Cut:
 		if !sdlhost.current_text_command_state().has_field {
 			if slide, ok := slide_clipboard_context(w); ok {
@@ -1143,6 +1200,10 @@ menus_init :: proc(w: ^Window) {
 			w.menus.bar[int(menu)] = {text = titles[menu], items = w.menus.view_items[:]}
 			continue
 		}
+		if menu == .Format {
+			w.menus.bar[int(menu)] = {text = titles[menu], items = w.menus.format_items[:]}
+			continue
+		}
 		w.menus.bar[int(menu)] = {text = titles[menu], items = items[first:last + 1]}
 	}
 }
@@ -1173,6 +1234,7 @@ menus_sync :: proc(w: ^Window) {
 	for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
 		w.menus.checks[VALIGN_CHECKS_START + i] = {id = command_id(w, command)^, checked = shape_text_valign_state(w, command) == .On}
 	}
+	format_menu_sync(w, w.menus.checks[FORMAT_CHECKS_START:APPEARANCE_CHECKS_START])
 	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TOOLBAR_CHECKS_START])
 	toolbar_layout_menu_sync(w, w.menus.checks[TOOLBAR_CHECKS_START:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
@@ -1399,6 +1461,7 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 			add_cmd(w, out, &n, .Bold, 2, "B", px, bh, pad_x, square = true, toggle_slot = 1, toggle_state = format_button_state(w, 1 << 0))
 			add_cmd(w, out, &n, .Italic, 2, "I", px, bh, pad_x, square = true, toggle_slot = 2, toggle_state = format_button_state(w, 1 << 1))
 			add_cmd(w, out, &n, .Underline, 2, "U", px, bh, pad_x, square = true, toggle_slot = 3, toggle_state = format_button_state(w, 1 << 2))
+			add_cmd(w, out, &n, .Highlight, 2, "H", px, bh, pad_x, square = true, toggle_slot = TOOLBAR_TOGGLE_HIGHLIGHT, toggle_state = highlight_button_state(w))
 			if appearance_available(w, .Text) {
 				id, role, label, avail := appearance_prepare_control(w, .Text, compact)
 				item := Toolbar_Item{id = id, role = role, text = label, group = 2, available = avail, host_dropdown = true}
@@ -1411,9 +1474,14 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 			add_cmd(w, out, &n, .Align_Right, 2, compact ? "R" : "Right", px, bh, pad_x, square = compact, toggle_slot = 6, toggle_state = alignment_state(w, .Align_Right))
 			bstate := dagda.Toggle_State.Off
 			if lf, lo, hi := list_selection(w); lf != nil {
-				bstate, _ = list_state(string(lf.text), lo, hi)
+				bstate, _ = field_list_state(lf, lo, hi)
 			}
 			add_cmd(w, out, &n, .Bullets, 2, compact ? "•" : "Bullets", px, bh, pad_x, square = compact, toggle_slot = 7, toggle_state = bstate)
+			nstate := dagda.Toggle_State.Off
+			if lf, lo, hi := list_selection(w); lf != nil {
+				nstate, _ = field_list_state(lf, lo, hi, true)
+			}
+			add_cmd(w, out, &n, .Numbering, 2, compact ? "1." : "Numbering", px, bh, pad_x, square = compact, toggle_slot = TOOLBAR_TOGGLE_NUMBERING, toggle_state = nstate)
 			add_cmd(w, out, &n, .Increase_Indent, 2, "→", px, bh, pad_x, square = true)
 			add_cmd(w, out, &n, .Decrease_Indent, 2, "←", px, bh, pad_x, square = true)
 		} else if shape != nil {

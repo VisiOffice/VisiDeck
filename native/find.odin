@@ -60,6 +60,9 @@ FIND_MATCH_INK :: dagda.Color{20, 20, 20, 255}
 FIND_TOOLTIP_BASE :: len(TOOLBAR_COMMANDS) + len(Appearance) + 5
 FIND_TOGGLE_CASE_SLOT :: 9
 FIND_TOGGLE_WORD_SLOT :: 10
+// Compact toolbar toggles past Format Painter's (8); 11 is PNG export's.
+TOOLBAR_TOGGLE_HIGHLIGHT :: 12
+TOOLBAR_TOGGLE_NUMBERING :: 13
 
 Find_Storage :: struct {
 	view_ids:      [FIND_VIEW_ID_COUNT]dagda.Object_Id,

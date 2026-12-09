@@ -131,6 +131,15 @@ shape_text_bounds :: proc(w: ^Window, area: dagda.Rect, valign: deck.Text_V_Alig
 	return {area.x, top, area.width, area.y + area.height - top}, .Top
 }
 
+// place_text moves a read-only label to where its object's text sits, when
+// the object, its layout or its master places it; otherwise the label keeps
+// the view's default alignment.
+place_text :: proc(w: ^Window, doc: ^deck.Deck, s: ^deck.Slide, id: dagda.Object_Id, bounds: dagda.Rect, text: string, px: f32, default_valign: dagda.Label_V_Align) -> (dagda.Rect, dagda.Label_V_Align) {
+	valign, ok := deck.explicit_text_valign(doc, s, id)
+	if !ok { return bounds, default_valign }
+	return shape_text_bounds(w, bounds, valign, text, px, false)
+}
+
 shape_text_valign :: proc(doc: ^deck.Deck, s: ^deck.Slide, sh: ^deck.Shape) -> deck.Text_V_Align {
 	return deck.shape_text_body(doc, s, sh).valign
 }
@@ -227,16 +236,48 @@ shape_text_target :: proc(w: ^Window) -> ^deck.Shape {
 }
 
 shape_text_valign_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
-	sh := shape_text_target(w)
-	if sh == nil { return false }
+	ids := text_valign_targets(w)
+	if len(ids) == 0 { return false }
 	valign: deck.Text_V_Align = command == .Text_Top ? .Top : command == .Text_Bottom ? .Bottom : .Middle
-	return deck.set_shape_text_valign(w.doc, {sh.id, sh.revision}, valign, actor).changed
+	return deck.set_text_valign(w.doc, w.selected, ids, valign, actor).changed
 }
 
+// shape_text_valign_state is On when the text of every target sits where
+// the command puts it, Mixed when only some does.
 shape_text_valign_state :: proc(w: ^Window, command: Command) -> dagda.Toggle_State {
-	sh := shape_text_target(w)
-	if sh == nil { return .Off }
+	ids := text_valign_targets(w)
+	if len(ids) == 0 { return .Off }
 	s := deck.slide_by_id(w.doc, w.selected)
 	want: deck.Text_V_Align = command == .Text_Top ? .Top : command == .Text_Bottom ? .Bottom : .Middle
-	return shape_text_valign(w.doc, s, sh) == want ? .On : .Off
+	matches := 0
+	for id in ids {
+		if v, ok := deck.text_valign(w.doc, s, id); ok && v == want { matches += 1 }
+	}
+	return matches == 0 ? .Off : matches == len(ids) ? .On : .Mixed
+}
+
+// text_valign_targets are the objects Format > Vertical Alignment places
+// the text of: the shape or field being edited, else every selected
+// placeholder, text box, rectangle and ellipse. Speaker notes have none.
+text_valign_targets :: proc(w: ^Window) -> []dagda.Object_Id {
+	@(static) out: [deck.MAX_LAYERS]dagda.Object_Id
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || w.presenting { return nil }
+	n := 0
+	add :: proc(s: ^deck.Slide, out: []dagda.Object_Id, n: ^int, id: dagda.Object_Id) {
+		if stored, _ := deck.stored_text_valign(s, id); stored != nil && n^ < len(out) {
+			out[n^] = id
+			n^ += 1
+		}
+	}
+	if sh := shape_text_target(w); sh != nil && w.box.multi.count <= 1 {
+		add(s, out[:], &n, sh.id)
+		return out[:n]
+	}
+	if f, _, _ := format_selection(w); f != nil && (w.box.selected == 0 || w.box.selected == f.info.id) {
+		add(s, out[:], &n, f.info.id)
+		return out[:n]
+	}
+	for id in selected_objects(w) { add(s, out[:], &n, id) }
+	return out[:n]
 }

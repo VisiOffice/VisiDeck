@@ -132,6 +132,8 @@ run :: proc() -> int {
 		import_notice_show(&window, &report)
 	}
 	defer strings.builder_destroy(&window.bullet_edit_text)
+	defer strings.builder_destroy(&window.list_text)
+	defer list_pending_clear(&window)
 	defer present_destroy(&window)
 	window_set_pdf_exporter(&window, export_pdf_document)
 	window_set_pptx_exporter(&window, export_pptx_document)
