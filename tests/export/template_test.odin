@@ -1,5 +1,6 @@
 package export_test
 
+import "core:encoding/xml"
 import "core:strings"
 import "core:testing"
 import "dagda:dagda"
@@ -13,6 +14,8 @@ MIDNIGHT :: #load("../fixtures/templates/midnight.pptx", []u8)
 DAYLIGHT :: #load("../fixtures/templates/daylight.pptx", []u8)
 @(private = "file")
 DUO :: #load("../fixtures/templates/duo.pptx", []u8)
+@(private = "file")
+LIMITS :: #load("../fixtures/templates/limits.pptx", []u8)
 
 @(private = "file")
 open_template :: proc(t: ^testing.T, bytes: []u8, d: ^deck.Deck, report: ^exporter.Import_Report) -> bool {
@@ -274,4 +277,96 @@ report_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, exporter.import_report_line(&r, .Gradient_Fill, buf[:]), "2 gradient fills drawn in one colour (first on layout \"Title Slide\")")
 	testing.expect_value(t, exporter.import_report_line(&r, .Effect, buf[:]), "1 shadow, glow or other effect left off (on slide 2)")
 	testing.expect_value(t, exporter.import_report_summary(&r, buf[:]), "Imported from PowerPoint with 2 differences")
+}
+
+// Past each limit the first ones are kept and the rest noted; what the
+// model cannot draw is noted where it was; a 4:3 file is stretched to 16:9.
+@(test)
+limits_and_fallbacks :: proc(t: ^testing.T) {
+	d: deck.Deck
+	defer deck.destroy(&d)
+	report: exporter.Import_Report
+	if !open_template(t, LIMITS, &d, &report) { return }
+	testing.expect_value(t, len(d.masters), deck.MAX_MASTERS)
+	testing.expect_value(t, report.notes[.Too_Many_Masters].count, 1)
+	testing.expect_value(t, len(d.masters[0].layouts), deck.MAX_MASTER_LAYOUTS)
+	testing.expect_value(t, report.notes[.Too_Many_Layouts].count, 2)
+	testing.expect_value(t, len(d.masters[0].art), deck.MAX_ART_OBJECTS)
+	testing.expect_value(t, report.notes[.Too_Many_Art].count, 6)
+	// 4:3 stretched: the master title's 457200 EMU left edge scales by 4/3.
+	testing.expect_value(t, report.notes[.Slide_Size].count, 1)
+	testing.expect_value(t, report.slide_cx, 9_144_000)
+	testing.expect_value(t, d.masters[0].placeholders[0].rect.x, 609_600)
+	buf: [128]u8
+	testing.expect_value(t, exporter.import_report_line(&report, .Slide_Size, buf[:]), "Slides of 10.00 × 7.50 in stretched to 16:9")
+	for kind in ([?]exporter.Import_Note_Kind{.Numbered_List, .Vertical_Text, .Rotation, .Graphic_Frame, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
+		testing.expectf(t, report.notes[kind].count == 1, "%v noted once, got %d", kind, report.notes[kind].count)
+		testing.expect_value(t, string(report.notes[kind].place[:report.notes[kind].place_len]), kind == .Too_Many_Masters ? "" : "on slide 1")
+	}
+	testing.expect_value(t, d.count, 2)
+	s1 := nth(&d, 0)
+	body := &s1.placeholders[deck.BODY_SLOT]
+	testing.expect_value(t, field_text(&body.field), "• First\n• Second")
+	testing.expect_value(t, deck.resolve_background(&d, s1).kind, deck.Background_Kind.Picture)
+	// The ninth master's slide falls back to the first master.
+	m2, _ := deck.slide_master_layout(&d, nth(&d, 1))
+	testing.expect(t, m2 == &d.masters[0], "slide on a dropped master uses the first")
+	testing.expect_value(t, field_text(&nth(&d, 1).placeholders[deck.TITLE_SLOT].field), "On the ninth master")
+}
+
+// Theme parsing: the colour scheme in slot order, the fonts, and a
+// colour map; and a text style list's levels.
+@(test)
+theme_and_style_parsing :: proc(t: ^testing.T) {
+	theme_xml := `<a:theme xmlns:a="a" name="T"><a:themeElements><a:clrScheme name="T">` +
+		`<a:dk1><a:sysClr val="windowText" lastClr="111111"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FEFEFE"/></a:lt1>` +
+		`<a:dk2><a:srgbClr val="222222"/></a:dk2><a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>` +
+		`<a:accent1><a:srgbClr val="FF0000"/></a:accent1><a:accent2><a:prstClr val="blue"/></a:accent2>` +
+		`<a:accent3><a:srgbClr val="00FF00"/></a:accent3><a:accent4><a:srgbClr val="333333"/></a:accent4>` +
+		`<a:accent5><a:srgbClr val="444444"/></a:accent5><a:accent6><a:srgbClr val="555555"/></a:accent6>` +
+		`<a:hlink><a:srgbClr val="0000EE"/></a:hlink><a:folHlink><a:srgbClr val="551A8B"/></a:folHlink></a:clrScheme>` +
+		`<a:fontScheme name="T"><a:majorFont><a:latin typeface="Heading Face"/></a:majorFont><a:minorFont><a:latin typeface="Body Face"/></a:minorFont></a:fontScheme>` +
+		`</a:themeElements></a:theme>`
+	doc, err := xml.parse(transmute([]u8)theme_xml)
+	if !testing.expect_value(t, err, xml.Error.None) { return }
+	// The theme owns its document.
+	theme := exporter.pptx_parse_theme(doc)
+	defer exporter.pptx_theme_destroy(&theme)
+	testing.expect_value(t, theme.name, "T")
+	testing.expect_value(t, theme.colors[deck.Scheme_Slot.Dk1], rgb(0x111111))
+	testing.expect_value(t, theme.colors[deck.Scheme_Slot.Lt1], rgb(0xFEFEFE))
+	testing.expect_value(t, theme.colors[deck.Scheme_Slot.Accent2], rgb(0x0000FF))
+	testing.expect_value(t, theme.colors[deck.Scheme_Slot.Fol_Hlink], rgb(0x551A8B))
+	testing.expect_value(t, theme.major, "Heading Face")
+	testing.expect_value(t, theme.minor, "Body Face")
+
+	map_xml := `<p:clrMap xmlns:p="p" bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent2" accent2="accent1" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>`
+	mdoc, merr := xml.parse(transmute([]u8)map_xml)
+	if !testing.expect_value(t, merr, xml.Error.None) { return }
+	defer xml.destroy(mdoc)
+	cmap := exporter.pptx_color_map(mdoc, 0)
+	testing.expect_value(t, cmap[deck.Color_Role.Bg1], deck.Scheme_Slot.Dk1)
+	testing.expect_value(t, cmap[deck.Color_Role.Tx2], deck.Scheme_Slot.Lt2)
+	testing.expect_value(t, cmap[deck.Color_Role.Accent1], deck.Scheme_Slot.Accent2)
+
+	style_xml := `<p:bodyStyle xmlns:p="p" xmlns:a="a"><a:lvl1pPr algn="ctr" marL="342900" indent="-342900"><a:buChar char="•"/>` +
+		`<a:defRPr sz="2800" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr>` +
+		`<a:lvl3pPr><a:buNone/><a:defRPr sz="1600" i="1"><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:defRPr></a:lvl3pPr></p:bodyStyle>`
+	sdoc, serr := xml.parse(transmute([]u8)style_xml)
+	if !testing.expect_value(t, serr, xml.Error.None) { return }
+	defer xml.destroy(sdoc)
+	fonts: deck.Font_Table
+	cc := exporter.Pptx_Colors{colors = theme.colors, cmap = cmap}
+	list := exporter.pptx_style_list(sdoc, 0, &fonts, &cc, nil, "")
+	testing.expect_value(t, list[0].character.size, 2800)
+	testing.expect_value(t, list[0].character.family, deck.FONT_SCHEME_MAJOR)
+	testing.expect(t, list[0].character.bits & list[0].character.bits_mask != 0, "level 1 bold")
+	testing.expect_value(t, list[0].paragraph.align, deck.Paragraph_Align.Center)
+	testing.expect_value(t, list[0].paragraph.bullet_kind, deck.Bullet_Kind.Char)
+	testing.expect_value(t, list[1].character.size, 0)
+	testing.expect_value(t, list[2].character.size, 1600)
+	testing.expect_value(t, list[2].character.ink, deck.ink_value(rgb(0x123456)))
+	testing.expect_value(t, list[2].paragraph.bullet_kind, deck.Bullet_Kind.None)
+	// tx1 stays a scheme colour in a master style.
+	testing.expect_value(t, list[0].character.ink >> 24, 2)
 }

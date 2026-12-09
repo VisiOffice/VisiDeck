@@ -194,7 +194,7 @@ class Package:
                 z.writestr(info, self.files[name])
 
 
-def build(path, masters, slides):
+def build(path, masters, slides, size=(EMU_W, EMU_H)):
     """masters: list of dicts with theme, master xml builder and layouts;
     slides: list of (layout_ref, slide spTree items, extra sld attrs, bg)."""
     pkg = Package()
@@ -233,10 +233,11 @@ def build(path, masters, slides):
             pkg.add(name, data)
     slide_ids = []
     base = len(masters)
-    for si, (layout, items, attrs, bg, srels) in enumerate(slides, start=1):
+    for si, (layout, items, attrs, bg, srels, *rest) in enumerate(slides, start=1):
         part = f"ppt/slides/slide{si}.xml"
         csld = f"<p:cSld>{bg}{tree(items)}</p:cSld>"
-        pkg.add(part, HEAD + f'<p:sld {NS}{attrs}>{csld}<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>', CT + "slide+xml")
+        ovr = rest[0] if rest else "<a:masterClrMapping/>"
+        pkg.add(part, HEAD + f'<p:sld {NS}{attrs}>{csld}<p:clrMapOvr>{ovr}</p:clrMapOvr></p:sld>', CT + "slide+xml")
         pkg.rels(part, [("rId1", "slideLayout", f"../slideLayouts/slideLayout{layout_parts[layout]}.xml")] + srels)
         pres_rels.append((f"rId{base + si}", "slide", f"slides/slide{si}.xml"))
         slide_ids.append(f'<p:sldId id="{255 + si}" r:id="rId{base + si}"/>')
@@ -245,7 +246,7 @@ def build(path, masters, slides):
                      f'{solid(scheme("tx1"))}<a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:defaultTextStyle>')
     pkg.add("ppt/presentation.xml", HEAD + f'<p:presentation {NS} saveSubsetFonts="1">'
             f'<p:sldMasterIdLst>{"".join(master_ids)}</p:sldMasterIdLst><p:sldIdLst>{"".join(slide_ids)}</p:sldIdLst>'
-            f'<p:sldSz cx="{EMU_W}" cy="{EMU_H}"/><p:notesSz cx="6858000" cy="9144000"/>{default_style}</p:presentation>',
+            f'<p:sldSz cx="{size[0]}" cy="{size[1]}"/><p:notesSz cx="6858000" cy="9144000"/>{default_style}</p:presentation>',
             CT + "presentation.main+xml")
     pkg.rels("ppt/presentation.xml", pres_rels)
     pkg.write(path)
@@ -487,13 +488,74 @@ def duo(path):
     build(path, masters, slides)
 
 
+# --- Limits and fallbacks ---
+
+def limits(path):
+    """Nine masters (one over MAX_MASTERS), 34 layouts on the first (two
+    over MAX_MASTER_LAYOUTS), 70 art objects on its master (six over
+    MAX_ART_OBJECTS), on a 4:3 slide, with a slide that has a numbered
+    list, vertical text, a rotated shape, a table, a custom shape, a
+    dashed line, a tiled picture background and a slide colour map."""
+    colours = ["000000", "FFFFFF", "1F497D", "EEECE1", "4F81BD", "C0504D", "9BBB59", "8064A2", "4BACC6", "F79646", "0000FF", "800080"]
+    styles = (f'<p:titleStyle><a:lvl1pPr><a:defRPr sz="4400">{solid(scheme("tx1"))}<a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>'
+              f'<p:bodyStyle>{levels([3200, 2800], scheme("tx1"), "+mn-lt", bullet="•")}</p:bodyStyle><p:otherStyle/>')
+    masters = []
+    for mi in range(9):
+        ids = Ids()
+        items = [ph(ids, "Title", "title", None, (457_200, 274_638, 8_229_600, 1_143_000)),
+                 ph(ids, "Body", "body", 1, (457_200, 1_600_200, 8_229_600, 4_525_963))]
+        if mi == 0:
+            for k in range(70):
+                items.append(shape(ids, f"Dot {k}", "rect", (100_000 * k, 6_600_000, 90_000, 90_000), solid(scheme("accent1"))))
+        bg = f'<p:bg><p:bgPr>{solid(scheme("bg1"))}<a:effectLst/></p:bgPr></p:bg>'
+        master = (lambda items_, bg_: lambda lids: master_xml(bg_, items_, LIGHT_MAP, lids, styles))(items, bg)
+        layouts = []
+        count = 34 if mi == 0 else 1
+        lids = Ids()
+        for li in range(count):
+            layouts.append((f"m{mi}-l{li}", layout_xml(f"Layout {li + 1}", "obj" if li == 0 else "cust",
+                                                       [ph(lids, "Title", "title", None), ph(lids, "Body", "body", 1)]), []))
+        masters.append({"theme": theme_xml(f"Limit {mi + 1}", colours, "Liberation Sans", "Liberation Serif"), "master": master,
+                        "layouts": layouts})
+    tile = png(4, 4, lambda x, y: (200, 30, 30, 255) if (x + y) % 2 else (30, 30, 200, 255))
+    masters[0]["files"] = {"ppt/media/tile.png": tile}
+    s = Ids()
+    numbered = ('<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:rPr lang="en-US"/><a:t>First</a:t></a:r></a:p>'
+                '<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:rPr lang="en-US"/><a:t>Second</a:t></a:r></a:p>')
+    rotated = ('<p:sp><p:nvSpPr><p:cNvPr id="90" name="Turned"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>'
+               '<a:xfrm rot="2700000"><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/></a:xfrm>'
+               f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{solid(srgb("00AA00"))}</p:spPr></p:sp>')
+    custom = ('<p:sp><p:nvSpPr><p:cNvPr id="91" name="Freeform"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>'
+              f'{xfrm(2_000_000, 914_400, 914_400, 914_400)}<a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo>'
+              f'<a:lnTo><a:pt x="10" y="10"/></a:lnTo></a:path></a:pathLst></a:custGeom>{solid(srgb("AA0000"))}</p:spPr></p:sp>')
+    table = ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="92" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+             '<p:xfrm><a:off x="3000000" y="914400"/><a:ext cx="914400" cy="914400"/></p:xfrm>'
+             '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"/></a:graphic></p:graphicFrame>')
+    dashed = ('<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="93" name="Dashes"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr>'
+              f'{xfrm(457_200, 5_000_000, 4_000_000, 0)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom>'
+              f'<a:ln w="12700"><a:solidFill>{srgb("333333")}</a:solidFill><a:prstDash val="dash"/></a:ln></p:spPr></p:cxnSp>')
+    vertical = text_box(s, "Sideways", (6_000_000, 914_400, 457_200, 2_000_000), para("Up"))
+    vertical = vertical.replace('<a:bodyPr wrap="square"', '<a:bodyPr vert="vert270" wrap="square"')
+    tiled = ('<p:bg><p:bgPr><a:blipFill><a:blip r:embed="rId2"/><a:tile tx="0" ty="0" sx="100000" sy="100000"/></a:blipFill>'
+             '<a:effectLst/></p:bgPr></p:bg>')
+    slides = [
+        ("m0-l0", [ph(s, "Title", "title", None, text=para("Limits")), ph(s, "Body", "body", 1, text=numbered),
+                   rotated, custom, table, dashed, vertical], "", tiled, [("rId2", "image", "../media/tile.png")],
+         '<a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent1" accent2="accent2" accent3="accent3" '
+         'accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'),
+        ("m8-l0", [ph(s, "Title", "title", None, text=para("On the ninth master"))], "", "", []),
+    ]
+    build(path, masters, slides, size=(9_144_000, 6_858_000))
+
+
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     out.mkdir(parents=True, exist_ok=True)
     midnight(out / "midnight.pptx")
     daylight(out / "daylight.pptx")
     duo(out / "duo.pptx")
-    for name in ("midnight", "daylight", "duo"):
+    limits(out / "limits.pptx")
+    for name in ("midnight", "daylight", "duo", "limits"):
         print(out / f"{name}.pptx", (out / f"{name}.pptx").stat().st_size, "bytes")
 
 
