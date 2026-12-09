@@ -70,6 +70,8 @@ HF_FORMAT_ROLES :: [deck.Date_Format]string{
 }
 HF_PREVIEW_ROLES :: [3]string{"header_footer.preview.date", "header_footer.preview.footer", "header_footer.preview.number"}
 HEADER_FOOTER_LABEL :: "Header & Footer…"
+// A menu shows "&&" as "&"; a single '&' would mark the access key.
+HEADER_FOOTER_MENU_TEXT :: "Header && Footer…"
 DATE_TIME_LABEL :: "Date and Time…"
 SLIDE_NUMBER_LABEL :: "Slide Number…"
 
@@ -98,6 +100,11 @@ Header_Footer_Dialog :: struct {
 
 hf_id :: proc(w: ^Window, slot: int) -> dagda.Object_Id {
 	return w.hf.view_ids[slot]
+}
+
+// command_menu_text is a command's label as its menu item shows it.
+command_menu_text :: proc(w: ^Window, command: Command) -> string {
+	return command == .Header_Footer ? HEADER_FOOTER_MENU_TEXT : command_label(w, command)
 }
 
 header_footer_available :: proc(w: ^Window) -> bool {
@@ -238,14 +245,14 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		return 0
 	}
 	t := w.chrome.tokens
-	panel := dialog_bounds(w, 600, 420)
+	panel := dialog_bounds(w, 640, 460)
 	dialog_surface(w, out, {id = hf_id(w, HF_ID_PANEL), role = ROLE_HF_PANEL}, panel)
 	n = 2
 	x, y := panel.x + 20, panel.y + 20
 	width := panel.width - 40
 	bh := max(f32(28), w.chrome.button_h)
 	gap := f32(8)
-	left_w := width - 150
+	left_w := width - 156
 
 	dialog_element(out, &n, hf_id(w, HF_ID_TITLE), "header_footer.title", .Label, "Header and Footer", {x, y, width, 32})
 	dialog_label(w, out[n - 1], w.chrome.control_px * 1.25)
@@ -255,12 +262,20 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		dialog_element(out, n, id, role, .Button, text, bounds)
 		dialog_button(w, out[n^ - 1], false)
 		w.notes_toggle[toggle_slot] = {id = id, state = on ? .On : .Off}
+		// A styled button draws no toggle bar, so one that is on is
+		// pressed in, with an accent edge.
+		if c := &w.chrome; on && c.button_styles_used > 0 && c.button_styles[c.button_styles_used - 1].id == id {
+			t := c.tokens
+			entry := &c.button_styles[c.button_styles_used - 1]
+			entry.style.fill, entry.style.border, entry.style.hover = t.control_pressed, t.accent, t.control_pressed
+		}
 	}
 	field :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, slot, from_end: int, role, text, hint, name: string, bounds: dagda.Rect) {
 		t := w.chrome.tokens
 		id := hf_id(w, slot)
 		dialog_element(out, n, id, role, .Label, text, bounds)
 		chrome_add_a11y(w, {id = id, role = .Text_Field, name = name})
+		chrome_add_label_style(w, id, {box = .Box, color = t.text, font_size = w.chrome.control_px, align = .Left, valign = .Middle})
 		w.placeholders[len(w.placeholders) - from_end] = {id = id, text = hint, color = {t.text_muted.r, t.text_muted.g, t.text_muted.b, t.text_muted.a}}
 		w.field_colors[len(w.field_colors) - from_end] = {
 			id         = id,
@@ -275,14 +290,16 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 	row += bh + gap
 	toggle(w, out, &n, HF_ID_AUTO, HF_TOGGLE_AUTO, ROLE_HF_AUTO, "Update automatically", d.auto, {x + 24, row, 200, bh})
 	row += bh + 4
+	// The formats, as today's date in each, three to a row.
 	roles := HF_FORMAT_ROLES
-	fw := (left_w - 24 - 4 * 4) / 5
+	fw := (left_w - 24 - 2 * 4) / 3
 	for format in deck.Date_Format {
 		i := int(format)
 		text := string(d.format_texts[i][:d.format_lens[i]])
-		toggle(w, out, &n, HF_ID_FORMAT + i, HF_TOGGLE_FORMAT + i, roles[format], text, d.format == format, {x + 24 + f32(i) * (fw + 4), row, fw, bh})
+		at := dagda.Rect{x + 24 + f32(i % 3) * (fw + 4), row + f32(i / 3) * (bh + 4), fw, bh}
+		toggle(w, out, &n, HF_ID_FORMAT + i, HF_TOGGLE_FORMAT + i, roles[format], text, d.auto && d.format == format, at)
 	}
-	row += bh + gap
+	row += 2 * (bh + 4) + gap - 4
 	toggle(w, out, &n, HF_ID_FIXED, HF_TOGGLE_FIXED, ROLE_HF_FIXED, "Fixed", !d.auto, {x + 24, row, 90, bh})
 	field(w, out, &n, HF_ID_DATE_TEXT, HF_FIELD_SLOTS_FROM_END, ROLE_HF_DATE_TEXT, string(d.date_buf[:d.date_len]), "Date text", "Fixed date", {x + 24 + 90 + gap, row, left_w - 24 - 90 - gap, bh})
 	row += bh + 16

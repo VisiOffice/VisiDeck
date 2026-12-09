@@ -1094,7 +1094,7 @@ menus_sync :: proc(w: ^Window) {
 	for command in Command {
 		w.menus.bar_items[int(command)] = {
 			info    = {id = command_id(w, command)^, role = roles[command]},
-			text    = command_label(w, command),
+			text    = command_menu_text(w, command),
 			enabled = command_available(w, command),
 		}
 	}

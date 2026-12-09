@@ -1516,7 +1516,7 @@ test_compact_layout_is_a_host_menu_bar_over_a_short_toolbar :: proc(t: ^testing.
 			item := menu.items[k]
 			testing.expect_value(t, item.info.id, command_id(w, command)^)
 			testing.expect_value(t, item.info.role, roles[command])
-			testing.expect_value(t, item.text, command_label(w, command))
+			testing.expect_value(t, item.text, command_menu_text(w, command))
 			testing.expect_value(t, item.enabled, command_available(w, command))
 		}
 	}

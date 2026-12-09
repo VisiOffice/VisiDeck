@@ -11,6 +11,7 @@ separate dagda-client process sees over the window's socket.
 SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
 """
 
+import datetime
 import hashlib
 import re
 import json
@@ -248,7 +249,8 @@ COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain", "find", "replace")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     "design.format_background": "Design",
-    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol")},
+    **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
+                                                                    "header_footer", "date_time", "slide_number")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
@@ -6883,6 +6885,216 @@ def check_background_graphics(binary: Path, client: Path, sock: Path, capture: P
     finally:
         w.close()
 
+SLIDE_EMU = (12_192_000, 6_858_000)
+DATE_RECT = (727_881, 6_350_000, 2_800_000, 350_000)
+FOOTER_RECT = (3_800_000, 6_350_000, 4_592_000, 350_000)
+NUMBER_RECT = (8_664_120, 6_350_000, 2_800_000, 350_000)
+
+
+def on_slide(slide: dict, rect: tuple[int, int, int, int]) -> dict:
+    """A rectangle in slide EMU, placed on a slide's bounds."""
+    sx, sy = slide["width"] / SLIDE_EMU[0], slide["height"] / SLIDE_EMU[1]
+    return {"x": slide["x"] + rect[0] * sx, "y": slide["y"] + rect[1] * sy, "width": rect[2] * sx, "height": rect[3] * sy}
+
+
+def inked(img: "Image", bounds: dict) -> int:
+    """Pixels inside bounds well away from the slide's white."""
+    return sum(1 for _, _, p in img.pixels(bounds, inset=1) if max(p) < 170)
+
+
+def long_date(day: datetime.date) -> str:
+    return f"{day.strftime('%B')} {day.day}, {day.year}"
+
+
+def check_header_footer(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Insert > Header & Footer… turns on a footer, the slide number and a
+    long date for one slide (Apply, one undo step), and the editor, the
+    rail, Present and a PNG export draw them where the master puts them;
+    Slide Number… opens the dialog at the number, which Space turns on,
+    and Escape closes it changing nothing; Apply to All gives every slide
+    numbers in one step, which undo takes back, and they survive save and
+    reopen and come out in PDF and PowerPoint; an agent sets a slide's
+    footer through the advertised edit."""
+    doc = tmp / "header-footer.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "header-footer-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def focused_role() -> str:
+        code, reply = agent.call("raw", '{"op":"focus"}')
+        assert code == 0 and reply.get("ok"), reply
+        path = reply.get("path") or []
+        return path[0]["role"] if path else ""
+
+    def wait_status(text: str) -> None:
+        deadline = time.monotonic() + 5
+        while agent.one("deck.save_status")["text"] != text:
+            assert time.monotonic() < deadline, agent.one("deck.save_status")
+            time.sleep(0.01)
+
+    today = long_date(datetime.date.today())
+    try:
+        assert not agent.any("slide.footer") and not agent.any("thumbnail.slide_number")
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        for role, text in (("insert.header_footer", "Header & Footer…"), ("insert.date_time", "Date and Time…"), ("insert.slide_number", "Slide Number…")):
+            assert agent.one(role)["text"] == text, agent.one(role)
+
+        # Footer text, the slide number and a long date, for this slide.
+        command("insert.header_footer")
+        assert agent.any("header_footer.panel")
+        assert focused_role() == "header_footer.date", focused_role()
+        for role in ("header_footer.date", "header_footer.footer", "header_footer.slide_number"):
+            assert agent.one(role)["toggle"] == "off", agent.one(role)
+        rev, depth = agent.status()
+        w.click(*middle(agent.one("header_footer.slide_number")))
+        w.settle()
+        w.click(*middle(agent.one("header_footer.footer_text")))
+        w.settle()
+        w.text("Quarterly review")
+        w.settle()
+        assert agent.one("header_footer.footer_text")["text"] == "Quarterly review"
+        assert agent.one("header_footer.footer")["toggle"] == "on"
+        w.click(*middle(agent.one("header_footer.format.long")))
+        w.settle()
+        assert agent.one("header_footer.format.long")["text"] == today
+        assert agent.one("header_footer.date")["toggle"] == "on"
+        assert agent.status() == (rev, depth), "nothing changes before Apply"
+        preview = w.screenshot("header-footer-dialog")
+        for role in ("header_footer.preview.date", "header_footer.preview.footer", "header_footer.preview.number"):
+            bar = agent.one(role)["bounds"]
+            assert not close(rgb_at_fraction(preview, bar, 0.5, 0.5), (255, 255, 255), 20), (role, preview.path)
+        w.click(*middle(agent.one("header_footer.apply")))
+        w.settle()
+        assert not agent.any("header_footer.panel")
+        assert agent.status()[1] == depth + 1, "Apply is one undo step"
+
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        footer, number, date = agent.one("slide.footer"), agent.one("slide.number"), agent.one("slide.date")
+        assert (footer["text"], number["text"], date["text"]) == ("Quarterly review", "2", today), (footer, number, date)
+        for el, rect in ((footer, FOOTER_RECT), (number, NUMBER_RECT), (date, DATE_RECT)):
+            assert same_box(el["bounds"], on_slide(slide, rect)), (el, rect)
+        shot = w.screenshot("header-footer-editor")
+        for el in (footer, number, date):
+            assert inked(shot, el["bounds"]) > 3, (el["role"], shot.path)
+        # The number sits at the right of its box.
+        right = dict(number["bounds"], x=number["bounds"]["x"] + number["bounds"]["width"] / 2, width=number["bounds"]["width"] / 2)
+        assert inked(shot, right) == inked(shot, number["bounds"]), shot.path
+        # The rail shows them on this slide only.
+        numbers = agent.elements("thumbnail.slide_number")
+        assert [n["text"] for n in numbers] == ["2"], numbers
+        footers = agent.elements("thumbnail.slide_footer")
+        assert len(footers) == 1 and footers[0]["text"] == "Quarterly review", footers
+        assert inked(shot, footers[0]["bounds"]) > 0, shot.path
+
+        # Present draws them on the second slide.
+        w.key("f5")
+        w.settle()
+        assert not agent.any("present.slide_footer")
+        w.key("right")
+        w.settle()
+        sheet = agent.one("present.slide")["bounds"]
+        shown = w.screenshot("header-footer-present")
+        present_number = agent.one("present.slide_number")
+        assert present_number["text"] == "2"
+        assert same_box(present_number["bounds"], on_slide(sheet, NUMBER_RECT)), present_number
+        assert inked(shown, agent.one("present.slide_footer")["bounds"]) > 3, shown.path
+        w.key("escape")
+        w.settle()
+
+        # A PNG of the slide draws them in the same places.
+        png = export_current_png(w, agent, choice, tmp / "header-footer.png")
+        page = {"x": 0, "y": 0, "width": png.width, "height": png.height}
+        assert inked(png, on_slide(page, FOOTER_RECT)) > 10
+        assert inked(png, on_slide(page, NUMBER_RECT)) > 3
+        assert inked(png, on_slide(page, DATE_RECT)) > 10
+
+        # Slide Number… opens at the number; Escape closes it changing nothing.
+        w.click(*middle(agent.elements(TITLE_ROLE)[2]))
+        w.settle()
+        depth = agent.status()[1]
+        command("insert.slide_number")
+        assert focused_role() == "header_footer.slide_number", focused_role()
+        w.key("space")
+        w.settle()
+        assert agent.one("header_footer.slide_number")["toggle"] == "on"
+        w.key("escape")
+        w.settle()
+        assert not agent.any("header_footer.panel")
+        assert agent.status()[1] == depth
+        assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["2"]
+
+        # Apply to All from the second slide: one step for every slide.
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        command("insert.header_footer")
+        assert agent.one("header_footer.footer_text")["text"] == "Quarterly review"
+        w.click(*middle(agent.one("header_footer.apply_all")))
+        w.settle()
+        assert agent.status()[1] == depth + 1
+        assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["1", "2", "3", "4"]
+        w.key("ctrl+z")
+        w.settle()
+        assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["2"]
+        w.key("ctrl+shift+z")
+        w.settle()
+        assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["1", "2", "3", "4"]
+
+        # An agent gives the third slide its own footer.
+        w.click(*middle(agent.elements(TITLE_ROLE)[2]))
+        w.settle()
+        slide_id = agent.one(SLIDE_ROLE)["id"]
+        code, edits = agent.call("edits", str(slide_id))
+        assert code == 0 and {"name": "set_header_footer", "argument": "text"} in edits["edits"], edits
+        assert {"name": "apply_header_footer_to_all", "argument": "text"} in edits["edits"], edits
+        code, reply = agent.call("commit", str(slide_id), "set_header_footer", str(edits["revision"]), "text", "footer=on:Appendix;number=on")
+        assert code == 0, reply
+        w.settle()
+        assert agent.one("slide.footer")["text"] == "Appendix"
+        assert not agent.any("slide.date")
+        w.key("ctrl+s")
+        w.settle()
+
+        # PDF and PowerPoint carry them.
+        pdf = tmp / "header-footer.pdf"
+        choice.write_text(str(pdf), encoding="utf-8")
+        command("deck.export_pdf")
+        wait_status("Exported PDF")
+        if shutil.which("pdftotext"):
+            text = subprocess.check_output(["pdftotext", "-layout", str(pdf), "-"], text=True)
+            pages = text.split("\f")
+            assert all("Quarterly review" in pages[i] and today in pages[i] for i in (0, 1, 3)), text
+            assert "Appendix" in pages[2] and today not in pages[2], text
+            for i in range(4):
+                assert pages[i].rstrip().endswith(str(i + 1)), (i, pages[i])
+        pptx = tmp / "header-footer.pptx"
+        choice.write_text(str(pptx), encoding="utf-8")
+        command("deck.export_pptx")
+        wait_status("Exported PowerPoint")
+        with zipfile.ZipFile(pptx) as ppt:
+            slides = [ppt.read(f"ppt/slides/slide{i}.xml").decode() for i in range(1, 5)]
+            master = ppt.read("ppt/slideMasters/slideMaster1.xml").decode()
+        assert '<p:hf hdr="0"><p:extLst>' in master, master
+        for i, xml in enumerate(slides):
+            assert f'type="slidenum"' in xml and f"<a:t>{i + 1}</a:t></a:fld>" in xml, xml
+        assert "<a:t>Appendix</a:t>" in slides[2] and 'type="datetime4"' not in slides[2]
+        assert 'type="datetime4"' in slides[0] and "<a:t>Quarterly review</a:t>" in slides[0]
+    finally:
+        w.close()
+
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["1", "2", "3", "4"]
+        assert [f["text"] for f in agent.elements("thumbnail.slide_footer")] == ["Quarterly review", "Quarterly review", "Appendix", "Quarterly review"]
+        assert agent.one("slide.footer")["text"] == "Quarterly review"
+    finally:
+        w.close()
+
 
 def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """File > Export > Current Slide as PNG…: size dialog (1920x1080 default,
@@ -12245,6 +12457,7 @@ def main() -> int:
         check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_slide_backgrounds(binary, client, sock, capture_dir, tmp)
         check_background_graphics(binary, client, sock, capture_dir, tmp)
+        check_header_footer(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
