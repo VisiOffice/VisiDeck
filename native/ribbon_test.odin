@@ -239,3 +239,33 @@ test_a_submenu_button_lists_its_menu_items :: proc(t: ^testing.T) {
 	testing.expect(t, !ribbon_popover_open(w))
 	testing.expect(t, command_available(w, .Undo))
 }
+
+// Buttons after a collapsed group are as wide as their labels need.
+@(test)
+test_buttons_after_a_collapsed_group_keep_their_widths :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.layout = .Ribbon
+	groups := ribbon_groups(.Home)
+	for width := f32(1800); width >= 300; width -= 40 {
+		frame, ok := ribbon_test_frame(t, w, width)
+		if !ok { continue }
+		slot := 0
+		for g, gi in groups {
+			level := w.ribbon_body.levels[gi]
+			for e in g.entries {
+				defer slot += 1
+				if level == .Collapsed { continue }
+				if _, is_dropdown := ribbon_dropdown(e.command); is_dropdown { continue }
+				el, found := ribbon_test_find(frame, w.ribbon_body.ids.buttons[e.command])
+				testing.expectf(t, found, "%v at %v is missing", e.command, width)
+				if found {
+					testing.expectf(t, el.bounds.width == ribbon_entry_width(w, e, level), "%v at %v: wrong width", e.command, width)
+				}
+			}
+		}
+		dagda.frame_destroy(&frame)
+	}
+}

@@ -290,6 +290,11 @@ Ribbon_Body :: struct {
 	levels:   [RIBBON_GROUP_CAP]Ribbon_Level,
 	scope_members: [RIBBON_SCOPES][RIBBON_ENTRY_CAP]dagda.Object_Id,
 	images_used: int,
+	// Group widths at each level, kept until the tab or the type changes.
+	measured:       [RIBBON_GROUP_CAP][Ribbon_Level]f32,
+	measured_key:   Ribbon_Fit_Key,
+	measured_valid: bool,
+	measured_entries: [RIBBON_ENTRY_CAP][Ribbon_Level]f32,
 }
 
 @(private = "file")
@@ -424,20 +429,70 @@ ribbon_group_width :: proc(w: ^Window, g: Ribbon_Group, level: Ribbon_Level) -> 
 
 // ribbon_fit chooses each group's level so the tab fits in width,
 // shrinking groups from the right a level at a time.
+// Each group is measured once at each level, so choosing levels is
+// arithmetic rather than text measurement.
 ribbon_fit :: proc(w: ^Window, groups: []Ribbon_Group, width: f32) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
-	total :: proc(w: ^Window, groups: []Ribbon_Group, levels: [RIBBON_GROUP_CAP]Ribbon_Level) -> f32 {
+	widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32
+	for g, i in groups[:min(len(groups), RIBBON_GROUP_CAP)] {
+		for level in Ribbon_Level { widths[i][level] = ribbon_group_width(w, g, level) }
+	}
+	return ribbon_fit_widths(widths, len(groups), width)
+}
+
+ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, width: f32) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
+	count := min(count, RIBBON_GROUP_CAP)
+	total :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, levels: [RIBBON_GROUP_CAP]Ribbon_Level) -> f32 {
 		sum := f32(8)
-		for g, i in groups { sum += ribbon_group_width(w, g, levels[i]) + RIBBON_DIVIDER }
+		for i in 0 ..< count { sum += widths[i][levels[i]] + RIBBON_DIVIDER }
 		return sum
 	}
-	if total(w, groups, levels) <= width { return }
+	if total(widths, count, levels) <= width { return }
 	for level in Ribbon_Level.Small ..= Ribbon_Level.Collapsed {
-		for i := len(groups) - 1; i >= 0; i -= 1 {
+		for i := count - 1; i >= 0; i -= 1 {
 			levels[i] = level
-			if total(w, groups, levels) <= width { return }
+			if total(widths, count, levels) <= width { return }
 		}
 	}
 	return
+}
+
+// What the measured group widths depend on: the tab and the chrome's type.
+Ribbon_Fit_Key :: struct {
+	tab:        Ribbon_Tab,
+	control_px: f32,
+	small_px:   f32,
+	button_h:   f32,
+	text_scale: f32,
+	family:     u64,
+}
+
+// ribbon_measured returns each group's width at each level, measuring
+// only when the tab or the chrome's type has changed.
+ribbon_measured :: proc(w: ^Window, tab: Ribbon_Tab) -> ^[RIBBON_GROUP_CAP][Ribbon_Level]f32 {
+	b := &w.ribbon_body
+	c := &w.chrome
+	family := desktop_interface_family(w)
+	hash := u64(14695981039346656037)
+	for ch in transmute([]u8)family { hash = (hash ~ u64(ch)) * 1099511628211 }
+	key := Ribbon_Fit_Key{tab, c.control_px, c.small_px, c.button_h, c.text_scale, hash}
+	if !b.measured_valid || b.measured_key != key {
+		b.measured = {}
+		b.measured_entries = {}
+		groups := ribbon_groups(tab)
+		slot := 0
+		for g, i in groups[:min(len(groups), RIBBON_GROUP_CAP)] {
+			for level in Ribbon_Level { b.measured[i][level] = ribbon_group_width(w, g, level) }
+			for e in g.entries {
+				if slot >= RIBBON_ENTRY_CAP { break }
+				for level in Ribbon_Level.Full ..= Ribbon_Level.Icons {
+					b.measured_entries[slot][level] = ribbon_entry_width(w, e, level)
+				}
+				slot += 1
+			}
+		}
+		b.measured_key, b.measured_valid = key, true
+	}
+	return &b.measured
 }
 
 // --- Drawing ---
@@ -604,7 +659,8 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 	b := &w.ribbon_body
 	ids := &b.ids
 	groups := ribbon_groups(w.ribbon.tab)
-	levels := ribbon_fit(w, groups, bar.width)
+	measured := ribbon_measured(w, w.ribbon.tab)
+	levels := ribbon_fit_widths(measured^, len(groups), bar.width)
 	b.levels = levels
 	rh := ribbon_row_h(w)
 	top := bar.y + 6
@@ -615,9 +671,11 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 	for g, gi in groups {
 		if gi >= RIBBON_GROUP_CAP { break }
 		level := levels[gi]
-		gw := ribbon_group_width(w, g, level)
+		gw := measured[gi][level]
 		members := 0
 		if level == .Collapsed {
+			// Its commands keep their slots, so later groups keep theirs.
+			slot += len(g.entries)
 			any_available := false
 			for e in g.entries { any_available ||= command_available(w, e.command) }
 			group_icons := COMMAND_ICONS
@@ -637,7 +695,7 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 			row_x: [3]f32 = {inner, inner, inner}
 			for e in g.entries {
 				if slot >= RIBBON_ENTRY_CAP { break }
-				ew := ribbon_entry_width(w, e, level)
+				ew := w.ribbon_body.measured_entries[slot][level]
 				rect: dagda.Rect
 				size := e.size
 				if size == .Large && level >= .Small { size = .Small }
