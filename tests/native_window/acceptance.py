@@ -11733,6 +11733,192 @@ def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.close()
 
 
+def check_selection_pane_names(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #55: the Selection Pane renames objects in place (double-click,
+    F2; Enter keeps, Escape cancels) and hides and shows them (each row's
+    button, Ctrl+Shift+H, Show All / Hide All), one undo step each. A hidden
+    object stays listed but is not drawn, clicked, selected by Select All,
+    presented or exported to PDF; PPTX keeps its name and hidden="1" and
+    reads them back; an agent renames and hides through the edit bridge."""
+    doc = tmp / "names.vdeck"
+    write_document(doc, [(1, 2, "Names")])
+    choice = tmp / "names-choice"
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def raw(op: str, **fields) -> dict:
+        code, reply = agent.call("raw", json.dumps({"op": op, **fields}))
+        assert code == 0, (op, code, reply)
+        assert isinstance(reply, dict) and reply.get("ok"), (op, reply)
+        return reply
+
+    def focused_role() -> str:
+        path = raw("focus").get("path") or []
+        return path[0]["role"] if path else ""
+
+    def pane_rows() -> list[dict]:
+        rows = agent.elements("selection_pane.row")
+        rows.sort(key=lambda el: el["bounds"]["y"])
+        return rows
+
+    def row_texts() -> list[str]:
+        return [r["text"] for r in pane_rows()]
+
+    def eye_for(row_text: str) -> dict:
+        row = next(r for r in pane_rows() if r["text"] == row_text)
+        eyes = [e for e in agent.elements("selection_pane.visibility") if abs(e["bounds"]["y"] - row["bounds"]["y"]) < 2]
+        assert len(eyes) == 1, (row, eyes)
+        return eyes[0]
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    try:
+        command("view.toggle_selection_pane")
+        await_state(lambda: len(pane_rows()) == 2, "selection pane opened")
+        command("insert.rectangle")
+        await_state(lambda: row_texts()[0] == "Rectangle 1", "rectangle listed by its default name")
+        command("insert.text_box")
+        await_state(lambda: agent.any("insert.placement"), "placement active")
+        sheet = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(sheet["x"] + sheet["width"] * 0.25, sheet["y"] + sheet["height"] * 0.7)
+        await_state(lambda: len(pane_rows()) == 4, "text box listed")
+        w.click(*middle(agent.one("slide.text_box")))
+        await_state(lambda: focused_role() == "slide.text_box", "text box focused")
+        w.text("Secret cue")
+        await_state(lambda: row_texts()[0] == "Text Box 1: Secret cue", "text box preview name")
+        w.key("escape")
+        w.key("escape")
+        w.settle()
+        rect_bounds = agent.one("shape.rectangle")["bounds"]
+
+        # 1. Double-click renames in place: the row becomes a field holding
+        #    the name, all selected; typing replaces it and Enter keeps it.
+        rev, depth = agent.status()
+        w.double_click(*middle(next(r for r in pane_rows() if r["text"] == "Rectangle 1")))
+        await_state(lambda: focused_role() == "selection_pane.rename_field", "double-click started a rename")
+        assert agent.one("selection_pane.rename_field")["text"] == "Rectangle 1"
+        w.text("Logo")
+        w.settle()
+        assert agent.status() == (rev, depth), "typing a name records nothing until Enter"
+        w.key("enter")
+        await_state(lambda: "Logo" in row_texts() and not agent.any("selection_pane.rename_field"), "Enter kept the name")
+        assert agent.status()[1] == depth + 1, "a rename is one undo step"
+        await_state(lambda: focused_role() == "selection_pane.row", "the renamed row has keyboard focus")
+
+        # 2. F2 renames the focused row; Escape cancels.
+        w.key("f2")
+        await_state(lambda: focused_role() == "selection_pane.rename_field", "F2 started a rename")
+        w.text("Backdrop")
+        w.key("escape")
+        await_state(lambda: not agent.any("selection_pane.rename_field"), "Escape ended the rename")
+        assert "Logo" in row_texts() and "Backdrop" not in row_texts(), row_texts()
+        assert agent.status()[1] == depth + 1, "a cancelled rename records nothing"
+
+        # Undo and redo the rename.
+        w.key("ctrl+z")
+        await_state(lambda: "Rectangle 1" in row_texts(), "undo restored the default name")
+        w.key("ctrl+shift+z")
+        await_state(lambda: "Logo" in row_texts(), "redo renamed it again")
+
+        # 3. The row's Hide button hides the rectangle in one step: the canvas
+        #    and the thumbnail stop drawing it; the row stays, dimmed.
+        assert agent.any("thumbnail.rectangle"), "the rectangle is in the thumbnail before it is hidden"
+        before = w.screenshot("names-shown")
+        eye = eye_for("Logo")
+        assert eye["text"] == "Hide", eye
+        _, depth = agent.status()
+        w.click(*middle(eye))
+        await_state(lambda: not agent.any("shape.rectangle"), "hidden rectangle is not drawn")
+        assert agent.status()[1] == depth + 1
+        assert not agent.any("thumbnail.rectangle"), "hidden rectangle is not in the thumbnail"
+        assert "Logo" in row_texts() and eye_for("Logo")["text"] == "Show"
+        after = w.screenshot("names-hidden")
+        changed = sum(a != b for (_, _, a), (_, _, b) in zip(before.pixels(rect_bounds, inset=2), after.pixels(rect_bounds, inset=2)))
+        assert changed > 50, f"the hidden rectangle is still painted ({after.path})"
+
+        # A click where it was does not select it; Select All skips it.
+        w.click(rect_bounds["x"] + rect_bounds["width"] / 2, rect_bounds["y"] + rect_bounds["height"] / 2)
+        w.settle()
+        for frame in agent.any("box.frame"):
+            assert not same_box(frame["bounds"], rect_bounds), frame
+        sb = agent.one(SLIDE_ROLE)["bounds"]
+        w.click(sb["x"] + 6, sb["y"] + sb["height"] - 6)
+        w.key("ctrl+a")
+        await_state(lambda: len(agent.elements("box.frame")) == 3, "Select All selected the three shown objects")
+        # The pane still selects it.
+        w.click(*middle(next(r for r in pane_rows() if r["text"] == "Logo")))
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "the hidden rectangle selected from the pane")
+
+        # 4. Ctrl+Shift+H hides the selected text box too; Present shows neither.
+        w.click(*middle(next(r for r in pane_rows() if r["text"].startswith("Text Box 1"))))
+        await_state(lambda: len(agent.elements("box.frame")) == 1, "text box selected")
+        w.key("ctrl+shift+h")
+        await_state(lambda: not agent.any("slide.text_box"), "Ctrl+Shift+H hid the text box")
+        w.key("f5")
+        w.settle()
+        assert agent.any(PRESENT_TITLE_ROLE)
+        assert not agent.any("shape.rectangle") and not agent.any("present.text_box"), "Present drew a hidden object"
+        w.key("escape")
+        w.settle()
+
+        # 5. PDF leaves hidden objects out; PPTX names them and marks them hidden.
+        pdf = tmp / "names.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        text = subprocess.check_output(["pdftotext", str(pdf), "-"], text=True)
+        assert "Names" in text and "Secret cue" not in text, text
+        pptx = tmp / "names.pptx"
+        choice.write_text(str(pptx))
+        command("deck.export_pptx")
+        with zipfile.ZipFile(pptx) as ppt:
+            slide_xml = ppt.read("ppt/slides/slide1.xml").decode()
+        assert 'name="Logo" hidden="1"' in slide_xml, slide_xml
+        assert slide_xml.count('hidden="1"') == 2, slide_xml
+
+        # 6. An agent renames and hides the body through the edit bridge.
+        body_id = agent.one(BODY_ROLE)["id"]
+        code, edits = agent.call("edits", str(body_id))
+        assert code == 0, edits
+        for name in ("set_object_name", "set_object_hidden"):
+            assert {"name": name, "argument": "text"} in edits["edits"], edits
+        _, depth = agent.status()
+        code, reply = agent.call("commit", str(body_id), "set_object_name", str(edits["revision"]), "text", "Agenda")
+        assert code == 0, reply
+        await_state(lambda: "Agenda" in row_texts(), "agent rename listed")
+        code, reply = agent.call("commit", str(body_id), "set_object_hidden", str(agent.revision(body_id)), "text", "true")
+        assert code == 0, reply
+        await_state(lambda: not agent.any(BODY_ROLE), "agent hid the body")
+        assert agent.status()[1] == depth + 2, "each agent edit is one undo step"
+
+        # 7. Show All shows all three in one step; Hide All hides all four; undo.
+        _, depth = agent.status()
+        command("selection_pane.show_all")
+        await_state(lambda: agent.any("shape.rectangle") and agent.any("slide.text_box") and agent.any(BODY_ROLE), "Show All showed them")
+        assert agent.status()[1] == depth + 1
+        assert agent.one("selection_pane.show_all").get("disabled")
+        command("selection_pane.hide_all")
+        await_state(lambda: not agent.any("shape.rectangle") and not agent.any(HEADLINE_ROLE), "Hide All hid everything")
+        assert len(pane_rows()) == 4 and all(eye["text"] == "Show" for eye in agent.elements("selection_pane.visibility"))
+        w.key("ctrl+z")
+        await_state(lambda: agent.any(HEADLINE_ROLE) and agent.any("shape.rectangle"), "undo of Hide All")
+        w.key("ctrl+s")
+        w.settle()
+    finally:
+        w.close()
+
+    # The exported PPTX opens with the name and the hidden flag.
+    w = Window(binary, sock, capture_dir, tmp / "names.pptx")
+    agent = Agent(client, sock)
+    try:
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+        await_state(lambda: "Logo" in [r["text"] for r in agent.elements("selection_pane.row")], "PPTX kept the name")
+        assert not agent.any("shape.rectangle"), "PPTX kept the rectangle hidden"
+        print("[selection pane names] rename in place (double-click, F2, Enter, Escape, undo), hide/show per row, Ctrl+Shift+H, Show All / Hide All, canvas/Select All/Present/PDF skipping, PPTX names and hidden round trip passed")
+    finally:
+        w.close()
+
+
 def check_insert_symbol(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #59: Insert > Symbol… picker by keyboard, search, recents, undo, and persistence."""
     config_home = tmp / "symbol-config"
@@ -13162,6 +13348,7 @@ def main() -> int:
         check_format_painter(binary, client, sock, capture_dir, tmp)
         check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
         check_selection_pane(binary, client, sock, capture_dir, tmp)
+        check_selection_pane_names(binary, client, sock, capture_dir, tmp)
         check_insert_symbol(binary, client, sock, capture_dir, tmp)
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         check_find_and_replace(binary, client, sock, capture_dir, tmp)
