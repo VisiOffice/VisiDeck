@@ -174,6 +174,15 @@ until it has checked and written its recovery copy.
   its commands. Layout, Audience Display, Select and Grid Spacing open a list
   of their menu items. An icon-only button is named by its tooltip and its
   accessible name.
+- Contextual tabs follow the fixed tabs, marked by accent text and an accent
+  line above them, while the selection calls for them: **Shape Format** while
+  every selected object is a shape, text box or placeholder; **Picture
+  Format** while every one is a picture; **Text** while a box's or
+  placeholder's text is being edited (not speaker notes). A selection that
+  mixes pictures with other objects shows neither format tab. Selecting an
+  object never changes the tab; when the chosen contextual tab's selection
+  goes, by a click, undo or redo, the ribbon returns to the fixed tab last
+  chosen.
 - View > Zoom In (**Ctrl+=** or **Ctrl++**), View > Zoom Out (**Ctrl+-**), and
   View > Fit Slide (**Ctrl+0**) zoom the slide between 25% and 400% relative to
   its 960×540 logical point size without changing the document, undo history,
