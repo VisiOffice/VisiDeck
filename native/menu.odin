@@ -63,7 +63,7 @@ Command :: enum {
 	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
-	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
+	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
@@ -96,7 +96,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
-	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format,
+	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
@@ -151,7 +151,7 @@ COMMAND_ROLES :: [Command]string {
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Text_Valign=ROLE_TEXT_VALIGN_MENU, .Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
-	.Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering",
+	.Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering", .List_Menu=ROLE_LIST_MENU,
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
@@ -208,15 +208,18 @@ ROLE_PRESENT :: "view.present"
 ROLE_APPEARANCE_MENU :: "view.appearance"
 ROLE_CHANGE_CASE_MENU :: "format.change_case"
 ROLE_TEXT_VALIGN_MENU :: "format.vertical_alignment"
+ROLE_LIST_MENU :: "format.bullets_numbering"
 
-FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.Shape_Outline) - int(Command.Align_Left) + 1 + 1
+FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.List_Menu) - int(Command.Align_Left) + 1 + int(Command.Shape_Outline) - int(Command.Smaller_Text) + 1 + 1
 
-// format_menu_sync lists Format's items, gives Change Case and Vertical
-// Alignment their submenus, and checks Highlight and Numbering.
+// format_menu_sync lists Format's items, gives Change Case, Bullets and
+// Numbering, and Vertical Alignment their submenus, and checks Highlight
+// and Numbering. The submenus keep Format short enough for a small window.
 format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 	items := w.menus.bar_items[:]
 	n := copy(w.menus.format_items[:], items[int(Command.Bold):int(Command.Change_Case) + 1])
-	n += copy(w.menus.format_items[n:], items[int(Command.Align_Left):int(Command.Shape_Outline) + 1])
+	n += copy(w.menus.format_items[n:], items[int(Command.Align_Left):int(Command.List_Menu) + 1])
+	n += copy(w.menus.format_items[n:], items[int(Command.Smaller_Text):int(Command.Shape_Outline) + 1])
 	w.menus.format_items[n] = items[int(Command.Text_Valign)]
 	checks[0] = {id = command_id(w, .Highlight)^, checked = highlight_button_state(w) == .On}
 	numbered := false
@@ -227,6 +230,7 @@ format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 	checks[1] = {id = command_id(w, .Numbering)^, checked = numbered}
 	if objs := w.menus.objects; objs != nil {
 		objs.submenus[CHANGE_CASE_SUBMENU_INDEX] = {item_id = command_id(w, .Change_Case)^, items = items[int(Command.Sentence_Case):int(Command.Capitalize_Words) + 1]}
+		objs.submenus[LIST_SUBMENU_INDEX] = {item_id = command_id(w, .List_Menu)^, items = items[int(Command.Bullets):int(Command.Decrease_Indent) + 1]}
 		objs.submenus[TEXT_VALIGN_SUBMENU_INDEX] = {item_id = command_id(w, .Text_Valign)^, items = items[int(Command.Text_Top):int(Command.Text_Bottom) + 1]}
 	}
 }
@@ -366,7 +370,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[3+int(command)-int(Command.Align_Left)]
 	case .Bullets: return &w.format.ids[6]
 	case .Increase_Indent, .Decrease_Indent: return &w.format.ids[7+int(command)-int(Command.Increase_Indent)]
-	case .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign:
+	case .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu:
 		return &w.shapes.commands[command]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
@@ -456,6 +460,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		if available, handled := master_view_command_available(w, command); handled { return available }
 	}
 	switch command {
+	case .List_Menu:
+		field, _, _ := list_selection(w)
+		return field != nil
 	case .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
 		field, lo, hi := list_selection(w)
 		if field == nil { return false }
@@ -687,6 +694,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Highlight: return "Highlight"
 	case .Clear_Formatting: return "Clear Formatting"
 	case .Change_Case: return "Change Case"
+	case .List_Menu: return "Bullets and Numbering"
 	case .Sentence_Case: return "Sentence case"
 	case .Lowercase: return "lowercase"
 	case .Uppercase: return "UPPERCASE"
@@ -801,7 +809,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return highlight_command(w, action_actor(origin))
 	case .Clear_Formatting:
 		return clear_formatting_command(w, action_actor(origin))
-	case .Change_Case, .Text_Valign:
+	case .Change_Case, .Text_Valign, .List_Menu:
 		return false // The host opens the submenu.
 	case .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
 		return change_case_command(w, command, action_actor(origin))

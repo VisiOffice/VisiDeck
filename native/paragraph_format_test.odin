@@ -183,9 +183,12 @@ test_present_draws_numbers_and_placed_text :: proc(t: ^testing.T) {
 	defer bullet_layout_destroy(&w.present.bullets)
 	body := body_with(t, w, "- one\n- two")
 	testing.expect(t, deck.commit_list(w.doc, {body.info.id, body.revision}, "- one\n- two", PERSON, .Number).changed)
+	// A box with room below its text.
+	testing.expect(t, deck.set_box_rect(w.doc, {body.info.id, body.revision}, deck.DEFAULT_BODY_RECT, PERSON).changed)
 	s := deck.slide_by_id(w.doc, w.selected)
 	before := present_body(t, w)
 	testing.expect(t, strings.contains(before.text, "1. one") && strings.contains(before.text, "2. two"))
+	thumb_before := thumbnail_body_y(w, body.info.id)
 
 	// Format > Vertical Alignment > Text at Bottom applies to the edited
 	// body as one step, and Present and the thumbnail draw it lower.
@@ -199,11 +202,8 @@ test_present_draws_numbers_and_placed_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, v, deck.Text_V_Align.Bottom)
 	after := present_body(t, w)
 	testing.expect(t, after.bounds.y > before.bounds.y)
-	thumb_y: f32 = -1
-	for el in window_canvas(w).elements {
-		if el.info.role == "thumbnail.body" && el.info.id == body.info.id ~ w.thumbs.mask { thumb_y = el.bounds.y }
-	}
-	testing.expect(t, thumb_y >= 0)
+	thumb_after := thumbnail_body_y(w, body.info.id)
+	testing.expectf(t, thumb_before >= 0 && thumb_after > thumb_before, "thumb %v -> %v", thumb_before, thumb_after)
 	testing.expect(t, undo_for_author(w, PERSON))
 	moved_back := present_body(t, w)
 	testing.expect_value(t, moved_back.bounds.y, before.bounds.y)
@@ -218,4 +218,12 @@ present_body :: proc(t: ^testing.T, w: ^Window) -> dagda.Canvas_Element {
 	}
 	testing.expect(t, false, "Present draws the body")
 	return {}
+}
+
+@(private = "file")
+thumbnail_body_y :: proc(w: ^Window, id: dagda.Object_Id) -> f32 {
+	for el in window_canvas(w).elements {
+		if el.info.role == "thumbnail.body" { return el.bounds.y }
+	}
+	return -1
 }

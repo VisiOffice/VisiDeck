@@ -679,7 +679,8 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Align_Left:            return 'l'
 	case .Align_Center:          return 'c'
 	case .Align_Right:           return 'r'
-	case .Bullets:               return 't'
+	case .List_Menu:             return 't'
+	case .Bullets:               return 'b'
 	case .Numbering:             return 'm'
 	case .Increase_Indent:       return 'n'
 	case .Decrease_Indent:       return 'd'
@@ -800,7 +801,7 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Select text or a text box first"
 	case .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
 		return "Select text first"
-	case .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
+	case .List_Menu, .Bullets, .Numbering, .Increase_Indent, .Decrease_Indent:
 		return "Focus the slide body"
 	case .Shape_Fill, .Shape_Outline:
 		return "Select a shape first"
