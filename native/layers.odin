@@ -5,7 +5,7 @@ import "dagda:dagda/sdlhost"
 import sdl "vendor:sdl3"
 import deck "../deck"
 
-LAYER_STYLES :: THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+(1+OUTLINE_PAGE_SIZE)*(deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS)
+LAYER_STYLES :: THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+(1+OUTLINE_PAGE_SIZE)*(deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS)+FOOTER_STYLES
 Layer_View :: enum { Editor, Thumbnail }
 Placement :: struct { id: dagda.Object_Id, active, down: bool, press: dagda.Point }
 

@@ -76,8 +76,8 @@ PRES_DANGER_PRESSED :: dagda.Color{142, 38, 46, 255}
 SHOW_ACTION_COUNT :: 14
 
 // Slots for one slide drawn by present_slide_elements (box_style_start 2).
-SHOW_SLIDE_STYLES :: 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
-SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + BACKDROP_SLOTS
+SHOW_SLIDE_STYLES :: 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + FOOTER_IDS
+SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + BACKDROP_SLOTS + FOOTER_IDS
 // One graphic per shape, the sheet, and a run for the backdrop; images
 // share the indices.
 SHOW_SLIDE_GRAPHICS :: deck.MAX_SLIDE_SHAPES + 1 + BACKDROP_IDS
@@ -108,6 +108,7 @@ Audience_Window_State :: struct {
 	families:         [SHOW_SLIDE_STYLES]sdlhost.Text_Family_Entry,
 	span_storage:     [SHOW_SLIDE_STYLES][dynamic]dagda.Text_Style_Span,
 	aligns:           [SHOW_SLIDE_STYLES][dynamic]dagda.Text_Paragraph_Align,
+	footer_texts:     Footer_Texts,
 	user_keymap_path: string,
 }
 
@@ -138,6 +139,8 @@ Presenter_Window_State :: struct {
 	families:          [2 * SHOW_SLIDE_STYLES + 8]sdlhost.Text_Family_Entry,
 	span_storage:      [2 * SHOW_SLIDE_STYLES + 8][dynamic]dagda.Text_Style_Span,
 	aligns:            [2 * SHOW_SLIDE_STYLES + 8][dynamic]dagda.Text_Paragraph_Align,
+	// The current and next slides' date and number text.
+	footer_texts:      [2]Footer_Texts,
 	scroll_containers: [1]dagda.Scroll_Container,
 	scroll_child:      [1]dagda.Object_Id,
 	a11y_nodes:        [32]sdlhost.Accessibility_Node,
@@ -285,7 +288,7 @@ audience_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &ls in a.label_styles { ls = {} }
 	for &st in a.styled { st = {} }
 	for &fm in a.families { fm = {} }
-	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a))
+	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts)
 }
 
 // show_audience_canvas draws the audience view into a show window's own
@@ -304,8 +307,10 @@ show_audience_canvas :: proc(
 	bullets: ^Bullet_Layout,
 	position_buf: []u8,
 	show_controls: bool,
+	footer_texts: ^Footer_Texts,
 ) -> dagda.Canvas {
 	target := Present_Slide_Target{
+		footer_texts    = footer_texts,
 		sheet_id        = w.present.sheet_id,
 		title_id        = w.present.title_id,
 		body_id         = w.present.body_id,
@@ -1016,6 +1021,7 @@ presenter_canvas_in_editor :: proc(w: ^Window) -> dagda.Canvas {
 			bullets       = &w.present.bullets,
 			box_mask      = w.thumbs.mask,
 			text_mask     = w.shape_text.mask,
+			footer_texts  = w.footer_texts[:2],
 		},
 		button_styles     = w.chrome.button_styles,
 		scroll_containers = w.chrome.scroll_containers[:],
@@ -1114,7 +1120,7 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	// After an audience display disconnect, the surviving window can swap
 	// between Presenter View and Audience View with P / present.swap_view.
 	if !w.present.two_window && w.present.view == .Audience {
-		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown)
+		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown, &p.footer_texts[0])
 	}
 
 	target := Presenter_Canvas_Target{
@@ -1132,6 +1138,7 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 			bullets       = &p.bullets,
 			box_mask      = w.thumbs.mask,
 			text_mask     = w.shape_text.mask,
+			footer_texts  = p.footer_texts[:],
 		},
 		button_styles     = p.button_styles[:],
 		scroll_containers = p.scroll_containers[:],

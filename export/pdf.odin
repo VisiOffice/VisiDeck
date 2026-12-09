@@ -67,6 +67,9 @@ Options :: struct {
 	// Hidden slides are left out unless this is set. A deck whose slides
 	// are all hidden exports nothing (.Empty_Deck) without it.
 	include_hidden:      bool,
+	// The date an auto-updating header or footer date shows; zero means
+	// today on this computer's clock.
+	today:               deck.Calendar_Date,
 }
 
 // export_slide_order is the deck's presentation order with hidden slides

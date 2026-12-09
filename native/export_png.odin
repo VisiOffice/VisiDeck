@@ -145,15 +145,16 @@ png_preset_label :: proc(
 @(private = "file")
 PNG_Render_Context :: struct {
 	target:        Present_Slide_Target,
-	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS]dagda.Canvas_Element,
+	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS + FOOTER_IDS]dagda.Canvas_Element,
+	footer_texts:  Footer_Texts,
 	// The slide's shapes and sheet, then its backdrop's run.
 	graphics:      [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
 	images:        [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
-	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Label_Style_Entry,
-	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Styled_Text_Entry,
-	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Text_Family_Entry,
-	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS][dynamic]dagda.Text_Style_Span,
-	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS][dynamic]dagda.Text_Paragraph_Align,
+	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Label_Style_Entry,
+	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Styled_Text_Entry,
+	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Text_Family_Entry,
+	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Style_Span,
+	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
 }
@@ -254,6 +255,8 @@ export_slide_png_bytes :: proc(
 	slide_id: deck.Slide_Id,
 	size: PNG_Size,
 	allocator := context.allocator,
+	// The date an auto-updating header or footer date shows; zero means today.
+	today := deck.Calendar_Date{},
 ) -> (png: []u8, err: exporter.Error) {
 	if doc == nil || deck.slide_count(doc) == 0 {
 		return nil, .Empty_Deck
@@ -325,6 +328,8 @@ export_slide_png_bytes :: proc(
 		picture_views   = &ctx.picture_views,
 		backdrop_graphics = ctx.graphics[deck.MAX_SLIDE_SHAPES + 1:],
 		backdrop_images   = ctx.images[deck.MAX_SLIDE_SHAPES + 1:],
+		footer_texts      = &ctx.footer_texts,
+		today             = today,
 	}
 	ctx.target.backdrop_base = png_pick_backdrop_base(s, bg_id, ctx.target.text_mask)
 

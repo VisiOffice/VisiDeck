@@ -480,6 +480,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	painter_cancel(w)
 	find_reset(w)
 	format_background_close(w)
+	header_footer_close(w)
 	w.presenting = true
 	w.keyboard.canvas_active = false
 	w.present.slide = slide
@@ -1062,6 +1063,12 @@ Present_Slide_Target :: struct {
 	backdrop_graphics: []sdlhost.Graphic,
 	backdrop_images:   []sdlhost.Image_Source,
 	backdrop_base:     dagda.Object_Id,
+	// Where the slide's date and slide number text live for the frame;
+	// without it no date, footer or number is drawn. Their view IDs are
+	// the last of the backdrop run's.
+	footer_texts:      ^Footer_Texts,
+	// The date an auto-updating date shows; zero means today.
+	today:             deck.Calendar_Date,
 }
 
 Present_Slide_Roles :: struct {
@@ -1130,6 +1137,17 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		n += drawn
 		corrupt_picture ||= bad
 	}
+	// The date, footer and slide number take the first box style slots.
+	footers := 0
+	if target.backdrop_base != 0 && target.box_style_start + FOOTER_IDS <= len(target.label_styles) {
+		footers = footer_elements(doc, s, sheet, {
+			styles = target.label_styles[target.box_style_start:][:FOOTER_IDS],
+			families = target.text_families[target.box_style_start:][:FOOTER_IDS],
+			base = backdrop_footer_base(target.backdrop_base), clip = clip,
+			roles = PRESENT_FOOTER_ROLES, today = target.today, texts = target.footer_texts,
+		}, target.elements[n:])
+		n += footers
+	}
 
 	first_layer := n
 	roles := deck.SHAPE_ROLES
@@ -1180,7 +1198,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 
 	// Text inside rectangles and ellipses, ordered above each shape below.
 	labels := 0
-	box_idx := 0
+	box_idx := footers
 	if target.text_mask != 0 {
 		for &sh in s.shapes {
 			if !deck.shape_takes_text(sh.kind) || !sh.has_text || len(sh.text.text) == 0 { continue }
@@ -1418,6 +1436,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		picture_views   = w.shapes.picture_views,
 	}
 	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
+	target.footer_texts = &w.footer_texts[0]
 	canvas := build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, w.present.position_buf[:], present_controls_visible(w))
 	if w.present.blank == .None {
 		w.present.label_styles[0] = w.label_styles[0]
@@ -1446,8 +1465,10 @@ Show_Canvas_Target :: struct {
 	text_mask:     dagda.Object_Id,
 	elem_used:     int,
 	gfx_used:      int,
-	// Slides drawn so far, each with its own run of backdrop view IDs.
+	// Slides drawn so far, each with its own run of backdrop view IDs
+	// and its own footer_texts.
 	slides_used:   int,
+	footer_texts:  []Footer_Texts,
 	style_used:    int,
 	styled_used:   int,
 }
@@ -1471,7 +1492,7 @@ show_render_slide :: proc(
 	// The slots one slide can take: its layers (and each shape's text) as
 	// elements and styles, and one graphic per shape plus the sheet.
 	need_elements := SHOW_SLIDE_ELEMENTS
-	need_styles := 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
+	need_styles := SHOW_SLIDE_STYLES
 	need_graphics := SHOW_SLIDE_GRAPHICS
 	if t.elem_used + need_elements > len(t.elements) ||
 	   t.gfx_used + need_graphics > len(t.graphics) ||
@@ -1504,6 +1525,7 @@ show_render_slide :: proc(
 		backdrop_graphics = t.graphics[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_images   = t.images[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_base     = w.backdrop_base + dagda.Object_Id(t.slides_used * BACKDROP_IDS),
+		footer_texts      = t.slides_used < len(t.footer_texts) ? &t.footer_texts[t.slides_used] : nil,
 		label_styles    = t.label_styles[t.style_used:],
 		styled_texts    = t.styled[t.styled_used:],
 		text_families   = t.families[t.styled_used:],

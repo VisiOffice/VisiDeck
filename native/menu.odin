@@ -60,7 +60,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
-	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol,
+	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
@@ -99,7 +99,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
-	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert,
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
@@ -153,7 +153,7 @@ COMMAND_ROLES :: [Command]string {
 	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
-	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU,
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -320,6 +320,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Reset: return &w.slide_layout.reset_id
 	case .Hide_Slide: return &w.slide_layout.hide_id
 	case .Format_Background: return &w.format_bg.command
+	case .Header_Footer, .Date_Time, .Slide_Number: return &w.hf.commands[int(command) - int(Command.Header_Footer)]
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -447,6 +448,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return lock_available_for(w, lock_targets(w, PERSON))
 	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Format_Background: return format_background_available(w) && !w.sorter.active
+	case .Header_Footer, .Date_Time, .Slide_Number: return header_footer_available(w)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
@@ -616,6 +618,9 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Picture: return "Picture…"
 	case .Text_Box: return "Text Box"
 	case .Symbol: return "Symbol…"
+	case .Header_Footer: return HEADER_FOOTER_LABEL
+	case .Date_Time: return DATE_TIME_LABEL
+	case .Slide_Number: return SLIDE_NUMBER_LABEL
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Select: return "Select"
 	case .Find: return "Find…"
@@ -762,6 +767,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return slide_toggle_hidden(w, w.selected, action_actor(origin))
 	case .Format_Background:
 		return format_background_open(w)
+	case .Header_Footer, .Date_Time:
+		return header_footer_open(w, .Date)
+	case .Slide_Number:
+		return header_footer_open(w, .Slide_Number)
 	case .New:
 		return file_request_new(w)
 	case .Open:

@@ -230,6 +230,7 @@ aux_perform :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
 		if changed, handled := help_action(w,c.id); handled { return changed }
 		if changed, handled := png_export_action(w, c.id); handled { return changed }
 		if changed, handled := format_background_action(w, c.id); handled { return changed }
+		if changed, handled := header_footer_action(w, c.id); handled { return changed }
 		if changed, handled := file_action(w,c.id); handled { return changed }
 		return window_action(w,c.id,.Activate)
 	}

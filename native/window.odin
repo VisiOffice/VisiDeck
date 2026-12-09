@@ -278,6 +278,7 @@ Window :: struct {
 	symbol: Symbol_State,
 	png_export: PNG_Export_State,
 	format_bg: Format_Background_State,
+	hf: Header_Footer_Dialog,
 	find:   Find_State,
 	guides: Guides_View,
 	theme_ids: [deck.Theme]dagda.Object_Id,
@@ -286,7 +287,9 @@ Window :: struct {
 	lock_single: [1]dagda.Object_Id,
 	box_styles_used: int,
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
-	placeholders: [5+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
+	// The last five: Header & Footer's two fields, Insert Symbol's search,
+	// and Find's two fields.
+	placeholders: [7+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -302,6 +305,8 @@ Window :: struct {
 	// The first of the backdrops' view IDs (see backdrop_namespace).
 	backdrop_base: dagda.Object_Id,
 	backdrop_drawn: [BACKDROP_CANVAS_SLOTS]bool,
+	// The date and slide number text each canvas slot draws this frame.
+	footer_texts: [BACKDROP_CANVAS_SLOTS]Footer_Texts,
 	status_id:  dagda.Object_Id,
 	status_notes_id: dagda.Object_Id,
 	notes_placeholder_id: dagda.Object_Id,
@@ -336,8 +341,8 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+10]dagda.Tooltip,
-	notes_toggle: [17]dagda.Toggle_Button,
-	field_colors: [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
+	notes_toggle: [HF_TOGGLE_END]dagda.Toggle_Button,
+	field_colors: [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -390,7 +395,7 @@ Window :: struct {
 	// subtitle and content placeholders. The host keeps the whole array,
 	// so unused slots repeat the body.
 	tab_targets: [1+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
-	editable:  [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
+	editable:  [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -429,7 +434,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4)
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4)
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -514,6 +519,14 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	}
 	ids[n] = &w.format_bg.command
 	n += 1
+	for &id in w.hf.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.hf.commands {
+		ids[n] = &id
+		n += 1
+	}
 	for &id in w.find.storage.view_ids {
 		ids[n] = &id
 		n += 1
@@ -713,6 +726,7 @@ window_sync :: proc(w: ^Window) {
 		w.editable[len(w.editable) - 2] = body.object.id
 		w.editable[len(w.editable) - 1] = body.object.id
 	}
+	header_footer_sync(w)
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
 		w.box.ending_edit = 0
@@ -1416,6 +1430,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 		}
 		symbol_set_query(w, new_text)
 		return true
+	}
+	if accepted, handled := header_footer_commit(w, field, new_text); handled {
+		return accepted
 	}
 	if w.find.open && field == find_id(w, FIND_ID_QUERY) {
 		return find_set_query(w, new_text)

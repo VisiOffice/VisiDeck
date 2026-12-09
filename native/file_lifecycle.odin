@@ -505,6 +505,7 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		n += png_export_elements(w, w.file.combined[n:])
 		n += format_background_elements(w, w.file.combined[n:])
+		n += header_footer_elements(w, w.file.combined[n:])
 	}
 	zoom_append_chrome_ids(w, w.file.combined[len(base.elements):n])
 	return {size = base.size, elements = w.file.combined[:n]}
@@ -523,6 +524,9 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 			return changed
 		}
 		if changed, handled := format_background_action(w, id); handled {
+			return changed
+		}
+		if changed, handled := header_footer_action(w, id); handled {
 			return changed
 		}
 		if changed, handled := file_action(w, id); handled {

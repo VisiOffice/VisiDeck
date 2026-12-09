@@ -173,6 +173,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 		}, out[n:])
 		n += drawn
 	}
+	n += footer_elements(w.doc, s, sheet, window_footer_target(w, 1 + slot, THUMBNAIL_FOOTER_ROLES, clip = true), out[n:])
 
 	layers_start := n
 	for field, i in ([2]^deck.Field{deck.title_field(s), deck.body_field(s)}) {

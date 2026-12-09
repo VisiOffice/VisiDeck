@@ -18,9 +18,11 @@ import deck "../deck"
 // elements, so its canvases are what they were before backdrops.
 BACKDROP_ART_CAP :: 2 * deck.MAX_ART_OBJECTS
 BACKDROP_SLOTS :: 1 + BACKDROP_ART_CAP
-// The last ID of a run fills the editor's sheet when a backdrop covers
-// it; the slide's own ID then becomes a clear hit surface above it.
-BACKDROP_IDS :: BACKDROP_SLOTS + 1
+// The next ID of a run fills the editor's sheet when a backdrop covers
+// it; the slide's own ID then becomes a clear hit surface above it. The
+// last FOOTER_IDS are the slide's date, footer and slide number
+// (header_footer.odin).
+BACKDROP_IDS :: BACKDROP_SLOTS + 1 + FOOTER_IDS
 BACKDROP_CANVAS_SLOTS :: 1 + OUTLINE_PAGE_SIZE
 BACKDROP_GRAPHIC_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
 BACKDROP_GRAPHICS :: BACKDROP_CANVAS_SLOTS * BACKDROP_IDS

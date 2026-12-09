@@ -15,12 +15,12 @@ theme_label :: proc(theme: deck.Theme) -> string {
 
 // slide_background writes the editor's slide: its sheet in the resolved
 // background colour and, when the master, layout or slide put a picture or
-// art behind the content, that backdrop with a clear surface over it
-// holding the slide's own ID and role, so a click on the backdrop still
-// lands on the slide.
+// art behind the content or the slide shows a date, footer or slide
+// number, those with a clear surface over them holding the slide's own ID
+// and role, so a click on them still lands on the slide.
 slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: string, bounds: dagda.Rect, out: []dagda.Canvas_Element) -> int {
 	fill := backdrop_color(w.doc, s)
-	if s == nil || !deck.slide_has_backdrop(w.doc, s) {
+	if s == nil || !slide_has_underlay(w.doc, s) {
 		w.shapes.graphics[deck.MAX_SLIDE_SHAPES] = {id = id, fill = fill}
 		out[0] = {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}
 		return 1
@@ -34,6 +34,7 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
 	}, out[1:len(out) - 1])
 	if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
+	n += footer_elements(w.doc, s, bounds, window_footer_target(w, 0, EDITOR_FOOTER_ROLES), out[1 + n:len(out) - 1])
 	out[1 + n] = {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}
 	return n + 2
 }
@@ -41,7 +42,7 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 // slide_field_background is what the title and body fields are filled
 // with in the editor: the slide's colour, or clear over a backdrop.
 slide_field_background :: proc(w: ^Window, s: ^deck.Slide) -> dagda.Color {
-	if s != nil && deck.slide_has_backdrop(w.doc, s) { return {} }
+	if s != nil && slide_has_underlay(w.doc, s) { return {} }
 	return backdrop_color(w.doc, s)
 }
 

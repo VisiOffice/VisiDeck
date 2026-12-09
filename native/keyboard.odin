@@ -640,6 +640,9 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Picture:               return 'p'
 	case .Text_Box:              return 't'
 	case .Symbol:                return 's'
+	case .Header_Footer:         return 'h'
+	case .Date_Time:             return 'd'
+	case .Slide_Number:          return 'n'
 	// Design
 	case .Office_Light:          return 'l'
 	case .Office_Dark:           return 'd'
