@@ -37,6 +37,11 @@ Ribbon_Tab :: enum u8 {
 	Design,
 	Slide_Show,
 	View,
+	// Contextual tabs (#69), shown after the fixed tabs while the selection
+	// calls for them: see ribbon_context.
+	Shape_Format,
+	Picture_Format,
+	Text,
 }
 
 RIBBON_TAB_LABELS :: [Ribbon_Tab]string {
@@ -45,6 +50,9 @@ RIBBON_TAB_LABELS :: [Ribbon_Tab]string {
 	.Design     = "Design",
 	.Slide_Show = "Slide Show",
 	.View       = "View",
+	.Shape_Format   = "Shape Format",
+	.Picture_Format = "Picture Format",
+	.Text           = "Text",
 }
 
 RIBBON_TAB_ROLES :: [Ribbon_Tab]string {
@@ -53,6 +61,9 @@ RIBBON_TAB_ROLES :: [Ribbon_Tab]string {
 	.Design     = "ribbon.tab.design",
 	.Slide_Show = "ribbon.tab.slide_show",
 	.View       = "ribbon.tab.view",
+	.Shape_Format   = "ribbon.tab.shape_format",
+	.Picture_Format = "ribbon.tab.picture_format",
+	.Text           = "ribbon.tab.text",
 }
 
 ROLE_TOOLBAR_LAYOUT_MENU :: "view.toolbar_layout"
@@ -61,8 +72,9 @@ ROLE_COLLAPSE_RIBBON :: "view.collapse_ribbon"
 // The View > Toolbar Layout submenu, in order.
 TOOLBAR_LAYOUT_COMMANDS :: [3]Command{.Toolbar_Compact, .Toolbar_Ribbon, .Collapse_Ribbon}
 
-// The menu IDs, one per tab, and the tab strip's background and border.
-TOOLBAR_LAYOUT_ID_COUNT :: 4 + len(Ribbon_Tab) + 2
+// The menu IDs, one per tab, and the tab strip's background, border and
+// the line that marks the contextual tabs.
+TOOLBAR_LAYOUT_ID_COUNT :: 4 + len(Ribbon_Tab) + 3
 
 Ribbon_State :: struct {
 	collapsed:     bool,
@@ -70,11 +82,15 @@ Ribbon_State :: struct {
 	// used or the tab is clicked again.
 	peek:          bool,
 	tab:           Ribbon_Tab,
+	// The last fixed tab chosen, shown again when a contextual tab goes
+	// away with its selection.
+	fixed_tab:     Ribbon_Tab,
 	settings_path: string, // toolbar.txt; "" keeps the choice for the session
 	menu_ids:      [4]dagda.Object_Id, // Toolbar Layout, Compact, Ribbon, Collapse Ribbon
 	tab_ids:       [Ribbon_Tab]dagda.Object_Id,
 	strip_id:      dagda.Object_Id,
 	strip_border_id: dagda.Object_Id,
+	context_id:    dagda.Object_Id,
 }
 
 toolbar_settings_file :: proc() -> string {
@@ -204,7 +220,8 @@ ribbon_is_tab :: proc(w: ^Window, id: dagda.Object_Id) -> (Ribbon_Tab, bool) {
 // the tab's commands, or puts them away when that tab is clicked again.
 ribbon_tab_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handled: bool) {
 	tab, ok := ribbon_is_tab(w, id)
-	if !ok || !ribbon_shown(w) { return false, ok }
+	if !ok || !ribbon_shown(w) || !ribbon_tab_shown(w, tab) { return false, ok }
+	if tab not_in RIBBON_CONTEXTUAL { w.ribbon.fixed_tab = tab }
 	if w.ribbon.collapsed {
 		w.ribbon.peek = !(w.ribbon.peek && w.ribbon.tab == tab)
 	}
@@ -230,6 +247,8 @@ ribbon_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 	n += 1
 	out[n] = &r.strip_border_id
 	n += 1
+	out[n] = &r.context_id
+	n += 1
 	return
 }
 
@@ -239,6 +258,7 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 	c := &w.chrome
 	t := c.tokens
 	r := &w.ribbon
+	ribbon_sync_tab(w)
 	chrome_add_graphic(w, {id = r.strip_id, fill = t.surface})
 	out[n] = {info = {id = r.strip_id}, kind = .Rectangle, bounds = strip}
 	n += 1
@@ -252,13 +272,30 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 	x := strip.x + 8
 	h := c.button_h
 	y := strip.y + (strip.height - h) * 0.5
+	contextual_tabs := ribbon_context(w)
+	context_x := f32(-1)
 	for tab in Ribbon_Tab {
+		contextual := tab in RIBBON_CONTEXTUAL
+		if contextual && tab not_in contextual_tabs { continue }
+		if contextual && context_x < 0 {
+			x += 6 // a gap before the contextual tabs
+			context_x = x
+		}
 		width := max(h, math.ceil(chrome_measure_text(w, labels[tab], c.control_px)) + 24)
 		id := r.tab_ids[tab]
 		out[n] = {info = {id = id, role = roles[tab]}, kind = .Button, text = labels[tab], bounds = {x, y, width, h}}
-		chrome_add_button_style(w, id, chrome_ghost_button_style(w, tab == r.tab && !ribbon_body_hidden(w)))
+		style := chrome_ghost_button_style(w, tab == r.tab && !ribbon_body_hidden(w))
+		// Contextual tabs are marked by their accent text and the accent
+		// line above them, as in other office suites.
+		if contextual && !(tab == r.tab && !ribbon_body_hidden(w)) { style.text = t.accent }
+		chrome_add_button_style(w, id, style)
 		n += 1
 		x += width + 2
+	}
+	if context_x >= 0 {
+		chrome_add_graphic(w, {id = r.context_id, fill = t.accent})
+		out[n] = {info = {id = r.context_id}, kind = .Rectangle, bounds = {context_x, max(strip.y, y - 3), x - 2 - context_x, 2}}
+		n += 1
 	}
 	return
 }

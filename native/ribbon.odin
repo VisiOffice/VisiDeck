@@ -4,7 +4,8 @@
 // the same handler, availability and on state as the command's menu item.
 //
 // Tabs list only features that exist: Home, Insert, Design, Slide Show and
-// View. A group lays its commands out either in columns (a large button,
+// View, then the contextual Shape Format, Picture Format and Text tabs while
+// the selection calls for them. A group lays its commands out either in columns (a large button,
 // then small ones three to a column) or in up to three rows (Font,
 // Paragraph). As the window narrows, groups shrink in a fixed order from
 // the right: large buttons become small, then small buttons lose their
@@ -23,6 +24,7 @@ import "core:math"
 import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
+import deck "../deck"
 
 Ribbon_Size :: enum u8 {
 	Small, // 16 px icon and label, three to a column or in a row
@@ -129,6 +131,87 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 	{"Zoom", "ribbon.group.zoom", .Columns, {{.Zoom_In, .Small, 0}, {.Zoom_Out, .Small, 0}, {.Zoom_Fit, .Small, 0}}},
 }
 
+// --- Contextual tabs (#69) ---
+//
+// Shown after the fixed tabs while the selection calls for them, never
+// chosen on their own. Their commands are the menus' commands, so each acts
+// on the whole selection just as its menu item does.
+
+@(rodata) RIBBON_SHAPE_FORMAT := [?]Ribbon_Group {
+	{"Insert Shapes", "ribbon.group.insert_shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}, {.Text_Box, .Small, 0}}},
+	{"Shape Styles", "ribbon.group.shape_styles", .Columns, {{.Shape_Fill, .Small, 0}, {.Shape_Outline, .Small, 0}}},
+	{"Text", "ribbon.group.shape_text", .Rows, {
+		{.Text_Color, .Small, 0},
+		{.Align_Left, .Icon, 1}, {.Align_Center, .Icon, 1}, {.Align_Right, .Icon, 1},
+		{.Text_Top, .Icon, 2}, {.Text_Middle, .Icon, 2}, {.Text_Bottom, .Icon, 2},
+	}},
+	{"Arrange", "ribbon.group.shape_arrange", .Rows, {
+		{.Front, .Icon, 0}, {.Back, .Icon, 0}, {.Forward, .Icon, 0}, {.Backward, .Icon, 0}, {.Lock, .Icon, 0},
+		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1},
+		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
+	}},
+}
+
+@(rodata) RIBBON_PICTURE_FORMAT := [?]Ribbon_Group {
+	{"Size", "ribbon.group.picture_size", .Columns, {{.Fill_Slide, .Small, 0}}},
+	{"Arrange", "ribbon.group.picture_arrange", .Rows, {
+		{.Front, .Icon, 0}, {.Back, .Icon, 0}, {.Forward, .Icon, 0}, {.Backward, .Icon, 0}, {.Lock, .Icon, 0},
+		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1},
+		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
+	}},
+}
+
+@(rodata) RIBBON_TEXT := [?]Ribbon_Group {
+	{"Font", "ribbon.group.text_font", .Rows, {
+		{.Font_Family, .Small, 0}, {.Point_Size, .Small, 0}, {.Larger_Text, .Icon, 0}, {.Smaller_Text, .Icon, 0},
+		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Text_Color, .Small, 1},
+	}},
+	{"Paragraph", "ribbon.group.text_paragraph", .Rows, {
+		{.Bullets, .Icon, 0}, {.Decrease_Indent, .Icon, 0}, {.Increase_Indent, .Icon, 0},
+		{.Align_Left, .Icon, 1}, {.Align_Center, .Icon, 1}, {.Align_Right, .Icon, 1},
+		{.Text_Top, .Icon, 2}, {.Text_Middle, .Icon, 2}, {.Text_Bottom, .Icon, 2},
+	}},
+	{"Clipboard", "ribbon.group.text_clipboard", .Columns, {{.Cut, .Small, 0}, {.Copy, .Small, 0}, {.Paste_Plain, .Small, 0}}},
+}
+
+RIBBON_CONTEXTUAL :: bit_set[Ribbon_Tab]{.Shape_Format, .Picture_Format, .Text}
+
+// ribbon_context lists the contextual tabs the selection calls for. Text
+// is open while a box's or placeholder's text is being edited. Picture
+// Format needs every selected object to be a picture and Shape Format
+// every one to be something else, so a mixed selection shows neither.
+ribbon_context :: proc(w: ^Window) -> (tabs: bit_set[Ribbon_Tab]) {
+	if w.presenting || w.sorter.active || w.master_view.active || w.file.prompt != .None { return }
+	if field, _, _ := format_selection(w); field != nil {
+		// Speaker notes keep Home's text commands; Text is for the slide.
+		s := deck.slide_by_id(w.doc, w.selected)
+		if s == nil || field.info.id != s.notes.info.id { tabs += {.Text} }
+	}
+	pictures, others := 0, 0
+	for id in selected_objects(w) {
+		if _, sh, _ := deck.find_shape(w.doc, id); sh != nil && sh.kind == .Picture { pictures += 1 } else { others += 1 }
+	}
+	if pictures > 0 && others == 0 { tabs += {.Picture_Format} }
+	if others > 0 && pictures == 0 { tabs += {.Shape_Format} }
+	return
+}
+
+ribbon_tab_shown :: proc(w: ^Window, tab: Ribbon_Tab) -> bool {
+	return tab not_in RIBBON_CONTEXTUAL || tab in ribbon_context(w)
+}
+
+// ribbon_sync_tab goes back to the last fixed tab when the chosen
+// contextual tab's selection has gone, by a click, undo or redo. The tab
+// row calls it, after window_sync has dropped deleted objects from the
+// selection.
+ribbon_sync_tab :: proc(w: ^Window) {
+	r := &w.ribbon
+	if ribbon_tab_shown(w, r.tab) { return }
+	ribbon_close_popover(w)
+	r.tab = r.fixed_tab
+	r.peek = false
+}
+
 ribbon_groups :: proc(tab: Ribbon_Tab) -> []Ribbon_Group {
 	switch tab {
 	case .Home:       return RIBBON_HOME[:]
@@ -136,6 +219,9 @@ ribbon_groups :: proc(tab: Ribbon_Tab) -> []Ribbon_Group {
 	case .Design:     return RIBBON_DESIGN[:]
 	case .Slide_Show: return RIBBON_SLIDE_SHOW[:]
 	case .View:       return RIBBON_VIEW[:]
+	case .Shape_Format:   return RIBBON_SHAPE_FORMAT[:]
+	case .Picture_Format: return RIBBON_PICTURE_FORMAT[:]
+	case .Text:           return RIBBON_TEXT[:]
 	}
 	return nil
 }

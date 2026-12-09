@@ -19,6 +19,34 @@ ribbon_test_find :: proc(frame: dagda.Frame, id: dagda.Object_Id) -> (dagda.Reso
 	return {}, false
 }
 
+// A rectangle, a second rectangle, a picture and a text box on the first slide.
+Ribbon_Test_Objects :: struct { rect, rect2, picture, box: dagda.Object_Id }
+
+ribbon_test_objects :: proc(t: ^testing.T, f: ^Fixture) -> (o: Ribbon_Test_Objects, ok: bool) {
+	s := deck.slide_by_id(&f.doc, f.window.selected)
+	e1, e2, e3, e4: deck.Error
+	o.rect, e1 = deck.insert_shape(&f.doc, s.id, {kind = .Rectangle, rect = {500_000, 500_000, 1_000_000, 1_000_000}}, PERSON)
+	o.rect2, e2 = deck.insert_shape(&f.doc, s.id, {kind = .Ellipse, rect = {3_000_000, 2_000_000, 1_000_000, 1_000_000}}, PERSON)
+	o.picture, e3 = deck.insert_shape(&f.doc, s.id, default_shape(.Picture), PERSON, #load("../tests/fixtures/shape-tile.png", []u8))
+	o.box, e4 = deck.insert_text_box(&f.doc, s.id, {4_000_000, 1_000_000, 2_000_000, 1_000_000}, PERSON)
+	ok = testing.expect(t, e1 == .None && e2 == .None && e3 == .None && e4 == .None)
+	window_canvas(&f.window)
+	return
+}
+
+// ribbon_test_select_for selects what a contextual tab needs, or nothing.
+ribbon_test_select_for :: proc(w: ^Window, o: Ribbon_Test_Objects, tab: Ribbon_Tab) {
+	w.format.selection = {}
+	#partial switch tab {
+	case .Shape_Format:   select_frame(w, o.rect)
+	case .Picture_Format: select_frame(w, o.picture)
+	case .Text:
+		select_frame(w, o.box)
+		w.format.selection = {active = true, id = o.box}
+	}
+	window_canvas(w)
+}
+
 ribbon_test_a11y_name :: proc(w: ^Window, id: dagda.Object_Id) -> string {
 	for node in w.chrome.a11y_nodes[:w.chrome.a11y_used] {
 		if node.id == id { return node.name }
@@ -52,7 +80,10 @@ test_every_ribbon_button_matches_its_menu_item :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	w.layout = .Ribbon
+	objects, have_objects := ribbon_test_objects(t, &f)
+	if !have_objects { return }
 	for tab in Ribbon_Tab {
+		ribbon_test_select_for(w, objects, tab)
 		testing.expect(t, window_action(w, w.ribbon.tab_ids[tab], .Activate))
 		testing.expect_value(t, w.ribbon.tab, tab)
 		frame, ok := ribbon_test_frame(t, w, 2400)
@@ -268,4 +299,123 @@ test_buttons_after_a_collapsed_group_keep_their_widths :: proc(t: ^testing.T) {
 		}
 		dagda.frame_destroy(&frame)
 	}
+}
+
+// Contextual tabs appear with their selection, after the fixed tabs, and
+// never take over the ribbon on their own.
+@(test)
+test_contextual_tabs_follow_the_selection :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.layout = .Ribbon
+	o, ok := ribbon_test_objects(t, &f)
+	if !ok { return }
+
+	shown :: proc(t: ^testing.T, w: ^Window) -> (tabs: bit_set[Ribbon_Tab]) {
+		frame, ok := ribbon_test_frame(t, w, 1600)
+		if !ok { return }
+		defer dagda.frame_destroy(&frame)
+		last := f32(-1)
+		for tab in Ribbon_Tab {
+			el, found := ribbon_test_find(frame, w.ribbon.tab_ids[tab])
+			if !found { continue }
+			testing.expectf(t, el.bounds.x > last, "%v is out of order", tab)
+			last = el.bounds.x
+			tabs += {tab}
+		}
+		return
+	}
+	FIXED :: bit_set[Ribbon_Tab]{.Home, .Insert, .Design, .Slide_Show, .View}
+
+	select_frame(w, 0)
+	testing.expect_value(t, shown(t, w), FIXED)
+
+	// One shape: Shape Format appears, and Home stays chosen.
+	select_frame(w, o.rect)
+	testing.expect_value(t, shown(t, w), FIXED + {.Shape_Format})
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.Home)
+	testing.expect(t, window_action(w, w.ribbon.tab_ids[.View], .Activate))
+	testing.expect(t, window_action(w, w.ribbon.tab_ids[.Shape_Format], .Activate))
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.Shape_Format)
+
+	// Two shapes and a text box still share Shape Format.
+	toggle_object_selection(w, o.rect2)
+	toggle_object_selection(w, o.box)
+	testing.expect_value(t, shown(t, w), FIXED + {.Shape_Format})
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.Shape_Format)
+
+	// A picture makes the selection mixed: no contextual tab, and the
+	// ribbon goes back to the fixed tab last chosen.
+	toggle_object_selection(w, o.picture)
+	testing.expect_value(t, shown(t, w), FIXED)
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.View)
+	testing.expect(t, !window_action(w, w.ribbon.tab_ids[.Shape_Format], .Activate) || w.ribbon.tab == .View)
+
+	// Pictures alone get Picture Format.
+	select_frame(w, o.picture)
+	testing.expect_value(t, shown(t, w), FIXED + {.Picture_Format})
+
+	// Editing a box's text adds Text; editing speaker notes does not.
+	select_frame(w, o.box)
+	w.format.selection = {active = true, id = o.box}
+	testing.expect_value(t, shown(t, w), FIXED + {.Shape_Format, .Text})
+	s := deck.slide_by_id(&f.doc, w.selected)
+	select_frame(w, 0)
+	w.notes_shown = true
+	w.format.selection = {active = true, id = s.notes.info.id}
+	testing.expect(t, .Text not_in ribbon_context(w))
+	w.format.selection = {}
+
+	// Deleting the shape takes its tab away; undo and redo follow it.
+	select_frame(w, o.rect)
+	testing.expect(t, window_action(w, w.ribbon.tab_ids[.Shape_Format], .Activate))
+	testing.expect(t, command_run(w, .Shape_Delete, .Local))
+	testing.expect_value(t, shown(t, w), FIXED)
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.View)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, .Shape_Format in shown(t, w), object_selected(w, o.rect))
+	select_frame(w, o.rect)
+	testing.expect_value(t, shown(t, w), FIXED + {.Shape_Format})
+	testing.expect(t, redo_for_author(w, PERSON))
+	testing.expect_value(t, shown(t, w), FIXED)
+}
+
+// A contextual tab's buttons run their menu commands on every selected object.
+@(test)
+test_contextual_commands_act_on_the_whole_selection :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	w.layout = .Ribbon
+	o, ok := ribbon_test_objects(t, &f)
+	if !ok { return }
+
+	select_frame(w, o.rect)
+	toggle_object_selection(w, o.rect2)
+	window_canvas(w)
+	testing.expect(t, window_action(w, w.ribbon.tab_ids[.Shape_Format], .Activate))
+	frame, framed := ribbon_test_frame(t, w, 1600)
+	if framed { dagda.frame_destroy(&frame) }
+	testing.expect(t, window_action(w, w.ribbon_body.ids.buttons[.Align_Top], .Activate))
+	_, a, _ := deck.find_shape(&f.doc, o.rect)
+	_, b, _ := deck.find_shape(&f.doc, o.rect2)
+	testing.expect_value(t, a.rect.y, b.rect.y)
+	testing.expect(t, window_action(w, w.ribbon_body.ids.buttons[.Lock], .Activate))
+	testing.expect(t, deck.object_locked(&f.doc, o.rect) && deck.object_locked(&f.doc, o.rect2))
+	testing.expect_value(t, w.ribbon.tab, Ribbon_Tab.Shape_Format)
+
+	// Fill Slide on Picture Format matches its menu item.
+	select_frame(w, o.picture)
+	window_canvas(w)
+	testing.expect(t, window_action(w, w.ribbon.tab_ids[.Picture_Format], .Activate))
+	frame, framed = ribbon_test_frame(t, w, 1600)
+	if framed { dagda.frame_destroy(&frame) }
+	testing.expect(t, command_available(w, .Fill_Slide))
+	testing.expect(t, window_action(w, w.ribbon_body.ids.buttons[.Fill_Slide], .Activate))
+	_, pic, _ := deck.find_shape(&f.doc, o.picture)
+	vis := deck.visible_picture_rect(pic.rect)
+	testing.expect_value(t, vis, deck.Box_Rect{0, 0, deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 }
