@@ -334,9 +334,19 @@ write_paint_color :: proc(b: ^strings.Builder, p: Pptx_Paint, cv: deck.Color_Val
 }
 
 @(private)
+write_line :: proc(b: ^strings.Builder, p: Pptx_Paint, sh: deck.Shape) {
+	if deck.resolve_color_in(p.m, p.l, sh.outline).a > 0 && sh.outline_width > 0 {
+		fmt.sbprintf(b, `<a:ln w="%d"><a:solidFill>`, sh.outline_width)
+		write_paint_color(b, p, sh.outline)
+		strings.write_string(b, `</a:solidFill></a:ln>`)
+	} else {
+		fmt.sbprintf(b, `<a:ln w="%d"><a:noFill/></a:ln>`, sh.outline_width)
+	}
+}
+
+@(private)
 write_shape_fill_and_line :: proc(b: ^strings.Builder, p: Pptx_Paint, sh: deck.Shape, allow_fill: bool) {
 	fill := deck.resolve_color_in(p.m, p.l, sh.fill)
-	outline := deck.resolve_color_in(p.m, p.l, sh.outline)
 	if allow_fill && fill.a > 0 {
 		strings.write_string(b, `<a:solidFill>`)
 		write_paint_color(b, p, sh.fill)
@@ -344,13 +354,7 @@ write_shape_fill_and_line :: proc(b: ^strings.Builder, p: Pptx_Paint, sh: deck.S
 	} else {
 		strings.write_string(b, `<a:noFill/>`)
 	}
-	if outline.a > 0 && sh.outline_width > 0 {
-		fmt.sbprintf(b, `<a:ln w="%d"><a:solidFill>`, sh.outline_width)
-		write_paint_color(b, p, sh.outline)
-		strings.write_string(b, `</a:solidFill></a:ln>`)
-	} else {
-		fmt.sbprintf(b, `<a:ln w="%d"><a:noFill/></a:ln>`, sh.outline_width)
-	}
+	write_line(b, p, sh)
 }
 
 // The no-move and no-resize locks of a locked object, as spLocks/picLocks attributes.
@@ -457,9 +461,17 @@ write_slide_shapes :: proc(
 			}
 			flip_h := sx > ex
 			flip_v := sy > ey
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Line %d"/>`, sp_id, i + 1)
-			write_shape_nv(b, sh.locked)
-			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr><a:xfrm`)
+			// A deck exported with its template writes a line as the
+			// connector PowerPoint makes of it.
+			if p.scheme {
+				fmt.sbprintf(b, `      <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="%d" name="Line %d"/>`, sp_id, i + 1)
+				strings.write_string(b, sh.locked ? `<p:cNvCxnSpPr><a:cxnSpLocks noMove="1" noResize="1"/></p:cNvCxnSpPr>` : `<p:cNvCxnSpPr/>`)
+				strings.write_string(b, `<p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm`)
+			} else {
+				fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Line %d"/>`, sp_id, i + 1)
+				write_shape_nv(b, sh.locked)
+				strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr><a:xfrm`)
+			}
 			if flip_h {
 				strings.write_string(b, ` flipH="1"`)
 			}
@@ -467,8 +479,14 @@ write_slide_shapes :: proc(
 				strings.write_string(b, ` flipV="1"`)
 			}
 			fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>`, box.x, box.y, box.cx, box.cy)
-			write_shape_fill_and_line(b, p, sh, false)
-			strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+			if p.scheme {
+				// A connector has no fill.
+				write_line(b, p, sh)
+				strings.write_string(b, `</p:spPr></p:cxnSp>` + "\n")
+			} else {
+				write_shape_fill_and_line(b, p, sh, false)
+				strings.write_string(b, `</p:spPr></p:sp>` + "\n")
+			}
 		case .Picture:
 			midx, found := find_pptx_media(media, sh.image)
 			if !found {
