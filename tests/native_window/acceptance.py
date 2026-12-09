@@ -13011,9 +13011,15 @@ def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir
     """Issue #65: on Omarchy the chrome and the host's menus take the
     current theme's colours, restyle within a second of a theme switch,
     View > Appearance overrides it and is remembered, and the slide,
-    thumbnails and Present never change."""
+    thumbnails and Present never change. The chrome's text and the host's
+    menus take the theme's type size (shell.toml); the face itself is fixed
+    on these drivers, and the unit tests check that slide text names its
+    own."""
     state, config = tmp / "omarchy-state", tmp / "appearance-config"
     write_omarchy_theme(state, "ethereal", ETHEREAL_THEME, 1)
+    (state / "theme" / "shell.toml").write_text("[bar]\nbase-size = 30\n\n[font]\nbase-size = 14\n", encoding="utf-8")
+    # Dagda's menu rows are 30 points at its own 15-point text.
+    menu_row = round(30 * 14 / 15)
     doc = tmp / "appearance.vdeck"
     shutil.copyfile(SIX_SLIDES, doc)
     env = {OMARCHY_STATE_ENV: str(state)}
@@ -13052,6 +13058,7 @@ def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir
         # The first item has the keyboard highlight; the second shows the menu.
         item = agent.one(TOGGLE_NOTES_ROLE)
         assert on_screen(item), item
+        assert item["bounds"]["height"] == menu_row, f"menu rows are not sized from the theme's type: {item}"
         image = w.screenshot("appearance-view-menu")
         b = item["bounds"]
         pixel = next(image.pixels(dict(x=b["x"] + b["width"] - 6, y=b["y"] + b["height"] - 3, width=1, height=1)))[2]
@@ -13156,14 +13163,19 @@ def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir
         # Without Omarchy, Follow System is the system's light or dark.
         w = Window(binary, sock, capture_dir, doc, config_home=config)
         w.control(f"resize {width}x{height}")
+        # The chrome is VisiDeck's own size here, not the theme's, so the
+        # slide is laid out afresh: light and dark must still draw it alike.
+        plain = None
         for scheme in ("light", "dark"):
             w.control(f"appearance scheme={scheme}")
             w.settle()
-            assert slide_pixels(chrome(f"system-{scheme}", scheme)) == slides
+            shown_here = slide_pixels(chrome(f"system-{scheme}", scheme))
+            assert plain is None or shown_here == plain, "the system's scheme changed the slide"
+            plain = shown_here
         assert w.quit() == 0
     finally:
         w.close()
-    print(f"[appearance] the chrome and host menus followed a fake Omarchy theme, restyled {restyled:.2f}s after a switch, kept the last palette over a half-written one, and View > Appearance (keyboard, remembered) overrode it; the slide, thumbnails and Present stayed pixel-identical")
+    print(f"[appearance] the chrome and host menus followed a fake Omarchy theme and its type size, restyled {restyled:.2f}s after a switch, kept the last palette over a half-written one, and View > Appearance (keyboard, remembered) overrode it; the slide, thumbnails and Present stayed pixel-identical")
 
 
 def main() -> int:
