@@ -919,6 +919,33 @@ caret, the command is disabled and the command palette explains why.
   and querying fontconfig on Linux for any remaining glyphs) so inserted
   symbols print cleanly; PPTX keeps the UTF-8 character as text.
 
+## Ribbon icons
+
+Each ribbon command has a monochrome icon: 16 px for small buttons and, for
+large buttons (Paste, New Slide, Shapes, Picture, Text Box, Present), 32 px
+as well. The glyphs are black on transparent. `icon_rgba` in `icons.odin`
+paints a glyph in the colour it is given (the chrome's text colour), so one
+asset works in every appearance. The PNGs are built into the executable with
+`#load`, so packaging installs nothing extra.
+
+To add or change an icon:
+
+1. Edit or add `native/icons/src/16/<name>.svg` (and, for a large button,
+   `native/icons/src/32/<name>.svg`). Draw each size on its own pixel grid:
+   1 px strokes on half-pixel coordinates at 16, 2 px strokes on whole
+   coordinates at 32. Use black only; no fonts (draw letters as paths).
+2. Run `scripts/icons.sh` (needs `rsvg-convert`). It writes
+   `native/icons/png/<size>/<name>@1x.png` and `@2x.png`, and removes PNGs
+   whose SVG is gone. Commit the PNGs with the SVG.
+3. For a new icon, add its `Icon` member, its `ICON_NAMES` entry, its
+   `#load` lines in `icon_png_small` (and `icon_png_large`), and its
+   `COMMAND_ICONS` entry. For a new large button, add the command to
+   `LARGE_ICON_COMMANDS` in `icons_test.odin`.
+
+`icons_test.odin` checks that every command in `COMMAND_ICONS` has both
+16 px PNGs, that the large buttons have 32 px ones, that each PNG decodes at
+its size with ink and empty space, and that tinting is exact.
+
 ## Build and test
 
 Needs SDL3, FreeType and a sans-serif TrueType font, the same as Dagda's SDL

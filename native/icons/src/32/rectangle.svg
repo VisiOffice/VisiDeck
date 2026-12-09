@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#000" stroke-width="2">
+<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="32">
+<rect width="32" height="32" fill="#fff"/>
+<g fill="#000" stroke="none">
+<rect x="0" y="12" width="22" height="20"/>
+</g>
+</mask>
+<circle cx="20" cy="12" r="9" mask="url(#m)"/>
+<rect x="3" y="15" width="16" height="14"/>
+</svg>
