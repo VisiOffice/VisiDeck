@@ -229,6 +229,16 @@ test_backdrop_draws_on_every_surface :: proc(t: ^testing.T) {
 	counts = roles_in(w)
 	testing.expect_value(t, counts["present.background_picture"], 1)
 	testing.expect_value(t, counts["present.background_art"], 0)
+	// Presenter View draws the current slide's picture and the next
+	// slide's art, with IDs unique in the window.
+	testing.expect(t, keyboard_action(w, {name = ROLE_PRESENT_SWAP_VIEW, origin = .Local}))
+	testing.expect_value(t, w.present.view, Present_View.Presenter)
+	counts = roles_in(w)
+	testing.expect_value(t, counts["present.background_picture"], 1)
+	testing.expect_value(t, counts["present.background_art"], 1)
+	presenter, unique := dagda.resolve_canvas(window_canvas(w), DEFAULT_WINDOW_SIZE)
+	testing.expect(t, unique)
+	dagda.frame_destroy(&presenter)
 	testing.expect(t, present_exit(w))
 
 	// A solid colour of the slide's own needs no backdrop elements.
