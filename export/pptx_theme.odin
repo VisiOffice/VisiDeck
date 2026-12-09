@@ -580,6 +580,7 @@ pptx_paragraph :: proc(doc: ^xml.Document, pr: xml.Element_ID, size: u16, report
 		case "buBlip":
 			p.mask |= deck.PARA_BULLET
 			p.bullet_kind, p.bullet_char = .Char, '•'
+			import_report_add(report, .Picture_List, place)
 		}
 	}
 	return

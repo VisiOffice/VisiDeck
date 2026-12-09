@@ -451,19 +451,19 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		if v := xml_attr(doc, pr, "vert"); v != "" && v != "horz" { import_report_add(t.report, .Vertical_Text, place) }
 	}
 	first_size = styles[0].character.size
-	numbered := false
-	record :: proc(f: ^deck.Field, paragraph: int, align: deck.Paragraph_Align, shape: bool) -> bool {
+	// A paragraph's alignment, and for a numbered item its numbering, as
+	// one paragraph style.
+	record :: proc(f: ^deck.Field, paragraph: int, align: deck.Paragraph_Align, shape: bool, numbering := deck.Bullet_Kind.Inherit) -> bool {
+		ps: deck.Paragraph_Style
 		if shape {
-			if align == .Center { return true }
-			a := align == .Inherit || align == .Justify ? deck.Paragraph_Align.Left : align
-			return deck.add_paragraph_style(&f.format, paragraph, {mask = deck.PARA_ALIGN, align = a})
+			if align != .Center {
+				ps.mask, ps.align = deck.PARA_ALIGN, align == .Inherit || align == .Justify ? deck.Paragraph_Align.Left : align
+			}
+		} else if align == .Center || align == .Right {
+			ps.mask, ps.align = deck.PARA_ALIGN, align
 		}
-		switch align {
-		case .Center: return deck.add_alignment(&f.format, paragraph, .Center)
-		case .Right: return deck.add_alignment(&f.format, paragraph, .Right)
-		case .Inherit, .Left, .Justify:
-		}
-		return true
+		if numbering != .Inherit { ps.mask |= deck.PARA_BULLET; ps.bullet_kind = numbering }
+		return deck.add_paragraph_style(&f.format, paragraph, ps)
 	}
 	paragraph := 0
 	for value in doc.elements[body].value {
@@ -483,7 +483,6 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		}
 		style = merge_level(own, styles[level])
 		align := style.paragraph.mask & deck.PARA_ALIGN != 0 ? style.paragraph.align : (opts.shape ? deck.Paragraph_Align.Center : .Left)
-		if !record(f, paragraph, align, opts.shape) { return 0, false }
 		// A bullet shows only on a paragraph with text.
 		has_text := false
 		for child in doc.elements[p].value {
@@ -495,10 +494,13 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 				for v in doc.elements[tt].value { if s, is_s := v.(string); is_s && len(s) > 0 { has_text = true } }
 			}
 		}
-		if opts.bullets && has_text && style.paragraph.mask & deck.PARA_BULLET != 0 && style.paragraph.bullet_kind != .None && style.paragraph.bullet_kind != .Inherit {
+		bulleted := opts.bullets && has_text && style.paragraph.mask & deck.PARA_BULLET != 0 && style.paragraph.bullet_kind != .None && style.paragraph.bullet_kind != .Inherit
+		numbering := bulleted && style.paragraph.bullet_kind != .Char ? style.paragraph.bullet_kind : deck.Bullet_Kind.Inherit
+		if !record(f, paragraph, align, opts.shape, numbering) { return 0, false }
+		if bulleted {
 			for _ in 0 ..< level { strings.write_string(&text, "  ") }
-			strings.write_string(&text, "• ")
-			if style.paragraph.bullet_kind != .Char { numbered = true }
+			// A number is counted again once the text is read.
+			strings.write_string(&text, numbering != .Inherit ? "1. " : "• ")
 		}
 		base := own.character
 		if opts.bake { base = style.character }
@@ -528,7 +530,6 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		}
 		paragraph += 1
 	}
-	if numbered { import_report_add(t.report, .Numbered_List, place) }
 	if len(f.format.runs) > 0 {
 		raw := f.format
 		defer delete(raw.runs)
@@ -542,6 +543,7 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 			if !deck.add_character(&f.format, at, at + len(cluster), deck.character_at(raw, at)) { return 0, false }
 		}
 	}
+	if !renumber_imported(&text, f, alloc) { return 0, false }
 	bytes, e := deck.clone_text(strings.to_string(text), alloc)
 	if e != .None { return 0, false }
 	delete(f.text, alloc)

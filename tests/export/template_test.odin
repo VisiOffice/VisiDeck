@@ -301,14 +301,16 @@ limits_and_fallbacks :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.masters[0].placeholders[0].rect.x, 609_600)
 	buf: [128]u8
 	testing.expect_value(t, exporter.import_report_line(&report, .Slide_Size, buf[:]), "Slides of 10.00 × 7.50 in stretched to 16:9")
-	for kind in ([?]exporter.Import_Note_Kind{.Numbered_List, .Vertical_Text, .Rotation, .Graphic_Frame, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
+	for kind in ([?]exporter.Import_Note_Kind{.Vertical_Text, .Rotation, .Graphic_Frame, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
 		testing.expectf(t, report.notes[kind].count == 1, "%v noted once, got %d", kind, report.notes[kind].count)
 		testing.expect_value(t, string(report.notes[kind].place[:report.notes[kind].place_len]), kind == .Too_Many_Masters ? "" : "on slide 1")
 	}
 	testing.expect_value(t, d.count, 2)
 	s1 := nth(&d, 0)
 	body := &s1.placeholders[deck.BODY_SLOT]
-	testing.expect_value(t, field_text(&body.field), "• First\n• Second")
+	// A numbered list keeps its numbers.
+	testing.expect_value(t, field_text(&body.field), "1. First\n2. Second")
+	testing.expect(t, deck.is_numbered(deck.paragraph_style_at(body.field.format, 1)))
 	testing.expect_value(t, deck.resolve_background(&d, s1).kind, deck.Background_Kind.Picture)
 	// The ninth master's slide falls back to the first master.
 	m2, _ := deck.slide_master_layout(&d, nth(&d, 1))

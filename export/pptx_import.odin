@@ -86,6 +86,14 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 			style.ink=deck.INK_PRESENT|u32(n)
 		}
 	}
+	if hl,found := xml_child(d,props,"highlight"); found {
+		if rgb,found := xml_child(d,hl,"srgbClr"); found {
+			token:=xml_attr(d,rgb,"val")
+			n,valid:=strconv.parse_uint(token,16)
+			if len(token)!=6 || !valid { return {},false }
+			style.highlight=deck.INK_PRESENT|u32(n)
+		}
+	}
 	if latin,found := xml_child(d,props,"latin"); found {
 		style.family,ok=deck.intern_font(fonts,xml_attr(d,latin,"typeface"))
 		if !ok { return {},false }
@@ -96,10 +104,13 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 // Shape text is centred unless a paragraph says otherwise, so for a shape
 // every paragraph that is not centred records its alignment.
 import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table, shape := false) -> bool {
-	record :: proc(f: ^deck.Field, paragraph: int, alignment: dagda.Label_H_Align, shape: bool) -> bool {
-		if !shape { return alignment == .Left || deck.add_alignment(&f.format, paragraph, alignment) }
-		if alignment == .Center { return true }
-		return deck.add_paragraph_style(&f.format, paragraph, {mask = deck.PARA_ALIGN, align = deck.label_to_para_align(alignment)})
+	// A paragraph's alignment, and for a numbered item its numbering, as
+	// one paragraph style.
+	record :: proc(f: ^deck.Field, paragraph: int, alignment: dagda.Label_H_Align, shape: bool, numbering := deck.Bullet_Kind.Inherit) -> bool {
+		ps: deck.Paragraph_Style
+		if shape ? alignment != .Center : alignment != .Left { ps.mask, ps.align = deck.PARA_ALIGN, deck.label_to_para_align(alignment) }
+		if numbering != .Inherit { ps.mask |= deck.PARA_BULLET; ps.bullet_kind = numbering }
+		return deck.add_paragraph_style(&f.format, paragraph, ps)
 	}
 	text := strings.builder_make(allocator = alloc)
 	defer strings.builder_destroy(&text)
@@ -127,12 +138,18 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			key := xml_attr(d, prop, "algn")
 			if key == "ctr" || key == "r" { alignment = key == "ctr" ? .Center : .Right }
 		}
-		if !record(f, paragraph, alignment, shape) { return false }
+		numbering := deck.Bullet_Kind.Inherit
+		if has_prop && !shape {
+			if num, yes := xml_child(d, prop, "buAutoNum"); yes { numbering = pptx_autonum(xml_attr(d, num, "type")) }
+		}
+		if !record(f, paragraph, alignment, shape, numbering) { return false }
 		if has_prop {
-			if _, bullet := xml_child(d, prop, "buChar"); bullet {
+			_, bullet := xml_child(d, prop, "buChar")
+			if bullet || numbering != .Inherit {
 				level, _ := strconv.parse_int(xml_attr(d, prop, "lvl"))
 				for _ in 0..<clamp(level, 0, 8) { strings.write_string(&text, "  ") }
-				strings.write_string(&text, "• ")
+				// A number is counted again once the text is read.
+				strings.write_string(&text, bullet && numbering == .Inherit ? "• " : "1. ")
 			}
 			if pr, found := xml_child(d, prop, "defRPr"); found { valid:bool; default_style,valid = pptx_style(d, pr, {},fonts); if !valid { return false } }
 		}
@@ -174,11 +191,56 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			if !deck.add_character(&f.format, at, at + len(cluster), deck.character_at(raw, at)) { return false }
 		}
 	}
+	if !renumber_imported(&text, f, alloc) { return false }
 	bytes, e := deck.clone_text(strings.to_string(text), alloc)
 	if e != .None { return false }
 	delete(f.text, alloc)
 	f.text = bytes
 	return true
+}
+
+// pptx_autonum is the numbering nearest a DrawingML buAutoNum scheme:
+// letters, Roman numerals, or else Arabic numbers.
+pptx_autonum :: proc(scheme: string) -> deck.Bullet_Kind {
+	switch {
+	case strings.has_prefix(scheme, "alphaLc"): return .Alpha_Lower
+	case strings.has_prefix(scheme, "alphaUc"): return .Alpha_Upper
+	case strings.has_prefix(scheme, "romanLc"): return .Roman_Lower
+	case strings.has_prefix(scheme, "romanUc"): return .Roman_Upper
+	}
+	return .Arabic
+}
+
+// renumber_imported counts an imported field's numbered items, written
+// as "1. ", so each shows its place in its list.
+renumber_imported :: proc(text: ^strings.Builder, f: ^deck.Field, alloc: mem.Allocator) -> bool {
+	if !deck.field_has_numbering(f.format) { return true }
+	b := strings.builder_make(allocator = alloc)
+	out: deck.Formatting
+	out.runs.allocator, out.aligns.allocator, out.paragraphs.allocator = alloc, alloc, alloc
+	changed, ok := deck.renumber_list(&b, strings.to_string(text^), f.format, &out)
+	if !ok || !changed {
+		deck.free_format(out)
+		strings.builder_destroy(&b)
+		return ok
+	}
+	deck.free_format(f.format)
+	f.format = out
+	strings.builder_destroy(text)
+	text^ = b
+	return true
+}
+
+// pptx_anchor reads where a text body places its text. Top is a text
+// box's and a placeholder's default, so it stays inherited.
+pptx_anchor :: proc(doc: ^xml.Document, tx: xml.Element_ID) -> deck.Text_V_Align {
+	pr, has := xml_child(doc, tx, "bodyPr")
+	if !has { return .Inherit }
+	switch xml_attr(doc, pr, "anchor") {
+	case "ctr": return .Middle
+	case "b": return .Bottom
+	}
+	return .Inherit
 }
 
 // Resolve the transform on this shape only. Its rectangle is already in EMU.
@@ -385,6 +447,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 				box, e := deck.insert_text_box(d, s.id, rect, {}, points = points)
 				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
 				deck.text_box(s, box).locked = locked
+				deck.text_box(s, box).body_props.valign = pptx_anchor(doc, tx)
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
@@ -411,11 +474,14 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 						if e == .Deck_Full { continue }
 						if e != .None || !import_text_body(doc, tx, &extra.field, d.allocator, &d.fonts) { return false }
 						extra.locked = locked
+						extra.body_props.valign = pptx_anchor(doc, tx)
 						has_placeholder = true
 						continue
 					}
 					seen^ = true
 					has_placeholder = true
+					own := f == deck.title_field(s) ? deck.title_ph(s) : deck.body_ph(s)
+					own.body_props.valign = pptx_anchor(doc, tx)
 					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
 					// Applied after the loop, since a locked placeholder cannot be restacked.
 					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
