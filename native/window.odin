@@ -281,6 +281,9 @@ Window :: struct {
 	hf: Header_Footer_Dialog,
 	find:   Find_State,
 	guides: Guides_View,
+	desktop: Desktop_State,
+	// Every family entry the host borrows: format.families, then chrome.families.
+	text_families: []sdlhost.Text_Family_Entry,
 	theme_ids: [deck.Theme]dagda.Object_Id,
 	slide_layout: Layout_View,
 	placement: Placement,
@@ -535,6 +538,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &id
 		n += 1
 	}
+	for &id in w.desktop.menu_ids {
+		ids[n] = &id
+		n += 1
+	}
 	ids[n] = &w.status_notes_id
 	n += 1
 	ids[n] = &w.notes_placeholder_id
@@ -765,7 +772,8 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.shape_text.aligns = &storage.shape_aligns
 	w.label_styles = storage.labels[:]
 	w.format.styled = storage.styled[:]
-	w.format.families = storage.families[:]
+	w.format.families = storage.families[:LAYER_STYLES]
+	w.text_families = storage.families[:]
 	w.format.pending_runs = &storage.paste_runs
 	w.format.paste_buf = &storage.paste_buf
 	w.shapes.graphics = storage.graphics[:]
@@ -1700,7 +1708,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.tab_targets[:],
 		styled_texts          = w.format.styled[:],
-		text_families         = w.format.families[:],
+		text_families         = w.text_families,
 		on_text_before_commit = format_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],

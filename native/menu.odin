@@ -55,6 +55,7 @@ Command :: enum {
 	Audience_Display,
 	Slide_Sorter,
 	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
+	Appearance_Menu, Appearance_System, Appearance_Light, Appearance_Dark,
 	Add_Slide,
 	Duplicate,
 	Move_Up,
@@ -97,6 +98,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
 	.Slide_Sorter = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
+	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert,
@@ -151,6 +153,7 @@ COMMAND_ROLES :: [Command]string {
 	.Slide_Sorter = "view.slide_sorter",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
 	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
+	.Appearance_Menu = ROLE_APPEARANCE_MENU, .Appearance_System = "view.appearance_system", .Appearance_Light = "view.appearance_light", .Appearance_Dark = "view.appearance_dark",
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU,
@@ -198,6 +201,7 @@ ROLE_NEW :: "file.new"
 ROLE_OPEN :: "file.open"
 ROLE_TOGGLE_TOOLBAR :: "view.toggle_toolbar"
 ROLE_PRESENT :: "view.present"
+ROLE_APPEARANCE_MENU :: "view.appearance"
 
 DELETE_LABEL :: "Delete Slide"
 UNDO_LABEL :: "Undo"
@@ -277,9 +281,11 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
+VIEW_MENU_COUNT :: int(Command.Grid_Guides) - int(Command.Toggle_Toolbar) + 2
 // Check marks: themes, three View toggles, View > Use Presenter View and
 // the Audience Display list, the Layout submenu, Slide > Hide Slide and the slide context menu's Hide Slide,
-// Grid and Guides, Format > Text at Top / in Middle / at Bottom, the text
+// Grid and Guides, Format > Text at Top / in Middle / at Bottom, View >
+// Appearance, the text
 // context menu, then each visible row's and thumbnail's Layout submenu and
 // Hide Slide.
 PRESENTER_VIEW_CHECK :: len(deck.Theme) + 3
@@ -287,7 +293,8 @@ AUDIENCE_CHECKS_START :: PRESENTER_VIEW_CHECK + 1
 HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
-TEXT_CHECKS_START :: VALIGN_CHECKS_START + 3
+APPEARANCE_CHECKS_START :: VALIGN_CHECKS_START + 3
+TEXT_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*MAX_LAYOUT_CHOICES
 
@@ -299,6 +306,9 @@ Menus :: struct {
 	bar:           [len(Menu)]sdlhost.Menu,
 	bar_items:     [len(Command)]sdlhost.Menu_Item,
 	file_items:    [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
+	// View lists its commands up to Grid and Guides, then Appearance; each
+	// opens a submenu of the commands after it.
+	view_items:    [VIEW_MENU_COUNT]sdlhost.Menu_Item,
 	rows:          []sdlhost.Context_Menu,
 	objects:       ^Object_Menus,
 }
@@ -310,6 +320,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Cut, .Copy, .Paste, .Paste_Plain: return &w.menus.clipboard_ids[int(command)-int(Command.Cut)]
 	case .Format_Painter: return &w.painter.menu_id
 	case .Slide_Sorter: return &w.sorter.command
+	case .Appearance_Menu, .Appearance_System, .Appearance_Light, .Appearance_Dark:
+		return &w.desktop.menu_ids[int(command) - int(Command.Appearance_Menu)]
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
@@ -478,6 +490,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Zoom_Out: return !w.sorter.active && zoom_can_out(w)
 	case .Zoom_Fit: return !w.sorter.active
 	case .Toggle_Toolbar: return true
+	case .Appearance_Menu, .Appearance_System, .Appearance_Light, .Appearance_Dark: return true
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
 	case .Use_Presenter_View, .Audience_Display:
@@ -578,6 +591,10 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Grid_Spacing: return "Grid Spacing"
 	case .Add_Vertical_Guide: return "Add Vertical Guide"
 	case .Add_Horizontal_Guide: return "Add Horizontal Guide"
+	case .Appearance_Menu: return "Appearance"
+	case .Appearance_System: return "Follow System"
+	case .Appearance_Light: return "Light"
+	case .Appearance_Dark: return "Dark"
 	case .Cut: return "Cut"
 	case .Copy: return "Copy"
 	case .Paste: return "Paste"
@@ -741,6 +758,12 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return guides_command_run(w, command, origin)
+	case .Appearance_Menu:
+		return false // The host opens the submenu.
+	case .Appearance_System, .Appearance_Light, .Appearance_Dark:
+		// How the window looks is the person's, like the toolbar.
+		if origin == .Driver { return false }
+		return desktop_choose(w, desktop_command_choice(command))
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
@@ -1081,8 +1104,12 @@ menus_init :: proc(w: ^Window) {
 			}
 		}
 		items := w.menus.bar_items[:]
-		// Grid and Guides opens a submenu holding the View commands after it.
-		if menu == .View { last = int(Command.Grid_Guides) }
+		// Grid and Guides and Appearance open submenus holding the View
+		// commands after each; menus_sync fills view_items.
+		if menu == .View {
+			w.menus.bar[int(menu)] = {text = titles[menu], items = w.menus.view_items[:]}
+			continue
+		}
 		w.menus.bar[int(menu)] = {text = titles[menu], items = items[first:last + 1]}
 	}
 }
@@ -1113,6 +1140,7 @@ menus_sync :: proc(w: ^Window) {
 	for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
 		w.menus.checks[VALIGN_CHECKS_START + i] = {id = command_id(w, command)^, checked = shape_text_valign_state(w, command) == .On}
 	}
+	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])

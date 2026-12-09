@@ -902,7 +902,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		cid := symbol_id(w, SYMBOL_ID_RECENT_CELL_0 + i)
 		glyph := symbol_format_glyph(s.recent[i], st.recent_glyph_buf[i][:])
 		dialog_element(out, &n, cid, ROLE_SYMBOL_RECENT_CELL, .Label, glyph, rect)
-		chrome_add_label_style(w, cid, {box = .None, color = t.text, font_size = glyph_px, align = .Center, valign = .Middle})
+		chrome_add_label_style(w, cid, {box = .None, color = t.text, font_size = glyph_px, align = .Center, valign = .Middle}, interface_font = false)
 	}
 
 	// Draw visible Main Grid symbol cells.
@@ -918,7 +918,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		cid := symbol_id(w, SYMBOL_ID_GRID_CELL_0 + i)
 		entry := table[st.filtered[idx]]
 		dialog_element(out, &n, cid, ROLE_SYMBOL_CELL, .Label, entry.glyph, rect)
-		chrome_add_label_style(w, cid, {box = .None, color = t.text, font_size = glyph_px, align = .Center, valign = .Middle})
+		chrome_add_label_style(w, cid, {box = .None, color = t.text, font_size = glyph_px, align = .Center, valign = .Middle}, interface_font = false)
 	}
 
 	// 7. Footer: selected symbol preview + Unicode name + code point + Insert / Cancel.
@@ -931,7 +931,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		pg_id := symbol_id(w, SYMBOL_ID_PREVIEW_GLYPH)
 		pg_text := symbol_format_glyph(sel_ch, st.preview_glyph_buf[:])
 		dialog_element(out, &n, pg_id, ROLE_SYMBOL_PREVIEW_GLYPH, .Label, pg_text, {x, footer_y, pg_w, info_h})
-		chrome_add_label_style(w, pg_id, {box = .None, color = t.text, font_size = clamp(info_h * 0.58, 12, 28), align = .Center, valign = .Middle})
+		chrome_add_label_style(w, pg_id, {box = .None, color = t.text, font_size = clamp(info_h * 0.58, 12, 28), align = .Center, valign = .Middle}, interface_font = false)
 
 		text_x := x + pg_w + 6
 		text_w := max(f32(40), info_w - pg_w - 6)

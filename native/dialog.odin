@@ -43,7 +43,7 @@ dialog_scope :: proc(w: ^Window, elements: []dagda.Canvas_Element, initial: dagd
 // Use the same font metrics and horizontal padding as the host. A single
 // long line (including the raw build ID) can shrink without changing its text.
 dialog_font_size :: proc(w: ^Window, text: string, width, desired: f32) -> f32 {
-	measured := chrome_measure_text(w, text, desired)
+	measured := chrome_measure_text(w, text, desired, true)
 	return min(desired, desired * max(1, width-34) / max(1, measured))
 }
 

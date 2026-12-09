@@ -57,8 +57,8 @@ status_bar_height :: proc(w: ^Window, position, count: int) -> f32 {
 	pos_text := fmt.bprintf(w.position_buf[:], "Slide %d of %d", position, count)
 	status_text := save_status(w)
 	zoom_text := zoom_label(w)
-	pos_w := math.ceil(chrome_measure_text(w, pos_text, c.small_px)) + 34
-	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, c.small_px)) + 34 : 0
+	pos_w := math.ceil(chrome_measure_text(w, pos_text, c.small_px, true)) + 34
+	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, c.small_px, true)) + 34 : 0
 	zoom_w := status_zoom_width(w, zoom_text, c.small_px)
 	notes_w := math.ceil(chrome_measure_text(w, command_label(w, .Toggle_Notes), c.small_px)) + 20
 	needed := 24 + pos_w + 8 + msg_w + (msg_w > 0 ? 8 : 0) + zoom_w + 8 + notes_w
@@ -95,10 +95,10 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 	btn_h := max(f32(22), min(row_h - 4, math.ceil(px) + 10))
 	pad_x := f32(12)
 
-	pos_w := math.ceil(chrome_measure_text(w, pos_text, px)) + 34
+	pos_w := math.ceil(chrome_measure_text(w, pos_text, px, true)) + 34
 	zoom_w := status_zoom_width(w, zoom_text, px)
 	notes_w := math.ceil(chrome_measure_text(w, notes_label, px)) + 20
-	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, px)) + 34 : f32(48)
+	msg_w := len(status_text) > 0 ? math.ceil(chrome_measure_text(w, status_text, px, true)) + 34 : f32(48)
 
 	pos_rect, msg_rect, zoom_rect, notes_rect: dagda.Rect
 	if c.status_rows == 1 {

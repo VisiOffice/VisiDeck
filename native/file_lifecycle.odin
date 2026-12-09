@@ -545,6 +545,7 @@ file_ready :: proc(user_data: rawptr, handle: sdlhost.Rebuild_Handle) {
 	views.handle = handle
 	if views.async && len(file_attach_state.window.doc.pictures) > 0 { sdlhost.request_rebuild(handle) }
 	recovery_start(file_attach_state.window, handle)
+	desktop_start(file_attach_state.window, handle)
 	if file_attach_state.ready != nil {
 		file_attach_state.ready(user_data, handle)
 	}

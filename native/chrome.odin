@@ -138,6 +138,9 @@ Chrome_State :: struct {
 	graphics_used:      int,
 	labels_used:        int,
 	measure_label_id:   dagda.Object_Id,
+	// Chrome labels' family entries, after the slide's in text_families.
+	families:           []sdlhost.Text_Family_Entry,
+	families_used:      int,
 }
 
 chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
@@ -148,6 +151,7 @@ chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
 	c.button_styles = storage.button_styles[:]
 	c.a11y_nodes = storage.a11y_nodes[:]
 	c.dialog_members = storage.dialog_members[:]
+	c.families = storage.families[LAYER_STYLES:]
 	w.viewport = DEFAULT_WINDOW_SIZE
 	chrome_refresh_tokens(w)
 }
@@ -192,9 +196,11 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 		scale = 1.0
 	}
 	scale = clamp(scale, 1.0, dagda.APPEARANCE_MAX_TEXT_SCALE)
-	scheme := controls.scheme_for(app)
 	hc := app.contrast == .High
-	t := controls.tokens(scheme, scale, hc)
+	// View > Appearance and the desktop's theme (desktop.odin). Taking
+	// the watcher's news is one atomic load on a frame without any.
+	_ = desktop_take(w)
+	t := desktop_chrome_tokens(w, app, scale, hc)
 	c.tokens = t
 	c.text_scale = scale
 	c.control_px = CONTROL_FONT_BASE * scale
@@ -209,7 +215,9 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 	// the menu bar, menus, dropdowns, and colour pickers follow VisiDeck's light/dark tokens.
 	pal := controls.palette_of(t)
 	pal.sheet = t.sheet
-	pal.letterbox = t.sheet
+	// The letterbox is only seen around Present's fitted slide, which
+	// keeps the system's light/dark whatever the chrome follows.
+	pal.letterbox = controls.tokens(controls.scheme_for(app), scale, hc).sheet
 	// Leave field_caret unset so Dagda derives the caret from each slide field's
 	// own ink colour (e.g. dark caret on a light slide in dark chrome).
 	pal.field_caret = nil
@@ -235,6 +243,8 @@ chrome_frame_reset :: proc(w: ^Window) {
 	for i in CHROME_LABELS_START ..< len(w.label_styles) {
 		w.label_styles[i] = {}
 	}
+	for &entry in c.families { entry = {} }
+	c.families_used = 0
 	chrome_refresh_tokens(w)
 }
 
@@ -247,12 +257,19 @@ chrome_add_graphic :: proc(w: ^Window, g: sdlhost.Graphic) {
 	}
 }
 
-chrome_add_label_style :: proc(w: ^Window, id: dagda.Object_Id, style: dagda.Label_Style) {
+// A chrome label is drawn in the interface family (the desktop's font
+// while following Omarchy, desktop.odin) unless interface_font is false,
+// as for the symbol grid's glyphs, which show the deck's font.
+chrome_add_label_style :: proc(w: ^Window, id: dagda.Object_Id, style: dagda.Label_Style, interface_font := true) {
 	c := &w.chrome
 	idx := CHROME_LABELS_START + c.labels_used
 	if idx < len(w.label_styles) - 1 { // reserve final slot for text measurement
 		w.label_styles[idx] = {id = id, style = style}
 		c.labels_used += 1
+	}
+	if family := desktop_interface_family(w); interface_font && family != "" && c.families_used < len(c.families) {
+		c.families[c.families_used] = {id = id, family = family}
+		c.families_used += 1
 	}
 }
 
@@ -274,10 +291,15 @@ chrome_add_a11y :: proc(w: ^Window, node: sdlhost.Accessibility_Node) {
 
 // Measure single-line text width at exact logical point size px using the
 // host's loaded font when inside a live builder, falling back to a safe
-// estimate in headless unit tests.
-chrome_measure_text :: proc(w: ^Window, text: string, px: f32) -> f32 {
+// estimate in headless unit tests. interface_font is for a chrome label
+// (chrome_add_label_style), which may draw in the desktop's family: it
+// gets the wider of the two widths, so the label fits in either.
+chrome_measure_text :: proc(w: ^Window, text: string, px: f32, interface_font := false) -> f32 {
 	if len(text) == 0 {
 		return 0
+	}
+	if interface_font {
+		return max(chrome_measure_text(w, text, px), desktop_measure_text(w, text, px))
 	}
 	slot := len(w.label_styles) - 1
 	id := w.chrome.measure_label_id
@@ -815,6 +837,7 @@ chrome_split_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -
 }
 
 // App.on_appearance callback: tokens refresh on the next frame build.
+// Follow System follows a light/dark or accent change here.
 window_appearance_changed :: proc(user_data: rawptr, _: dagda.System_Appearance) {
 	w := (^Window)(user_data)
 	chrome_refresh_tokens(w)

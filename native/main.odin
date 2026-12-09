@@ -136,6 +136,11 @@ run :: proc() -> int {
 	recovery: Recovery
 	recovery_init(&recovery, &window, dir, offer = !is_pptx(document))
 	defer recovery_destroy(&window)
+	// After window_init, which starts the window from zero.
+	settings := desktop_settings_file()
+	defer delete(settings)
+	desktop_init(&window, settings, sdlhost.run_is_headless(opts))
+	defer desktop_destroy(&window)
 	app := window_app(&window)
 	app.user_keymap_path = user_keymap_file()
 	defer delete(app.user_keymap_path)

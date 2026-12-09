@@ -624,6 +624,10 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Grid_Spacing:          return 's'
 	case .Add_Vertical_Guide:    return 'v'
 	case .Add_Horizontal_Guide:  return 'h'
+	case .Appearance_Menu:       return 'a'
+	case .Appearance_System:     return 'f'
+	case .Appearance_Light:      return 'l'
+	case .Appearance_Dark:       return 'd'
 	// Slide
 	case .Add_Slide:             return 'a'
 	case .Duplicate:             return 'p'

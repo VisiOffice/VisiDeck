@@ -33,7 +33,8 @@ Canvas_Storage :: struct {
 	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
-	families:      [LAYER_STYLES]sdlhost.Text_Family_Entry,
+	// The slide's text (format.families), then the chrome's labels.
+	families:      [LAYER_STYLES + CHROME_LABELS_CAP]sdlhost.Text_Family_Entry,
 	elements:        [ELEMENT_COUNT]dagda.Canvas_Element,
 	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Canvas_Element,
 	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,

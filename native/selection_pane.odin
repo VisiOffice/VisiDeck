@@ -845,7 +845,7 @@ selection_pane_fit_text :: proc(w: ^Window, text: string, px, max_w: f32, buf: [
 	if f32(len(text)) * px * 0.65 <= max_w {
 		return text
 	}
-	if chrome_measure_text(w, text, px) <= max_w {
+	if chrome_measure_text(w, text, px, true) <= max_w {
 		return text
 	}
 	// Trim runes until text + "…" fits.
