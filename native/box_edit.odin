@@ -355,6 +355,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 // A press inside an editable field is handled by Dagda before window_pointer.
 editor_text_selection :: proc(data: rawptr, selection: sdlhost.Text_Selection) -> bool {
 	w := (^Window)(data)
+	if selection_pane_rename_selected(w, selection) { return true }
 	prior := w.format.selection
 	w.format.selection = selection
 	shape_text_selection(w, selection)

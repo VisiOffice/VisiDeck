@@ -111,6 +111,8 @@ Selection_Pane :: struct {
 	rename_slide:     deck.Slide_Id,
 	rename_buf:       [deck.MAX_NAME_BYTES]u8,
 	rename_len:       int,
+	rename_focus:     bool, // ask for the field's focus from the next frame's builder
+	rename_select:    bool, // select the whole name once the field has focus
 	a11y_names_used:  int,
 	tab_used:         int,
 
@@ -1214,6 +1216,13 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 				border     = {t.accent.r, t.accent.g, t.accent.b, t.accent.a},
 			}
 			chrome_add_a11y(w, {id = sp.rename_id, role = .Text_Field, name = "Object name"})
+			if sp.rename_focus {
+				// A builder cannot select text in a field the last frame did
+				// not have; selection_pane_rename_selected selects the name
+				// once the field has focus.
+				sp.rename_focus = false
+				_ = sdlhost.request_text_focus(sp.rename_id)
+			}
 			st_rows.child_ids[children] = sp.rename_id
 			children += 1
 			n += 1
@@ -1403,10 +1412,10 @@ selection_pane_start_rename :: proc(w: ^Window, obj: dagda.Object_Id) -> bool {
 	sp.renaming, sp.rename_slide = obj, s.id
 	sp.rename_len = copy(sp.rename_buf[:], name)
 	sp.cursor = obj
+	// The field exists from the next frame; the builder asks for its focus,
+	// as a pointer handler cannot.
+	sp.rename_focus, sp.rename_select = true, true
 	window_sync(w)
-	if !(sp.rename_len > 0 && sdlhost.request_text_selection(sp.rename_id, 0, sp.rename_len)) {
-		_ = sdlhost.request_text_focus(sp.rename_id)
-	}
 	return true
 }
 
@@ -1426,7 +1435,7 @@ selection_pane_finish_rename :: proc(w: ^Window, keep: bool) -> bool {
 	sp := &w.selection_pane
 	obj, slide := sp.renaming, sp.rename_slide
 	if obj == 0 { return false }
-	sp.renaming, sp.rename_slide = 0, 0
+	sp.renaming, sp.rename_slide, sp.rename_focus, sp.rename_select = 0, 0, false, false
 	changed := false
 	if keep {
 		if s := deck.slide_by_id(w.doc, slide); s != nil && deck.layer_index(s, obj) >= 0 {
@@ -1441,7 +1450,11 @@ selection_pane_finish_rename :: proc(w: ^Window, keep: bool) -> bool {
 		}
 	}
 	sp.rename_len = 0
-	if slide == w.selected && sp.open { _ = sdlhost.request_focus(obj ~ sp.mask) }
+	// The row comes back on the next frame; until then the list scope stands
+	// for it, and gives focus back to the row it last had: this one.
+	if slide == w.selected && sp.open && !sdlhost.request_focus(obj ~ sp.mask) {
+		_ = sdlhost.request_focus(sp.list_scope_id)
+	}
 	return changed || keep
 }
 
@@ -1463,4 +1476,16 @@ selection_pane_sync_rename :: proc(w: ^Window) {
 	sp := &w.selection_pane
 	if sp.renaming == 0 || sp.rename_id == 0 || !sp.open || w.presenting || w.sorter.active || w.master_view.active { return }
 	w.editable[len(w.editable) - SELECTION_PANE_RENAME_SLOT_FROM_END] = sp.rename_id
+}
+
+// selection_pane_rename_selected selects the whole name when the rename field
+// first takes text focus, so typing replaces it. Called from the text
+// selection observer, where Dagda accepts a text command.
+selection_pane_rename_selected :: proc(w: ^Window, selection: sdlhost.Text_Selection) -> bool {
+	sp := &w.selection_pane
+	if !sp.rename_select || !selection.active || selection.id != sp.rename_id {
+		return false
+	}
+	sp.rename_select = false
+	return sp.rename_len > 0 && sdlhost.invoke_text_command(.Select_All)
 }
