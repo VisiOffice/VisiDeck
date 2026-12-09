@@ -3,8 +3,9 @@
 // context menu on each outline row.
 //
 // The names follow VisiGrid, which has a Compact toolbar layout and a
-// Ribbon one, and a Show/Hide Toolbar command in its View menu. This is
-// Compact. Ribbon is to follow, over the same commands.
+// Ribbon one, and a Show/Hide Toolbar command in its View menu. View >
+// Toolbar Layout chooses between them (toolbar_layout.odin); both show the
+// same commands.
 //
 // A command is one thing the window can do: what it is called, when it
 // is available, and what it does. Where it appears, in a menu, on the
@@ -27,9 +28,6 @@ import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
-Toolbar_Layout :: enum {
-	Compact,
-}
 
 Command :: enum {
 	New,
@@ -56,6 +54,7 @@ Command :: enum {
 	Slide_Sorter,
 	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
 	Appearance_Menu, Appearance_System, Appearance_Light, Appearance_Dark,
+	Toolbar_Layout_Menu, Toolbar_Compact, Toolbar_Ribbon, Collapse_Ribbon,
 	Add_Slide,
 	Duplicate,
 	Move_Up,
@@ -99,6 +98,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Slide_Sorter = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
+	.Toolbar_Layout_Menu = .View, .Toolbar_Compact = .View, .Toolbar_Ribbon = .View, .Collapse_Ribbon = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert,
@@ -154,6 +154,7 @@ COMMAND_ROLES :: [Command]string {
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
 	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
 	.Appearance_Menu = ROLE_APPEARANCE_MENU, .Appearance_System = "view.appearance_system", .Appearance_Light = "view.appearance_light", .Appearance_Dark = "view.appearance_dark",
+	.Toolbar_Layout_Menu = ROLE_TOOLBAR_LAYOUT_MENU, .Toolbar_Compact = "view.toolbar_compact", .Toolbar_Ribbon = "view.toolbar_ribbon", .Collapse_Ribbon = ROLE_COLLAPSE_RIBBON,
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU,
@@ -281,11 +282,11 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 }
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
-VIEW_MENU_COUNT :: int(Command.Grid_Guides) - int(Command.Toggle_Toolbar) + 2
+VIEW_MENU_COUNT :: int(Command.Grid_Guides) - int(Command.Toggle_Toolbar) + 3
 // Check marks: themes, three View toggles, View > Use Presenter View and
 // the Audience Display list, the Layout submenu, Slide > Hide Slide and the slide context menu's Hide Slide,
 // Grid and Guides, Format > Text at Top / in Middle / at Bottom, View >
-// Appearance, the text
+// Appearance and Toolbar Layout, the text
 // context menu, then each visible row's and thumbnail's Layout submenu and
 // Hide Slide.
 PRESENTER_VIEW_CHECK :: len(deck.Theme) + 3
@@ -294,7 +295,8 @@ HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICE
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 APPEARANCE_CHECKS_START :: VALIGN_CHECKS_START + 3
-TEXT_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
+TOOLBAR_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
+TEXT_CHECKS_START :: TOOLBAR_CHECKS_START + len(TOOLBAR_LAYOUT_COMMANDS)
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*MAX_LAYOUT_CHOICES
 
@@ -306,7 +308,8 @@ Menus :: struct {
 	bar:           [len(Menu)]sdlhost.Menu,
 	bar_items:     [len(Command)]sdlhost.Menu_Item,
 	file_items:    [FILE_COMMAND_COUNT + RECENT_MAX]sdlhost.Menu_Item,
-	// View lists its commands up to Grid and Guides, then Appearance; each
+	// View lists its commands up to Grid and Guides, then Appearance and
+	// Toolbar Layout; each
 	// opens a submenu of the commands after it.
 	view_items:    [VIEW_MENU_COUNT]sdlhost.Menu_Item,
 	rows:          []sdlhost.Context_Menu,
@@ -322,6 +325,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Slide_Sorter: return &w.sorter.command
 	case .Appearance_Menu, .Appearance_System, .Appearance_Light, .Appearance_Dark:
 		return &w.desktop.menu_ids[int(command) - int(Command.Appearance_Menu)]
+	case .Toolbar_Layout_Menu, .Toolbar_Compact, .Toolbar_Ribbon, .Collapse_Ribbon:
+		return &w.ribbon.menu_ids[int(command) - int(Command.Toolbar_Layout_Menu)]
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
@@ -491,6 +496,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Zoom_Fit: return !w.sorter.active
 	case .Toggle_Toolbar: return true
 	case .Appearance_Menu, .Appearance_System, .Appearance_Light, .Appearance_Dark: return true
+	case .Toolbar_Layout_Menu, .Toolbar_Compact, .Toolbar_Ribbon: return true
+	case .Collapse_Ribbon: return w.layout == .Ribbon && !w.toolbar_hidden
 	case .Present, .Present_First:
 		return deck.slide_count(w.doc) > 0
 	case .Use_Presenter_View, .Audience_Display:
@@ -592,6 +599,10 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Add_Vertical_Guide: return "Add Vertical Guide"
 	case .Add_Horizontal_Guide: return "Add Horizontal Guide"
 	case .Appearance_Menu: return "Appearance"
+	case .Toolbar_Layout_Menu: return "Toolbar Layout"
+	case .Toolbar_Compact: return "Compact"
+	case .Toolbar_Ribbon: return "Ribbon"
+	case .Collapse_Ribbon: return "Collapse Ribbon"
 	case .Appearance_System: return "Follow System"
 	case .Appearance_Light: return "Light"
 	case .Appearance_Dark: return "Dark"
@@ -758,8 +769,15 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return guides_command_run(w, command, origin)
-	case .Appearance_Menu:
+	case .Appearance_Menu, .Toolbar_Layout_Menu:
 		return false // The host opens the submenu.
+	case .Toolbar_Compact, .Toolbar_Ribbon:
+		// Like showing or hiding the toolbar, the layout is the person's.
+		if origin == .Driver { return false }
+		return toolbar_layout_choose(w, command == .Toolbar_Ribbon ? .Ribbon : .Compact)
+	case .Collapse_Ribbon:
+		if origin == .Driver || !command_available(w, .Collapse_Ribbon) { return false }
+		return ribbon_set_collapsed(w, !w.ribbon.collapsed)
 	case .Appearance_System, .Appearance_Light, .Appearance_Dark:
 		// How the window looks is the person's, like the toolbar.
 		if origin == .Driver { return false }
@@ -1140,7 +1158,8 @@ menus_sync :: proc(w: ^Window) {
 	for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
 		w.menus.checks[VALIGN_CHECKS_START + i] = {id = command_id(w, command)^, checked = shape_text_valign_state(w, command) == .On}
 	}
-	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TEXT_CHECKS_START])
+	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TOOLBAR_CHECKS_START])
+	toolbar_layout_menu_sync(w, w.menus.checks[TOOLBAR_CHECKS_START:TEXT_CHECKS_START])
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])
@@ -1426,9 +1445,19 @@ toolbar_row_count :: proc(items: []Toolbar_Item, avail_w, gap, div_w: f32) -> in
 	return rows
 }
 
-// Compute the toolbar's required height before window region layout runs.
+// Compute the toolbar's required height before window region layout runs:
+// the ribbon's tab row, if any, over the commands' rows.
 toolbar_required_height :: proc(w: ^Window) -> f32 {
 	if w.presenting { return 0 }
+	tabs := ribbon_tab_row_height(w)
+	if tabs > 0 && w.appearance.panel == nil && ribbon_body_hidden(w) {
+		w.chrome.toolbar_rows = 0
+		return tabs
+	}
+	return tabs + toolbar_body_height(w)
+}
+
+toolbar_body_height :: proc(w: ^Window) -> f32 {
 	if w.appearance.panel != nil {
 		w.chrome.toolbar_rows = 1
 		return w.chrome.toolbar_row_h
@@ -1472,17 +1501,31 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	if w.presenting {
 		return 0
 	}
-	if w.appearance.panel != nil {
+	full := w.chrome.toolbar_rect
+	tabs := ribbon_tab_row_height(w)
+	if w.appearance.panel != nil && tabs == 0 {
 		return appearance_panel_elements(w, out)
 	}
 	if w.toolbar_hidden {
 		return 0
 	}
-	bar := w.chrome.toolbar_rect
-	if bar.width <= 0 || bar.height <= 0 {
+	if full.width <= 0 || full.height <= 0 {
 		return 0
 	}
 	t := w.chrome.tokens
+
+	// The ribbon's tab row draws its own strip; the commands sit below it.
+	if tabs > 0 {
+		n += ribbon_tab_elements(w, out[n:], {full.x, full.y, full.width, tabs})
+	}
+	if w.appearance.panel != nil {
+		n += appearance_panel_elements(w, out[n:])
+		return n
+	}
+	bar := toolbar_body_rect(w)
+	if bar.height <= 0 {
+		return n
+	}
 
 	// Toolbar surface + 1px bottom border.
 	chrome_add_graphic(w, {id = w.chrome.toolbar_bg_id, fill = t.surface})

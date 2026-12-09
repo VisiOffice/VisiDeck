@@ -307,7 +307,7 @@ appearance_panel_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n
 	if !open || w.presenting || w.sorter.active || w.file.prompt != .None {
 		return 0
 	}
-	bar := w.chrome.toolbar_rect
+	bar := toolbar_body_rect(w)
 	if bar.height <= 0 {
 		bar = {0, MENU_BAR_HEIGHT, w.viewport.width, w.chrome.toolbar_row_h}
 	}

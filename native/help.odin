@@ -318,6 +318,7 @@ help_format_shortcuts :: proc(w: ^Window, buf: []u8) -> string {
 	append_line(&b, "F3 / Shift+F3", "Find Next / Previous")
 	append_line(&b, primary + "M / " + primary + "D", "Add Slide / Duplicate Slide")
 	append_line(&b, primary + "L / E / R; " + primary + "Shift+, / .", "Align / Text Size")
+	append_line(&b, primary + "F1", "Collapse / Expand Ribbon")
 
 	strings.write_string(&b, "\nSelected Object:\n")
 	for bind in BOX_KEY_BINDINGS {

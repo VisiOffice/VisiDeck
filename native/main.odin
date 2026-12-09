@@ -140,6 +140,12 @@ run :: proc() -> int {
 	settings := desktop_settings_file()
 	defer delete(settings)
 	desktop_init(&window, settings, sdlhost.run_is_headless(opts))
+	toolbar_settings := toolbar_settings_file()
+	defer delete(toolbar_settings)
+	// A headless run (tests, drivers) starts in Compact whatever this
+	// person chose, so its results do not depend on their settings, unless
+	// VISIDECK_TOOLBAR_SETTINGS names a file to use instead.
+	toolbar_layout_init(&window, toolbar_settings_for_run(toolbar_settings, sdlhost.run_is_headless(opts)))
 	defer desktop_destroy(&window)
 	app := window_app(&window)
 	app.user_keymap_path = user_keymap_file()

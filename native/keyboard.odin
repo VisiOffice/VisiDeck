@@ -190,6 +190,7 @@ is_chrome_control :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		if id == aid { return true }
 	}
 	if find_is_bar_control(w, id) { return true }
+	if _, is_tab := ribbon_is_tab(w, id); is_tab { return true }
 	return false
 }
 
@@ -628,6 +629,10 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Appearance_System:     return 'f'
 	case .Appearance_Light:      return 'l'
 	case .Appearance_Dark:       return 'd'
+	case .Toolbar_Layout_Menu:   return 'l'
+	case .Toolbar_Compact:       return 'c'
+	case .Toolbar_Ribbon:        return 'r'
+	case .Collapse_Ribbon:       return 'o'
 	// Slide
 	case .Add_Slide:             return 'a'
 	case .Duplicate:             return 'p'
