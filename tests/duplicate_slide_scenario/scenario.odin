@@ -113,7 +113,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 	if deck.load(d, FIXTURE) != .None {
 		return 0, .Open_Failed
 	}
-	if bridge.init(b, d) != .None || len(bridge.advertised_edits(b)) != 186 {
+	if bridge.init(b, d) != .None || len(bridge.advertised_edits(b)) != 210 {
 		return 0, .Bridge_Failed
 	}
 	before_order, before_count := deck.slide_order(d)
@@ -171,7 +171,7 @@ build :: proc(d: ^deck.Deck, b: ^bridge.Bridge, doc: []u8) -> (written: int, out
 
 	// The copy's fields are advertised after the source's.
 	advertised := bridge.advertised_edits(b)
-	if len(advertised) != 31 * COUNT || advertised[2].object_id != SOURCE_TITLE || advertised[3].object_id != SOURCE_BODY || advertised[4].object_id != COPY_TITLE || advertised[5].object_id != COPY_BODY {
+	if len(advertised) != 35 * COUNT || advertised[2].object_id != SOURCE_TITLE || advertised[3].object_id != SOURCE_BODY || advertised[4].object_id != COPY_TITLE || advertised[5].object_id != COPY_BODY {
 		return 0, .Copy_Not_Advertised
 	}
 

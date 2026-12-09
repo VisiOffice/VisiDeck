@@ -10,10 +10,14 @@ EDIT_REPLACE_TEXT :: "replace_text"
 
 EDIT_SET_RECT :: "set_rect"
 EDIT_SET_HIDDEN :: "set_hidden"
+// Every slide object (#55): its name ("" clears it) and "true"/"false".
+EDIT_SET_OBJECT_NAME :: "set_object_name"
+EDIT_SET_OBJECT_HIDDEN :: "set_object_hidden"
+OBJECT_META_EDITS :: [2]string{EDIT_SET_OBJECT_NAME, EDIT_SET_OBJECT_HIDDEN}
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (26 + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (26 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
-PLACEHOLDER_EDIT_COUNT :: 3 + len(FORMAT_EDITS)
+PLACEHOLDER_EDIT_COUNT :: 3 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -131,6 +135,12 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				{object_id = deck.title_field(slide).info.id, edit = "restack", argument = .Text},
 				{object_id = deck.body_field(slide).info.id, edit = "restack", argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
+			for id in ([2]dagda.Object_Id{deck.title_field(slide).info.id, deck.body_field(slide).info.id}) {
+				for name in OBJECT_META_EDITS {
+					edits[extra_at] = {object_id = id, edit = name, argument = .Text}
+					extra_at += 1
+				}
+			}
 			for op in BACKGROUND_EDITS {
 				edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = op.name, argument = op.argument}
 				extra_at += 1
@@ -157,10 +167,14 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 					edits[extra_at] = {object_id = ph.field.info.id, edit = name, argument = .Text}
 					extra_at += 1
 				}
+				for name in OBJECT_META_EDITS {
+					edits[extra_at] = {object_id = ph.field.info.id, edit = name, argument = .Text}
+					extra_at += 1
+				}
 			}
 			for box in slide.boxes {
 				if !box.live { continue }
-				for op in ([10]Shape_Edit{{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}}) {
+				for op in ([12]Shape_Edit{{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}, {EDIT_SET_OBJECT_NAME, .Text}, {EDIT_SET_OBJECT_HIDDEN, .Text}}) {
 					edits[extra_at] = {object_id = box.field.info.id, edit = op.name, argument = op.argument}
 					extra_at += 1
 				}
@@ -168,6 +182,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 			for sh in slide.shapes {
 				edits[extra_at] = {object_id=sh.id, edit=EDIT_SET_RECT, argument=.Rect}
 				extra_at += 1
+				for name in OBJECT_META_EDITS {
+					edits[extra_at] = {object_id = sh.id, edit = name, argument = .Text}
+					extra_at += 1
+				}
 				for op in SHAPE_EDITS {
 					if shape_supports(sh.kind, op.name) {
 						edits[extra_at] = {object_id=sh.id, edit=op.name, argument=op.argument}
@@ -187,10 +205,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (26 + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (26 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
-		max_edits += 10*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s))
+		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s))
 	}
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
