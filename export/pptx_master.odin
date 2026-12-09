@@ -374,7 +374,8 @@ write_picture_fill :: proc(b: ^strings.Builder, rid: int, fit: deck.Background_F
 // (its own size, else its master's other style) as its list style.
 @(private = "file")
 write_text_box :: proc(b: ^strings.Builder, p: Pptx_Paint, box: ^deck.Text_Box, id: int) {
-	fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box %d"/>`, id, id - 1)
+	strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+	write_cnvpr(b, id, box.name, box.hidden, "Text Box", id - 1)
 	if box.locked {
 		strings.write_string(b, `<p:cNvSpPr txBox="1"><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr>`)
 	} else {
@@ -418,10 +419,11 @@ PH_NAMES :: [deck.Placeholder_Type]string{.Title = "Title", .Body = "Text Placeh
 // write_ph_head writes a placeholder's p:sp and p:nvSpPr: its type, and its
 // index when that is not 0 (a placeholder without one matches by type).
 @(private = "file")
-write_ph_head :: proc(b: ^strings.Builder, id: int, kind: deck.Placeholder_Type, index: u32, locked: bool) {
+write_ph_head :: proc(b: ^strings.Builder, id: int, kind: deck.Placeholder_Type, index: u32, locked: bool, name: deck.Name_Text = {}, hidden := false) {
 	types, names := PH_TYPES, PH_NAMES
-	fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s %d"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="%s"`,
-		id, names[kind], id - 1, lock_attrs(locked), types[kind])
+	strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+	write_cnvpr(b, id, name, hidden, names[kind], id - 1)
+	fmt.sbprintf(b, `<p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="%s"`, lock_attrs(locked), types[kind])
 	if index != 0 { fmt.sbprintf(b, ` idx="%d"`, index) }
 	strings.write_string(b, `/></p:nvPr></p:nvSpPr>`)
 }
@@ -623,7 +625,7 @@ build_layout :: proc(o: ^Tpl_Out, b, rels: ^strings.Builder, m: ^deck.Master, l:
 // they set.
 @(private = "file")
 write_slide_placeholder :: proc(b: ^strings.Builder, d: ^deck.Deck, s: ^deck.Slide, ph: ^deck.Slide_Placeholder, id: int) {
-	write_ph_head(b, id, ph.kind, ph.index, ph.locked)
+	write_ph_head(b, id, ph.kind, ph.index, ph.locked, ph.name, ph.hidden)
 	if ph.has_rect {
 		strings.write_string(b, `<p:spPr>`)
 		r := ph.field.rect

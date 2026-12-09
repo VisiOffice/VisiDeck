@@ -185,6 +185,23 @@ zip_finish :: proc(z: ^Zip_Writer) -> []u8 {
 
 // --- XML helpers ---
 
+// write_cnvpr writes a slide object's cNvPr: its own name when it has one,
+// else fallback (followed by number when number >= 0), and hidden="1" when
+// the person hid it (#55).
+@(private)
+write_cnvpr :: proc(b: ^strings.Builder, id: int, name: deck.Name_Text, hidden: bool, fallback: string, number := -1) {
+	fmt.sbprintf(b, `<p:cNvPr id="%d" name="`, id)
+	own := name
+	if own.length > 0 {
+		xml_write_escaped(b, deck.name_string(&own))
+	} else if number >= 0 {
+		fmt.sbprintf(b, "%s %d", fallback, number)
+	} else {
+		strings.write_string(b, fallback)
+	}
+	strings.write_string(b, hidden ? `" hidden="1"/>` : `"/>`)
+}
+
 @(private)
 xml_write_escaped :: proc(b: ^strings.Builder, text: string) {
 	for ch in text {
@@ -416,7 +433,8 @@ write_slide_shapes :: proc(
 		sp_id := 4 + first + i
 		switch sh.kind {
 		case .Rectangle:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Rectangle %d"/>`, sp_id, i + 1)
+			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Rectangle", i + 1)
 			write_shape_nv(b, sh.locked)
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
@@ -432,7 +450,8 @@ write_slide_shapes :: proc(
 			write_shape_text(b, p, sh)
 			strings.write_string(b, `</p:sp>` + "\n")
 		case .Ellipse:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Ellipse %d"/>`, sp_id, i + 1)
+			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Ellipse", i + 1)
 			write_shape_nv(b, sh.locked)
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
@@ -464,11 +483,13 @@ write_slide_shapes :: proc(
 			// A deck exported with its template writes a line as the
 			// connector PowerPoint makes of it.
 			if p.scheme {
-				fmt.sbprintf(b, `      <p:cxnSp><p:nvCxnSpPr><p:cNvPr id="%d" name="Line %d"/>`, sp_id, i + 1)
+				strings.write_string(b, `      <p:cxnSp><p:nvCxnSpPr>`)
+				write_cnvpr(b, sp_id, sh.name, sh.hidden, "Line", i + 1)
 				strings.write_string(b, sh.locked ? `<p:cNvCxnSpPr><a:cxnSpLocks noMove="1" noResize="1"/></p:cNvCxnSpPr>` : `<p:cNvCxnSpPr/>`)
 				strings.write_string(b, `<p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm`)
 			} else {
-				fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="Line %d"/>`, sp_id, i + 1)
+				strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+				write_cnvpr(b, sp_id, sh.name, sh.hidden, "Line", i + 1)
 				write_shape_nv(b, sh.locked)
 				strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr><a:xfrm`)
 			}
@@ -502,7 +523,9 @@ write_slide_shapes :: proc(
 			if rid == 0 {
 				continue
 			}
-			fmt.sbprintf(b, `      <p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"/><p:cNvPicPr><a:picLocks noChangeAspect="1"%s/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, sp_id, i + 1, lock_attrs(sh.locked))
+			strings.write_string(b, `      <p:pic><p:nvPicPr>`)
+			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Picture", i + 1)
+			fmt.sbprintf(b, `<p:cNvPicPr><a:picLocks noChangeAspect="1"%s/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, lock_attrs(sh.locked))
 			visible := deck.visible_picture_rect(sh.rect)
 			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/>`, rid)
 			if visible != sh.rect {
@@ -924,14 +947,18 @@ build_slide_xml :: proc(
 		if !deck.layer_visible(slide, id) { continue }
 		switch id {
 		case deck.title_field(slide).info.id:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.title_ph(slide).locked))
+			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+			write_cnvpr(b, 2, deck.title_ph(slide).name, deck.title_ph(slide).hidden, "Title 1")
+			fmt.sbprintf(b, `<p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.title_ph(slide).locked))
 			write_xfrm(b, placement.title)
 			strings.write_string(b, `</p:spPr><p:txBody>`)
 			pptx_anchor_body_pr(b, deck.title_ph(slide).body_props.valign)
 			write_field_paragraphs(b, deck.title_field(slide), 3600, colors.title,fonts)
 			strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 		case deck.body_field(slide).info.id:
-			fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.body_ph(slide).locked))
+			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+			write_cnvpr(b, 3, deck.body_ph(slide).name, deck.body_ph(slide).hidden, "Content Placeholder 2")
+			fmt.sbprintf(b, `<p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`, lock_attrs(deck.body_ph(slide).locked))
 			write_xfrm(b, placement.body)
 			strings.write_string(b, `</p:spPr><p:txBody>`)
 			pptx_anchor_body_pr(b, deck.body_ph(slide).body_props.valign)
@@ -942,8 +969,10 @@ build_slide_xml :: proc(
 				ph := t.placeholder
 				type_names := [deck.Placeholder_Type]string{.Title = "title", .Body = "body", .Subtitle = "subTitle", .Object = "obj", .Picture = "pic", .Date = "dt", .Footer = "ftr", .Slide_Number = "sldNum"}
 				shape_names := [deck.Placeholder_Type]string{.Title = "Title", .Body = "Text Placeholder", .Subtitle = "Subtitle", .Object = "Content Placeholder", .Picture = "Picture Placeholder", .Date = "Date Placeholder", .Footer = "Footer Placeholder", .Slide_Number = "Slide Number Placeholder"}
-				fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s %d"/><p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="%s" idx="%d"/></p:nvPr></p:nvSpPr><p:spPr>`,
-					4+len(shapes)+at, shape_names[ph.kind], 4+len(shapes)+at-1, lock_attrs(ph.locked), type_names[ph.kind], ph.index)
+				strings.write_string(b, `      <p:sp><p:nvSpPr>`)
+				write_cnvpr(b, 4+len(shapes)+at, ph.name, ph.hidden, shape_names[ph.kind], 4+len(shapes)+at-1)
+				fmt.sbprintf(b, `<p:cNvSpPr><a:spLocks noGrp="1"%s/></p:cNvSpPr><p:nvPr><p:ph type="%s" idx="%d"/></p:nvPr></p:nvSpPr><p:spPr>`,
+					lock_attrs(ph.locked), type_names[ph.kind], ph.index)
 				r := t.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
 				strings.write_string(b, `</p:spPr><p:txBody>`)
@@ -951,10 +980,12 @@ build_slide_xml :: proc(
 				write_field_paragraphs(b, t.field, int(t.default_size), colors.body, fonts, ph.kind != .Title)
 				strings.write_string(b, `</p:txBody></p:sp>` + "\n")
 			} else if box := deck.text_box(slide, id); box != nil {
+				strings.write_string(b, `<p:sp><p:nvSpPr>`)
+				write_cnvpr(b, 4+len(shapes)+at, box.name, box.hidden, "Text Box")
 				if box.locked {
-					fmt.sbprintf(b,`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box"/><p:cNvSpPr txBox="1"><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr>`, 4+len(shapes)+at)
+					strings.write_string(b, `<p:cNvSpPr txBox="1"><a:spLocks noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr>`)
 				} else {
-					fmt.sbprintf(b,`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Text Box"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>`, 4+len(shapes)+at)
+					strings.write_string(b, `<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>`)
 				}
 				r := box.field.rect
 				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})

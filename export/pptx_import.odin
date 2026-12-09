@@ -311,6 +311,59 @@ import_shape_text :: proc(doc: ^xml.Document, tx: xml.Element_ID, d: ^deck.Deck)
 	return text, true
 }
 
+// cnvpr_meta reads an object's name and hidden flag from the cNvPr in its
+// non-visual properties (nvSpPr, nvPicPr, nvCxnSpPr or nvGrpSpPr). A name
+// PowerPoint or VisiDeck makes up, such as "Rectangle 3", "TextBox 4" or
+// "Title 1", is not kept, so the object shows VisiDeck's default name.
+cnvpr_meta :: proc(doc: ^xml.Document, object: xml.Element_ID) -> (name: deck.Name_Text, hidden: bool) {
+	for v in doc.elements[object].value {
+		nv, ok := v.(xml.Element_ID)
+		if !ok || !strings.has_prefix(xml_name(doc.elements[nv].ident), "nv") { continue }
+		c_nv, found := xml_child(doc, nv, "cNvPr")
+		if !found { continue }
+		flag := xml_attr(doc, c_nv, "hidden")
+		hidden = flag == "1" || flag == "true"
+		text := strings.trim_space(xml_attr(doc, c_nv, "name"))
+		if !generated_object_name(text) {
+			// A name that cannot be stored (too long, control characters) is dropped.
+			name, _ = deck.clean_object_name(text)
+		}
+		return
+	}
+	return
+}
+
+// generated_object_name reports a name made up by PowerPoint or VisiDeck
+// for an unnamed object: one of their kind names, optionally followed by a
+// number. An empty name counts as generated.
+generated_object_name :: proc(name: string) -> bool {
+	base := name
+	if at := strings.last_index_byte(base, ' '); at > 0 {
+		digits := base[at + 1:]
+		number := len(digits) > 0
+		for c in digits { if c < '0' || c > '9' { number = false; break } }
+		if number { base = base[:at] }
+	}
+	switch base {
+	case "", "Title", "Title Placeholder", "Text Placeholder", "Body Placeholder", "Content Placeholder",
+	     "Subtitle", "Subtitle Placeholder", "Picture Placeholder", "Date Placeholder", "Footer Placeholder",
+	     "Slide Number Placeholder", "Rectangle", "Rounded Rectangle", "Ellipse", "Oval", "Line",
+	     "Straight Connector", "Connector", "Picture", "Text Box", "TextBox", "Shape", "Google Shape":
+		return true
+	}
+	return false
+}
+
+// apply_cnvpr gives an imported slide object the name and hidden flag read
+// from its element. hide_too hides it as well, for a member of a hidden group.
+apply_cnvpr :: proc(doc: ^xml.Document, element: xml.Element_ID, s: ^deck.Slide, object: dagda.Object_Id, hide_too := false) {
+	name, hidden := cnvpr_meta(doc, element)
+	stored, flag := deck.object_meta(s, object)
+	if stored == nil { return }
+	if name.length > 0 { stored^ = name }
+	flag^ = hidden || hide_too
+}
+
 // An object whose locks forbid moving or resizing it is imported locked.
 pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) -> bool {
 	locks, found := xml_child(doc, nonvisual, tag)
@@ -375,6 +428,7 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 	if e==.None && locked {
 		if _,live,_:=deck.find_shape(d,shape_id); live!=nil { live.locked=true }
 	}
+	if e==.None { apply_cnvpr(doc, id, s, shape_id) }
 	return e==.None
 }
 
@@ -417,6 +471,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 				}
 				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
 				if err != .None { return false }
+				apply_cnvpr(doc, id, s, pic_id)
 				if nv, has_nv := xml_child(doc, id, "nvPicPr"); has_nv {
 					if cnv, has_cnv := xml_child(doc, nv, "cNvPicPr"); has_cnv && pptx_locked(doc, cnv, "picLocks") {
 						if _, live, _ := deck.find_shape(d, pic_id); live != nil { live.locked = true }
@@ -448,6 +503,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
 				deck.text_box(s, box).locked = locked
 				deck.text_box(s, box).body_props.valign = pptx_anchor(doc, tx)
+				apply_cnvpr(doc, id, s, box)
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
@@ -475,6 +531,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 						if e != .None || !import_text_body(doc, tx, &extra.field, d.allocator, &d.fonts) { return false }
 						extra.locked = locked
 						extra.body_props.valign = pptx_anchor(doc, tx)
+						apply_cnvpr(doc, id, s, extra.field.info.id)
 						has_placeholder = true
 						continue
 					}
@@ -485,6 +542,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					if deck.change_layer(d, {id = f.info.id, base_revision = f.revision}, deck.layer_count(s)-1, {}).err != .None { return false }
 					// Applied after the loop, since a locked placeholder cannot be restacked.
 					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
+					apply_cnvpr(doc, id, s, f.info.id)
 				} else if !import_graphic(doc, id, rect, d, s, locked) {
 					// Some producers attach an empty text body to a graphic.
 					return false

@@ -1241,7 +1241,7 @@ emit_slide_stream :: proc(
 	// Shapes and embedded pictures in slide order, behind and around text.
 	for i in 0..<deck.layer_count(slide) {
 		id := deck.layer_id(slide, i)
-		if !deck.layer_visible(slide, id) { continue }
+		if !deck.layer_shown(slide, id) { continue }
 		switch id {
 		case deck.title_field(slide).info.id:
 

@@ -31,7 +31,6 @@ footer_deck :: proc(t: ^testing.T, d: ^deck.Deck) -> bool {
 }
 
 // Every content stream of a PDF, inflated, joined.
-@(private = "file")
 pdf_streams :: proc(pdf: []u8) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	raw := string(pdf)

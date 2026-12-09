@@ -923,7 +923,21 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 			continue
 		}
 		if name != "sp" && name != "pic" && name != "cxnSp" && name != "grpSp" && name != "graphicFrame" && name != "contentPart" { continue }
-		if hidden_of(doc, id) { continue }
+		// Master and layout art has no hidden state: hidden art is left out.
+		// On a slide a hidden object is kept, hidden (#55).
+		if sink.slide == nil && hidden_of(doc, id) { continue }
+		first := sink.order != nil ? len(sink.order) : 0
+		defer if sink.order != nil && sink.slide != nil {
+			// A group's members take their own names; hiding the group hides them.
+			group_hidden := name == "grpSp" && hidden_of(doc, id)
+			for object in sink.order[first:] {
+				if name == "grpSp" {
+					if group_hidden { _, flag := deck.object_meta(sink.slide, object); if flag != nil { flag^ = true } }
+				} else {
+					apply_cnvpr(doc, id, sink.slide, object)
+				}
+			}
+		}
 		if ph, is_ph := placeholder_of(doc, id); is_ph {
 			if sink.slide != nil && (name == "sp" || name == "pic") {
 				if !tpl_slide_placeholder(t, doc, id, ph, xf, sink) { return false }
