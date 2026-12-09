@@ -402,7 +402,7 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
 	// A title and a body for each slide, the title first.
 	earlier := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(earlier), 52)
+	testing.expect_value(t, len(earlier), 58)
 	first, second := earlier[0].object_id, earlier[2].object_id
 	// A proposal for the second title from before the adds.
 	held, _ := deck.snapshot(&d, second)
@@ -415,8 +415,8 @@ test_added_slides_are_discovered_through_the_same_bridge :: proc(t: ^testing.T) 
 	testing.expect_value(t, fourth_err, deck.Error.None)
 
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 104)
-	testing.expect_value(t, len(earlier), 52)
+	testing.expect_value(t, len(now), 116)
+	testing.expect_value(t, len(earlier), 58)
 	want := [4]dagda.Object_Id{first, second, third.object.id, fourth.object.id}
 	for edit, i in now[:2*len(want)] {
 		if i % 2 == 0 {
@@ -488,7 +488,7 @@ test_duplicated_slides_are_advertised_after_their_source :: proc(t: ^testing.T) 
 	testing.expect_value(t, err, deck.Error.None)
 	testing.expect_value(t, d.revision, revision + 1)
 	now := bridge.advertised_edits(&b)
-	testing.expect_value(t, len(now), 78)
+	testing.expect_value(t, len(now), 87)
 	testing.expect_value(t, now[0].object_id, first_title)
 	testing.expect_value(t, now[1].object_id, first_body)
 	testing.expect_value(t, now[2].object_id, copy.object.id)

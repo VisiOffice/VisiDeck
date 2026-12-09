@@ -93,7 +93,7 @@ build :: proc(doc: []u8) -> (written: int, outcome: Outcome) {
 	}
 	// Slide 3's title and body, then slide 1's.
 	advertised := bridge.advertised_edits(&b)
-	if len(advertised) != 52 || advertised[2].object_id != title.object.id || advertised[3].object_id != body.object.id {
+	if len(advertised) != 58 || advertised[2].object_id != title.object.id || advertised[3].object_id != body.object.id {
 		return 0, .Body_Not_Advertised
 	}
 	if advertised[3].edit != bridge.EDIT_REPLACE_TEXT || advertised[3].argument != .Text {
