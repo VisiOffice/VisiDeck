@@ -269,6 +269,7 @@ Change :: struct {
 	format: Formatting,
 	layout: Layout_Change,
 	slide_hidden: Slide_Hidden_Change,
+	background: Background_Change,
 	theme: Theme_Change,
 	font: [2]u8,
 	shape: Shape_Change,
@@ -297,6 +298,7 @@ Redo_Entry :: struct {
 	format: Formatting,
 	layout: Layout_Change,
 	slide_hidden: Slide_Hidden_Change,
+	background: Background_Change,
 	theme: Theme_Change,
 	font: [2]u8,
 	expected_slide: Slide_State,
@@ -348,6 +350,7 @@ Change_Kind :: enum {
 	Layer_Edit, Box_Size,
 	Layout,
 	Slide_Hidden,
+	Background,
 	Theme, Default_Font, Group,
 	Guides,
 }
@@ -557,6 +560,7 @@ clear_history :: proc(deck: ^Deck) {
 		free_group(deck, change.group)
 		free_shape_change(change.shape, deck.allocator)
 		free_layout_change(change.layout, deck.allocator)
+		free_background_change(change.background)
 		free_format(change.format)
 		delete(change.before, deck.allocator)
 	}
@@ -586,6 +590,7 @@ destroy :: proc(deck: ^Deck) {
 		free_group(deck, entry.group)
 		free_shape_change(entry.shape, deck.allocator)
 		free_layout_change(entry.layout, deck.allocator)
+		free_background_change(entry.background)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1529,8 +1534,9 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 			check_images = check_images || deck.redo[i].kind == .Shape_Edit
 			free_shape_change(deck.redo[i].shape, deck.allocator)
 			free_layout_change(deck.redo[i].layout, deck.allocator)
+			free_background_change(deck.redo[i].background)
 			free_group(deck, deck.redo[i].group)
-			check_images ||= deck.redo[i].kind == .Group
+			check_images ||= deck.redo[i].kind == .Group || deck.redo[i].kind == .Background
 			free_format(deck.redo[i].format)
 			delete(deck.redo[i].text, deck.allocator)
 			ordered_remove(&deck.redo, i)
@@ -1564,6 +1570,7 @@ clear_all_redo :: proc(deck: ^Deck) {
 		free_group(deck, entry.group)
 		free_shape_change(entry.shape, deck.allocator)
 		free_layout_change(entry.layout, deck.allocator)
+		free_background_change(entry.background)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1601,6 +1608,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if change.kind == .Guides { return replay_guide(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, true) }
+	if change.kind == .Background { return replay_background(deck, index, actor, true) }
 	if change.kind == .Box_Size { return replay_box_size(deck, index, actor, true) }
 	if change.kind == .Layer_Edit { return replay_layer(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
@@ -1701,6 +1709,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Guides { return replay_guide(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, false) }
+	if entry.kind == .Background { return replay_background(deck, index, actor, false) }
 	if entry.kind == .Box_Size { return replay_box_size(deck, index, actor, false) }
 	if entry.kind == .Layer_Edit { return replay_layer(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }

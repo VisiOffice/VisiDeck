@@ -100,6 +100,7 @@ collect_pictures :: proc(d: ^Deck) {
 		collect_slide_pictures(&deleted.slide, &used)
 	}
 	for change in d.history {
+		collect_background_pictures(change.background, &used)
 		for item in change.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if change.kind == .Shape_Edit {
 			if change.shape.before.kind == .Picture {
@@ -111,6 +112,7 @@ collect_pictures :: proc(d: ^Deck) {
 		}
 	}
 	for entry in d.redo {
+		collect_background_pictures(entry.background, &used)
 		for item in entry.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if entry.kind == .Shape_Edit {
 			if entry.shape.before.kind == .Picture {
