@@ -4579,7 +4579,7 @@ def check_pptx_template(binary: Path, client: Path, sock: Path, capture: Path, t
         assert not agent.any("import.lines")
         w.click(*middle(agent.one("import.details")))
         w.settle()
-        assert agent.one("import.lines")["text"] == '1 gradient fill drawn in one colour (on layout "Title Slide")'
+        assert agent.one("import.lines")["text"] == '1 gradient fill drawn in its first colour (on layout "Title Slide")'
         assert agent.one("import.details")["text"] == "Hide Details"
         # The notice does not block editing: the title takes a click.
         shot = w.screenshot("template-open")

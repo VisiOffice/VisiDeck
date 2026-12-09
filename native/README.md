@@ -84,8 +84,10 @@ until it has checked and written its recovery copy.
   colour, or the picture as `a:blipFill`, cropped with `a:srcRect` to fill
   or inset with `a:fillRect` to fit; Hide Background Graphics is
   `showMasterSp="0"`. Import reads a slide's own `p:bg` (an sRGB or theme
-  colour, or a picture) and `showMasterSp`. Masters and layouts themselves
-  are not exported or imported yet, so their art does not reach PowerPoint.
+  colour, or a picture) and `showMasterSp`, and a PowerPoint template's
+  master and layout backgrounds and art (see "Opening PowerPoint
+  templates"). Masters and layouts are not exported yet, so their art does
+  not reach PowerPoint.
 - Insert > Header & Footer… opens a dialog for the selected slide's date,
   footer and slide number; **Date and Time…** and **Slide Number…** open
   the same dialog with that item focused. The date updates by itself in
@@ -517,6 +519,35 @@ edit bridge (`add_layout`, `insert_placeholder`, `insert_art`,
 and `set_outline` on its objects); each is the same one undo step a person
 gets. A deck whose master was never edited draws, saves and exports
 exactly as before.
+
+### Opening PowerPoint templates
+
+File > Open of a `.pptx` whose template is its own (any file VisiDeck did
+not write) brings the template across: each theme's colours, colour map and
+heading and body fonts; every master (up to eight) with its background,
+title, body and other text styles for levels 1 to 9, placeholders and art
+(shapes, pictures, lines and text boxes); and every layout (up to 32 a
+master) with its name, placeholders, art, background, colour map override
+and "show master shapes". Slide > Layout, the toolbar's Layout menu and the
+rail's menus list those layouts by name, and a slide added from one takes
+its placeholders and styles. Each slide keeps the layout PowerPoint gave
+it; its placeholders are matched to the layout's by `idx`, then by type,
+and one without a place or style of its own takes the layout's, then the
+master's. The body font becomes the deck's default font. A file VisiDeck
+exported, or one with no master, opens on the built-in master as before.
+
+What VisiDeck cannot draw becomes the closest thing it can: a gradient its
+first colour, a pattern its foreground colour, a picture-filled shape a
+rectangular picture, a group its objects, a rotated object upright, a
+numbered list bullets, and a slide of another size stretched to 16:9.
+Shadows and other effects, 3-D, dashes and arrowheads are left off, and
+tables, charts, custom shapes and pictures that are not PNG or JPEG are
+left out. A small panel at the top of the slide (`import.notice`) says
+what came across ("Imported 1 master and 4 layouts from PowerPoint with 1
+difference", `import.summary`); **Details** (`import.details`) lists each
+kind of difference with how many there were and where the first was
+(`import.lines`), and **×** (`import.dismiss`) closes it. It does not
+block editing and does not come back for that file.
 
 ### Rail and Slide Sorter menus
 
@@ -1039,6 +1070,12 @@ Run the same checks with the offscreen driver using
 - The editor's slide and the rail's thumbnails share 128 labels a frame for
   master and layout art text; past that, thumbnails leave the rest of it
   out (shapes and pictures still draw).
+- An imported template's vertical text anchors, paragraph spacing and
+  indents are kept in the deck but not drawn, and a level's bullet is
+  written into the text as "• " rather than drawn from the style, so text
+  typed later into an imported body has no bullet until Bullets is
+  turned on. A placeholder after the title and body draws at its
+  physical size, which is smaller than the title and body, as before.
 - PDF export draws a placeholder in its master's colour and size but not
   in the master's font family or base bold, italic and underline; PPTX
   export does not yet write the master or layouts (format v10 slices 11

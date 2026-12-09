@@ -124,6 +124,8 @@ midnight_slides_inherit :: proc(t: ^testing.T) {
 	art := deck.resolve_art(&d, s1)
 	testing.expect_value(t, len(art.master_art), 0)
 	testing.expect_value(t, len(art.layout_art), 1)
+	// Its gradient band is drawn in the gradient's first colour.
+	if len(art.layout_art) == 1 { testing.expect_value(t, art.layout_art[0].shape.fill, deck.color_scheme(.Accent1)) }
 	bg := deck.resolve_background(&d, s1)
 	testing.expect_value(t, bg.kind, deck.Background_Kind.Picture)
 
@@ -274,7 +276,7 @@ report_lines :: proc(t: ^testing.T) {
 	exporter.import_report_add(nil, .Effect, "ignored")
 	buf: [256]u8
 	testing.expect_value(t, exporter.import_report_count(&r), 2)
-	testing.expect_value(t, exporter.import_report_line(&r, .Gradient_Fill, buf[:]), "2 gradient fills drawn in one colour (first on layout \"Title Slide\")")
+	testing.expect_value(t, exporter.import_report_line(&r, .Gradient_Fill, buf[:]), "2 gradient fills drawn in their first colour (first on layout \"Title Slide\")")
 	testing.expect_value(t, exporter.import_report_line(&r, .Effect, buf[:]), "1 shadow, glow or other effect left off (on slide 2)")
 	testing.expect_value(t, exporter.import_report_summary(&r, buf[:]), "Imported from PowerPoint with 2 differences")
 }

@@ -360,7 +360,7 @@ pptx_fill :: proc(doc: ^xml.Document, parent: xml.Element_ID, cc: ^Pptx_Colors, 
 			return
 		case "gradFill":
 			f.found = true
-			f.color = gradient_average(doc, el, cc, report, place)
+			f.color = gradient_first(doc, el, cc, report, place)
 			import_report_add(report, .Gradient_Fill, place)
 			return
 		case "pattFill":
@@ -382,29 +382,25 @@ pptx_fill :: proc(doc: ^xml.Document, parent: xml.Element_ID, cc: ^Pptx_Colors, 
 	return
 }
 
-// The average of a gradient's stops, in RGB. A gradient whose stops are
-// all one scheme colour keeps that colour.
+// A gradient's first colour: the stop at the lowest position (the first
+// listed when two share it), as a scheme colour where it is one.
 @(private = "file")
-gradient_average :: proc(doc: ^xml.Document, grad: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> deck.Color_Value {
+gradient_first :: proc(doc: ^xml.Document, grad: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> deck.Color_Value {
 	list, has := xml_child(doc, grad, "gsLst")
 	if !has { return deck.color_transparent() }
-	sum: [4]int
-	n := 0
-	first: deck.Color_Value
-	same := true
+	best := deck.color_transparent()
+	best_pos := max(int)
 	for v in doc.elements[list].value {
 		gs, is_el := v.(xml.Element_ID)
 		if !is_el || xml_name(doc.elements[gs].ident) != "gs" { continue }
+		pos, pos_ok := strconv.parse_int(xml_attr(doc, gs, "pos"))
+		if !pos_ok { pos = 0 }
+		if pos >= best_pos { continue }
 		cv, ok := pptx_color_in(doc, gs, cc, report, place)
 		if !ok { continue }
-		if n == 0 { first = cv } else if cv != first { same = false }
-		c := resolve_cv(cv, cc)
-		sum += {int(c.r), int(c.g), int(c.b), int(c.a)}
-		n += 1
+		best, best_pos = cv, pos
 	}
-	if n == 0 { return deck.color_transparent() }
-	if same { return first }
-	return deck.color_from_rgba({u8(sum[0] / n), u8(sum[1] / n), u8(sum[2] / n), u8(sum[3] / n)})
+	return best
 }
 
 // pptx_theme_fill is entry idx of a theme's fill style list (1-based;
@@ -428,7 +424,7 @@ pptx_theme_fill :: proc(theme: ^Pptx_Theme, idx: int, ph: deck.Color_Value, cc: 
 		return {color = ok ? cv : ph, found = true}
 	case "gradFill":
 		import_report_add(report, .Gradient_Fill, place)
-		return {color = gradient_average(doc, el, &inner, report, place), found = true}
+		return {color = gradient_first(doc, el, &inner, report, place), found = true}
 	case "pattFill":
 		import_report_add(report, .Pattern_Fill, place)
 		if fg, has := xml_child(doc, el, "fgClr"); has {

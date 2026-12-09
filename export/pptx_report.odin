@@ -57,7 +57,7 @@ Import_Report :: struct {
 
 @(private = "file")
 IMPORT_NOTE_TEXT := [Import_Note_Kind][2]string{
-	.Gradient_Fill         = {"gradient fill drawn in one colour", "gradient fills drawn in one colour"},
+	.Gradient_Fill         = {"gradient fill drawn in its first colour", "gradient fills drawn in their first colour"},
 	.Pattern_Fill          = {"pattern fill drawn in its foreground colour", "pattern fills drawn in their foreground colour"},
 	.Picture_Fill          = {"shape filled with a picture drawn as a rectangular picture", "shapes filled with a picture drawn as rectangular pictures"},
 	.Effect                = {"shadow, glow or other effect left off", "shadows, glows or other effects left off"},
@@ -105,7 +105,7 @@ import_report_count :: proc(r: ^Import_Report) -> (n: int) {
 }
 
 // import_report_line writes kind's entry as one sentence, such as
-// "2 gradient fills drawn in one colour (first on layout "Title Slide")",
+// "2 gradient fills drawn in their first colour (first on layout "Title Slide")",
 // or returns "" when there is none.
 import_report_line :: proc(r: ^Import_Report, kind: Import_Note_Kind, buf: []u8) -> string {
 	note := &r.notes[kind]
