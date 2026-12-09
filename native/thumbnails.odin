@@ -203,6 +203,8 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 				font_size = max(5, sheet.width * (i == 0 ? 0.051 : 0.035) * looks[i].scale),
 			},
 		}
+		style := &w.label_styles[THUMB_STYLES_START + 2 * slot + i].style
+		out[n].bounds, style.valign = place_text(w, w.doc, s, field.info.id, bounds, string(field.text), style.font_size.? or_else 0, style.valign.? or_else .Top)
 		n += 1
 	}
 	n += shape_elements(w, s.id, sheet, out[n:], false, thumbnail = true)

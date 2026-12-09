@@ -1250,6 +1250,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale, &title_look, len(deck.title_field(s).text))
 	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, present_scale_rect(PRESENT_TITLE, sheet))
 	if clip { title_bounds = thumbnail_clip(title_bounds, sheet) }
+	title_bounds, target.label_styles[0].style.valign = place_text(target.window, doc, s, deck.title_field(s).info.id, title_bounds, string(deck.title_field(s).text), target.label_styles[0].style.font_size.? or_else 0, .Middle)
 	target.elements[n] = {info = {id = target.title_id, role = slide_roles.title}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
 	n += 1
 
@@ -1268,6 +1269,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			valign    = .Top,
 		},
 	}
+	body_bounds, target.label_styles[1].style.valign = place_text(target.window, doc, s, deck.body_field(s).info.id, body_bounds, body_label, target.label_styles[1].style.font_size.? or_else 0, .Top)
 	present_set_styled(target, 1, target.body_id, body_format, text_scale, &body_look, len(body_label))
 	target.elements[n] = {info = {id = target.body_id, role = slide_roles.body}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
@@ -1292,6 +1294,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 				align     = .Left,
 			},
 		}
+		bounds, target.label_styles[at].style.valign = place_text(target.window, doc, s, f.info.id, bounds, string(f.text), target.label_styles[at].style.font_size.? or_else 0, .Top)
 		present_set_styled(target, at, id, f.format, text_scale, &look, len(f.text))
 		target.elements[n] = {info = {id = id, role = t.box != nil ? slide_roles.text_box : slide_roles.placeholder}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
