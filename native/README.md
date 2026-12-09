@@ -51,6 +51,41 @@ until it has checked and written its recovery copy.
   import reads the mark. Slides keep their numbers: a hidden slide still
   counts in the rail and in Present's position. An agent sets the flag with
   the slide's advertised `set_hidden` edit (`true` or `false`).
+- Design > Format Background… (also **Format Background…** on the slide
+  context menu) opens a dialog for the selected slide's background. Ten
+  swatches set a theme colour (Background 1 and 2, Text 1 and 2, Accent 1
+  to 6), which follows a later theme change; **More Colours…** opens the
+  host's colour picker for any colour. **Picture…** sets a PNG or JPEG
+  picture that fills the slide (cropped to cover it) or, with **Fit**,
+  fits inside it on the background colour; **Fill** and **Fit** re-place
+  the current picture. **Hide Background Graphics** takes the master's and
+  layout's art off this slide. **Reset Background** goes back to the
+  layout's background and **Apply to All** gives every slide this slide's
+  background and Hide Background Graphics setting. Every change is one
+  undo step and the slide behind the dialog shows it at once; Escape or
+  **Close** closes it. Reset Slide keeps the background.
+- Backgrounds resolve slide, then layout, then master (format v10 §1.5),
+  and the master's and layout's art (shapes and pictures, the layout's
+  above the master's) draws behind the slide's content in the editor, the
+  rail, Slide Sorter, Present, Presenter View (current and next slide, and
+  the audience window), PNG export and PDF. A picture background is
+  decoded once and kept in the window's picture cache, not per frame. On
+  the editor's slide the backdrop sits under a clear surface that carries
+  the slide's own ID and role, so a click or right-click on a background
+  picture or on master art is a click on the slide. Drivers see the
+  backdrop as `slide.sheet`, `slide.background_picture` and
+  `slide.background_art` (`thumbnail.*` and `present.*` likewise). A deck
+  with no picture background and no art draws exactly what it did before.
+  An agent uses the slide's advertised `set_background` (`inherit`,
+  `#RRGGBB`, `scheme accent1 [tint]`, or `picture fill|fit <sha256>` of a
+  picture the deck holds), `set_hide_background_graphics` (`true` or
+  `false`) and `apply_background_to_all` (no argument) edits.
+- PPTX export writes each slide's resolved background as `p:bg`: a solid
+  colour, or the picture as `a:blipFill`, cropped with `a:srcRect` to fill
+  or inset with `a:fillRect` to fit; Hide Background Graphics is
+  `showMasterSp="0"`. Import reads a slide's own `p:bg` (an sRGB or theme
+  colour, or a picture) and `showMasterSp`. Masters and layouts themselves
+  are not exported or imported yet, so their art does not reach PowerPoint.
 - Slide > Delete Slide removes the selection. The next slide is selected,
   or the previous slide at the end. Ctrl+Z restores and selects the deleted
   slide. Delete Slide (and slide Cut) are disabled on the last remaining slide.
@@ -314,6 +349,7 @@ anything to undo.
 | Slide | Move Up | `deck.move_up` | not the first slide |
 | Slide | Move Down | `deck.move_down` | not the last slide |
 | Slide | Hide Slide (checked while hidden) | `slide.hide` | editing, no modal prompt or file dialog |
+| Design | Format Background… | `design.format_background` | in Normal View, editing, no modal prompt or file dialog |
 | Insert | Symbol… | `insert.symbol` | a text field (title, body, text box or speaker notes) has caret focus |
 
 Save, Undo, Add Slide and Present are also on the toolbar. Present mode hides the editor menus.
@@ -835,6 +871,8 @@ Run the same checks with the offscreen driver using
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
+- Text in master and layout art (text boxes, and text inside art shapes)
+  is not drawn on any surface yet; art shapes and pictures are.
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
@@ -944,6 +982,7 @@ Right-clicking empty slide space opens the slide context menu: **Paste**
 nothing selected), **Select All**, **New Slide** (inserts after the current
 slide), **Duplicate Slide**, **Delete Slide** (disabled on a one-slide deck),
 **Layout ▸** (reusing Slide > Layout), **Reset Slide**, **Hide Slide**,
+**Format Background…** (reusing Design > Format Background…),
 **Grid and Guides ▸** (reusing View > Grid and Guides), and **Present from
 This Slide** (**Shift+F5**). Choosing a command clears any object selection first,
 and every deck-changing command runs in one undo step from either local input
