@@ -237,6 +237,9 @@ status_keep_focus :: proc(user_data: rawptr, hit: sdlhost.Hover_Event) -> bool {
 		if find_keep_focus_target(w, hit.target_id) {
 			return true
 		}
+		if ribbon_keeps_text_focus(w, hit.target_id) {
+			return true
+		}
 		return hit.target_id == w.status_id || hit.target_id == w.save_status_id ||
 		       hit.target_id == w.zoom.status_id ||
 		       hit.target_id == w.zoom.vtrack_id || hit.target_id == w.zoom.vthumb_id ||

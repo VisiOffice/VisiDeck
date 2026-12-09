@@ -1,0 +1,5 @@
+# Run at 360 px: Home's last groups are hidden, and More lists them.
+# Run with VISIDECK_TOOLBAR_SETTINGS naming a file that says "ribbon": drivers cannot switch the layout.
+test "the More list"
+  tap "ribbon.more"
+  expect shown "ribbon.list"

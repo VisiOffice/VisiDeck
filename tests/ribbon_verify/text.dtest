@@ -1,0 +1,6 @@
+# dagda verify checks the frame this ends on: the ribbon's text tab.
+# Run with VISIDECK_TOOLBAR_SETTINGS naming a file that says "ribbon": drivers cannot switch the layout.
+test "the text tab"
+  type "canvas.headline" " "
+  tap "ribbon.tab.text"
+  expect shown "ribbon.tab.text"

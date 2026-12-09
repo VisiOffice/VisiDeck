@@ -199,21 +199,26 @@ test_a_collapsed_group_lists_its_commands :: proc(t: ^testing.T) {
 	w := &f.window
 	w.layout = .Ribbon
 	_ = window_action(w, w.ribbon.tab_ids[.View], .Activate)
-	frame, ok := ribbon_test_frame(t, w, 160)
-	if ok { dagda.frame_destroy(&frame) }
 	show := -1
 	for g, i in ribbon_groups(.View) {
 		if g.name == "Show" { show = i }
 	}
 	testing.expect(t, show >= 0)
 	if show < 0 { return }
+	// The widest window in which Show is collapsed but not yet hidden.
+	width := f32(1200)
+	for ; width >= 100; width -= 10 {
+		frame, ok := ribbon_test_frame(t, w, width)
+		if ok { dagda.frame_destroy(&frame) }
+		if w.ribbon_body.levels[show] >= .Collapsed { break }
+	}
 	testing.expect_value(t, w.ribbon_body.levels[show], Ribbon_Level.Collapsed)
 	group := w.ribbon_body.ids.group_buttons[show]
 	testing.expect_value(t, ribbon_test_a11y_name(w, group), "Show")
 
 	testing.expect(t, window_action(w, group, .Activate))
 	testing.expect(t, ribbon_popover_open(w))
-	frame, ok = ribbon_test_frame(t, w, 160)
+	frame, ok := ribbon_test_frame(t, w, width)
 	if !ok { return }
 	defer dagda.frame_destroy(&frame)
 	testing.expect_value(t, w.ribbon_body.popover_count, 3)
@@ -288,7 +293,7 @@ test_buttons_after_a_collapsed_group_keep_their_widths :: proc(t: ^testing.T) {
 			level := w.ribbon_body.levels[gi]
 			for e in g.entries {
 				defer slot += 1
-				if level == .Collapsed { continue }
+				if level >= .Collapsed { continue }
 				if _, is_dropdown := ribbon_dropdown(e.command); is_dropdown { continue }
 				el, found := ribbon_test_find(frame, w.ribbon_body.ids.buttons[e.command])
 				testing.expectf(t, found, "%v at %v is missing", e.command, width)
