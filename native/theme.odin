@@ -13,9 +13,36 @@ theme_label :: proc(theme: deck.Theme) -> string {
 	return names[theme]
 }
 
-slide_background :: proc(w: ^Window, id: dagda.Object_Id, role: string, bounds: dagda.Rect) -> dagda.Canvas_Element {
-	w.shapes.graphics[deck.MAX_SLIDE_SHAPES] = {id = id, fill = deck.palette(w.doc.theme).background}
-	return {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}
+// slide_background writes the editor's slide: its sheet in the resolved
+// background colour and, when the master, layout or slide put a picture or
+// art behind the content, that backdrop with a clear surface over it
+// holding the slide's own ID and role, so a click on the backdrop still
+// lands on the slide.
+slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: string, bounds: dagda.Rect, out: []dagda.Canvas_Element) -> int {
+	fill := backdrop_color(w.doc, s)
+	if s == nil || !deck.slide_has_backdrop(w.doc, s) {
+		w.shapes.graphics[deck.MAX_SLIDE_SHAPES] = {id = id, fill = fill}
+		out[0] = {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}
+		return 1
+	}
+	graphics, images, base := backdrop_slot(w, 0)
+	sheet := backdrop_sheet_id(base)
+	w.shapes.graphics[deck.MAX_SLIDE_SHAPES] = {id = sheet, fill = fill}
+	out[0] = {info = {id = sheet, role = ROLE_SLIDE_SHEET}, kind = .Rectangle, bounds = bounds}
+	n, corrupt := backdrop_elements(w.doc, s, bounds, {
+		graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
+		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
+	}, out[1:len(out) - 1])
+	if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
+	out[1 + n] = {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}
+	return n + 2
+}
+
+// slide_field_background is what the title and body fields are filled
+// with in the editor: the slide's colour, or clear over a backdrop.
+slide_field_background :: proc(w: ^Window, s: ^deck.Slide) -> dagda.Color {
+	if s != nil && deck.slide_has_backdrop(w.doc, s) { return {} }
+	return backdrop_color(w.doc, s)
 }
 
 
@@ -23,7 +50,7 @@ slide_background :: proc(w: ^Window, id: dagda.Object_Id, role: string, bounds: 
 theme_editor_fields :: proc(w: ^Window, headline, body, notes: dagda.Object_Id) {
 	p := deck.palette(w.doc.theme)
 	as_sdl :: proc(c: dagda.Color) -> sdl.Color { return {c.r, c.g, c.b, c.a} }
-	bg := as_sdl(p.background)
+	bg := as_sdl(slide_field_background(w, deck.slide_by_id(w.doc, w.selected)))
 	no_border := sdl.Color{0, 0, 0, 0}
 	w.field_colors = {
 		0 = {id = headline, text = as_sdl(p.title), background = bg, border = no_border},

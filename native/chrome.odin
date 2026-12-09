@@ -646,8 +646,7 @@ chrome_placeholder_overlays :: proc(
 	out: []dagda.Canvas_Element,
 ) -> (n: int) {
 	c := &w.chrome
-	p := deck.palette(w.doc.theme)
-	slide_bg := p.background
+	slide_bg := backdrop_color(w.doc, s)
 	slide_dark := int(slide_bg.r) + int(slide_bg.g) + int(slide_bg.b) < 380
 	// Pick frame tokens matching the slide surface's own lightness (a light slide
 	// inside a dark window still needs light-surface border tokens and vice versa).

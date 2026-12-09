@@ -61,7 +61,7 @@ Command :: enum {
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol,
-	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font,
+	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
@@ -93,7 +93,7 @@ MENU_TITLES :: [Menu]string {
 COMMAND_MENU :: [Command]Menu {
 	.Align_Left_Edge = .Arrange, .Align_Right_Edge = .Arrange, .Align_Top = .Arrange, .Align_Bottom = .Arrange, .Distribute_Horizontal = .Arrange, .Distribute_Vertical = .Arrange, .Lock = .Arrange,
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
-	.Default_Font=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
+	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
 	.Slide_Sorter = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
@@ -145,7 +145,7 @@ TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Format_Painter, .Add_Slide, .Prese
 COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical", .Lock = "arrange.lock",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
-	.Default_Font="design.default_font",.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
+	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter",
@@ -319,6 +319,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Layout: return &w.slide_layout.open_id
 	case .Reset: return &w.slide_layout.reset_id
 	case .Hide_Slide: return &w.slide_layout.hide_id
+	case .Format_Background: return &w.format_bg.command
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -445,6 +446,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Lock:
 		return lock_available_for(w, lock_targets(w, PERSON))
 	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
+	case .Format_Background: return format_background_available(w) && !w.sorter.active
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
@@ -607,6 +609,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Layout: return "Layout"
 	case .Reset: return "Reset Slide"
 	case .Hide_Slide: return HIDE_SLIDE_LABEL
+	case .Format_Background: return FORMAT_BACKGROUND_LABEL
 	case .Rectangle: return "Rectangle"
 	case .Ellipse: return "Ellipse"
 	case .Line: return "Line"
@@ -757,6 +760,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return deck.reset_slide(w.doc, w.selected, action_actor(origin)).changed
 	case .Hide_Slide:
 		return slide_toggle_hidden(w, w.selected, action_actor(origin))
+	case .Format_Background:
+		return format_background_open(w)
 	case .New:
 		return file_request_new(w)
 	case .Open:

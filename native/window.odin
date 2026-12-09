@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -277,6 +277,7 @@ Window :: struct {
 	help:   Help_State,
 	symbol: Symbol_State,
 	png_export: PNG_Export_State,
+	format_bg: Format_Background_State,
 	find:   Find_State,
 	guides: Guides_View,
 	theme_ids: [deck.Theme]dagda.Object_Id,
@@ -298,6 +299,9 @@ Window :: struct {
 	fields:     [deck.MAX_SLIDES]Field,
 	// The slide sheet and the status line.
 	slide_id:   dagda.Object_Id,
+	// The first of the backdrops' view IDs (see backdrop_namespace).
+	backdrop_base: dagda.Object_Id,
+	backdrop_drawn: [BACKDROP_CANVAS_SLOTS]bool,
 	status_id:  dagda.Object_Id,
 	status_notes_id: dagda.Object_Id,
 	notes_placeholder_id: dagda.Object_Id,
@@ -332,7 +336,7 @@ Window :: struct {
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+10]dagda.Tooltip,
-	notes_toggle: [14]dagda.Toggle_Button,
+	notes_toggle: [17]dagda.Toggle_Button,
 	field_colors: [6+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -425,7 +429,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4)
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4)
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -504,6 +508,12 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &id
 		n += 1
 	}
+	for &id in w.format_bg.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	ids[n] = &w.format_bg.command
+	n += 1
 	for &id in w.find.storage.view_ids {
 		ids[n] = &id
 		n += 1
@@ -618,6 +628,7 @@ sync_view_ids :: proc(w: ^Window) {
 	}
 	object_menus_sync_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
+	backdrop_namespace(w, &used)
 	thumbnail_namespace(w, used)
 	shape_text_namespace(w, used)
 	// Row IDs exist only while the pane is open, so the mask is checked
@@ -1244,6 +1255,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
 	}
 	w.thumbs.graphics_used = 0
+	backdrop_frame_reset(w)
 	for &z in w.shapes.zones { z = {} }
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
@@ -1295,9 +1307,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	slide_start := n
 	n += chrome_slide_border_element(w, slide_bounds, w.elements[n:])
-	w.elements[n] = slide_background(w, w.slide_id, ROLE_SLIDE, slide_bounds)
-	n += 1
-	p_bg := deck.palette(w.doc.theme).background
+	n += slide_background(w, s, w.slide_id, ROLE_SLIDE, slide_bounds, w.elements[n:])
+	p_bg := backdrop_color(w.doc, s)
 	ph_col := (int(p_bg.r) + int(p_bg.g) + int(p_bg.b) < 380) ? sdl.Color{136, 146, 164, 255} : sdl.Color{148, 156, 170, 255}
 	w.placeholders = {0 = {id = headline, text = "Click to add title", color = ph_col}, 1 = {id = body.object.id, text = "Click to add text", color = ph_col}}
 	if w.symbol.open {

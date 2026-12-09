@@ -77,7 +77,10 @@ SHOW_ACTION_COUNT :: 14
 
 // Slots for one slide drawn by present_slide_elements (box_style_start 2).
 SHOW_SLIDE_STYLES :: 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
-SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
+SHOW_SLIDE_ELEMENTS :: 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + BACKDROP_SLOTS
+// One graphic per shape, the sheet, and a run for the backdrop; images
+// share the indices.
+SHOW_SLIDE_GRAPHICS :: deck.MAX_SLIDE_SHAPES + 1 + BACKDROP_IDS
 
 // The show windows reuse the editor's view IDs (w.present's sheet, title,
 // body, position, controls and presenter_ids) and its text box and shape
@@ -98,8 +101,8 @@ Audience_Window_State :: struct {
 	picture_views:    Picture_Views,
 	actions:          [SHOW_ACTION_COUNT]dagda.Named_Action,
 	elements:         [SHOW_SLIDE_ELEMENTS + PRESENT_ELEMENT_COUNT]dagda.Canvas_Element,
-	graphics:         [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic,
-	images:           [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
+	graphics:         [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
+	images:           [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
 	label_styles:     [SHOW_SLIDE_STYLES]dagda.Label_Style_Entry,
 	styled:           [SHOW_SLIDE_STYLES]dagda.Styled_Text_Entry,
 	families:         [SHOW_SLIDE_STYLES]sdlhost.Text_Family_Entry,
@@ -127,8 +130,8 @@ Presenter_Window_State :: struct {
 	picture_views:     Picture_Views,
 	actions:           [SHOW_ACTION_COUNT]dagda.Named_Action,
 	elements:          [2 * SHOW_SLIDE_ELEMENTS + 48]dagda.Canvas_Element,
-	graphics:          [2 * (deck.MAX_SLIDE_SHAPES + 1) + 32]sdlhost.Graphic,
-	images:            [2 * (deck.MAX_SLIDE_SHAPES + 1) + 32]sdlhost.Image_Source,
+	graphics:          [2 * SHOW_SLIDE_GRAPHICS + 32]sdlhost.Graphic,
+	images:            [2 * SHOW_SLIDE_GRAPHICS + 32]sdlhost.Image_Source,
 	label_styles:      [2 * SHOW_SLIDE_STYLES + 32]dagda.Label_Style_Entry,
 	button_styles:     [16]dagda.Button_Style_Entry,
 	styled:            [2 * SHOW_SLIDE_STYLES + 8]dagda.Styled_Text_Entry,
@@ -321,6 +324,12 @@ show_audience_canvas :: proc(
 		span_storage    = span_storage,
 		bullets         = bullets,
 		picture_views   = picture_views,
+	}
+	// The audience's run follows the sheet's graphic, as in a Presenter slide.
+	if len(graphics) >= SHOW_SLIDE_GRAPHICS && len(images) >= SHOW_SLIDE_GRAPHICS {
+		target.backdrop_graphics = graphics[deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS]
+		target.backdrop_images = images[deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS]
+		target.backdrop_base = w.backdrop_base
 	}
 	return build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, position_buf, show_controls)
 }

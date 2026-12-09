@@ -266,7 +266,7 @@ guides_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.Canvas_Eleme
 	slide_w, slide_h := f64(deck.guide_extent(w.doc, .Vertical)), f64(deck.guide_extent(w.doc, .Horizontal))
 
 	if gv.show_grid {
-		bg := deck.palette(w.doc.theme).background
+		bg := backdrop_color(w.doc, deck.slide_by_id(w.doc, w.selected))
 		dark := int(bg.r) + int(bg.g) + int(bg.b) < 380
 		color := dark ? dagda.Color{255, 255, 255, 56} : dagda.Color{0, 0, 0, 44}
 		spacing := f64(deck.grid_spacing_of(w.doc))

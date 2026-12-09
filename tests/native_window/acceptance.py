@@ -247,6 +247,7 @@ TOGGLE_TOOLBAR_ROLE = "view.toggle_toolbar"
 COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain", "find", "replace")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
+    "design.format_background": "Design",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
@@ -9115,7 +9116,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
     SLIDE_MENU_ROLES = {
         "canvas.paste", "canvas.select_all",
         "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-        "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
+        "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.format_background", "canvas.grid_guides_menu", "canvas.present",
     }
 
     def visible_slide_items() -> list[dict]:
@@ -9157,12 +9158,12 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert [e["role"] for e in items] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.format_background", "canvas.grid_guides_menu", "canvas.present",
         ], [e["role"] for e in items]
         assert [e["text"] for e in items] == [
             "Paste", "Select All",
             "New Slide", "Duplicate Slide", "Delete Slide",
-            "Layout", "Reset Slide", "Hide Slide", "Grid and Guides", "Present from This Slide",
+            "Layout", "Reset Slide", "Hide Slide", "Format Background…", "Grid and Guides", "Present from This Slide",
         ], [e["text"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["canvas.paste"]["kind"] == "label"  # clipboard empty
@@ -9268,7 +9269,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
         assert [e["role"] for e in visible_slide_items()] == [
             "canvas.paste", "canvas.select_all",
             "canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
+            "canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.format_background", "canvas.grid_guides_menu", "canvas.present",
         ]
         w.key("escape")
         w.settle()

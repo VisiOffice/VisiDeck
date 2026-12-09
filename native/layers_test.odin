@@ -741,12 +741,12 @@ test_slide_context_menu_items_enabled_states_and_shortcuts :: proc(t: ^testing.T
 	want_roles := [?]string{
 		"canvas.paste", "canvas.select_all",
 		"canvas.new_slide", "canvas.duplicate_slide", "canvas.delete_slide",
-		"canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.grid_guides_menu", "canvas.present",
+		"canvas.layout_menu", "canvas.reset_slide", "canvas.hide_slide", "canvas.format_background", "canvas.grid_guides_menu", "canvas.present",
 	}
 	want_labels := [?]string{
 		"Paste", "Select All",
 		"New Slide", "Duplicate Slide", "Delete Slide",
-		"Layout", "Reset Slide", "Hide Slide", "Grid and Guides", "Present from This Slide",
+		"Layout", "Reset Slide", "Hide Slide", "Format Background…", "Grid and Guides", "Present from This Slide",
 	}
 	testing.expect_value(t, len(sm.items), len(want_roles))
 	for role, i in want_roles {

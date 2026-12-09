@@ -145,9 +145,10 @@ png_preset_label :: proc(
 @(private = "file")
 PNG_Render_Context :: struct {
 	target:        Present_Slide_Target,
-	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4]dagda.Canvas_Element,
-	graphics:      [deck.MAX_SLIDE_SHAPES + 1]sdlhost.Graphic,
-	images:        [deck.MAX_SLIDE_SHAPES]sdlhost.Image_Source,
+	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS]dagda.Canvas_Element,
+	// The slide's shapes and sheet, then its backdrop's run.
+	graphics:      [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
+	images:        [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
 	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Label_Style_Entry,
 	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Styled_Text_Entry,
 	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]dagda.Text_Family_Entry,
@@ -186,6 +187,24 @@ png_pick_text_mask :: proc(s: ^deck.Slide, bg: dagda.Object_Id) -> dagda.Object_
 		}
 		if free { return mask }
 		mask += 0x9e37_79b9_7f4a_7c15
+	}
+}
+
+// A run of BACKDROP_IDS view IDs clear of the slide's own and its text's.
+@(private = "file")
+png_pick_backdrop_base :: proc(s: ^deck.Slide, bg_id, text_mask: dagda.Object_Id) -> dagda.Object_Id {
+	inside :: proc(id, base: dagda.Object_Id) -> bool { return id >= base && id - base < BACKDROP_IDS }
+	base := dagda.Object_Id(0x5bd1_e995_0000_0000)
+	for {
+		clash := inside(bg_id, base) || inside(deck.title_field(s).info.id, base) || inside(deck.body_field(s).info.id, base)
+		for sh in s.shapes {
+			if inside(sh.id, base) || inside(sh.id ~ text_mask, base) { clash = true }
+		}
+		for &box in s.boxes {
+			if box.live && inside(box.field.info.id, base) { clash = true }
+		}
+		if !clash { return base }
+		base += 0x9e37_79b9_7f4a_7c15
 	}
 }
 
@@ -258,6 +277,22 @@ export_slide_png_bytes :: proc(
 			return nil, .Invalid_Picture
 		}
 	}
+	if bg := deck.resolve_background(doc, s); bg.kind == .Picture {
+		pic := deck.picture_by_hash(doc, bg.image)
+		if pic == nil || !deck.verify_picture(pic) {
+			return nil, .Invalid_Picture
+		}
+	}
+	art := deck.resolve_art(doc, s)
+	for objects in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
+		for obj in objects {
+			if obj.kind != .Shape || obj.shape.kind != .Picture { continue }
+			pic := deck.picture_by_hash(doc, obj.shape.image)
+			if pic == nil || !deck.verify_picture(pic) {
+				return nil, .Invalid_Picture
+			}
+		}
+	}
 
 	ctx, ctx_err := new(PNG_Render_Context)
 	if ctx_err != nil {
@@ -288,7 +323,10 @@ export_slide_png_bytes :: proc(
 		span_storage    = ctx.spans[:],
 		bullets         = &ctx.bullets,
 		picture_views   = &ctx.picture_views,
+		backdrop_graphics = ctx.graphics[deck.MAX_SLIDE_SHAPES + 1:],
+		backdrop_images   = ctx.images[deck.MAX_SLIDE_SHAPES + 1:],
 	}
+	ctx.target.backdrop_base = png_pick_backdrop_base(s, bg_id, ctx.target.text_mask)
 
 	tables := sdlhost.Render_Png_Tables{
 		graphics      = ctx.graphics[:],

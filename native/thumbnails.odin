@@ -11,7 +11,7 @@ THUMB_STYLES_START :: 3 // Present labels and the speaker-notes hint precede the
 THUMB_PARTS :: 8 // outer card border, number, sheet, two text labels, the hidden veil and strike, and the hit surface
 THUMB_GRAPHICS :: OUTLINE_PAGE_SIZE * (deck.MAX_SLIDE_SHAPES + 1)
 THUMB_GRAPHIC_START :: deck.MAX_SLIDE_SHAPES + 1
-CHROME_GRAPHICS_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
+CHROME_GRAPHICS_START :: BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS
 CHROME_LABELS_START :: LAYER_STYLES
 
 // The host borrows stable slices. One allocation covers the largest visible
@@ -38,7 +38,7 @@ Canvas_Storage :: struct {
 	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Canvas_Element,
 	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
-	images:        [THUMB_GRAPHIC_START + THUMB_GRAPHICS]sdlhost.Image_Source,
+	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS]sdlhost.Image_Source,
 	zones:         [5 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
 }
 
@@ -160,9 +160,19 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 
 	bg := dagda.Object_Id(s.id) ~ mask
 	out[n] = {info = {id = bg, role = "thumbnail.background"}, kind = .Rectangle, bounds = sheet}
-	w.shapes.graphics[THUMB_GRAPHIC_START + w.thumbs.graphics_used] = {id = bg, fill = colors.background}
+	w.shapes.graphics[THUMB_GRAPHIC_START + w.thumbs.graphics_used] = {id = bg, fill = backdrop_color(w.doc, s)}
 	w.thumbs.graphics_used += 1
 	n += 1
+	if deck.slide_has_backdrop(w.doc, s) {
+		graphics, images, base := backdrop_slot(w, 1 + slot)
+		// The editor's own slide is decoded already; others decode on the worker.
+		drawn, _ := backdrop_elements(w.doc, s, sheet, {
+			graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
+			thumbnail = s.id != w.selected || w.sorter.active, clip = true,
+			picture_role = "thumbnail.background_picture", art_role = "thumbnail.background_art",
+		}, out[n:])
+		n += drawn
+	}
 
 	layers_start := n
 	for field, i in ([2]^deck.Field{deck.title_field(s), deck.body_field(s)}) {

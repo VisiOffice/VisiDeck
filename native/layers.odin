@@ -196,7 +196,7 @@ OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
 OBJECT_TOP_CAP :: 13
 OBJECT_CONTROLS_MAX :: 14
-SLIDE_MENU_ITEMS :: 10
+SLIDE_MENU_ITEMS :: 11
 TEXT_SUBMENU_COUNT :: 3 // Font, Size, Text Color
 TEXT_TOP_CAP :: 14
 TEXT_FONT_CHOICES :: OPTION_CAP
@@ -247,6 +247,7 @@ Slide_Menu_Action :: enum {
 	Layout_Menu,
 	Reset_Slide,
 	Hide_Slide,
+	Format_Background,
 	Grid_Guides_Menu,
 	Present,
 }
@@ -388,6 +389,7 @@ slide_menu_available :: proc(w: ^Window, op: Slide_Menu_Action) -> bool {
 	case .Layout_Menu:     return command_available(w, .Layout)
 	case .Reset_Slide:     return command_available(w, .Reset)
 	case .Hide_Slide:      return command_available(w, .Hide_Slide)
+	case .Format_Background: return command_available(w, .Format_Background)
 	case .Grid_Guides_Menu: return command_available(w, .Grid_Guides)
 	case .Present:         return command_available(w, .Present)
 	}
@@ -408,6 +410,7 @@ slide_menu_sync :: proc(w: ^Window) {
 	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Reset_Slide)], "canvas.reset_slide", "Reset Slide", slide_menu_available(w, .Reset_Slide))
 	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Hide_Slide)], "canvas.hide_slide", HIDE_SLIDE_LABEL, slide_menu_available(w, .Hide_Slide))
 	w.menus.checks[HIDE_CHECK + 1] = {id = objs.slide_items[int(Slide_Menu_Action.Hide_Slide)].info.id, checked = slide_is_hidden(w, w.selected)}
+	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Format_Background)], "canvas.format_background", FORMAT_BACKGROUND_LABEL, slide_menu_available(w, .Format_Background))
 	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Grid_Guides_Menu)], "canvas.grid_guides_menu", "Grid and Guides", slide_menu_available(w, .Grid_Guides_Menu))
 	object_menu_set_item(&objs.slide_items[int(Slide_Menu_Action.Present)], "canvas.present", "Present from This Slide", slide_menu_available(w, .Present))
 	objs.submenus[1] = {
@@ -451,6 +454,9 @@ slide_menu_run :: proc(w: ^Window, op: Slide_Menu_Action, origin: sdlhost.Action
 	case .Hide_Slide:
 		select_frame(w, 0, true)
 		return command_run(w, .Hide_Slide, origin)
+	case .Format_Background:
+		select_frame(w, 0, true)
+		return command_run(w, .Format_Background, origin)
 	case .Present:
 		select_frame(w, 0, true)
 		return command_run(w, .Present, origin)

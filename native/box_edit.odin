@@ -393,6 +393,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		case .Recovery: return recovery_action(w, file_id(w, FILE_ID_PROMPT_CANCEL))
 		case .None:
 			if w.png_export.open { return png_export_key(w, key, mods) }
+			if w.format_bg.open { return format_background_key(w, key, mods) }
 			return help_key(w, key, mods)
 		}
 	}

@@ -97,7 +97,7 @@ chooser_suggestion :: proc(mode: Chooser_Mode, current: string) -> string {
 		if current != "" {
 			return strings.concatenate({stem, ".png"}, context.temp_allocator)
 		}
-	case .Picture, .Change_Picture, .Save_Picture: return ""
+	case .Picture, .Change_Picture, .Save_Picture, .Background_Picture: return ""
 	case .Open, .None:
 	}
 	return current
@@ -139,7 +139,7 @@ choose_with_dialog :: proc(w: ^Window, current: string) -> bool {
 	}
 	parent := sdl.GetKeyboardFocus()
 	switch w.choosing {
-	case .Picture, .Change_Picture:
+	case .Picture, .Change_Picture, .Background_Picture:
 		sdl.ShowOpenFileDialog(save_as_dialog_answered, nil, parent, raw_data(PICTURE_FILTERS[:]), len(PICTURE_FILTERS), nil, false)
 	case .Save_Picture:
 		ext := shape_picture_extension(w, w.shapes.picture_target)
@@ -207,6 +207,10 @@ window_file_chosen :: proc(w: ^Window, path: string, chosen, failed: bool) {
 		w.choosing = .None
 		if failed { file_set_message(w, "Could not show the picture chooser.") }
 		else if chosen { shape_change_picture_chosen(w, path) }
+	case .Background_Picture:
+		w.choosing = .None
+		if failed { file_set_message(w, "Could not show the picture chooser.") }
+		else if chosen { format_background_picture_chosen(w, path) }
 	case .Save_Picture:
 		w.choosing = .None
 		if failed { file_set_message(w, "Could not show the file chooser.") }

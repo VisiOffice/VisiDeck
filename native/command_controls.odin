@@ -168,6 +168,7 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Delete_Slide)], action_name(.Delete))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Reset_Slide)], action_name(.Reset))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Hide_Slide)], action_name(.Hide_Slide))
+		bind_direct(k, slide_items[int(Slide_Menu_Action.Format_Background)], action_name(.Format_Background))
 		bind_direct(k, slide_items[int(Slide_Menu_Action.Present)], action_name(.Present))
 	}
 	if !w.sorter.active && w.menus.objects.text_body_count > 0 {
@@ -228,6 +229,7 @@ aux_perform :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
 		if c.action != inv.name || c.arg != inv.arg || (inv.source == .Control && c.id != inv.control) { continue }
 		if changed, handled := help_action(w,c.id); handled { return changed }
 		if changed, handled := png_export_action(w, c.id); handled { return changed }
+		if changed, handled := format_background_action(w, c.id); handled { return changed }
 		if changed, handled := file_action(w,c.id); handled { return changed }
 		return window_action(w,c.id,.Activate)
 	}

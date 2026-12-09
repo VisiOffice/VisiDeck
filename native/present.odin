@@ -479,6 +479,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	w.present.blank, w.present.number = .None, 0
 	painter_cancel(w)
 	find_reset(w)
+	format_background_close(w)
 	w.presenting = true
 	w.keyboard.canvas_active = false
 	w.present.slide = slide
@@ -1055,6 +1056,12 @@ Present_Slide_Target :: struct {
 	// Set by present_slide_elements: one past the last label style and
 	// styled text slot it wrote.
 	styles_used:     int,
+	// BACKDROP_IDS graphic and image slots, and their first view ID, for
+	// the slide's picture background and master and layout art. Without
+	// them only the background colour is drawn.
+	backdrop_graphics: []sdlhost.Graphic,
+	backdrop_images:   []sdlhost.Image_Source,
+	backdrop_base:     dagda.Object_Id,
 }
 
 Present_Slide_Roles :: struct {
@@ -1111,9 +1118,18 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	pic_scale := target.picture_scale > 0 ? target.picture_scale : f32(1)
 
 	n := 0
-	target.graphics[deck.MAX_SLIDE_SHAPES] = {id = target.sheet_id, fill = colors.background}
+	target.graphics[deck.MAX_SLIDE_SHAPES] = {id = target.sheet_id, fill = backdrop_color(doc, s)}
 	target.elements[n] = {info = {id = target.sheet_id, role = slide_roles.sheet}, kind = .Rectangle, bounds = sheet}
 	n += 1
+	if deck.slide_has_backdrop(doc, s) {
+		drawn, bad := backdrop_elements(doc, s, sheet, {
+			graphics = target.backdrop_graphics, images = target.backdrop_images, base = target.backdrop_base,
+			views = target.picture_views, pic_scale = pic_scale, clip = clip,
+			picture_role = "present.background_picture", art_role = "present.background_art",
+		}, target.elements[n:])
+		n += drawn
+		corrupt_picture ||= bad
+	}
 
 	first_layer := n
 	roles := deck.SHAPE_ROLES
@@ -1401,6 +1417,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		bullets         = &w.present.bullets,
 		picture_views   = w.shapes.picture_views,
 	}
+	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
 	canvas := build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, w.present.position_buf[:], present_controls_visible(w))
 	if w.present.blank == .None {
 		w.present.label_styles[0] = w.label_styles[0]
@@ -1429,6 +1446,8 @@ Show_Canvas_Target :: struct {
 	text_mask:     dagda.Object_Id,
 	elem_used:     int,
 	gfx_used:      int,
+	// Slides drawn so far, each with its own run of backdrop view IDs.
+	slides_used:   int,
 	style_used:    int,
 	styled_used:   int,
 }
@@ -1451,12 +1470,12 @@ show_render_slide :: proc(
 	}
 	// The slots one slide can take: its layers (and each shape's text) as
 	// elements and styles, and one graphic per shape plus the sheet.
-	need_elements := 1 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
+	need_elements := SHOW_SLIDE_ELEMENTS
 	need_styles := 2 + deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES
-	need_graphics := deck.MAX_SLIDE_SHAPES + 1
+	need_graphics := SHOW_SLIDE_GRAPHICS
 	if t.elem_used + need_elements > len(t.elements) ||
 	   t.gfx_used + need_graphics > len(t.graphics) ||
-	   t.gfx_used + deck.MAX_SLIDE_SHAPES > len(t.images) ||
+	   t.gfx_used + need_graphics > len(t.images) ||
 	   t.style_used + need_styles > len(t.label_styles) ||
 	   t.styled_used + need_styles > len(t.styled) ||
 	   t.styled_used + need_styles > len(t.families) ||
@@ -1480,8 +1499,11 @@ show_render_slide :: proc(
 		picture_scale   = 1,
 		box_style_start = 2,
 		elements        = t.elements[t.elem_used:],
-		graphics        = t.graphics[t.gfx_used:t.gfx_used + need_graphics],
+		graphics        = t.graphics[t.gfx_used:t.gfx_used + deck.MAX_SLIDE_SHAPES + 1],
 		images          = t.images[t.gfx_used:t.gfx_used + deck.MAX_SLIDE_SHAPES],
+		backdrop_graphics = t.graphics[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
+		backdrop_images   = t.images[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
+		backdrop_base     = w.backdrop_base + dagda.Object_Id(t.slides_used * BACKDROP_IDS),
 		label_styles    = t.label_styles[t.style_used:],
 		styled_texts    = t.styled[t.styled_used:],
 		text_families   = t.families[t.styled_used:],
@@ -1498,6 +1520,7 @@ show_render_slide :: proc(
 	}
 	t.elem_used += n
 	t.gfx_used += need_graphics
+	t.slides_used += 1
 	t.style_used += target.styles_used
 	t.styled_used += target.styles_used
 }

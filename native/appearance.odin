@@ -21,7 +21,7 @@ Appearance_View :: struct {
 	panel:          Maybe(Appearance),
 	dropdowns:      [4]dagda.Dropdown,
 	options:        [4][OPTION_CAP]dagda.Dropdown_Option,
-	pickers:        [3]dagda.Color_Picker,
+	pickers:        [4]dagda.Color_Picker, // text, fill, outline; FB_PICKER
 	swatches:       [3][9]dagda.Color_Swatch,
 	value_text:     [32]u8,
 	pending_family: Maybe(string),
@@ -395,6 +395,7 @@ caret_character :: proc(w: ^Window, f: ^deck.Field, at: int) -> deck.Character {
 appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Color_Result {
 	w := (^Window)(data)
 	w.appearance.preview = {}
+	if result, handled := format_background_color(w, event); handled { return result }
 	if event.kind == .Cancel { return .Accepted }
 	color, ok := event.color.?
 	if !ok { return event.kind == .Preview ? .Accepted : .Refused }
@@ -402,7 +403,7 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 	if sdlhost.current_action_origin() == .Local {
 		w.keyboard.canvas_active = false
 	}
-	for picker, i in w.appearance.pickers {
+	for picker, i in w.appearance.pickers[:FB_PICKER] {
 		if picker.kind == .None || picker.disabled || picker.id != event.picker_id { continue }
 		if event.kind == .Preview {
 			id := w.box.selected
