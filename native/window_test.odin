@@ -65,7 +65,7 @@ offered :: proc(app: sdlhost.App) -> (titles: [deck.MAX_SLIDES]dagda.Object_Id, 
 		}
 		out: [2]dagda.Advertised_Edit
 		written, total := dagda.edits_for(app.edits.edits, edit.object_id, out[:])
-		if written != 2 || (total != 7 && total != 8) || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
+		if written != 2 || total < 7 || total > 10 || out[0].edit != bridge.EDIT_REPLACE_TEXT || out[1].argument != .Rect {
 			return {}, -1
 		}
 		titles[count] = edit.object_id

@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: RIBBON_ELEMENTS + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: RIBBON_ELEMENTS + deck.MAX_LAYERS + 4 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -726,6 +726,8 @@ window_sync :: proc(w: ^Window) {
 		j := 0
 		it := 0
 		for t in deck.next_free_text(w.doc, s, &it) {
+			// A hidden object has no field on the canvas to edit.
+			if deck.object_hidden(s, t.field.info.id) { continue }
 			w.editable[3+j], w.multiline[2+j] = t.field.info.id, t.field.info.id
 			j += 1
 			if t.placeholder != nil && deck.is_primary_body_kind(t.placeholder.kind) && tabs < len(w.tab_targets) {
@@ -737,6 +739,7 @@ window_sync :: proc(w: ^Window) {
 			view := shape_text_view_id(w, w.shape_text.editing)
 			w.editable[3+j], w.multiline[2+j] = view, view
 		}
+		if deck.object_hidden(s, deck.title_field(s).info.id) { w.editable[0] = 0 }
 	}
 	if w.symbol.open {
 		sid := symbol_id(w, SYMBOL_ID_SEARCH)
@@ -754,6 +757,7 @@ window_sync :: proc(w: ^Window) {
 		w.editable[len(w.editable) - 1] = body.object.id
 	}
 	header_footer_sync(w)
+	selection_pane_sync_rename(w)
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
 		w.box.ending_edit = 0
@@ -1436,11 +1440,11 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 			text   = title.text,
 			bounds = title_bounds,
 		}
-		chrome_add_a11y(w, {id = headline, role = .Text_Field, name = "Slide title"})
+		chrome_add_a11y(w, {id = headline, role = .Text_Field, name = object_a11y_name(w, s, title.object.id, "Slide title")})
 		n += 1
 	}
 	w.elements[n] = {info = body.object, kind = .Label, text = body.text, bounds = body_bounds}
-	chrome_add_a11y(w, {id = body.object.id, role = .Text_Field, name = "Slide body"})
+	chrome_add_a11y(w, {id = body.object.id, role = .Text_Field, name = object_a11y_name(w, s, body.object.id, "Slide body")})
 	n += 1
 	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
 	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
@@ -1484,6 +1488,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	}
 	if w.find.open && field == find_id(w, FIND_ID_QUERY) {
 		return find_set_query(w, new_text)
+	}
+	if w.selection_pane.renaming != 0 && field == w.selection_pane.rename_id {
+		return selection_pane_rename_draft(w, new_text)
 	}
 	if w.find.open && w.find.replace_mode && field == find_id(w, FIND_ID_REPLACE_INPUT) {
 		return find_set_replace(w, new_text)
@@ -1608,7 +1615,8 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 		on_sp := ev.has_target && (ev.target_id == sp.bg_id || ev.target_id == sp.title_id ||
 		         ev.target_id == sp.up_btn_id || ev.target_id == sp.down_btn_id ||
 		         ev.target_id == sp.close_btn_id || ev.target_id == sp.header_line_id ||
-		         ev.target_id == sp.empty_id || ev.target_id == sp.divider_id)
+		         ev.target_id == sp.empty_id || ev.target_id == sp.divider_id ||
+		         selection_pane_is_control_id(w, ev.target_id))
 		if !on_sp {
 			selection_pane_blur_host_focus(w)
 		}
@@ -1716,6 +1724,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		actions               = w.keyboard.actions[:],
 		on_action             = keyboard_action,
 		action_controls       = w.keyboard.controls[:],
+		tab_order             = w.selection_pane.storage != nil ? w.selection_pane.storage.tab_order[:] : nil,
 		key_contexts          = w.keyboard.contexts[:],
 		keymap                = DEFAULT_KEYMAP,
 		on_keymap_status      = keyboard_status,

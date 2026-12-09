@@ -140,8 +140,9 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 				w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 			}
 			w.field_colors[3+j] = {id = id, text = sdl.Color{look.color.r, look.color.g, look.color.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
-			// The host keeps the name past this frame, so it is a constant.
-			chrome_add_a11y(w, {id = id, role = .Text_Field, name = t.box != nil ? "Text box" : placeholder_a11y_name(t.placeholder.kind)})
+			// The object's own name when it has one; the host keeps the
+			// name past this frame, so it is a constant or window storage.
+			chrome_add_a11y(w, {id = id, role = .Text_Field, name = object_a11y_name(w, s, f.info.id, t.box != nil ? "Text box" : placeholder_a11y_name(t.placeholder.kind))})
 		}
 		j += 1
 	}
@@ -151,7 +152,8 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 	w.shape_text.emitted = 0
 	for i in 0..<deck.layer_count(s) {
 		id := deck.layer_id(s, i)
-		if !deck.layer_visible(s, id) { continue }
+		// A hidden object is not drawn, so a click on its place hits what is behind.
+		if !deck.layer_shown(s, id) { continue }
 		view_id := id
 		if id == deck.title_field(s).info.id { view_id = title } else if id == deck.body_field(s).info.id { view_id = body }
 		else if view == .Thumbnail { view_id = id~mask }
@@ -386,7 +388,7 @@ border_region :: proc(w: ^Window, doc_id: dagda.Object_Id, pt: dagda.Point) -> s
 slide_has_visible_objects :: proc(s: ^deck.Slide) -> bool {
 	if s == nil { return false }
 	for i in 0 ..< deck.layer_count(s) {
-		if deck.layer_visible(s, deck.layer_id(s, i)) { return true }
+		if deck.layer_shown(s, deck.layer_id(s, i)) { return true }
 	}
 	return false
 }
@@ -845,7 +847,7 @@ object_menu_kind :: proc(w: ^Window, id: dagda.Object_Id) -> Object_Menu_Kind {
 }
 
 object_text_focus_id :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id) -> dagda.Object_Id {
-	if s == nil || id == 0 || !deck.layer_visible(s, id) { return 0 }
+	if s == nil || id == 0 || !deck.layer_shown(s, id) { return 0 }
 	if id == deck.title_field(s).info.id { return headline_id(w, id) }
 	if id == deck.body_field(s).info.id { return id }
 	if deck.is_free_text(s, id) { return id }

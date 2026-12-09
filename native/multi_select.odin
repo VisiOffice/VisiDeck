@@ -66,7 +66,8 @@ select_objects :: proc(w: ^Window, area: Maybe(dagda.Rect)) {
 	select_frame(w, 0, true)
 	for i in 0..<deck.layer_count(s) {
 		id := deck.layer_id(s, i)
-		if !deck.layer_visible(s, id) { continue }
+		// Select All and the marquee skip hidden objects; the Selection Pane can still select them.
+		if !deck.layer_shown(s, id) { continue }
 		if r, limited := area.?; limited {
 			field, ok := box_snapshot(w, id)
 			if !ok { continue }

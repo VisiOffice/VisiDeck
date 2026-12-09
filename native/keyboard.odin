@@ -34,7 +34,7 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Go_To_Slide, Black, White, Digit, Jump, Swap_Presenter_View }
+Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Selection_Pane_Hide, Selection_Pane_Show_All, Selection_Pane_Hide_All, Selection_Pane_Rename, Selection_Pane_Rename_Keep, Selection_Pane_Rename_Cancel, Go_To_Slide, Black, White, Digit, Jump, Swap_Presenter_View }
 EXTRA_NAMES := [Extra_Action]string{
 	.Copy_Format           = "edit.copy_format",
 	.Paste_Format          = "edit.paste_format",
@@ -56,6 +56,12 @@ EXTRA_NAMES := [Extra_Action]string{
 	.Selection_Pane_Down   = "selection_pane.move_down",
 	.Selection_Pane_Toggle = "selection_pane.toggle_select",
 	.Selection_Pane_Range  = "selection_pane.range_select",
+	.Selection_Pane_Hide   = "selection_pane.toggle_hidden",
+	.Selection_Pane_Show_All = "selection_pane.show_all",
+	.Selection_Pane_Hide_All = "selection_pane.hide_all",
+	.Selection_Pane_Rename = "selection_pane.rename",
+	.Selection_Pane_Rename_Keep = "selection_pane.rename_keep",
+	.Selection_Pane_Rename_Cancel = "selection_pane.rename_cancel",
 	.Go_To_Slide           = "slide.go",
 	.Black                 = "present.black",
 	.White                 = "present.white",
@@ -84,6 +90,12 @@ EXTRA_LABELS := [Extra_Action]string{
 	.Selection_Pane_Down   = "Selection Pane: Move Down",
 	.Selection_Pane_Toggle = "Selection Pane: Toggle Selection",
 	.Selection_Pane_Range  = "Selection Pane: Extend Selection",
+	.Selection_Pane_Hide   = "Selection Pane: Hide or Show",
+	.Selection_Pane_Show_All = "Selection Pane: Show All",
+	.Selection_Pane_Hide_All = "Selection Pane: Hide All",
+	.Selection_Pane_Rename = "Selection Pane: Rename",
+	.Selection_Pane_Rename_Keep = "Selection Pane: Keep Name",
+	.Selection_Pane_Rename_Cancel = "Selection Pane: Cancel Rename",
 	.Go_To_Slide           = "Go to Slide",
 	.Black                 = "Black screen",
 	.White                 = "White screen",
@@ -291,7 +303,8 @@ keyboard_sync :: proc(w: ^Window) {
 		} else if op == .Go_To_Slide {
 			active = editor
 		} else if op == .Edit_Text {
-			active = editor && !w.sorter.active && object_can_edit_text(w, active_box(w))
+			// F2 on a focused Selection Pane row renames it.
+			active = editor && !w.sorter.active && (object_can_edit_text(w, active_box(w)) || selection_pane_rename_target(w) != 0)
 		} else if op == .Change_Picture {
 			active = editor && !w.sorter.active && object_can_change_picture(w, active_box(w))
 		} else if op == .Save_As_Picture {
@@ -315,6 +328,14 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor && selection_pane_can_reorder(w, +1)
 		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range {
 			active = editor && selection_pane_has_focus(w) && selection_pane_active_object(w) != 0
+		} else if op == .Selection_Pane_Hide {
+			active = editor && selection_pane_can_toggle_hidden(w)
+		} else if op == .Selection_Pane_Show_All || op == .Selection_Pane_Hide_All {
+			active = editor && selection_pane_can_set_all(w, op == .Selection_Pane_Hide_All)
+		} else if op == .Selection_Pane_Rename {
+			active = editor && selection_pane_rename_target(w) != 0
+		} else if op == .Selection_Pane_Rename_Keep || op == .Selection_Pane_Rename_Cancel {
+			active = editor && w.selection_pane.renaming != 0
 		} else if op < .Black {
 			active = editor && !w.sorter.active
 		} else if op == .Swap_Presenter_View {
@@ -360,7 +381,7 @@ keyboard_sync :: proc(w: ^Window) {
 	ci := 0
 	doc_ctx := w.find.open ? "find_doc" : "text"
 	for id in w.editable[:len(w.editable)-3] {
-		k.contexts[ci] = {id, doc_ctx}
+		k.contexts[ci] = {id, id != 0 && id == w.selection_pane.rename_id && w.selection_pane.renaming != 0 ? "selection_pane_rename" : doc_ctx}
 		ci += 1
 	}
 	// While Insert Symbol is open this slot holds its search field.
@@ -401,7 +422,7 @@ cycle_object :: proc(w: ^Window, step: int) -> bool {
 	for _ in 0..<count {
 		i = (i+step+count)%count
 		next := deck.layer_id(s,i)
-		if deck.layer_visible(s,next) {
+		if deck.layer_shown(s,next) {
 			select_frame(w, next)
 			w.thumbs.navigating = false
 			return true
@@ -419,19 +440,19 @@ next_text_field :: proc(w: ^Window) -> bool {
 	Target :: struct { doc_id, focus_id: dagda.Object_Id }
 	targets: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS]Target
 	count := 0
-	if deck.layer_visible(s, deck.title_field(s).info.id) {
+	if deck.layer_shown(s, deck.title_field(s).info.id) {
 		if h := headline_id(w, deck.title_field(s).info.id); h != 0 {
 			targets[count] = {deck.title_field(s).info.id, h}
 			count += 1
 		}
 	}
-	if deck.layer_visible(s, deck.body_field(s).info.id) {
+	if deck.layer_shown(s, deck.body_field(s).info.id) {
 		targets[count] = {deck.body_field(s).info.id, deck.body_field(s).info.id}
 		count += 1
 	}
 	it := 0
 	for t in deck.next_free_text(w.doc, s, &it) {
-		if deck.layer_visible(s, t.field.info.id) && count < len(targets) {
+		if deck.layer_shown(s, t.field.info.id) && count < len(targets) {
 			targets[count] = {t.field.info.id, t.field.info.id}
 			count += 1
 		}
@@ -538,11 +559,26 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return selection_pane_multi_select_key(w, false)
 		case .Selection_Pane_Range:
 			return selection_pane_multi_select_key(w, true)
+		case .Selection_Pane_Hide:
+			return selection_pane_toggle_hidden(w, action_actor(inv.origin))
+		case .Selection_Pane_Show_All, .Selection_Pane_Hide_All:
+			return selection_pane_set_all(w, op == .Selection_Pane_Hide_All, action_actor(inv.origin))
+		case .Selection_Pane_Rename:
+			// Renaming is typing into the row: a person's action.
+			if inv.origin == .Driver { return false }
+			return selection_pane_start_rename(w, selection_pane_rename_target(w))
+		case .Selection_Pane_Rename_Keep:
+			return selection_pane_finish_rename(w, true)
+		case .Selection_Pane_Rename_Cancel:
+			return selection_pane_finish_rename(w, false) || true
 		case .Next_Object, .Previous_Object:
 			return cycle_object(w, op == .Previous_Object ? -1 : 1)
 		case .Next_Placeholder:
 			return next_text_field(w)
 		case .Edit_Text:
+			if obj := selection_pane_rename_target(w); obj != 0 && inv.origin != .Driver {
+				return selection_pane_start_rename(w, obj)
+			}
 			return edit_text_object(w, active_box(w))
 		case .Change_Picture:
 			return change_picture_object(w, active_box(w), action_actor(inv.origin))
@@ -865,9 +901,18 @@ palette_sync_info :: proc(w: ^Window) {
 		} else if op == .Selection_Pane_Up || op == .Selection_Pane_Down {
 			cat = "Arrange"
 			reason = "Open Selection Pane and select a movable object"
-		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range {
+		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range || op == .Selection_Pane_Rename {
 			cat = "Object"
 			reason = "Focus a row in the Selection Pane"
+		} else if op == .Selection_Pane_Hide {
+			cat = "Object"
+			reason = "Open the Selection Pane and select an object"
+		} else if op == .Selection_Pane_Show_All || op == .Selection_Pane_Hide_All {
+			cat = "Object"
+			reason = "Open the Selection Pane on a slide with objects to change"
+		} else if op == .Selection_Pane_Rename_Keep || op == .Selection_Pane_Rename_Cancel {
+			cat = "Object"
+			reason = "Rename a row in the Selection Pane first"
 		} else if op == .Edit_Text {
 			reason = "Select a text box or placeholder first"
 		} else if op == .Change_Picture || op == .Save_As_Picture {

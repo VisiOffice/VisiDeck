@@ -1304,7 +1304,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	k := 0
 	for i in 0 ..< deck.layer_count(s) {
 		id := deck.layer_id(s, i)
-		if !deck.layer_visible(s, id) {
+		if !deck.layer_shown(s, id) {
 			continue
 		}
 		view_id := id

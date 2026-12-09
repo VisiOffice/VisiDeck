@@ -1,11 +1,15 @@
 // Selection pane in the editor: an optional collapsible, resizable right-hand
-// panel listing every visible object on the current slide in layer order (top
-// of list = front). Clicking selects on the canvas, Ctrl/Shift-click
+// panel listing every object on the current slide in layer order (top of
+// list = front). Clicking selects on the canvas, Ctrl/Shift-click
 // multi-selects, dragging or Move Up/Down / Alt+Up/Down reorders in one undo
 // step via deck.change_layer, and canvas/undo/collaborator changes stay in sync.
 //
-// Format stays v9: rename and hide/show are deferred to v10. Object naming is
-// centralized in object_display_name so v10 stored names plug in at one site.
+// Each row shows the object's stored name (format v10), else a default from
+// object_display_name. Double-click or F2 renames in place (Enter keeps,
+// Escape cancels); the row's Hide/Show button, Ctrl+Shift+H and Show All /
+// Hide All change visibility. Every rename and hide is one undo step. A
+// hidden object stays listed, dimmed, and can be selected here, but is not
+// drawn or hit on the canvas and is left out of Present and exports.
 package main
 
 import "core:fmt"
@@ -37,12 +41,24 @@ ROLE_SELECTION_PANE_EMPTY :: "selection_pane.empty"
 ROLE_SELECTION_PANE_INSERTION :: "selection_pane.insertion"
 ROLE_SELECTION_PANE_LIST :: "selection_pane.list"
 ROLE_SELECTION_PANE_SCROLL :: "selection_pane.scroll"
+ROLE_SELECTION_PANE_VISIBILITY :: "selection_pane.visibility"
+ROLE_SELECTION_PANE_SHOW_ALL :: "selection_pane.show_all"
+ROLE_SELECTION_PANE_HIDE_ALL :: "selection_pane.hide_all"
+ROLE_SELECTION_PANE_RENAME :: "selection_pane.rename_field"
+
+SELECTION_PANE_HIDE_LABEL :: "Hide"
+SELECTION_PANE_SHOW_LABEL :: "Show"
+// The rename field takes this slot, counted from the end, in w.editable and
+// w.field_colors (the Header & Footer dialog's two come right after it).
+SELECTION_PANE_RENAME_SLOT_FROM_END :: HF_FIELD_SLOTS_FROM_END + 1
+// Room for a stored name plus a default name's text preview.
+SELECTION_PANE_LABEL_BYTES :: deck.MAX_NAME_BYTES + 48
 
 ROLE_SELECT_MENU :: "edit.select"
 ROLE_SELECT_ALL :: "edit.select_all"
 ROLE_SELECT_OBJECTS :: "edit.select_objects"
 
-SELECTION_PANE_ID_COUNT :: 16
+SELECTION_PANE_ID_COUNT :: 19
 
 Editor_Region :: enum {
 	Canvas,
@@ -65,7 +81,17 @@ Selection_Pane_Drag :: struct {
 Selection_Pane_Storage :: struct {
 	row_objects: [deck.MAX_LAYERS]dagda.Object_Id,
 	row_ids:     [deck.MAX_LAYERS]dagda.Object_Id,
-	row_labels:  [deck.MAX_LAYERS][64]u8,
+	row_labels:  [deck.MAX_LAYERS][SELECTION_PANE_LABEL_BYTES]u8,
+	// Each row's Hide/Show button: its ID, accessible name and Tab exclusion.
+	eye_ids:     [deck.MAX_LAYERS]dagda.Object_Id,
+	eye_names:   [deck.MAX_LAYERS][SELECTION_PANE_LABEL_BYTES + 8]u8,
+	row_names:   [deck.MAX_LAYERS][SELECTION_PANE_LABEL_BYTES + 12]u8,
+	tab_order:   [deck.MAX_LAYERS]dagda.Tab_Index,
+	// Rows, their Hide/Show buttons and the rename field scroll together.
+	child_ids:   [2 * deck.MAX_LAYERS + 1]dagda.Object_Id,
+	// Accessible names of canvas objects. The host keeps a node's name past
+	// the frame, so it cannot borrow the deck's storage.
+	a11y_names:  [deck.MAX_LAYERS][SELECTION_PANE_LABEL_BYTES]u8,
 }
 
 Selection_Pane :: struct {
@@ -73,12 +99,20 @@ Selection_Pane :: struct {
 	cursor:           dagda.Object_Id,
 	anchor:           dagda.Object_Id,
 	mask:             dagda.Object_Id, // XOR namespace for stable row button IDs
+	eye_mask:         dagda.Object_Id, // XOR namespace for the rows' Hide/Show buttons
 	mask_valid:       bool,            // mask was checked against the live IDs while open
 	blur_id:          dagda.Object_Id, // one-frame blur when leaving pane to canvas/rail
 	host_focused_id:  dagda.Object_Id, // tracked via window_focus_change (safe inside builders)
 	skip_activate_id: dagda.Object_Id, // avoid double-handling after pointer release
 	drag:             Selection_Pane_Drag,
 	test_mods:        Maybe(sdlhost.Key_Mods), // optional modifier override for headless unit tests
+	// In-place rename: the object, and the typed draft committed on Enter.
+	renaming:         dagda.Object_Id,
+	rename_slide:     deck.Slide_Id,
+	rename_buf:       [deck.MAX_NAME_BYTES]u8,
+	rename_len:       int,
+	a11y_names_used:  int,
+	tab_used:         int,
 
 	// Allocated view IDs (assigned in sync_view_ids).
 	toggle_id:       dagda.Object_Id,
@@ -96,6 +130,9 @@ Selection_Pane :: struct {
 	insertion_id:    dagda.Object_Id,
 	list_scope_id:   dagda.Object_Id,
 	scroll_id:       dagda.Object_Id,
+	show_all_id:     dagda.Object_Id,
+	hide_all_id:     dagda.Object_Id,
+	rename_id:       dagda.Object_Id,
 
 	// Per-frame row state (backed by Canvas_Storage so Window stays compact).
 	storage:   ^Selection_Pane_Storage,
@@ -126,6 +163,9 @@ selection_pane_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int)
 	add(out, &n, &sp.insertion_id)
 	add(out, &n, &sp.list_scope_id)
 	add(out, &n, &sp.scroll_id)
+	add(out, &n, &sp.show_all_id)
+	add(out, &n, &sp.hide_all_id)
+	add(out, &n, &sp.rename_id)
 	return
 }
 
@@ -149,6 +189,23 @@ selection_pane_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool)
 		mask += 0x517c_c1b7_2722_0a95
 	}
 	w.selection_pane.mask = mask
+	// The Hide/Show buttons' mask must miss every live ID, every row button
+	// ID and every thumbnail ID.
+	eye := w.selection_pane.eye_mask
+	for {
+		if eye != 0 && eye != mask && eye != w.thumbs.mask {
+			free := true
+			for id in occupied {
+				if occupied[id ~ eye] || occupied[id ~ eye ~ mask] || occupied[id ~ eye ~ w.thumbs.mask] {
+					free = false
+					break
+				}
+			}
+			if free { break }
+		}
+		eye += 0x2545_f491_4f6c_dd1d
+	}
+	w.selection_pane.eye_mask = eye
 }
 
 // Extract a short, single-line preview of the first few words of a text box.
@@ -218,9 +275,12 @@ object_text_preview :: proc(text: string, buf: []u8) -> string {
 //
 // Shape and text-box ordinals follow storage order (s.shapes / s.boxes), which
 // does not change when layers are reordered, so names stay stable across drags.
-object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8) -> string {
+object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8, preview := true) -> string {
 	if s == nil || id == 0 {
 		return ""
+	}
+	if name := deck.object_name(s, id); name != "" {
+		return string(buf[:copy(buf, name)])
 	}
 	if id == deck.title_field(s).info.id {
 		return "Title"
@@ -235,9 +295,9 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8) -> s
 			.Picture = "Picture Placeholder", .Date = "Date", .Footer = "Footer", .Slide_Number = "Slide Number",
 		}
 		preview_buf: [24]u8
-		preview := object_text_preview(string(ph.field.text), preview_buf[:])
-		if len(preview) > 0 {
-			return fmt.bprintf(buf, "%s %d: %s", kind_names[ph.kind], ph.index, preview)
+		text := preview ? object_text_preview(string(ph.field.text), preview_buf[:]) : ""
+		if len(text) > 0 {
+			return fmt.bprintf(buf, "%s %d: %s", kind_names[ph.kind], ph.index, text)
 		}
 		return fmt.bprintf(buf, "%s %d", kind_names[ph.kind], ph.index)
 	}
@@ -247,9 +307,9 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8) -> s
 		box_ord += 1
 		if b.field.info.id == id {
 			preview_buf: [24]u8
-			preview := object_text_preview(string(b.field.text), preview_buf[:])
-			if len(preview) > 0 {
-				return fmt.bprintf(buf, "Text Box %d: %s", box_ord, preview)
+			text := preview ? object_text_preview(string(b.field.text), preview_buf[:]) : ""
+			if len(text) > 0 {
+				return fmt.bprintf(buf, "Text Box %d: %s", box_ord, text)
 			}
 			return fmt.bprintf(buf, "Text Box %d", box_ord)
 		}
@@ -322,9 +382,10 @@ selection_pane_is_control_id :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		return false
 	}
 	sp := &w.selection_pane
-	if id == sp.up_btn_id || id == sp.down_btn_id || id == sp.close_btn_id {
+	if id == sp.up_btn_id || id == sp.down_btn_id || id == sp.close_btn_id || id == sp.show_all_id || id == sp.hide_all_id {
 		return true
 	}
+	if _, is_eye := selection_pane_object_of_eye(w, id); is_eye { return true }
 	_, is_row := selection_pane_object_of_row(w, id)
 	return is_row
 }
@@ -589,10 +650,16 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	switch ev.phase {
 	case .Press:
 		sp.skip_activate_id = 0
+		// A press inside the rename field goes to the field, before this.
+		renamed := sp.renaming != 0 && selection_pane_finish_rename(w, true)
 		if !ev.has_target {
-			return false
+			return renamed
 		}
 		if obj, ok := selection_pane_object_of_row(w, ev.target_id); ok {
+			if sdlhost.current_pointer_clicks() >= 2 && ev.modifiers == {} {
+				d^ = {}
+				return selection_pane_start_rename(w, obj)
+			}
 			sp.cursor = obj
 			d^ = {
 				object   = obj,
@@ -604,7 +671,7 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			}
 			return true
 		}
-		return false
+		return renamed
 	case .Cancel:
 		if d.object == 0 { return false }
 		d^ = {}
@@ -674,6 +741,15 @@ selection_pane_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.A
 	if id == sp.down_btn_id {
 		return selection_pane_reorder_step(w, +1, action_actor(origin)), true
 	}
+	if id == sp.show_all_id || id == sp.hide_all_id {
+		return selection_pane_set_all(w, id == sp.hide_all_id, action_actor(origin)), true
+	}
+	if obj, ok := selection_pane_object_of_eye(w, id); ok {
+		s := deck.slide_by_id(w.doc, w.selected)
+		ids := [1]dagda.Object_Id{obj}
+		sp.cursor = obj
+		return selection_pane_set_hidden(w, ids[:], !deck.object_hidden(s, obj), action_actor(origin)), true
+	}
 	if obj, ok := selection_pane_object_of_row(w, id); ok {
 		if sp.skip_activate_id == id {
 			sp.skip_activate_id = 0
@@ -700,6 +776,9 @@ selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods)
 	vis: [deck.MAX_LAYERS]dagda.Object_Id
 	n := selection_pane_visible_objects(s, vis[:])
 
+	if key == .Escape && mods == {} && sp.renaming != 0 {
+		return selection_pane_finish_rename(w, false) || true
+	}
 	if key == .Escape && mods == {} {
 		selection_pane_blur_host_focus(w)
 		w.keyboard.canvas_active = true
@@ -891,6 +970,10 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	sp := &w.selection_pane
 	sp.row_count = 0
 	sp.list_rect = {}
+	if sp.storage != nil {
+		for &entry in sp.storage.tab_order[:sp.tab_used] { entry = {} }
+	}
+	sp.tab_used = 0
 	tip_base := len(TOOLBAR_COMMANDS) + len(Appearance) + 2 // +0 layout split button, +1 zoom readout
 	w.tooltips[tip_base + 0] = {}
 	w.tooltips[tip_base + 1] = {}
@@ -992,6 +1075,30 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	w.tooltips[tip_base + 1] = {id = sp.down_btn_id, text = "Move Down"}
 	w.tooltips[tip_base + 2] = {id = sp.close_btn_id, text = "Close Selection Pane"}
 
+	// Show All / Hide All, under the header.
+	bar_y := pane.y + header_h + 2
+	all_w := min(max(f32(48), math.ceil(chrome_measure_text(w, "Show All", px, true)) + 20), max(f32(40), (pane.width - 2 * pad - btn_gap) / 2))
+	for all, i in ([2]struct{id: dagda.Object_Id, role, label: string, hidden: bool}{
+		{sp.show_all_id, ROLE_SELECTION_PANE_SHOW_ALL, "Show All", false},
+		{sp.hide_all_id, ROLE_SELECTION_PANE_HIDE_ALL, "Hide All", true},
+	}) {
+		blurring := sp.blur_id != 0 && sp.blur_id == all.id
+		out[n] = {
+			info     = {id = all.id, role = all.role},
+			kind     = blurring ? .Label : .Button,
+			text     = all.label,
+			bounds   = {pane.x + pad + f32(i) * (all_w + btn_gap), bar_y, all_w, btn_h},
+			disabled = !blurring && !selection_pane_can_set_all(w, all.hidden),
+		}
+		if blurring {
+			chrome_add_label_style(w, all.id, chrome_disabled_label_style(w, px))
+		} else {
+			chrome_add_button_style(w, all.id, chrome_ghost_button_style(w, false, px))
+		}
+		n += 1
+	}
+	header_h += btn_h + 4
+
 	// Header bottom border.
 	chrome_add_graphic(w, {id = sp.header_line_id, fill = t.border})
 	out[n] = {info = {id = sp.header_line_id}, kind = .Rectangle, bounds = {pane.x, pane.y + header_h - 1, pane.width, 1}}
@@ -1016,6 +1123,11 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	if sp.anchor != 0 && selection_pane_row_index(st_rows.row_objects[:count], sp.anchor) < 0 {
 		sp.anchor = 0
 	}
+	// A rename ends without a change when its row goes (slide change, undo,
+	// a collaborator's delete).
+	if sp.renaming != 0 && (sp.rename_slide != w.selected || selection_pane_row_index(st_rows.row_objects[:count], sp.renaming) < 0 || dialog_open(w)) {
+		sp.renaming, sp.rename_slide, sp.rename_len = 0, 0, 0
+	}
 
 	if count == 0 {
 		out[n] = {
@@ -1034,8 +1146,11 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	sp.row_step = row_step
 	content_h := f32(count) * row_step
 	needs_vbar := content_h > list_rect.height
-	row_w := max(f32(32), list_rect.width - 2 * pad - (needs_vbar ? 14 : 0))
+	eye_w := max(f32(40), math.ceil(chrome_measure_text(w, SELECTION_PANE_SHOW_LABEL, px, true)) + 14)
+	full_w := max(f32(32), list_rect.width - 2 * pad - (needs_vbar ? 14 : 0))
+	row_w := max(f32(24), full_w - eye_w - 2)
 	text_max_w := max(f32(16), row_w - 20)
+	children := 0
 
 	editing_box := w.box.selected == 0 ? active_box(w) : 0
 	initial_row_id := dagda.Object_Id(0)
@@ -1046,7 +1161,12 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		st_rows.row_ids[i] = row_id
 
 		raw_name := object_display_name(s, obj_id, st_rows.row_labels[i][:])
-		fit_buf: [64]u8
+		hidden := deck.object_hidden(s, obj_id)
+		// Accessible names first: fitting may shorten the label in place.
+		eye_label := hidden ? SELECTION_PANE_SHOW_LABEL : SELECTION_PANE_HIDE_LABEL
+		eye_name := fmt.bprintf(st_rows.eye_names[i][:], "%s %s", eye_label, raw_name)
+		row_a11y := hidden ? fmt.bprintf(st_rows.row_names[i][:], "%s (hidden)", raw_name) : ""
+		fit_buf: [SELECTION_PANE_LABEL_BYTES]u8
 		shown_name := selection_pane_fit_text(w, raw_name, px, text_max_w, fit_buf[:])
 		if shown_name != raw_name {
 			copied := copy(st_rows.row_labels[i][:], shown_name)
@@ -1058,6 +1178,48 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			initial_row_id = row_id
 		}
 
+		// The Hide/Show button sits at the row's right edge, out of Tab order.
+		eye_id := obj_id ~ sp.eye_mask
+		st_rows.eye_ids[i] = eye_id
+		out[n] = {
+			info   = {id = eye_id, role = ROLE_SELECTION_PANE_VISIBILITY},
+			kind   = .Button,
+			text   = eye_label,
+			bounds = {pad + row_w + 2, f32(i) * row_step, eye_w, row_h},
+		}
+		eye_style := chrome_ghost_button_style(w, false, px)
+		eye_style.corner_radius = 4
+		if hidden { eye_style.text = t.accent }
+		chrome_add_button_style(w, eye_id, eye_style)
+		chrome_add_a11y(w, {id = eye_id, role = .Button, name = eye_name})
+		st_rows.tab_order[sp.tab_used] = {id = eye_id, index = -1}
+		sp.tab_used += 1
+		st_rows.child_ids[children] = eye_id
+		children += 1
+		n += 1
+
+		if sp.renaming == obj_id {
+			// The row becomes a text field holding the draft name.
+			out[n] = {
+				info   = {id = sp.rename_id, role = ROLE_SELECTION_PANE_RENAME},
+				kind   = .Label,
+				text   = string(sp.rename_buf[:sp.rename_len]),
+				bounds = {pad, f32(i) * row_step, row_w, row_h},
+			}
+			chrome_add_label_style(w, sp.rename_id, {box = .None, color = t.text, font_size = px, align = .Left, valign = .Middle, inset = 10})
+			w.field_colors[len(w.field_colors) - SELECTION_PANE_RENAME_SLOT_FROM_END] = {
+				id         = sp.rename_id,
+				text       = {t.text.r, t.text.g, t.text.b, t.text.a},
+				background = {t.control.r, t.control.g, t.control.b, t.control.a},
+				border     = {t.accent.r, t.accent.g, t.accent.b, t.accent.a},
+			}
+			chrome_add_a11y(w, {id = sp.rename_id, role = .Text_Field, name = "Object name"})
+			st_rows.child_ids[children] = sp.rename_id
+			children += 1
+			n += 1
+			continue
+		}
+
 		blurring := sp.blur_id != 0 && sp.blur_id == row_id
 		out[n] = {
 			info   = {id = row_id, role = ROLE_SELECTION_PANE_ROW},
@@ -1065,10 +1227,12 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			text   = shown_name,
 			bounds = {pad, f32(i) * row_step, row_w, row_h},
 		}
+		// A hidden object's row is dimmed and says so to assistive technology.
+		dim := hidden && !is_selected
 		if blurring {
 			chrome_add_label_style(w, row_id, {
 				box       = .None,
-				color     = is_selected ? t.selection_text : t.text,
+				color     = is_selected ? t.selection_text : (dim ? t.text_muted : t.text),
 				font_size = px,
 				align     = .Left,
 				valign    = .Middle,
@@ -1078,12 +1242,18 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			st.align = .Left
 			st.inset = 10
 			st.corner_radius = 4
+			if dim { st.text = t.text_muted }
 			if sp.drag.moving && sp.drag.object == obj_id {
 				st.fill = t.control_pressed
 				st.border = t.border_strong
 			}
 			chrome_add_button_style(w, row_id, st)
 		}
+		if hidden {
+			chrome_add_a11y(w, {id = row_id, role = .Button, name = row_a11y})
+		}
+		st_rows.child_ids[children] = row_id
+		children += 1
 		n += 1
 	}
 
@@ -1097,7 +1267,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		role         = ROLE_SELECTION_PANE_SCROLL,
 		viewport     = list_rect,
 		content_size = {list_rect.width, content_h},
-		child_ids    = st_rows.row_ids[:count],
+		child_ids    = st_rows.child_ids[:children],
 	}
 
 	// Register vertical .Toolbar focus scope so Tab lands on the list as one
@@ -1125,4 +1295,172 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		n += 1
 	}
 	return n
+}
+
+// --- Names and visibility (#55) ---
+
+// selection_pane_object_of_eye maps a row's Hide/Show button back to its object.
+selection_pane_object_of_eye :: proc(w: ^Window, eye_id: dagda.Object_Id) -> (dagda.Object_Id, bool) {
+	sp := &w.selection_pane
+	if eye_id == 0 || sp.eye_mask == 0 || !sp.open { return 0, false }
+	obj := eye_id ~ sp.eye_mask
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || deck.layer_index(s, obj) < 0 || !deck.layer_visible(s, obj) { return 0, false }
+	return obj, true
+}
+
+// The objects Ctrl+Shift+H acts on: the focused row while the pane has
+// focus, else the selection (or the object whose text is being edited).
+selection_pane_hide_targets :: proc(w: ^Window, out: []dagda.Object_Id) -> []dagda.Object_Id {
+	if !w.selection_pane.open || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None { return nil }
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || len(out) == 0 { return nil }
+	if selection_pane_has_focus(w) {
+		if obj, ok := selection_pane_focused_row_object(w); ok {
+			out[0] = obj
+			return out[:1]
+		}
+	}
+	n := 0
+	for id in selected_objects(w) {
+		if n < len(out) && deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) { out[n] = id; n += 1 }
+	}
+	if n == 0 {
+		if id := active_box(w); id != 0 && deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) { out[0] = id; n = 1 }
+	}
+	return out[:n]
+}
+
+// selection_pane_set_hidden hides or shows ids in one undo step. Text being
+// edited in an object that is hidden stops being edited.
+selection_pane_set_hidden :: proc(w: ^Window, ids: []dagda.Object_Id, hidden: bool, actor: deck.Actor) -> bool {
+	if len(ids) == 0 { return false }
+	if !deck.set_hidden(w.doc, w.selected, ids, hidden, actor).changed { return false }
+	if hidden && w.format.selection.active {
+		editing := active_box(w)
+		for id in ids { if id == editing { w.box.ending_edit = w.format.selection.id } }
+	}
+	return true
+}
+
+// Ctrl+Shift+H: hide the targets, or show them when every one is hidden.
+selection_pane_toggle_hidden :: proc(w: ^Window, actor: deck.Actor) -> bool {
+	buf: [deck.MAX_LAYERS]dagda.Object_Id
+	ids := selection_pane_hide_targets(w, buf[:])
+	if len(ids) == 0 { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	hide := false
+	for id in ids { if !deck.object_hidden(s, id) { hide = true } }
+	return selection_pane_set_hidden(w, ids, hide, actor)
+}
+
+selection_pane_can_toggle_hidden :: proc(w: ^Window) -> bool {
+	buf: [1]dagda.Object_Id
+	return len(selection_pane_hide_targets(w, buf[:])) > 0
+}
+
+// Show All / Hide All: whether any listed object would change.
+selection_pane_can_set_all :: proc(w: ^Window, hidden: bool) -> bool {
+	if !w.selection_pane.open || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None { return false }
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil { return false }
+	for i in 0 ..< deck.layer_count(s) {
+		id := deck.layer_id(s, i)
+		if deck.layer_visible(s, id) && deck.object_hidden(s, id) != hidden { return true }
+	}
+	return false
+}
+
+selection_pane_set_all :: proc(w: ^Window, hidden: bool, actor: deck.Actor) -> bool {
+	if !selection_pane_can_set_all(w, hidden) { return false }
+	if !deck.set_all_hidden(w.doc, w.selected, hidden, actor).changed { return false }
+	if hidden && w.format.selection.active {
+		if snap, ok := field_snapshot(w, w.format.selection.id); ok && snap.object.role != deck.ROLE_NOTES {
+			w.box.ending_edit = w.format.selection.id
+		}
+	}
+	return true
+}
+
+// The row a rename starts from: the focused row in the pane, else the only
+// selected object (or the object whose text is being edited).
+selection_pane_rename_target :: proc(w: ^Window) -> dagda.Object_Id {
+	if !w.selection_pane.open || !w.chrome.selection_pane_shown || w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None { return 0 }
+	if obj, ok := selection_pane_focused_row_object(w); ok && selection_pane_has_focus(w) { return obj }
+	return 0
+}
+
+// selection_pane_start_rename turns obj's row into a text field holding its
+// name, all of it selected. Renaming is typing: a person's action.
+selection_pane_start_rename :: proc(w: ^Window, obj: dagda.Object_Id) -> bool {
+	sp := &w.selection_pane
+	s := deck.slide_by_id(w.doc, w.selected)
+	if s == nil || obj == 0 || deck.layer_index(s, obj) < 0 || !deck.layer_visible(s, obj) || sp.rename_id == 0 { return false }
+	if sp.renaming != 0 && sp.renaming != obj { selection_pane_finish_rename(w, true) }
+	if w.format.selection.active { w.box.ending_edit = w.format.selection.id }
+	label: [SELECTION_PANE_LABEL_BYTES]u8
+	name := object_display_name(s, obj, label[:], preview = false)
+	sp.renaming, sp.rename_slide = obj, s.id
+	sp.rename_len = copy(sp.rename_buf[:], name)
+	sp.cursor = obj
+	window_sync(w)
+	if !(sp.rename_len > 0 && sdlhost.request_text_selection(sp.rename_id, 0, sp.rename_len)) {
+		_ = sdlhost.request_text_focus(sp.rename_id)
+	}
+	return true
+}
+
+// selection_pane_rename_draft takes the host's proposed text for the rename
+// field. A line break or a name too long to store is refused.
+selection_pane_rename_draft :: proc(w: ^Window, text: string) -> bool {
+	sp := &w.selection_pane
+	if sp.renaming == 0 || !utf8.valid_string(text) || strings.contains_any(text, "\r\n") || len(text) > len(sp.rename_buf) { return false }
+	sp.rename_len = copy(sp.rename_buf[:], text)
+	return true
+}
+
+// selection_pane_finish_rename ends a rename: keep stores the draft as the
+// object's name in one undo step (an empty draft, or the default name of an
+// unnamed object, stores nothing), and the row gets keyboard focus back.
+selection_pane_finish_rename :: proc(w: ^Window, keep: bool) -> bool {
+	sp := &w.selection_pane
+	obj, slide := sp.renaming, sp.rename_slide
+	if obj == 0 { return false }
+	sp.renaming, sp.rename_slide = 0, 0
+	changed := false
+	if keep {
+		if s := deck.slide_by_id(w.doc, slide); s != nil && deck.layer_index(s, obj) >= 0 {
+			draft := strings.trim_space(string(sp.rename_buf[:sp.rename_len]))
+			label: [SELECTION_PANE_LABEL_BYTES]u8
+			stored := deck.object_name(s, obj) != ""
+			default_name := stored ? "" : object_display_name(s, obj, label[:], preview = false)
+			if draft != "" && draft != default_name {
+				_, rev := deck.object_revision(w.doc, obj)
+				changed = deck.set_object_name(w.doc, {obj, rev}, draft, PERSON).changed
+			}
+		}
+	}
+	sp.rename_len = 0
+	if slide == w.selected && sp.open { _ = sdlhost.request_focus(obj ~ sp.mask) }
+	return changed || keep
+}
+
+// object_a11y_name is a canvas object's accessible name: its stored name,
+// else fallback. With an empty fallback an unnamed object gets the
+// Selection Pane's default name. The string lives in window storage.
+object_a11y_name :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, fallback: string) -> string {
+	sp := &w.selection_pane
+	name := deck.object_name(s, id)
+	if (name == "" && fallback != "") || sp.storage == nil || sp.a11y_names_used >= len(sp.storage.a11y_names) { return fallback }
+	buf := sp.storage.a11y_names[sp.a11y_names_used][:]
+	sp.a11y_names_used += 1
+	return name != "" ? string(buf[:copy(buf, name)]) : object_display_name(s, id, buf, preview = false)
+}
+
+// selection_pane_sync_rename puts the rename field in the window's editable
+// table while a row is being renamed; the builder gives it its colours.
+selection_pane_sync_rename :: proc(w: ^Window) {
+	sp := &w.selection_pane
+	if sp.renaming == 0 || sp.rename_id == 0 || !sp.open || w.presenting || w.sorter.active || w.master_view.active { return }
+	w.editable[len(w.editable) - SELECTION_PANE_RENAME_SLOT_FROM_END] = sp.rename_id
 }

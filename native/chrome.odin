@@ -34,8 +34,8 @@ STAGE_MARGIN :: f32(24)
 
 CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT
 CHROME_LABELS_CAP :: 200 + RIBBON_LABELS
-CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 72 + deck.MAX_LAYERS
-CHROME_A11Y_CAP :: 112 + RIBBON_A11Y
+CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + 2 * deck.MAX_LAYERS
+CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + 3 * deck.MAX_LAYERS
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -231,6 +231,7 @@ chrome_frame_reset :: proc(w: ^Window) {
 	c := &w.chrome
 	c.button_styles_used = 0
 	c.a11y_used = 0
+	w.selection_pane.a11y_names_used = 0
 	c.graphics_used = 0
 	c.labels_used = 0
 	for &b in c.button_styles { b = {} }
@@ -696,8 +697,8 @@ chrome_placeholder_overlays :: proc(
 		bounds:  dagda.Rect,
 		visible: bool,
 	}{
-		{headline, deck.title_field(s).info.id, len(deck.title_field(s).text) == 0, title_bounds, deck.layer_visible(s, deck.title_field(s).info.id)},
-		{deck.body_field(s).info.id, deck.body_field(s).info.id, len(deck.body_field(s).text) == 0, body_bounds, deck.layer_visible(s, deck.body_field(s).info.id)},
+		{headline, deck.title_field(s).info.id, len(deck.title_field(s).text) == 0, title_bounds, deck.layer_shown(s, deck.title_field(s).info.id)},
+		{deck.body_field(s).info.id, deck.body_field(s).info.id, len(deck.body_field(s).text) == 0, body_bounds, deck.layer_shown(s, deck.body_field(s).info.id)},
 	}
 
 	for info, slot in fields {
