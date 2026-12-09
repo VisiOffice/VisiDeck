@@ -535,6 +535,16 @@ import_background :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^
 }
 
 import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
+	return import_pptx_report(target, bytes, nil)
+}
+
+// import_pptx_report is import_pptx that also says, in report, what the
+// file had that the deck could only approximate or had to leave out. A
+// file whose template is its own brings its themes, masters and layouts
+// (see pptx_template.odin); one without, or one VisiDeck wrote itself,
+// keeps the deck's built-in masters and layouts.
+import_pptx_report :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Report) -> bool {
+	if report != nil { report^ = {} }
 	z: zip.Reader
 	if zip.open(&z, bytes) != nil { return false }
 	defer zip.close(&z)
@@ -548,13 +558,30 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 	d: deck.Deck
 	if deck.init(&d, {"", ""}) != .None { return false }
 	defer deck.destroy(&d)
+	if pptx_is_plain(&z, pres, rels) {
+		if !import_pptx_plain(&z, pres, rels, &d) { return false }
+	} else {
+		local: Import_Report
+		if !import_pptx_template(&z, pres, rels, &d, report != nil ? report : &local) { return false }
+	}
+	data, e := deck.save(&d)
+	if e != .None { return false }
+	defer delete(data)
+	return deck.load(target, data) == .None
+}
+
+// import_pptx_plain reads the slides of a file without a template of its
+// own into d, on the deck's built-in masters and layouts.
+@(private = "file")
+import_pptx_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck) -> bool {
+	main_part :: "ppt/presentation.xml"
 	// The master's header and footer are the deck's.
 	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
-		if doc := pptx_xml(&z, master); doc != nil {
+		if doc := pptx_xml(z, master); doc != nil {
 			defer xml.destroy(doc)
 			hf: Pptx_Header_Footer
 			if read_master_header_footer(doc, &hf) {
-				if deck.apply_header_footer_to_all(&d, d.order[0], pptx_header_footer_settings(&hf), {}).err != .None { return false }
+				if deck.apply_header_footer_to_all(d, d.order[0], pptx_header_footer_settings(&hf), {}).err != .None { return false }
 			}
 		}
 	}
@@ -566,11 +593,11 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
-		doc := pptx_xml(&z, part)
+		doc := pptx_xml(z, part)
 		if doc == nil { return false }
 		defer xml.destroy(doc)
-		if count >= d.count { if _, e := deck.add_slide(&d, "", {}); e != .None { return false } }
-		s := deck.slide_by_id(&d, d.order[count])
+		if count >= d.count { if _, e := deck.add_slide(d, "", {}); e != .None { return false } }
+		s := deck.slide_by_id(d, d.order[count])
 		// <p:sld show="0"> marks a hidden slide.
 		if len(doc.elements) > 0 && xml_name(doc.elements[0].ident) == "sld" {
 			show := xml_attr(doc, 0, "show")
@@ -578,20 +605,20 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 			// showMasterSp="0" is Hide Background Graphics.
 			master_shapes := xml_attr(doc, 0, "showMasterSp")
 			s.show_master_shapes = !(master_shapes == "0" || master_shapes == "false")
-			if !import_background(&z, part, doc, &d, s) { return false }
+			if !import_background(z, part, doc, d, s) { return false }
 		}
-		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(&z, part, doc, &d, s) { return false }
+		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(z, part, doc, d, s) { return false }
 		// A slide whose date, footer or slide number differ from the
 		// deck's has its own.
 		hf: Pptx_Header_Footer
 		read_header_footer_placeholders(doc, &hf)
-		if settings := pptx_header_footer_settings(&hf); !shows_the_same(deck.resolve_header_footer(&d, s), settings) {
-			if deck.set_slide_header_footer(&d, s.id, settings, {}).err != .None { return false }
+		if settings := pptx_header_footer_settings(&hf); !shows_the_same(deck.resolve_header_footer(d, s), settings) {
+			if deck.set_slide_header_footer(d, s.id, settings, {}).err != .None { return false }
 		}
-		if sr := part_relations(&z, part); sr != nil {
+		if sr := part_relations(z, part); sr != nil {
 			defer xml.destroy(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {
-				nd := pptx_xml(&z, np)
+				nd := pptx_xml(z, np)
 				if nd == nil { return false }
 				defer xml.destroy(nd)
 				if !import_placeholders(nd, s, true, d.allocator,&d.fonts) { return false }
@@ -600,9 +627,6 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		count += 1
 	}
 	if count == 0 { return false }
-	if count == 1 { if deck.delete_slide(&d, d.order[1], {}) != .None { return false } }
-	data, e := deck.save(&d)
-	if e != .None { return false }
-	defer delete(data)
-	return deck.load(target, data) == .None
+	if count == 1 { if deck.delete_slide(d, d.order[1], {}) != .None { return false } }
+	return true
 }
