@@ -6,7 +6,7 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign, Name, Hidden},
 	rect, expected_rect: Box_Rect,
 	has_rect: bool,
 	format: Formatting,
@@ -17,6 +17,8 @@ Object_Edit :: struct {
 	is_box, insert: bool,
 	locked: bool, // .Lock: the state the next swap installs
 	valign: Text_V_Align, // .Valign: the stored value the next swap installs
+	name: Name_Text, // .Name: the name the next swap installs
+	hidden: bool, // .Hidden: the state the next swap installs
 	position, shape_position: int,
 	previous, next: dagda.Object_Id,
 	shape_previous, shape_next: dagda.Object_Id,
@@ -151,6 +153,14 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			stored, _ := stored_text_valign(s, item.id)
 			if stored == nil { return .Unknown_Object }
 			if stored^ == item.valign { return .Stale_Revision }
+		case .Name:
+			name, _ := object_meta(s, item.id)
+			if name == nil { return .Unknown_Object }
+			if name_equal(name^, item.name) { return .Stale_Revision }
+		case .Hidden:
+			_, flag := object_meta(s, item.id)
+			if flag == nil { return .Unknown_Object }
+			if flag^ == item.hidden { return .Stale_Revision }
 		case .Format, .Clear, .Paint:
 			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
@@ -221,6 +231,12 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 			stored, shape := stored_text_valign(s, item.id)
 			stored^, item.valign = item.valign, stored^
 			if shape != nil { shape.has_text = shape_text_used(shape.text) }
+		case .Name:
+			name, _ := object_meta(s, item.id)
+			name^, item.name = item.name, name^
+		case .Hidden:
+			_, flag := object_meta(s, item.id)
+			flag^, item.hidden = item.hidden, flag^
 		case .Shape:
 			next_sh := item.shape
 			next_sh.revision = sh.revision
