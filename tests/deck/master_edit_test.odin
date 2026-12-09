@@ -524,3 +524,35 @@ test_unedited_master_looks_like_the_theme :: proc(t: ^testing.T) {
 		testing.expect_value(t, look, deck.Placeholder_Look{color = {1, 2, 3, 255}, family = "Liberation Mono", scale = 2, italic = true})
 	}
 }
+
+// A slide added on a new layout and then undone does not block undoing the
+// layout for the same author, whose redo brings the layout back first;
+// another author's undone slide still does.
+@(test)
+test_undo_add_layout_after_its_slide_is_undone :: proc(t: ^testing.T) {
+	d: deck.Deck
+	_, ok := two_slides(t, &d)
+	if !ok { return }
+	defer deck.destroy(&d)
+	before := layout_count(&d)
+	id, res := deck.add_layout(&d, master_id(&d), "Photo Page", ALICE)
+	testing.expect_value(t, res.err, deck.Error.None)
+	added, err := deck.add_slide_layout(&d, "Photo", ALICE, id)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&d, ALICE).err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&d, ALICE).err, deck.Error.None)
+	testing.expect_value(t, layout_count(&d), before)
+	testing.expect_value(t, deck.redo(&d, ALICE).err, deck.Error.None)
+	testing.expect_value(t, deck.redo(&d, ALICE).err, deck.Error.None)
+	s := deck.slide_by_id(&d, added.slide)
+	if !testing.expect(t, s != nil) { return }
+	testing.expect_value(t, s.layout_id, id)
+
+	// Bob's slide on Alice's layout, undone by Bob: Alice's undo of the
+	// layout would strand it.
+	_, err = deck.add_slide_layout(&d, "Agent photo", BOB, id)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&d, BOB).err, deck.Error.None)
+	testing.expect_value(t, deck.undo(&d, ALICE).err, deck.Error.None) // Alice's slide
+	testing.expect_value(t, deck.undo(&d, ALICE).err, deck.Error.Undo_Conflict)
+}

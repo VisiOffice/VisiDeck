@@ -400,7 +400,17 @@ replay_master :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo
 		if moving(change.steps[:], sid) { continue }
 		if layout_in(live, s.layout_id) && !layout_in(&change.other, s.layout_id) { return conflict }
 	}
+	// A slide removed by an undone insert of the same author comes back only
+	// by a redo that follows this change's own redo, so it does not block an
+	// undo; any other removed slide could come back without its layout.
+	held_for_redo :: proc(d: ^Deck, id: Slide_Id, author: Author_Id) -> bool {
+		for &e in d.redo {
+			if is_insert(e.kind) && Slide_Id(e.object) == id && e.actor.author == author { return true }
+		}
+		return false
+	}
 	for &removed in d.deleted {
+		if undoing && held_for_redo(d, removed.slide.id, actor.author) { continue }
 		if layout_in(live, removed.slide.layout_id) && !layout_in(&change.other, removed.slide.layout_id) { return conflict }
 	}
 	for &st in change.steps {
