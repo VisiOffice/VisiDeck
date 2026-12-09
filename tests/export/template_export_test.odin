@@ -144,7 +144,12 @@ same_template :: proc(s: ^Same) {
 			for &p, k in x.placeholders {
 				q := &y.placeholders[k]
 				check(s, p.kind == q.kind && p.index == q.index && p.locked == q.locked, "placeholder %d %v/%d != %v/%d", k, p.kind, p.index, q.kind, q.index)
-				check(s, p.rect == q.rect && p.body_props == q.body_props, "placeholder %d place %v %v != %v %v", k, p.rect, p.body_props, q.rect, q.body_props)
+				// A master placeholder's anchor left to the engine is written
+				// as the top it is drawn at.
+				pb, qb := p.body_props, q.body_props
+				if pb.valign == .Inherit { pb.valign = .Top }
+				if qb.valign == .Inherit { qb.valign = .Top }
+				check(s, p.rect == q.rect && pb == qb, "placeholder %d place %v %v != %v %v", k, p.rect, p.body_props, q.rect, q.body_props)
 				same_styles(s, p.levels, q.levels, fmt.tprintf("placeholder %d", k))
 			}
 		}

@@ -440,7 +440,11 @@ write_template_ph :: proc(o: ^Tpl_Out, b: ^strings.Builder, id: int, kind: deck.
 		strings.write_string(b, `<p:spPr/>`)
 	}
 	strings.write_string(b, `<p:txBody>`)
-	write_body_pr(b, body)
+	// A master placeholder that leaves its anchor to the engine is drawn at
+	// the top; say so, as applications differ where a title goes.
+	own := body
+	if on_master && own.valign == .Inherit { own.valign = .Top }
+	write_body_pr(b, own)
 	write_style_list(b, "a:lstStyle", levels, &o.d.fonts)
 	if on_master && o.hf && pptx_hf_slot(kind) >= 0 {
 		write_master_hf_paragraph(b, o.d, kind, o.today)
