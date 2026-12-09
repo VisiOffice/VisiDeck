@@ -346,10 +346,13 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 	d := w.doc
 	m, l := deck.owner_master_layout(d, v.owner)
 	if m == nil { return 0 }
-	graphics, images, _ := backdrop_slot(w, 0)
-	labels := backdrop_labels(w, 0)
-	if len(graphics) < BACKDROP_IDS || len(labels) < BACKDROP_ART_CAP { return 0 }
+	// The editor's and the first thumbnail's backdrop runs (no thumbnail is
+	// drawn here): the sheet, background, both art lists and the frames.
+	graphics, images := master_view_tables(w)
+	labels, _ := backdrop_labels(w)
+	if len(graphics) < 2 + 2 * deck.MAX_ART_OBJECTS + deck.MAX_PLACEHOLDERS || len(labels) < 2 * deck.MAX_ART_OBJECTS { return 0 }
 	gi, li, n := 0, 0, 0
+	defer w.backdrop_text_used += li
 	emu := sheet.width / deck.SLIDE_WIDTH_EMU
 	text_scale := sheet.width / 960
 
@@ -481,6 +484,13 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 		}
 	}
 	return n
+}
+
+@(private = "file")
+master_view_tables :: proc(w: ^Window) -> ([]sdlhost.Graphic, []sdlhost.Image_Source) {
+	if w.backdrop_base == 0 || BACKDROP_GRAPHIC_START + 2 * BACKDROP_IDS > min(len(w.shapes.graphics), len(w.shapes.images)) { return nil, nil }
+	w.backdrop_drawn[0], w.backdrop_drawn[1] = true, true
+	return w.shapes.graphics[BACKDROP_GRAPHIC_START:][:2 * BACKDROP_IDS], w.shapes.images[BACKDROP_GRAPHIC_START:][:2 * BACKDROP_IDS]
 }
 
 @(private = "file")

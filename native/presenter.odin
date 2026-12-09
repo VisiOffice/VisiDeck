@@ -336,6 +336,7 @@ show_audience_canvas :: proc(
 		target.backdrop_graphics = graphics[deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS]
 		target.backdrop_images = images[deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS]
 		target.backdrop_base = w.backdrop_base
+		target.backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET
 	}
 	return build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, position_buf, show_controls)
 }

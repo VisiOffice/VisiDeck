@@ -1063,6 +1063,8 @@ Present_Slide_Target :: struct {
 	backdrop_graphics: []sdlhost.Graphic,
 	backdrop_images:   []sdlhost.Image_Source,
 	backdrop_base:     dagda.Object_Id,
+	// The view ID of the slide's first art text label.
+	backdrop_text_base: dagda.Object_Id,
 	// Where the slide's date and slide number text live for the frame;
 	// without it no date, footer or number is drawn. Their view IDs are
 	// the last of the backdrop run's.
@@ -1138,7 +1140,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			graphics = target.backdrop_graphics, images = target.backdrop_images, base = target.backdrop_base,
 			views = target.picture_views, pic_scale = pic_scale, clip = clip,
 			picture_role = "present.background_picture", art_role = "present.background_art",
-			labels = labels, labels_used = &art_labels, text_role = "present.background_text",
+			labels = labels, labels_used = &art_labels, text_base = target.backdrop_text_base, text_role = "present.background_text",
 		}, target.elements[n:])
 		n += drawn
 		corrupt_picture ||= bad
@@ -1452,6 +1454,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		picture_views   = w.shapes.picture_views,
 	}
 	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
+	if target.backdrop_base != 0 { target.backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET }
 	target.footer_texts = &w.footer_texts[0]
 	canvas := build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, w.present.position_buf[:], present_controls_visible(w))
 	if w.present.blank == .None {
@@ -1541,6 +1544,7 @@ show_render_slide :: proc(
 		backdrop_graphics = t.graphics[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_images   = t.images[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_base     = w.backdrop_base + dagda.Object_Id(t.slides_used * BACKDROP_IDS),
+		backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET + dagda.Object_Id(min(t.slides_used, 2) * BACKDROP_ART_CAP),
 		footer_texts      = t.slides_used < len(t.footer_texts) ? &t.footer_texts[t.slides_used] : nil,
 		label_styles    = t.label_styles[t.style_used:],
 		styled_texts    = t.styled[t.styled_used:],

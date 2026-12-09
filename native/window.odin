@@ -308,6 +308,7 @@ Window :: struct {
 	slide_id:   dagda.Object_Id,
 	// The first of the backdrops' view IDs (see backdrop_namespace).
 	backdrop_base: dagda.Object_Id,
+	backdrop_text_used: int, // of the art text label pool, this frame
 	backdrop_drawn: [BACKDROP_CANVAS_SLOTS]bool,
 	// The date and slide number text each canvas slot draws this frame.
 	footer_texts: [BACKDROP_CANVAS_SLOTS]Footer_Texts,

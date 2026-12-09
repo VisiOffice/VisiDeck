@@ -29,11 +29,14 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 	sheet := backdrop_sheet_id(base)
 	w.shapes.graphics[deck.MAX_SLIDE_SHAPES] = {id = sheet, fill = fill}
 	out[0] = {info = {id = sheet, role = ROLE_SLIDE_SHEET}, kind = .Rectangle, bounds = bounds}
+	labels, text_base := backdrop_labels(w)
+	texts := 0
 	n, corrupt := backdrop_elements(w.doc, s, bounds, {
 		graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
 		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
-		labels = backdrop_labels(w, 0), text_role = ROLE_BACKGROUND_TEXT,
+		labels = labels, labels_used = &texts, text_base = text_base, text_role = ROLE_BACKGROUND_TEXT,
 	}, out[1:len(out) - 1])
+	w.backdrop_text_used += texts
 	if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
 	n += footer_elements(w.doc, s, bounds, window_footer_target(w, 0, EDITOR_FOOTER_ROLES), out[1 + n:len(out) - 1])
 	out[1 + n] = {info = {id = id, role = role}, kind = .Rectangle, bounds = bounds}

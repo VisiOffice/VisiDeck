@@ -20,16 +20,20 @@ BACKDROP_ART_CAP :: 2 * deck.MAX_ART_OBJECTS
 BACKDROP_SLOTS :: 1 + BACKDROP_ART_CAP
 // After the graphic slots, one ID fills the editor's sheet when a backdrop
 // covers it (the slide's own ID then becomes a clear hit surface above
-// it); the next FOOTER_IDS are the slide's date, footer and slide number
-// (header_footer.odin); then one label ID for the text of each piece of
-// art.
-BACKDROP_TEXT_START :: BACKDROP_SLOTS + 1 + FOOTER_IDS
-BACKDROP_IDS :: BACKDROP_TEXT_START + BACKDROP_ART_CAP
-// The label styles of a run's art text, per canvas slot.
-BACKDROP_LABELS :: BACKDROP_CANVAS_SLOTS * BACKDROP_ART_CAP
+// it); the last FOOTER_IDS are the slide's date, footer and slide number
+// (header_footer.odin).
+BACKDROP_IDS :: BACKDROP_SLOTS + 1 + FOOTER_IDS
 BACKDROP_CANVAS_SLOTS :: 1 + OUTLINE_PAGE_SIZE
 BACKDROP_GRAPHIC_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
 BACKDROP_GRAPHICS :: BACKDROP_CANVAS_SLOTS * BACKDROP_IDS
+// Art text (text boxes, and text in art shapes) is drawn as labels whose
+// IDs follow the runs: BACKDROP_TEXT_IDS of them, room for the window's
+// pool and for each slide a show canvas draws. The window's slots share
+// one pool of BACKDROP_LABELS label styles a frame, so the host's tables
+// do not grow by a run per slot (they are searched element by element).
+BACKDROP_TEXT_OFFSET :: BACKDROP_GRAPHICS
+BACKDROP_TEXT_IDS :: 3 * BACKDROP_ART_CAP
+BACKDROP_LABELS :: BACKDROP_ART_CAP
 
 ROLE_BACKGROUND_PICTURE :: "slide.background_picture"
 ROLE_BACKGROUND_ART :: "slide.background_art"
@@ -48,10 +52,12 @@ Backdrop_Target :: struct {
 	thumbnail: bool,
 	clip:      bool,
 	picture_role, art_role: string,
-	// BACKDROP_ART_CAP label styles for art text; nil draws no art text.
-	// labels_used, when set, receives how many were written.
+	// Label styles for art text, and the view ID of the first; nil or a
+	// zero text_base draws no art text. labels_used, when set, receives
+	// how many were written.
 	labels:      []dagda.Label_Style_Entry,
 	labels_used: ^int,
+	text_base:   dagda.Object_Id,
 	text_role:   string,
 }
 
@@ -64,9 +70,6 @@ backdrop_color :: proc(d: ^deck.Deck, s: ^deck.Slide) -> dagda.Color {
 // backdrop_slot gives one canvas slot's run of a window's tables and IDs.
 backdrop_slot :: proc(w: ^Window, slot: int) -> (graphics: []sdlhost.Graphic, images: []sdlhost.Image_Source, base: dagda.Object_Id) {
 	if w.backdrop_base == 0 || slot < 0 || slot >= BACKDROP_CANVAS_SLOTS { return }
-	if labels := backdrop_labels(w, slot); labels != nil {
-		for &l in labels { l = {} }
-	}
 	at := BACKDROP_GRAPHIC_START + slot * BACKDROP_IDS
 	if at + BACKDROP_IDS > len(w.shapes.graphics) || at + BACKDROP_IDS > len(w.shapes.images) { return }
 	w.backdrop_drawn[slot] = true
@@ -75,14 +78,18 @@ backdrop_slot :: proc(w: ^Window, slot: int) -> (graphics: []sdlhost.Graphic, im
 
 // backdrop_frame_reset empties the runs the last frame drew, so no picture
 // stays in the host's image table once no slide shows it.
-// backdrop_labels is one canvas slot's run of the window's art text styles.
-backdrop_labels :: proc(w: ^Window, slot: int) -> []dagda.Label_Style_Entry {
-	at := BACKDROP_LABELS_START + slot * BACKDROP_ART_CAP
-	if slot < 0 || slot >= BACKDROP_CANVAS_SLOTS || at + BACKDROP_ART_CAP > len(w.label_styles) { return nil }
-	return w.label_styles[at:][:BACKDROP_ART_CAP]
+// backdrop_labels is what is left this frame of the window's art text
+// pool, and the view ID of its first entry; a caller adds what it used to
+// w.backdrop_text_used.
+backdrop_labels :: proc(w: ^Window) -> (labels: []dagda.Label_Style_Entry, text_base: dagda.Object_Id) {
+	used := clamp(w.backdrop_text_used, 0, BACKDROP_LABELS)
+	if w.backdrop_base == 0 || BACKDROP_LABELS_START + BACKDROP_LABELS > len(w.label_styles) { return }
+	return w.label_styles[BACKDROP_LABELS_START + used:BACKDROP_LABELS_START + BACKDROP_LABELS], w.backdrop_base + BACKDROP_TEXT_OFFSET + dagda.Object_Id(used)
 }
 
 backdrop_frame_reset :: proc(w: ^Window) {
+	// The pool's styles are cleared with the frame's other label styles.
+	w.backdrop_text_used = 0
 	for &drawn, slot in w.backdrop_drawn {
 		if !drawn { continue }
 		drawn = false
@@ -200,8 +207,8 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 // target takes art text and has room. It returns how many elements it wrote.
 @(private = "file")
 backdrop_text :: proc(t: Backdrop_Target, at: ^int, text: string, bounds: dagda.Rect, style: dagda.Label_Style, out: []dagda.Canvas_Element) -> int {
-	if t.labels == nil || at^ >= len(t.labels) || at^ >= BACKDROP_ART_CAP || len(out) == 0 { return 0 }
-	id := t.base + dagda.Object_Id(BACKDROP_TEXT_START + at^)
+	if t.labels == nil || t.text_base == 0 || at^ >= len(t.labels) || at^ >= BACKDROP_ART_CAP || len(out) == 0 { return 0 }
+	id := t.text_base + dagda.Object_Id(at^)
 	t.labels[at^] = {id = id, style = style}
 	at^ += 1
 	if t.labels_used != nil { t.labels_used^ = at^ }
@@ -214,8 +221,8 @@ backdrop_text :: proc(t: Backdrop_Target, at: ^int, text: string, bounds: dagda.
 // free of every document and view ID, kept while it stays free.
 backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 	free :: proc(base: dagda.Object_Id, used: ^map[dagda.Object_Id]bool) -> bool {
-		if base == 0 || base + BACKDROP_GRAPHICS < base { return false }
-		for i in 0 ..< BACKDROP_GRAPHICS {
+		if base == 0 || base + BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS < base { return false }
+		for i in 0 ..< BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS {
 			if used^[base + dagda.Object_Id(i)] { return false }
 		}
 		return true
@@ -226,7 +233,7 @@ backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 		base += 0x9e37_79b9_7f4a_7c15
 	}
 	w.backdrop_base = base
-	for i in 0 ..< BACKDROP_GRAPHICS {
+	for i in 0 ..< BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS {
 		used^[base + dagda.Object_Id(i)] = true
 	}
 }

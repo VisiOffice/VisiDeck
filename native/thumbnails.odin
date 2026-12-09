@@ -167,13 +167,16 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 	n += 1
 	if deck.slide_has_backdrop(w.doc, s) {
 		graphics, images, base := backdrop_slot(w, 1 + slot)
+		labels, text_base := backdrop_labels(w)
+		texts := 0
 		// The editor's own slide is decoded already; others decode on the worker.
 		drawn, _ := backdrop_elements(w.doc, s, sheet, {
 			graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
 			thumbnail = s.id != w.selected || w.sorter.active, clip = true,
 			picture_role = "thumbnail.background_picture", art_role = "thumbnail.background_art",
-			labels = backdrop_labels(w, 1 + slot), text_role = "thumbnail.background_text",
+			labels = labels, labels_used = &texts, text_base = text_base, text_role = "thumbnail.background_text",
 		}, out[n:])
+		w.backdrop_text_used += texts
 		n += drawn
 	}
 	n += footer_elements(w.doc, s, sheet, window_footer_target(w, 1 + slot, THUMBNAIL_FOOTER_ROLES, clip = true), out[n:])

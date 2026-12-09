@@ -1036,6 +1036,9 @@ Run the same checks with the offscreen driver using
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
+- The editor's slide and the rail's thumbnails share 128 labels a frame for
+  master and layout art text; past that, thumbnails leave the rest of it
+  out (shapes and pictures still draw).
 - PDF export draws a placeholder in its master's colour and size but not
   in the master's font family or base bold, italic and underline; PPTX
   export does not yet write the master or layouts (format v10 slices 11
