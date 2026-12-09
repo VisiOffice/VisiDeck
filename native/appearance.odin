@@ -53,6 +53,7 @@ appearance_selection :: proc(w: ^Window) -> (f: ^deck.Field, lo, hi: int) {
 }
 
 appearance_available_for :: proc(w: ^Window, id: dagda.Object_Id, k: Appearance) -> bool {
+	if w.master_view.active { return w.file.prompt == .None && !w.presenting && master_view_appearance_available(w, k) }
 	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
 	if k == .Default { return true }
 	if k == .Fill || k == .Outline {
@@ -361,6 +362,10 @@ appearance_dropdown :: proc(data: rawptr, choice: sdlhost.Dropdown_Choice) -> sd
 			if o.info.id != choice.option_id { continue }
 			name := o.text == "Default" ? "" : o.text
 			if k == .Default { if deck.set_default_font(w.doc, name, actor).err != .None { return .Refused }; return .Accepted }
+			if w.master_view.active {
+				ok := k == .Family ? master_view_apply_family(w, name, actor) : master_view_apply_size(w, name, actor)
+				return ok ? .Accepted : .Refused
+			}
 			f, lo, hi := appearance_selection(w)
 			if f == nil { return .Refused }
 			target := dagda.Action_Target{f.info.id, f.revision}
@@ -405,6 +410,10 @@ appearance_color :: proc(data: rawptr, event: sdlhost.Color_Event) -> sdlhost.Co
 	}
 	for picker, i in w.appearance.pickers[:FB_PICKER] {
 		if picker.kind == .None || picker.disabled || picker.id != event.picker_id { continue }
+		if w.master_view.active {
+			if event.kind == .Preview { return .Accepted }
+			return master_view_apply_color(w, Appearance(int(Appearance.Text) + i), color, actor) ? .Accepted : .Refused
+		}
 		if event.kind == .Preview {
 			id := w.box.selected
 			lo, hi := 0, 0

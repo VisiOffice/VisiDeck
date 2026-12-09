@@ -273,6 +273,7 @@ Window :: struct {
 	shape_text: Shape_Text_State,
 	thumbs: Thumbnails,
 	sorter: Sorter,
+	master_view: Master_View,
 	selection_pane: Selection_Pane,
 	help:   Help_State,
 	symbol: Symbol_State,
@@ -636,6 +637,7 @@ sync_view_ids :: proc(w: ^Window) {
 	for id in view[:n] {
 		keep(id, &used)
 	}
+	master_view_keep_ids(w, &used)
 	for &field in w.fields[:w.count] {
 		assign(&field.headline, &next, &used)
 		for &id in field.row_ids {
@@ -649,6 +651,8 @@ sync_view_ids :: proc(w: ^Window) {
 		assign(id, &next, &used)
 	}
 	object_menus_sync_ids(w, &next, &used)
+	// Last, so Slide Master view's IDs leave every other view ID as it was.
+	master_view_assign_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	backdrop_namespace(w, &used)
 	thumbnail_namespace(w, used)
@@ -704,7 +708,9 @@ window_sync :: proc(w: ^Window) {
 	for &id in w.editable[3:] { id = body.object.id }
 	for &id in w.tab_targets { id = body.object.id }
 	tabs := 1
-	if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
+	if w.master_view.active && !w.presenting {
+		master_view_sync_editable(w, w.editable[3:], w.multiline[2:])
+	} else if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
 		j := 0
 		it := 0
 		for t in deck.next_free_text(w.doc, s, &it) {
@@ -1150,6 +1156,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return changed
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if changed, handled := master_view_action(w, id, sdlhost.current_action_origin()); handled {
+			return changed
+		}
 		if id == w.chrome.layout_btn_id {
 			if !command_available(w, .Add_Slide) { return false }
 			w.chrome.layout_menu_open = !w.chrome.layout_menu_open
@@ -1300,6 +1309,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.chrome.palette.sheet = w.chrome.tokens.sheet
 	w.label_styles[0] = {}
 	w.label_styles[1] = {}
+	if w.master_view.active { return master_view_canvas(w) }
 	if w.sorter.active { return sorter_canvas(w) }
 	if w.find.open { find_ensure_matches(w) }
 	// This first editor frame covers Escape, the Exit button and the end
@@ -1462,6 +1472,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	if w.file.prompt == .Recovery {
 		return false
 	}
+	if w.master_view.active {
+		if ok, handled := master_view_commit(w, field, new_text); handled { return ok }
+	}
 	snapshot, found := field_snapshot(w, field)
 	if !found {
 		return false
@@ -1523,6 +1536,10 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 	ev := event
 	if w.symbol.open { return symbol_pointer(w, ev) }
 	if dialog_open(w) { return false }
+	if w.master_view.active && !w.presenting && w.file.prompt == .None {
+		if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) { w.keyboard.canvas_active = false }
+		return master_view_pointer(w, ev)
+	}
 	// A press on a shape's text, while it is not being edited, is a press on
 	// the shape. A double-click on a rectangle or ellipse edits its text.
 	if ev.has_target && !w.presenting {

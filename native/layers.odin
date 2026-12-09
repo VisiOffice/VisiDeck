@@ -220,7 +220,8 @@ GRID_SPACING_SUBMENU_INDEX :: 6
 AUDIENCE_SUBMENU_INDEX :: 7     // View > Audience Display
 APPEARANCE_SUBMENU_INDEX :: 8   // View > Appearance
 TOOLBAR_LAYOUT_SUBMENU_INDEX :: 9 // View > Toolbar Layout
-TEXT_SUBMENU_BASE :: 10
+MASTER_PLACEHOLDER_SUBMENU_INDEX :: 10 // Insert > Placeholder (master_view.odin)
+TEXT_SUBMENU_BASE :: 11
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
@@ -790,6 +791,7 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 	if has_focus || w.format.selection.active {
 		return 0, false
 	}
+	if w.master_view.active { return dagda.Object_Id(w.master_view.owner), true }
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil {
 		return 0, false

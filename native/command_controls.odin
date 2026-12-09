@@ -109,6 +109,8 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 		path, _ := file_recent(w,i)
 		aux_bind(k,.Recent,file_id(w,FILE_ID_RECENT_0+i),true,path)
 	}
+	// Slide Master view's rail menus are its own (master_view.odin).
+	if w.master_view.active { return }
 	has_text_field := sdlhost.current_text_command_state().has_field
 	bind_object :: proc(k: ^Keyboard, item: sdlhost.Menu_Item, global_action: string, global_enabled: bool, aux_op: Aux, arg: string) {
 		if item.info.id == 0 { return }

@@ -619,6 +619,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Use_Presenter_View:    return 'u'
 	case .Audience_Display:      return 'd'
 	case .Slide_Sorter:          return w.sorter.active ? 'v' : 's'
+	case .Slide_Master:          return 'm'
 	case .Grid_Guides:           return 'g'
 	case .Show_Grid:             return 'g'
 	case .Show_Guides:           return 'u'
@@ -652,6 +653,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Header_Footer:         return 'h'
 	case .Date_Time:             return 'd'
 	case .Slide_Number:          return 'n'
+	case .Insert_Placeholder:    return 'a'
 	// Design
 	case .Office_Light:          return 'l'
 	case .Office_Dark:           return 'd'
