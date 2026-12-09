@@ -60,6 +60,21 @@ collect_art_pictures :: proc(art_list: []Art_Object, used: ^map[Image_Hash]bool)
 	}
 }
 
+// collect_master_pictures marks every picture a master, its layouts and
+// their art and backgrounds show.
+collect_master_pictures :: proc(m: ^Master, used: ^map[Image_Hash]bool) {
+	if m.background.kind == .Picture && m.background.image != {} {
+		used^[m.background.image] = true
+	}
+	collect_art_pictures(m.art[:], used)
+	for &l in m.layouts {
+		if l.background.kind == .Picture && l.background.image != {} {
+			used^[l.background.image] = true
+		}
+		collect_art_pictures(l.art[:], used)
+	}
+}
+
 live_picture_hashes :: proc(d: ^Deck) -> (used: map[Image_Hash]bool, err: Codec_Error) {
 	if len(d.pictures) == 0 {
 		return
@@ -70,16 +85,7 @@ live_picture_hashes :: proc(d: ^Deck) -> (used: map[Image_Hash]bool, err: Codec_
 		return nil, .Alloc_Failed
 	}
 	for &m in d.masters {
-		if m.background.kind == .Picture && m.background.image != {} {
-			used[m.background.image] = true
-		}
-		collect_art_pictures(m.art[:], &used)
-		for &l in m.layouts {
-			if l.background.kind == .Picture && l.background.image != {} {
-				used[l.background.image] = true
-			}
-			collect_art_pictures(l.art[:], &used)
-		}
+		collect_master_pictures(&m, &used)
 	}
 	for &slide in d.slides {
 		if slide.id == 0 { continue }
@@ -99,8 +105,9 @@ collect_pictures :: proc(d: ^Deck) {
 	for &deleted in d.deleted {
 		collect_slide_pictures(&deleted.slide, &used)
 	}
-	for change in d.history {
+	for &change in d.history {
 		collect_background_pictures(change.background, &used)
+		collect_master_pictures(&change.master.other, &used)
 		for item in change.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if change.kind == .Shape_Edit {
 			if change.shape.before.kind == .Picture {
@@ -111,8 +118,9 @@ collect_pictures :: proc(d: ^Deck) {
 			}
 		}
 	}
-	for entry in d.redo {
+	for &entry in d.redo {
 		collect_background_pictures(entry.background, &used)
+		collect_master_pictures(&entry.master.other, &used)
 		for item in entry.group.items { if item.shape.kind == .Picture { used[item.shape.image] = true } }
 		if entry.kind == .Shape_Edit {
 			if entry.shape.before.kind == .Picture {

@@ -196,12 +196,29 @@ reset_slide :: proc(d: ^Deck, id: Slide_Id, actor: Actor) -> Commit_Result {
 apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Actor, reset := false) -> Commit_Result {
 	s := slide_by_id(d, id)
 	if s == nil { return {err = .Unknown_Slide} }
+	change, same, err := plan_layout_change(d, s, layout_id, reset)
+	if err != .None { return {err = err} }
+	if same { return {revision = d.revision} }
+	if reserve(&d.history, len(d.history) + 1) != nil || !reserve_undo_entry(d) {
+		free_layout_change(change, d.allocator)
+		return {err = .Alloc_Failed}
+	}
+	record_layout(d, s, &change, actor, .Commit)
+	return {revision = d.revision, changed = true}
+}
+
+// plan_layout_change works out what giving slide s the layout layout_id
+// changes, as apply_layout_id describes, without changing the slide. It
+// reserves the room the change needs on the slide and the deck's new
+// placeholder IDs. unchanged is true, with nothing to free, when the slide
+// already is as the layout would leave it.
+plan_layout_change :: proc(d: ^Deck, s: ^Slide, layout_id: Layout_Id, reset := false) -> (out: Layout_Change, unchanged: bool, err: Error) {
 	m, l := find_layout(d, layout_id)
-	if l == nil { return {err = .Unknown_Object} }
+	if l == nil { return {}, false, .Unknown_Object }
 	sw, sh := slide_dimensions(d)
 	n := len(s.placeholders)
 	MAX_SLOTS :: MAX_PLACEHOLDERS + FIRST_EXTRA_SLOT
-	if n > MAX_SLOTS { return {err = .Deck_Full} }
+	if n > MAX_SLOTS { return {}, false, .Deck_Full }
 
 	match: [MAX_SLOTS]int
 	for &v in match { v = -1 }
@@ -239,7 +256,7 @@ apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Act
 	change.before_layers.allocator, change.after_layers.allocator = d.allocator, d.allocator
 	ok := false
 	defer if !ok { free_layout_change(change, d.allocator) }
-	if reserve(&change.kept, n) != nil { return {err = .Alloc_Failed} }
+	if reserve(&change.kept, n) != nil { return {}, false, .Alloc_Failed }
 
 	// Keys the new layout hands out, so a kept placeholder can step around them.
 	Key :: struct { kind: Placeholder_Type, index: u32 }
@@ -279,10 +296,10 @@ apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Act
 			}
 		} else {
 			cph, cerr := clone_slide_placeholder(ph^, d.allocator)
-			if cerr != .None { return {err = cerr} }
+			if cerr != .None { return {}, false, cerr }
 			if _, e := append(&change.removed, cph); e != nil {
 				free_slide_placeholder(cph, d.allocator)
-				return {err = .Alloc_Failed}
+				return {}, false, .Alloc_Failed
 			}
 			removed_ids[removed_n] = ph.field.info.id
 			removed_n += 1
@@ -295,15 +312,15 @@ apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Act
 	for j in 0 ..< len(lphs) {
 		if !used[j] && slide_layout_placeholder(lphs[j].kind) { shown_after += 1 }
 	}
-	if shown_after > MAX_PLACEHOLDERS { return {err = .Deck_Full} }
+	if shown_after > MAX_PLACEHOLDERS { return {}, false, .Deck_Full }
 
 	added_n := 0
 	for j in 0 ..< len(lphs) {
 		if used[j] || !slide_layout_placeholder(lphs[j].kind) { continue }
 		added_n += 1
 	}
-	if added_n > 0 && !reserve_shape_ids(d, added_n) { return {err = .Alloc_Failed} }
-	if reserve(&change.added, added_n) != nil { return {err = .Alloc_Failed} }
+	if added_n > 0 && !reserve_shape_ids(d, added_n) { return {}, false, .Alloc_Failed }
+	if reserve(&change.added, added_n) != nil { return {}, false, .Alloc_Failed }
 
 	// Nothing changes: the same layout and every placeholder already as it would be.
 	same := change.before_layout == change.after_layout && change.before_preset == change.after_preset &&
@@ -311,12 +328,11 @@ apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Act
 	for pc in change.kept {
 		if pc.before != pc.after || pc.before_rect != pc.after_rect { same = false }
 	}
-	if same { return {revision = d.revision} }
+	if same { return {}, true, .None }
 
-	if !prepare_layers(s, d.allocator, added_n) { return {err = .Alloc_Failed} }
-	if reserve(&change.before_layers, len(s.layers)) != nil || reserve(&change.after_layers, len(s.layers) + added_n) != nil { return {err = .Alloc_Failed} }
-	if reserve(&s.placeholders, n + added_n) != nil { return {err = .Alloc_Failed} }
-	if reserve(&d.history, len(d.history) + 1) != nil || !reserve_undo_entry(d) { return {err = .Alloc_Failed} }
+	if !prepare_layers(s, d.allocator, added_n) { return {}, false, .Alloc_Failed }
+	if reserve(&change.before_layers, len(s.layers)) != nil || reserve(&change.after_layers, len(s.layers) + added_n) != nil { return {}, false, .Alloc_Failed }
+	if reserve(&s.placeholders, n + added_n) != nil { return {}, false, .Alloc_Failed }
 
 	// Nothing below can fail but the new placeholders' text storage, which is empty.
 	for j in 0 ..< len(lphs) {
@@ -340,14 +356,12 @@ apply_layout_id :: proc(d: ^Deck, id: Slide_Id, layout_id: Layout_Id, actor: Act
 	}
 	for ph in change.added { append(&change.after_layers, ph.field.info.id) }
 	ok = true
-	record_layout(d, s, &change, actor, .Commit)
-	return {revision = d.revision, changed = true}
+	return change, false, .None
 }
 
 // Applies one side of a layout change. Every allocation it needs has been
 // reserved: the slide's placeholder list and layers hold room for the
 // larger side.
-@(private = "file")
 switch_layout_side :: proc(d: ^Deck, s: ^Slide, change: ^Layout_Change, kind: Change_Kind) {
 	undoing := kind == .Undo
 	for &pc in change.kept {
@@ -412,32 +426,8 @@ replay_layout :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo
 	change := undoing ? d.history[index].layout : d.redo[index].layout
 	conflict := Undo_Result{err = undoing ? .Undo_Conflict : .Redo_Conflict, object = id}
 	s := slide_by_id(d, Slide_Id(id))
-	if s == nil || s.layout_id != (undoing ? change.after_layout : change.before_layout) { return conflict }
-	for pc in change.kept {
-		ph := placeholder_by_id(s, pc.id)
-		if ph == nil { return conflict }
-		meta, rect := undoing ? pc.after : pc.before, undoing ? pc.after_rect : pc.before_rect
-		target := undoing ? pc.before_rect : pc.after_rect
-		meta.locked = ph.locked
-		if placeholder_meta(ph) != meta || ph.field.rect != rect { return conflict }
-		if ph.locked && target != rect { return conflict }
-	}
-	// The placeholders this step takes away must still be empty; those it
-	// gives back must not have come back some other way.
-	for ph in (undoing ? change.added[:] : change.removed[:]) {
-		live := placeholder_by_id(s, ph.field.info.id)
-		if live == nil || placeholder_has_content(live) { return conflict }
-	}
-	for ph in (undoing ? change.removed[:] : change.added[:]) {
-		if placeholder_by_id(s, ph.field.info.id) != nil { return conflict }
-	}
-	expected := undoing ? change.after_layers[:] : change.before_layers[:]
-	if layer_count(s) != len(expected) { return conflict }
-	for lid, i in expected { if layer_id(s, i) != lid { return conflict } }
-	grow := len(undoing ? change.removed : change.added)
-	if !prepare_layers(s, d.allocator, grow) || reserve(&s.placeholders, len(s.placeholders) + grow) != nil {
-		return {err = .Alloc_Failed, object = id}
-	}
+	if s == nil || !layout_change_replays(d, s, &change, undoing) { return conflict }
+	if !prepare_layout_replay(d, s, &change, undoing) { return {err = .Alloc_Failed, object = id} }
 	if undoing {
 		ordered_remove(&d.history, index)
 	} else {
@@ -446,4 +436,41 @@ replay_layout :: proc(d: ^Deck, index: int, actor: Actor, undoing: bool) -> Undo
 	}
 	record_layout(d, s, &change, actor, undoing ? .Undo : .Redo)
 	return {object = id, revision = d.revision}
+}
+
+// layout_change_replays reports whether slide s is still as one side of a
+// layout change left it, so undo (or redo) can take it to the other side,
+// and whether the layout that side names is still in the deck.
+layout_change_replays :: proc(d: ^Deck, s: ^Slide, change: ^Layout_Change, undoing: bool) -> bool {
+	if s.layout_id != (undoing ? change.after_layout : change.before_layout) { return false }
+	if _, l := find_layout(d, undoing ? change.before_layout : change.after_layout); l == nil { return false }
+	for pc in change.kept {
+		ph := placeholder_by_id(s, pc.id)
+		if ph == nil { return false }
+		meta, rect := undoing ? pc.after : pc.before, undoing ? pc.after_rect : pc.before_rect
+		target := undoing ? pc.before_rect : pc.after_rect
+		meta.locked = ph.locked
+		if placeholder_meta(ph) != meta || ph.field.rect != rect { return false }
+		if ph.locked && target != rect { return false }
+	}
+	// The placeholders this step takes away must still be empty; those it
+	// gives back must not have come back some other way.
+	for ph in (undoing ? change.added[:] : change.removed[:]) {
+		live := placeholder_by_id(s, ph.field.info.id)
+		if live == nil || placeholder_has_content(live) { return false }
+	}
+	for ph in (undoing ? change.removed[:] : change.added[:]) {
+		if placeholder_by_id(s, ph.field.info.id) != nil { return false }
+	}
+	expected := undoing ? change.after_layers[:] : change.before_layers[:]
+	if layer_count(s) != len(expected) { return false }
+	for lid, i in expected { if layer_id(s, i) != lid { return false } }
+	return true
+}
+
+// prepare_layout_replay reserves the room switch_layout_side needs to take
+// slide s to the other side of change.
+prepare_layout_replay :: proc(d: ^Deck, s: ^Slide, change: ^Layout_Change, undoing: bool) -> bool {
+	grow := len(undoing ? change.removed : change.added)
+	return prepare_layers(s, d.allocator, grow) && reserve(&s.placeholders, len(s.placeholders) + grow) == nil
 }

@@ -84,6 +84,13 @@ restore_slide :: proc(deck: ^Deck, removed: Deleted_Slide, i: int) -> ^Slide {
 	deck.order[at] = removed.slide.id
 	slide := free_slide_slot(deck)
 	slide^ = removed.slide
+	// A layout deleted while the slide was away (slide 10): the slide takes
+	// the layout for its preset, keeping its content, as a deleted layout's
+	// own slides do.
+	if _, l := find_layout(deck, slide.layout_id); l == nil {
+		slide.layout_id = layout_id_for_preset(deck, slide.layout)
+		sync_slide_rects(deck, slide)
+	}
 	deck.count += 1
 	deck.revision += 1
 	slide.layer_revision = deck.revision
