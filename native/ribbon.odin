@@ -56,28 +56,34 @@ Ribbon_Level :: enum u8 {
 	Small,     // large buttons become small
 	Icons,     // small buttons lose their labels
 	Collapsed, // one button that lists the group's commands
+	Hidden,    // not shown: listed by the More button at the tab's end
 }
 
 RIBBON_ENTRY_CAP :: 64 // commands on the largest tab
 RIBBON_GROUP_CAP :: 10 // groups on the largest tab
 RIBBON_POPOVER_CAP :: 40
+RIBBON_OPTION_BYTES :: 96
 RIBBON_ICON_SLOTS :: 96
 RIBBON_ICON_BYTES :: 64 * 64 * 4
 
+// The More button that lists hidden groups takes the group arrays' last
+// slot, after RIBBON_GROUP_CAP groups.
+RIBBON_MORE :: RIBBON_GROUP_CAP
+
 // Per-frame table sizes the ribbon adds to the window's.
-RIBBON_ELEMENTS :: RIBBON_ENTRY_CAP * 6 + RIBBON_GROUP_CAP * 4 + RIBBON_POPOVER_CAP + 2
-RIBBON_GRAPHICS :: RIBBON_ENTRY_CAP * 4 + RIBBON_GROUP_CAP * 3 + 2
-RIBBON_LABELS :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP * 2
-RIBBON_BUTTONS :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP + RIBBON_POPOVER_CAP
-RIBBON_A11Y :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP
-RIBBON_TOOLTIPS :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP
+RIBBON_ELEMENTS :: RIBBON_ENTRY_CAP * 6 + (RIBBON_GROUP_CAP + 1) * 4 + RIBBON_POPOVER_CAP + 2
+RIBBON_GRAPHICS :: RIBBON_ENTRY_CAP * 4 + (RIBBON_GROUP_CAP + 1) * 3 + 2
+RIBBON_LABELS :: RIBBON_ENTRY_CAP + (RIBBON_GROUP_CAP + 1) * 2
+RIBBON_BUTTONS :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP + 1 + RIBBON_POPOVER_CAP
+RIBBON_A11Y :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP + 1
+RIBBON_TOOLTIPS :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP + 1
 RIBBON_TOGGLES :: RIBBON_ENTRY_CAP
 RIBBON_SCOPES :: RIBBON_GROUP_CAP + 1 // the tab row, then one per group
 RIBBON_IMAGES :: RIBBON_ENTRY_CAP + RIBBON_GROUP_CAP
 RIBBON_SCOPE_BASE :: 8
 RIBBON_TOOLTIP_BASE :: len(TOOLBAR_COMMANDS) + len(Appearance) + 10
 RIBBON_TOGGLE_BASE :: HF_TOGGLE_END
-RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + RIBBON_POPOVER_CAP + 1 + RIBBON_SCOPES
+RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 4 + RIBBON_POPOVER_CAP + 1 + RIBBON_SCOPES
 
 // --- The tabs ---
 
@@ -125,7 +131,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 }
 
 @(rodata) RIBBON_VIEW := [?]Ribbon_Group {
-	{"Views", "ribbon.group.views", .Columns, {{.Slide_Sorter, .Large, 0}, {.Toggle_Notes, .Small, 0}}},
+	{"Views", "ribbon.group.views", .Columns, {{.Slide_Sorter, .Large, 0}, {.Toggle_Notes, .Small, 0}, {.Slide_Master, .Small, 0}}},
 	{"Show", "ribbon.group.show", .Columns, {{.Show_Grid, .Small, 0}, {.Show_Guides, .Small, 0}, {.Toggle_Selection_Pane, .Small, 0}}},
 	{"Guides", "ribbon.group.guides", .Columns, {{.Add_Vertical_Guide, .Small, 0}, {.Add_Horizontal_Guide, .Small, 0}, {.Grid_Spacing, .Small, 0}}},
 	{"Zoom", "ribbon.group.zoom", .Columns, {{.Zoom_In, .Small, 0}, {.Zoom_Out, .Small, 0}, {.Zoom_Fit, .Small, 0}}},
@@ -329,6 +335,8 @@ Ribbon_Popover_Kind :: enum u8 {
 	None,
 	Submenu, // a command's submenu items
 	Group,   // a collapsed group's commands
+	More,    // the groups that don't fit, by name
+	Tabs,    // the tabs that don't fit
 }
 
 Ribbon_Icon_Slot :: struct {
@@ -352,10 +360,11 @@ Ribbon_Ids :: struct {
 	chevrons:    [RIBBON_ENTRY_CAP][2]dagda.Object_Id,
 	captions:    [RIBBON_GROUP_CAP]dagda.Object_Id,
 	dividers:    [RIBBON_GROUP_CAP]dagda.Object_Id,
-	group_buttons: [RIBBON_GROUP_CAP]dagda.Object_Id,
-	group_backs: [RIBBON_GROUP_CAP]dagda.Object_Id,
-	group_icons: [RIBBON_GROUP_CAP]dagda.Object_Id,
-	group_labels: [RIBBON_GROUP_CAP]dagda.Object_Id,
+	// Collapsed groups' buttons, then the More button (RIBBON_MORE).
+	group_buttons: [RIBBON_GROUP_CAP + 1]dagda.Object_Id,
+	group_backs: [RIBBON_GROUP_CAP + 1]dagda.Object_Id,
+	group_icons: [RIBBON_GROUP_CAP + 1]dagda.Object_Id,
+	group_labels: [RIBBON_GROUP_CAP + 1]dagda.Object_Id,
 	popover:     dagda.Object_Id,
 	options:     [RIBBON_POPOVER_CAP]dagda.Object_Id,
 	scopes:      [RIBBON_SCOPES]dagda.Object_Id,
@@ -371,9 +380,13 @@ Ribbon_Body :: struct {
 	popover_group:  int,
 	popover_anchor: dagda.Rect,
 	popover_items:  [RIBBON_POPOVER_CAP]sdlhost.Menu_Item,
+	// The options' text, kept here: a driver reads the tree after the
+	// frame's temporary memory is gone.
+	option_text:    [RIBBON_POPOVER_CAP][RIBBON_OPTION_BYTES]u8,
 	popover_count:  int,
 	// This frame's layout, for tests and drivers.
 	levels:   [RIBBON_GROUP_CAP]Ribbon_Level,
+	more_rect: dagda.Rect, // the More button, when groups are hidden
 	scope_members: [RIBBON_SCOPES][RIBBON_ENTRY_CAP]dagda.Object_Id,
 	images_used: int,
 	// Group widths at each level, kept until the tab or the type changes.
@@ -410,6 +423,8 @@ ribbon_view_ids_body :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 	for i in 0 ..< RIBBON_GROUP_CAP {
 		add(out, &n, &ids.captions[i])
 		add(out, &n, &ids.dividers[i])
+	}
+	for i in 0 ..= RIBBON_MORE {
 		add(out, &n, &ids.group_buttons[i])
 		add(out, &n, &ids.group_backs[i])
 		add(out, &n, &ids.group_icons[i])
@@ -481,6 +496,7 @@ ribbon_entry_width :: proc(w: ^Window, e: Ribbon_Entry, level: Ribbon_Level) -> 
 // How wide a group is at a level, captions included.
 ribbon_group_width :: proc(w: ^Window, g: Ribbon_Group, level: Ribbon_Level) -> f32 {
 	c := &w.chrome
+	if level == .Hidden { return 0 }
 	caption := math.ceil(chrome_measure_text(w, g.name, c.small_px, true)) + 12
 	if level == .Collapsed {
 		return max(caption, ribbon_row_h(w) * 2)
@@ -525,21 +541,36 @@ ribbon_fit :: proc(w: ^Window, groups: []Ribbon_Group, width: f32) -> (levels: [
 	return ribbon_fit_widths(widths, len(groups), width)
 }
 
-ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, width: f32) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
+// ribbon_fit_widths shrinks groups from the right, one level at a time,
+// until the tab fits in width. Groups that still don't fit once all are
+// collapsed are hidden from the right, and more_w (the More button that
+// lists them) is then counted in.
+ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, width: f32, more_w: f32 = 0) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
 	count := min(count, RIBBON_GROUP_CAP)
-	total :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, levels: [RIBBON_GROUP_CAP]Ribbon_Level) -> f32 {
+	total :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, levels: [RIBBON_GROUP_CAP]Ribbon_Level, more_w: f32) -> f32 {
 		sum := f32(8)
-		for i in 0 ..< count { sum += widths[i][levels[i]] + RIBBON_DIVIDER }
+		hidden := false
+		for i in 0 ..< count {
+			if levels[i] == .Hidden { hidden = true; continue }
+			sum += widths[i][levels[i]] + RIBBON_DIVIDER
+		}
+		if hidden { sum += more_w + RIBBON_DIVIDER }
 		return sum
 	}
-	if total(widths, count, levels) <= width { return }
-	for level in Ribbon_Level.Small ..= Ribbon_Level.Collapsed {
+	if total(widths, count, levels, more_w) <= width { return }
+	for level in Ribbon_Level.Small ..= Ribbon_Level.Hidden {
 		for i := count - 1; i >= 0; i -= 1 {
 			levels[i] = level
-			if total(widths, count, levels) <= width { return }
+			if total(widths, count, levels, more_w) <= width { return }
 		}
 	}
 	return
+}
+
+RIBBON_MORE_LABEL :: "More"
+
+ribbon_more_width :: proc(w: ^Window) -> f32 {
+	return max(ribbon_row_h(w) * 2, math.ceil(chrome_measure_text(w, RIBBON_MORE_LABEL, w.chrome.small_px, true)) + 28)
 }
 
 // What the measured group widths depend on: the tab and the chrome's type.
@@ -746,8 +777,10 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 	ids := &b.ids
 	groups := ribbon_groups(w.ribbon.tab)
 	measured := ribbon_measured(w, w.ribbon.tab)
-	levels := ribbon_fit_widths(measured^, len(groups), bar.width)
+	more_w := ribbon_more_width(w)
+	levels := ribbon_fit_widths(measured^, len(groups), bar.width, more_w)
 	b.levels = levels
+	b.more_rect = {}
 	rh := ribbon_row_h(w)
 	top := bar.y + 6
 	content_h := 3 * rh + 2 * RIBBON_GAP
@@ -757,6 +790,10 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 	for g, gi in groups {
 		if gi >= RIBBON_GROUP_CAP { break }
 		level := levels[gi]
+		if level == .Hidden {
+			slot += len(g.entries)
+			continue
+		}
 		gw := measured[gi][level]
 		members := 0
 		if level == .Collapsed {
@@ -828,11 +865,14 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 				slot += 1
 			}
 		}
-		// The caption, then a divider before the next group.
-		cap_id := ids.captions[gi]
-		chrome_add_label_style(w, cap_id, {box = .None, color = t.text_muted, font_size = c.small_px, align = .Center, valign = .Middle, inset = 0})
-		out[n] = {info = {id = cap_id, role = "ribbon.caption"}, kind = .Label, text = g.name, bounds = {x, caption_y, gw, ribbon_caption_h(w)}}
-		n += 1
+		// The caption (a collapsed group's button already names it), then a
+		// divider before the next group.
+		if level != .Collapsed {
+			cap_id := ids.captions[gi]
+			chrome_add_label_style(w, cap_id, {box = .None, color = t.text_muted, font_size = c.small_px, align = .Center, valign = .Middle, inset = 0})
+			out[n] = {info = {id = cap_id, role = "ribbon.caption"}, kind = .Label, text = g.name, bounds = {x, caption_y, gw, ribbon_caption_h(w)}}
+			n += 1
+		}
 		div := ids.dividers[gi]
 		chrome_add_graphic(w, {id = div, fill = t.border})
 		out[n] = {info = {id = div}, kind = .Rectangle, bounds = {math.floor(x + gw + RIBBON_DIVIDER * 0.5), top, 1, content_h + ribbon_caption_h(w)}}
@@ -844,6 +884,25 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 			}
 		}
 		x += gw + RIBBON_DIVIDER
+	}
+	// The groups that don't fit, behind one button.
+	if len(groups) > 0 && levels[min(len(groups), RIBBON_GROUP_CAP) - 1] == .Hidden {
+		id := ids.group_buttons[RIBBON_MORE]
+		b.more_rect = {x, top, more_w, content_h}
+		n += ribbon_face(w, out[n:], {
+			id = id, role = "ribbon.more", rect = b.more_rect, size = .Large,
+			label = RIBBON_MORE_LABEL, name = "More groups", available = true, chevron = true,
+			slot = RIBBON_MORE, group = true,
+		})
+		if b.popover == .More { b.popover_anchor = b.more_rect }
+		// It takes the focus scope of the first group it stands for.
+		first := 0
+		for first < len(groups) - 1 && levels[first] != .Hidden { first += 1 }
+		b.scope_members[1 + first][0] = id
+		c.scopes[RIBBON_SCOPE_BASE + 1 + first] = {
+			id = ids.scopes[1 + first], role = "ribbon.group.more", kind = .Toolbar, axis = .Horizontal,
+			members = b.scope_members[1 + first][:1],
+		}
 	}
 	return
 }
@@ -881,6 +940,14 @@ ribbon_popover_fill :: proc(w: ^Window) {
 				break
 			}
 		}
+	case .More:
+		groups := ribbon_groups(w.ribbon.tab)
+		for g, gi in groups[:min(len(groups), RIBBON_GROUP_CAP)] {
+			if b.levels[gi] == .Hidden { add(b, {info = {id = b.ids.group_buttons[gi]}, text = g.name, enabled = true}) }
+		}
+	case .Tabs:
+		labels := RIBBON_TAB_LABELS
+		for tab in w.ribbon.hidden_tabs { add(b, {info = {id = w.ribbon.tab_ids[tab]}, text = labels[tab], enabled = true}) }
 	case .Group:
 		groups := ribbon_groups(w.ribbon.tab)
 		if b.popover_group < len(groups) {
@@ -909,17 +976,25 @@ ribbon_popover_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	for it in b.popover_items[:b.popover_count] {
 		pop_w = max(pop_w, math.ceil(chrome_measure_text(w, it.text, px)) + 44)
 	}
+	pop_w = min(pop_w, max(40, w.viewport.width - 8))
 	pop_h := 2 * pad + f32(b.popover_count) * item_h
 	a := b.popover_anchor
 	pop_x := clamp(a.x, 4, max(4, w.viewport.width - pop_w - 4))
 	pop_y := a.y + a.height + 4
+	// A list too long to fit below its button moves up to stay on screen.
+	if pop_y + pop_h > w.viewport.height - 4 { pop_y = max(4, w.viewport.height - pop_h - 4) }
 	chrome_add_graphic(w, {id = b.ids.popover, fill = t.surface_raised, stroke = t.border, stroke_width = 1, corner_radius = 6})
 	out[n] = {info = {id = b.ids.popover, role = "ribbon.list"}, kind = .Rectangle, bounds = {pop_x, pop_y, pop_w, pop_h}}
 	n += 1
 	for it, i in b.popover_items[:b.popover_count] {
 		id := b.ids.options[i]
 		checked, _ := ribbon_checked(w, it.info.id)
-		text := checked ? strings.concatenate({"✓  ", it.text}, context.temp_allocator) : strings.concatenate({"    ", it.text}, context.temp_allocator)
+		buf := &b.option_text[i]
+		// Lists of commands keep room for a check; lists of groups and tabs
+		// never show one.
+		lead := checked ? "✓  " : (b.popover == .More || b.popover == .Tabs ? "" : "    ")
+		text := strings.string_from_ptr(&buf[0], copy(buf[:], lead))
+		text = strings.string_from_ptr(&buf[0], len(text) + copy(buf[len(text):], it.text))
 		out[n] = {
 			info     = {id = id, role = "ribbon.list.option"},
 			kind     = .Button,
@@ -951,12 +1026,24 @@ ribbon_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handle
 		if !target.enabled { return true, true }
 		return window_action(w, target.info.id, .Activate) || true, true
 	}
-	for group_id, gi in b.ids.group_buttons {
+	if id == w.ribbon.tabs_more_id || id == b.ids.group_buttons[RIBBON_MORE] {
+		kind := id == w.ribbon.tabs_more_id ? Ribbon_Popover_Kind.Tabs : .More
+		if b.popover == kind {
+			ribbon_close_popover(w)
+		} else {
+			b.popover, b.popover_owner = kind, id
+			if kind == .Tabs { b.popover_anchor = w.ribbon.tabs_more_rect } else { b.popover_anchor = b.more_rect }
+		}
+		return true, true
+	}
+	for group_id, gi in b.ids.group_buttons[:RIBBON_GROUP_CAP] {
 		if group_id != id { continue }
 		if b.popover == .Group && b.popover_owner == id {
 			ribbon_close_popover(w)
 		} else {
 			b.popover, b.popover_owner, b.popover_group = .Group, id, gi
+			// A hidden group's list opens from the More button.
+			if b.levels[gi] == .Hidden { b.popover_anchor = b.more_rect }
 		}
 		return true, true
 	}
@@ -983,8 +1070,30 @@ ribbon_action :: proc(w: ^Window, id: dagda.Object_Id) -> (changed: bool, handle
 ribbon_owns :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	b := &w.ribbon_body
 	if id == 0 { return false }
-	if id == b.ids.popover || id == b.popover_owner { return true }
+	if id == b.ids.popover || id == b.popover_owner || id == w.ribbon.tabs_more_id { return true }
 	for option in b.ids.options { if option == id { return true } }
+	return false
+}
+
+// ribbon_keeps_text_focus says whether pressing id leaves the caret where
+// it is, as Compact's formatting buttons do: the tabs, the lists and the
+// buttons that open them, and every command the Compact toolbar keeps the
+// caret for or the Text tab shows.
+ribbon_keeps_text_focus :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
+	if id == 0 || w.layout != .Ribbon { return false }
+	if _, is_tab := ribbon_is_tab(w, id); is_tab { return true }
+	b := &w.ribbon_body
+	if id == w.ribbon.tabs_more_id || id == b.ids.popover { return true }
+	for button in b.ids.group_buttons { if button == id { return true } }
+	for option in b.ids.options { if option == id { return true } }
+	for button_id, command in b.ids.buttons {
+		if button_id != id { continue }
+		if command == .Format_Painter { return true }
+		toolbar := TOOLBAR_COMMANDS
+		for c in toolbar[TOOLBAR_PRESENT:] { if c == command { return true } }
+		for g in RIBBON_TEXT { for e in g.entries { if e.command == command { return true } } }
+		return false
+	}
 	return false
 }
 
@@ -994,5 +1103,5 @@ ribbon_is_control :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 	for button in b.ids.buttons { if button == id { return true } }
 	for button in b.ids.group_buttons { if button == id { return true } }
 	for option in b.ids.options { if option == id { return true } }
-	return false
+	return id == w.ribbon.tabs_more_id
 }

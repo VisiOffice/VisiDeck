@@ -74,7 +74,7 @@ TOOLBAR_LAYOUT_COMMANDS :: [3]Command{.Toolbar_Compact, .Toolbar_Ribbon, .Collap
 
 // The menu IDs, one per tab, and the tab strip's background, border and
 // the line that marks the contextual tabs.
-TOOLBAR_LAYOUT_ID_COUNT :: 4 + len(Ribbon_Tab) + 3
+TOOLBAR_LAYOUT_ID_COUNT :: 4 + len(Ribbon_Tab) + 4
 
 Ribbon_State :: struct {
 	collapsed:     bool,
@@ -91,6 +91,10 @@ Ribbon_State :: struct {
 	strip_id:      dagda.Object_Id,
 	strip_border_id: dagda.Object_Id,
 	context_id:    dagda.Object_Id,
+	// The button that lists the tabs that don't fit, and those tabs.
+	tabs_more_id:  dagda.Object_Id,
+	tabs_more_rect: dagda.Rect,
+	hidden_tabs:   bit_set[Ribbon_Tab],
 }
 
 toolbar_settings_file :: proc() -> string {
@@ -249,6 +253,8 @@ ribbon_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 	n += 1
 	out[n] = &r.context_id
 	n += 1
+	out[n] = &r.tabs_more_id
+	n += 1
 	return
 }
 
@@ -273,15 +279,45 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 	h := c.button_h
 	y := strip.y + (strip.height - h) * 0.5
 	contextual_tabs := ribbon_context(w)
-	context_x := f32(-1)
+	// Measure the tabs the selection shows, then hide tabs until they fit
+	// beside a More button, always keeping the chosen tab.
+	widths: [Ribbon_Tab]f32
+	shown: bit_set[Ribbon_Tab]
 	for tab in Ribbon_Tab {
+		if tab in RIBBON_CONTEXTUAL && tab not_in contextual_tabs { continue }
+		widths[tab] = max(h, math.ceil(chrome_measure_text(w, labels[tab], c.control_px)) + 24)
+		shown += {tab}
+	}
+	row_width :: proc(widths: [Ribbon_Tab]f32, shown: bit_set[Ribbon_Tab]) -> (sum: f32) {
+		for tab in shown { sum += widths[tab] + 2 }
+		if shown & RIBBON_CONTEXTUAL != {} { sum += 6 }
+		return
+	}
+	more_label :: "»"
+	more_w := max(h, math.ceil(chrome_measure_text(w, more_label, c.control_px)) + 20)
+	room := strip.width - 16
+	r.hidden_tabs = {}
+	if row_width(widths, shown) > room {
+		// Fixed tabs go first, from the right: while the selection shows a
+		// contextual tab, it is the one most likely to be wanted.
+		for pass in 0 ..< 2 {
+			for i := len(Ribbon_Tab) - 1; i >= 0; i -= 1 {
+				tab := Ribbon_Tab(i)
+				if (tab in RIBBON_CONTEXTUAL) != (pass == 1) { continue }
+				if tab in shown && tab != r.tab && row_width(widths, shown - r.hidden_tabs) + more_w > room {
+					r.hidden_tabs += {tab}
+				}
+			}
+		}
+	}
+	context_x := f32(-1)
+	for tab in shown - r.hidden_tabs {
 		contextual := tab in RIBBON_CONTEXTUAL
-		if contextual && tab not_in contextual_tabs { continue }
 		if contextual && context_x < 0 {
 			x += 6 // a gap before the contextual tabs
 			context_x = x
 		}
-		width := max(h, math.ceil(chrome_measure_text(w, labels[tab], c.control_px)) + 24)
+		width := widths[tab]
 		id := r.tab_ids[tab]
 		out[n] = {info = {id = id, role = roles[tab]}, kind = .Button, text = labels[tab], bounds = {x, y, width, h}}
 		style := chrome_ghost_button_style(w, tab == r.tab && !ribbon_body_hidden(w))
@@ -291,6 +327,18 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 		chrome_add_button_style(w, id, style)
 		n += 1
 		x += width + 2
+	}
+	r.tabs_more_rect = {}
+	if r.hidden_tabs != {} {
+		r.tabs_more_rect = {x, y, more_w, h}
+		out[n] = {info = {id = r.tabs_more_id, role = "ribbon.tab.more"}, kind = .Button, text = more_label, bounds = r.tabs_more_rect}
+		chrome_add_button_style(w, r.tabs_more_id, chrome_ghost_button_style(w, w.ribbon_body.popover == .Tabs))
+		chrome_add_a11y(w, {id = r.tabs_more_id, role = .Button, name = "More tabs"})
+		n += 1
+		if w.ribbon_body.popover == .Tabs { w.ribbon_body.popover_anchor = r.tabs_more_rect }
+		x += more_w + 2
+	} else if w.ribbon_body.popover == .Tabs {
+		ribbon_close_popover(w)
 	}
 	if context_x >= 0 {
 		chrome_add_graphic(w, {id = r.context_id, fill = t.accent})

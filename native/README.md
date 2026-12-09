@@ -172,9 +172,19 @@ until it has checked and written its recovery copy.
   (Bold, alignment, Gridlines, the theme in use). As the window narrows,
   groups shrink from the right a step at a time: large buttons become small,
   small buttons lose their labels, then a group becomes one button that lists
-  its commands. Layout, Audience Display, Select and Grid Spacing open a list
-  of their menu items. An icon-only button is named by its tooltip and its
-  accessible name.
+  its commands. Groups that still don't fit are hidden from the right behind
+  a **More** button that lists them by name, and tabs that don't fit go
+  behind a **»** button (fixed tabs first, so a contextual tab stays
+  visible; the chosen tab is always shown). Layout, Audience Display, Select
+  and Grid Spacing open a list of their menu items. An icon-only button is
+  named by its tooltip and its accessible name. As in Compact, pressing a
+  tab, a list or a text or arrange button keeps the caret in the text being
+  edited.
+- Every command on the menus is on the ribbon except File, Help, the
+  appearance and toolbar layout settings, slide move and delete, object
+  delete and duplicate, and Insert Placeholder (Slide Master view only);
+  `test_compact_and_ribbon_offer_the_same_commands` lists each with its
+  reason and fails if the layouts drift apart.
 - Contextual tabs follow the fixed tabs, marked by accent text and an accent
   line above them, while the selection calls for them: **Shape Format** while
   every selected object is a shape, text box or placeholder; **Picture
@@ -1108,6 +1118,25 @@ The native acceptance suite checks that the outline follows the row through
 a reorder and clears on Escape while the editor keeps its caret.
 Run the same checks with the offscreen driver using
 `SDL_VIDEODRIVER=offscreen ./scripts/native.sh test`.
+
+`dagda verify` checks the ribbon for clipped text and accessible names in
+light and dark, at normal and the largest text scale. Build the tool from
+the Dagda checkout (`./scripts/odin.sh build tools/dagda -collection:dagda=.
+-out:build/dagda` there), write `ribbon` to a file, and run it once for the
+first frame, once for each tab, and once for the More list:
+
+```sh
+echo ribbon > build/ribbon.txt
+export VISIDECK_TOOLBAR_SETTINGS=$PWD/build/ribbon.txt
+dagda verify native --dagda .deps/dagda
+dagda verify native --dagda .deps/dagda --widths app,1280 \
+  $(for f in tests/ribbon_verify/{insert,design,slide-show,view,shape-format,text}.dtest; do echo --script $f; done)
+dagda verify native --dagda .deps/dagda --widths 360 --script tests/ribbon_verify/more.dtest
+```
+
+Add `DAGDA_APPEARANCE_CONTRAST=high` for high contrast. The scripts can't
+choose the layout themselves: the layout is the person's choice and refuses
+a driver.
 
 ## Known gaps
 

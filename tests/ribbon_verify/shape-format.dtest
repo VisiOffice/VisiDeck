@@ -1,0 +1,7 @@
+# dagda verify checks the frame this ends on: the ribbon's shape-format tab.
+# Run with VISIDECK_TOOLBAR_SETTINGS naming a file that says "ribbon": drivers cannot switch the layout.
+test "the shape-format tab"
+  tap "ribbon.tab.insert"
+  tap "ribbon.insert.rectangle"
+  tap "ribbon.tab.shape_format"
+  expect shown "ribbon.tab.shape_format"
