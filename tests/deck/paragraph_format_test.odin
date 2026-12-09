@@ -111,8 +111,20 @@ test_change_case_keeps_character_styles :: proc(t: ^testing.T) {
 	testing.expect(t, !deck.change_case(&d, target(f), 0, len(f.text), .Capitalize, PERSON).changed)
 	// Part of a word: only the selected letters change.
 	testing.expect(t, deck.change_case(&d, target(f), 1, 3, .Upper, PERSON).changed)
-	testing.expect(t, strings.has_prefix(string(f.text), "HELlo") || strings.has_prefix(string(f.text), "HELlo"))
+	testing.expect(t, strings.has_prefix(string(f.text), "HELlo"))
 	testing.expect_value(t, deck.change_case(&d, target(f), 0, n + 50, .Upper, PERSON).err, deck.Error.Invalid_Position)
+
+	// List markers stay as they are, and an item's text starts a sentence.
+	set_text(t, &d, f, "- first item\n  - second ITEM")
+	testing.expect(t, deck.commit_list(&d, target(f), "- first item\n  - second ITEM", PERSON, .Number).changed)
+	testing.expect_value(t, string(f.text), "1. first item\n  a. second ITEM")
+	testing.expect(t, deck.change_case(&d, target(f), 0, len(f.text), .Upper, PERSON).changed)
+	testing.expect_value(t, string(f.text), "1. FIRST ITEM\n  a. SECOND ITEM")
+	testing.expect(t, deck.change_case(&d, target(f), 0, len(f.text), .Sentence, PERSON).changed)
+	testing.expect_value(t, string(f.text), "1. First item\n  a. Second item")
+	set_text(t, &d, f, "- bullet ONE")
+	testing.expect(t, deck.change_case(&d, target(f), 0, len(f.text), .Sentence, PERSON).changed)
+	testing.expect_value(t, string(f.text), "- Bullet one")
 }
 
 @(test)

@@ -7,7 +7,9 @@ import "dagda:dagda"
 
 // Change Case rewrites the letters of a range and keeps each grapheme's
 // character style, so bold or coloured words stay bold or coloured even
-// when a letter's encoding changes length. Paragraph styles are kept.
+// when a letter's encoding changes length. Paragraph styles are kept, and
+// so are list markers: "a." stays the number of a lettered item, and the
+// item's text starts a sentence.
 Text_Case :: enum u8 {
 	Sentence,   // "First word of each sentence."
 	Lower,      // "every letter small"
@@ -79,12 +81,22 @@ change_case :: proc(d: ^Deck, target: dagda.Action_Target, start, end: int, mode
 		at = next
 	}
 	it := utf8.decode_grapheme_iterator_make(text[start:end])
+	line, content := -1, 0
 	for ok {
 		cluster, g, more := utf8.decode_grapheme_iterate(&it)
 		if !more { break }
 		from := strings.builder_len(b)
 		at := start + g.byte_index
-		case_text(&b, text, at, at + len(cluster), mode)
+		if l := dagda.line_start_offset(text, at); l != line {
+			line, content = l, l
+			_, at_text, _, item := paragraph_list_item(field.format, paragraph_at(text, l), text[l:dagda.line_end_offset(text, l)])
+			if item { content = l + at_text }
+		}
+		if at < content {
+			strings.write_string(&b, cluster)
+		} else {
+			case_text(&b, text[content:], at - content, at - content + len(cluster), mode)
+		}
 		ok = add_character(&f, from, strings.builder_len(b), character_at(field.format, at))
 	}
 	shift := strings.builder_len(b) - end
