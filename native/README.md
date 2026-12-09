@@ -212,8 +212,26 @@ until it has checked and written its recovery copy.
   editing are reflected in the pane. Dragging a row to the insertion marker,
   clicking Move Up/Down, or pressing Alt+Up/Down reorders the object in one undo
   step. The pane follows slide changes, undo/redo, and collaborator edits, and
-  its open/closed state persists for the window session only. Object rename and
-  hide/show wait for format v10.
+  its open/closed state persists for the window session only.
+- Each Selection Pane row shows the object's name: the one it was given, else
+  a default such as "Rectangle 3" or "Text Box 1: first words". Double-click a
+  row, or press **F2** on the focused row, to rename it in place: the name is
+  selected, **Enter** keeps the new one (as does clicking elsewhere), and
+  **Escape** cancels. An empty name, or the default left as it was, stores
+  nothing. A stored name is also the object's accessible name on the canvas.
+- Each row has a **Hide**/**Show** button, and the pane has **Show All** and
+  **Hide All** for the slide. **Ctrl+Shift+H** (`selection_pane.toggle_hidden`)
+  hides or shows the focused row, or else the selected objects. A hidden object
+  stays in the pane, dimmed and announced as hidden, and can be selected there,
+  but the canvas, thumbnails, Present, Presenter View, PNG and PDF export do not
+  draw it, and canvas clicks, Select All and Tab skip it. Every rename, hide,
+  show, Show All and Hide All is one undo step for its author. Agents rename and
+  hide any title, body, placeholder, text box or shape through the advertised
+  `set_object_name` (the name; empty clears it) and `set_object_hidden` (`true`
+  or `false`) edits. PPTX export writes each name, and `hidden="1"`, on the
+  object's `cNvPr`; PPTX import reads both back, dropping PowerPoint's own
+  generated names ("Rectangle 3", "TextBox 4") so those objects keep their
+  defaults.
 - Edit > Select ▸ All selects every object on the slide (or all text while a
   text field is focused, matching Ctrl+A); Edit > Select ▸ Objects leaves any
   active text edit and selects every visible object on the slide. Both are also
@@ -222,7 +240,8 @@ until it has checked and written its recovery copy.
 - Press **F6** / **Shift+F6** to cycle keyboard focus between open editor
   regions (slide canvas, speaker notes, Selection Pane, and slide rail). The
   Selection Pane is also reachable by **Tab** as one vertical list stop: Up/Down
-  and Home/End move through rows, Enter/Space selects, and Alt+Up/Down reorders.
+  and Home/End move through rows, Enter/Space selects, Alt+Up/Down reorders, F2
+  renames and Ctrl+Shift+H hides or shows.
 - Present, on the toolbar and in the View menu, presents the deck in the
   window, starting on the selected slide; see Present mode.
 - A bar in the margin marks the row of the slide that is on the canvas.
