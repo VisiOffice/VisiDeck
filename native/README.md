@@ -833,6 +833,48 @@ command palette and the shortcut sheet.
   and `set_grid_spacing` (`<spacing>` in EMU, `0` for the default) against the
   slide's revision. Each is one undo step recorded with the driver's origin.
 
+### Appearance and the desktop theme
+
+**View > Appearance ▸** (access key **A**) holds **Follow System** (the
+default), **Light** and **Dark**, with a check mark on the current one. The
+choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
+`~/.config/visideck/appearance.txt`); a driver cannot change it.
+
+- **Follow System on Omarchy.** VisiDeck reads the current theme from
+  `~/.local/state/omarchy/current/theme/colors.toml` and maps it the way
+  Strata does: the window is `background`, bars, rail and panes
+  `dark_background`, hover `lighter_background`, borders `muted`, plus
+  `selection`, `accent` and `red`. Keys a theme leaves out are derived from
+  `background` and `foreground`. Text is raised to 4.5:1 against every
+  surface it sits on, and borders, the accent and the focus ring to 3:1, so a
+  low-contrast theme stays readable. The toolbar, rail, panes, dialogs and the
+  host's menus, dropdowns and colour pickers (through `App.palette`) all take
+  these colours.
+- **Theme switches.** A worker thread stats `theme.generation`,
+  `theme/colors.toml` and the state directory at most once a second and
+  rereads only when one changes; the chrome restyles without a restart. A
+  file that does not parse (Omarchy rewriting it) keeps the last good palette.
+  The frame path does one atomic load. If the state directory disappears,
+  Follow System falls back to the system's light/dark.
+- **Follow System elsewhere.** Without Omarchy it is the system's light or
+  dark scheme with the system accent, as before.
+- **Interface font.** On Omarchy VisiDeck resolves the desktop font as
+  `omarchy font current` does (fontconfig's `monospace` match), on the worker
+  thread, at start and after each theme change, and uses it for its own
+  labels: the status bar, dialog text, Selection Pane rows, the
+  Find bar's status and the guide readout. Buttons, toolbar labels, menus,
+  dropdowns and fields cannot take a family yet and stay in the UI font
+  ([Dagda #307](https://github.com/dagda-framework/dagda/issues/307)).
+- **What never changes.** Slides, their text, thumbnails, Present (sheet and
+  letterbox), Presenter View's slides and every export keep the deck's own
+  look whatever the appearance.
+- **Testing.** `VISIDECK_OMARCHY_STATE` points VisiDeck at another state
+  directory (a fake theme); set but empty, it ignores Omarchy. Headless runs
+  (`SDL_VIDEODRIVER=dummy` or `offscreen`) ignore the desktop unless it is set.
+  `desktop_palette` in `desktop.odin` is the one place the palette comes from,
+  so a palette from Dagda ([Dagda #308](https://github.com/dagda-framework/dagda/issues/308))
+  can replace the Omarchy reader there.
+
 ### Insert Symbol
 
 **Insert > Symbol…** (`insert.symbol`, also in the command palette) opens a
@@ -910,6 +952,14 @@ Run the same checks with the offscreen driver using
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.
+- **Desktop appearance.** The host's menus draw at a fixed 15 px and only
+  label elements take a font family, so menus, buttons and fields keep the UI
+  font and size ([Dagda #307](https://github.com/dagda-framework/dagda/issues/307)).
+  Dagda's `System_Appearance` reports light/dark and accent but no palette,
+  so VisiDeck reads Omarchy's files itself
+  ([Dagda #308](https://github.com/dagda-framework/dagda/issues/308)). There is
+  no window-focus callback, so a theme change is noticed by the once-a-second
+  poll rather than on focus.
 
 ### Transparent editable field backgrounds
 
