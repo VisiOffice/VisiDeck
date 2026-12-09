@@ -331,8 +331,9 @@ largest rectangle the ellipse contains. It is centred by default, 18 pt, and its
 colour contrasts with the fill (light text on dark or accent fills, dark text on
 light or transparent ones) unless a run sets a colour. Bold, italic, underline,
 alignment, font, size, colour, Larger/Smaller Text, Find and
-Replace and spell check work on it as on a text box. **Format > Text at Top**,
-**Text in Middle** and **Text at Bottom** place it vertically in the shape, and the menu checks the current one.
+Replace and spell check work on it as on a text box. **Format > Vertical
+Alignment ▸ Text at Top**, **Text in Middle** and **Text at Bottom** place it
+vertically in the shape, and the menu checks the current one.
 Every change is one undo step, and the text moves, copies, groups, restacks and
 deletes with its shape. Thumbnails, Present, PNG, PDF and PPTX export draw it,
 and PPTX import reads it back.
@@ -863,6 +864,36 @@ items wrap under their text. VisiDeck measures the glyphs using the Dagda
 font and keeps the displayed line breaks separate from the stored body.
 Saving and reopening preserves the original markers, spaces and line breaks.
 
+### Numbered lists and paragraph formatting
+
+**Format > Bullets and Numbering ▸ Numbering** (`format.numbering`, also the
+Compact toolbar's **1.** toggle, KeyTip **TE**) numbers the selected
+paragraphs: `1.` at the first level, `a.` at the second, `i.` at the third,
+then again. A count continues past deeper items and starts again after a
+plain paragraph or a bullet at the same or a shallower level. The numbers are
+in the text, like `- `, and the paragraph's style marks them as numbers.
+Enter after an item adds the next number, Tab and Shift+Tab move an item to
+another level, and in each case the rest of the list is numbered again in the
+same undo step. Bullets turns numbered items into bullets and Numbering turns
+them back; with both kinds selected the toggles show mixed. Present, PDF and
+PPTX draw a number with later lines hanging under its text; PPTX writes it as
+`buAutoNum` and reads it back.
+
+**Format > Highlight** (`format.highlight`, toolbar **H**, KeyTip **TH**)
+marks the selection, or the text typed next, with a yellow highlighter, and
+takes it off when all of the selection has one. **Format > Clear Formatting**
+(`format.clear_formatting`) returns the selected characters to the field's
+defaults and their paragraphs to the master's alignment, keeping list
+markers. **Format > Change Case ▸** Sentence case, lowercase, UPPERCASE and
+Capitalize Each Word (`format.sentence_case`, `format.lowercase`,
+`format.uppercase`, `format.capitalize_words`) rewrite selected text and keep
+each letter's style; list markers stay as they are. **Format > Vertical
+Alignment ▸** (`format.text_top`, `format.text_middle`, `format.text_bottom`)
+now also applies to text boxes and placeholders, showing a mixed selection
+unchecked. Each is one undo step and reaches the command palette;
+Highlight, Clear Formatting and Vertical Alignment also apply to every
+selected box at once.
+
 ### Clipboard and paste
 
 Dagda's text editor reads and writes plain UTF-8 text on the clipboard
@@ -1152,7 +1183,14 @@ a driver.
 - The editor's slide and the rail's thumbnails share 128 labels a frame for
   master and layout art text; past that, thumbnails leave the rest of it
   out (shapes and pictures still draw).
-- An imported template's vertical text anchors, paragraph spacing and
+- Dagda v0.16's text styles have no strikethrough, character spacing,
+  justified alignment, line spacing or space before and after paragraphs,
+  so VisiDeck offers none of them yet. Highlight uses one colour, yellow;
+  an imported highlight keeps its own colour.
+- Dagda's editable text always lays out from the top, so the editor draws a
+  text box's or placeholder's text at the top whatever its Vertical
+  Alignment; thumbnails, Present, PDF and PPTX place it.
+- An imported template's paragraph spacing and
   indents are kept in the deck but not drawn, and a level's bullet is
   written into the text as "• " rather than drawn from the style, so text
   typed later into an imported body has no bullet until Bullets is

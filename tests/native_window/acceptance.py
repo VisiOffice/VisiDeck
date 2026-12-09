@@ -298,7 +298,8 @@ COMMAND_MENUS = {
     "help.keyboard_shortcuts": "Help",
     "help.report_problem": "Help",
     "help.about": "Help",
-    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "bullets", "increase_indent", "decrease_indent", "smaller_text", "larger_text")},
+    **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text",
+                                                  "highlight", "clear_formatting")},
 }
 # Commands housed inside a menu-bar submenu: role -> (top-level menu, submenu trigger role).
 COMMAND_SUBMENUS = {
@@ -308,6 +309,9 @@ COMMAND_SUBMENUS = {
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
     **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
+    **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
+    **{f"format.text_{where}": ("Format", "format.vertical_alignment") for where in ("top", "middle", "bottom")},
+    **{f"format.{cmd}": ("Format", "format.bullets_numbering") for cmd in ("bullets", "numbering", "increase_indent", "decrease_indent")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -4815,6 +4819,148 @@ def check_text_format(binary: Path, client: Path, sock: Path, capture: Path, tmp
     finally:
         w.close()
     print("[format] shortcuts, Format menu, mixed selection, centred pixels, IME and PowerPoint reimport passed")
+
+
+HIGHLIGHT_YELLOW = (255, 255, 0)
+
+
+def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Numbering, Highlight, Clear Formatting, Change Case and Vertical
+    Alignment, each from the Format menu as one undo step, drawn alike in
+    the editor, thumbnail and Present, and through PowerPoint and back."""
+    choice = tmp / "paragraph-picker"
+    pptx = tmp / "paragraph.pptx"
+    agent = Agent(client, sock)
+    w = Window(binary, sock, capture, save_as_file=choice)
+
+    def body_text():
+        w.settle()
+        return agent.one(BODY_ROLE)["text"]
+
+    def one_step(role, after):
+        revision, depth = agent.status()
+        click_command(w, agent, agent.one(role))
+        assert body_text() == after, (role, body_text())
+        assert agent.status() == (revision + 1, depth + 1), role
+
+    def present_body():
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        label = agent.one(PRESENT_BODY_ROLE)
+        image = w.screenshot("paragraph-present")
+        w.key("escape")
+        w.settle()
+        return label, image
+
+    try:
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.control(r"clipboard one\n  sub\ntwo")
+        w.key("ctrl+a")
+        w.key("ctrl+v")
+        assert body_text() == "one\n  sub\ntwo"
+        w.key("ctrl+a")
+        one_step("format.numbering", "1. one\n  a. sub\n2. two")
+        w.key("ctrl+a")
+        w.settle()
+        assert agent.one("toolbar.numbering")["toggle"] == "on"
+        assert agent.one("toolbar.bullets")["toggle"] == "off"
+        # Return after an item numbers the new one and the rest again,
+        # in one step.
+        w.key("ctrl+home")
+        w.key("end")
+        revision, depth = agent.status()
+        w.key("enter")
+        assert body_text() == "1. one\n2. \n  a. sub\n3. two"
+        assert agent.status() == (revision + 1, depth + 1)
+        w.text("new")
+        assert body_text() == "1. one\n2. new\n  a. sub\n3. two"
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        assert body_text() == "1. one\n  a. sub\n2. two"
+        label, _ = present_body()
+        assert label["text"].splitlines()[:3] == ["1. one", "  a. sub", "2. two"], label["text"]
+
+        # Highlight paints the selected text yellow everywhere it is drawn.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        one_step("format.highlight", "1. one\n  a. sub\n2. two")
+        w.settle()
+        assert agent.one("toolbar.highlight")["toggle"] == "on"
+        w.key("ctrl+home")
+        w.key("shift+end")
+        w.settle()
+        image = w.screenshot("paragraph-highlight")
+        assert image.count(agent.one(BODY_ROLE)["bounds"], HIGHLIGHT_YELLOW) > 100
+        assert image.count(agent.elements("thumbnail.body")[0]["bounds"], HIGHLIGHT_YELLOW) > 5
+        label, shown = present_body()
+        assert shown.count(label["bounds"], HIGHLIGHT_YELLOW) > 100
+
+        # Vertical Alignment places the body's text lower in the
+        # thumbnail and in Present, given a box with room below the text.
+        oid = str(agent.one(BODY_ROLE)["id"])
+        code, edits = agent.call("edits", oid)
+        assert code == 0, edits
+        assert agent.call("commit", oid, "set_rect", str(edits["revision"]), "rect", "727881", "2365612", "10736239", "3882030")[0] == 0
+        w.settle()
+        before_present = present_body()[0]["bounds"]
+        before_thumb = agent.elements("thumbnail.body")[0]["bounds"]
+        w.click(*middle(agent.one(BODY_ROLE)))
+        revision, depth = agent.status()
+        click_command(w, agent, agent.one("format.text_bottom"))
+        assert agent.status() == (revision + 1, depth + 1)
+        w.settle()
+        assert agent.elements("thumbnail.body")[0]["bounds"]["y"] > before_thumb["y"]
+        label, _ = present_body()
+        assert label["bounds"]["y"] > before_present["y"] + 20, (label["bounds"], before_present)
+
+        choice.write_text(str(pptx))
+        click_command(w, agent, agent.one("deck.export_pptx"))
+        ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main", "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+        with zipfile.ZipFile(pptx) as archive:
+            slide = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
+        bodies = [sp for sp in slide.iter("{%s}sp" % ns["p"]) if "one" in "".join(t.text or "" for t in sp.iter("{%s}t" % ns["a"]))]
+        assert bodies, "the body was not exported"
+        body = bodies[0]
+        assert body.find(".//a:bodyPr", ns).get("anchor") == "b"
+        nums = [n.get("type") for n in body.iter("{%s}buAutoNum" % ns["a"])]
+        assert nums == ["arabicPeriod", "alphaLcPeriod", "arabicPeriod"], nums
+        assert body.find(".//a:rPr/a:highlight", ns) is not None
+
+        # Clear Formatting takes the highlight off; Change Case leaves the
+        # numbers alone.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        one_step("format.clear_formatting", "1. one\n  a. sub\n2. two")
+        w.settle()
+        assert agent.one("toolbar.highlight")["toggle"] == "off"
+        w.key("ctrl+a")
+        one_step("format.uppercase", "1. ONE\n  a. SUB\n2. TWO")
+        w.key("ctrl+a")
+        one_step("format.sentence_case", "1. One\n  a. Sub\n2. Two")
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        assert body_text() == "1. one\n  a. sub\n2. two"
+        w.close()
+
+        # The PowerPoint file opens with the same numbers, highlight and
+        # placement.
+        w = Window(binary, sock, capture, pptx)
+        assert body_text() == "1. one\n  a. sub\n2. two"
+        assert agent.elements("thumbnail.body")[0]["bounds"]["y"] > before_thumb["y"]
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        w.settle()
+        assert agent.one("toolbar.numbering")["toggle"] == "on"
+        # PowerPoint numbers are not text runs, so only the item's text
+        # comes back highlighted.
+        w.key("ctrl+home")
+        w.key("right", 3)
+        w.key("shift+end")
+        w.settle()
+        assert agent.one("toolbar.highlight")["toggle"] == "on", agent.one("toolbar.highlight")
+    finally:
+        w.close()
+    print("[paragraph] numbering, highlight, clear formatting, change case and vertical alignment; PowerPoint round trip passed")
 
 
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -12975,6 +13121,7 @@ def main() -> int:
         check_pptx_template(binary, client, sock, capture_dir, tmp)
         check_mixed_bidi_body(binary, client, sock, capture_dir)
         check_text_format(binary, client, sock, capture_dir, tmp)
+        check_paragraph_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
         check_slide_layouts(binary, client, sock, capture_dir, tmp)
         check_placeholder_layouts(binary, client, sock, capture_dir, tmp)
