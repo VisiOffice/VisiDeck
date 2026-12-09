@@ -269,7 +269,6 @@ test_desktop_watcher_restyles_and_keeps_the_last_valid_palette :: proc(t: ^testi
 	if !desktop_test_wait(t, w) { return }
 	_, still := w.desktop.palette.?
 	testing.expect(t, !still)
-	testing.expect_value(t, desktop_interface_family(w), "")
 }
 
 @(test)
@@ -287,21 +286,10 @@ test_desktop_choice_follows_or_overrides_and_never_touches_the_slide :: proc(t: 
 
 	c, _ := omarchy_parse_colors(ETHEREAL_COLORS)
 	w.desktop.palette = omarchy_palette(c)
-	family := "DejaVu Sans Mono"
-	w.desktop.family_len = copy(w.desktop.family[:], family)
 	_ = window_canvas(w)
 	testing.expect_value(t, w.chrome.tokens.sheet, rgb_hex(0x060B1E))
 	testing.expect_value(t, w.chrome.tokens.surface, rgb_hex(0x040816))
 	testing.expect_value(t, w.chrome.palette.chrome_bar, Maybe(dagda.Color)(rgb_hex(0x040816)))
-	testing.expect_value(t, desktop_interface_family(w), family)
-	// The status line is a chrome label: it is drawn in the desktop family.
-	found := false
-	for entry in w.chrome.families[:w.chrome.families_used] {
-		if entry.id == w.status_id { found = entry.family == family }
-	}
-	testing.expect(t, found, "the status line has the desktop family")
-	// The slide's own text keeps the deck's family.
-	for entry in w.format.families { testing.expect(t, entry.family != family) }
 	fill, title, body := slide_look(w)
 	testing.expect_value(t, fill, before_fill)
 	testing.expect_value(t, title, before_title)
@@ -310,8 +298,6 @@ test_desktop_choice_follows_or_overrides_and_never_touches_the_slide :: proc(t: 
 	w.desktop.choice = .Light
 	_ = window_canvas(w)
 	testing.expect(t, same_tokens(w.chrome.tokens, controls.tokens(.Light, 1, false)))
-	testing.expect_value(t, desktop_interface_family(w), "")
-	testing.expect_value(t, w.chrome.families_used, 0)
 	fill, title, body = slide_look(w)
 	testing.expect_value(t, fill, before_fill)
 	testing.expect_value(t, title, before_title)

@@ -926,7 +926,7 @@ selection_pane_fit_text :: proc(w: ^Window, text: string, px, max_w: f32, buf: [
 	if f32(len(text)) * px * 0.65 <= max_w {
 		return text
 	}
-	if chrome_measure_text(w, text, px, true) <= max_w {
+	if chrome_measure_text(w, text, px) <= max_w {
 		return text
 	}
 	// Trim runes until text + "…" fits.
@@ -1079,7 +1079,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 
 	// Show All / Hide All, under the header.
 	bar_y := pane.y + header_h + 2
-	all_w := min(max(f32(48), math.ceil(chrome_measure_text(w, "Show All", px, true)) + 20), max(f32(40), (pane.width - 2 * pad - btn_gap) / 2))
+	all_w := min(max(f32(48), math.ceil(chrome_measure_text(w, "Show All", px)) + 20), max(f32(40), (pane.width - 2 * pad - btn_gap) / 2))
 	for all, i in ([2]struct{id: dagda.Object_Id, role, label: string, hidden: bool}{
 		{sp.show_all_id, ROLE_SELECTION_PANE_SHOW_ALL, "Show All", false},
 		{sp.hide_all_id, ROLE_SELECTION_PANE_HIDE_ALL, "Hide All", true},
@@ -1148,7 +1148,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	sp.row_step = row_step
 	content_h := f32(count) * row_step
 	needs_vbar := content_h > list_rect.height
-	eye_w := max(f32(40), math.ceil(chrome_measure_text(w, SELECTION_PANE_SHOW_LABEL, px, true)) + 14)
+	eye_w := max(f32(40), math.ceil(chrome_measure_text(w, SELECTION_PANE_SHOW_LABEL, px)) + 14)
 	full_w := max(f32(32), list_rect.width - 2 * pad - (needs_vbar ? 14 : 0))
 	row_w := max(f32(24), full_w - eye_w - 2)
 	text_max_w := max(f32(16), row_w - 20)

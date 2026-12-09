@@ -145,7 +145,8 @@ Chrome_State :: struct {
 	graphics_used:      int,
 	labels_used:        int,
 	measure_label_id:   dagda.Object_Id,
-	// Chrome labels' family entries, after the slide's in text_families.
+	// Family entries for chrome labels that show the deck's text, after
+	// the slide's in text_families.
 	families:           []sdlhost.Text_Family_Entry,
 	families_used:      int,
 }
@@ -207,11 +208,14 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 	// View > Appearance and the desktop's theme (desktop.odin). Taking
 	// the watcher's news is one atomic load on a frame without any.
 	_ = desktop_take(w)
+	content_font_refresh()
 	t := desktop_chrome_tokens(w, app, scale, hc)
 	c.tokens = t
 	c.text_scale = scale
-	c.control_px = CONTROL_FONT_BASE * scale
-	c.small_px = SMALL_FONT_BASE * scale
+	// While the host follows the desktop's font, its sizes are the desktop's.
+	d := &w.desktop
+	c.control_px = (d.follow_font && d.body_px > 0 ? d.body_px : CONTROL_FONT_BASE) * scale
+	c.small_px = (d.follow_font && d.small_px > 0 ? d.small_px : SMALL_FONT_BASE) * scale
 	c.button_h = max(BUTTON_HEIGHT_BASE, math.ceil(c.control_px) + 12)
 	c.toolbar_row_h = max(TOOLBAR_HEIGHT_BASE, c.button_h + 12)
 	c.status_row_h = max(STATUS_HEIGHT_BASE, math.ceil(c.small_px) + 12)
@@ -266,17 +270,25 @@ chrome_add_graphic :: proc(w: ^Window, g: sdlhost.Graphic) {
 	}
 }
 
-// A chrome label is drawn in the interface family (the desktop's font
-// while following Omarchy, desktop.odin) unless interface_font is false,
-// as for the symbol grid's glyphs, which show the deck's font.
-chrome_add_label_style :: proc(w: ^Window, id: dagda.Object_Id, style: dagda.Label_Style, interface_font := true) {
+// A chrome label is drawn in the host's face, the desktop's interface font
+// while the host follows it (desktop.odin), unless slide_font is set, as
+// for the symbol grid's glyphs, which show the face slides are drawn in.
+chrome_add_label_style :: proc(w: ^Window, id: dagda.Object_Id, style: dagda.Label_Style, slide_font := false) {
 	c := &w.chrome
 	idx := CHROME_LABELS_START + c.labels_used
 	if idx < len(w.label_styles) - 1 { // reserve final slot for text measurement
 		w.label_styles[idx] = {id = id, style = style}
 		c.labels_used += 1
 	}
-	if family := desktop_interface_family(w); interface_font && family != "" && c.families_used < len(c.families) {
+	if slide_font { chrome_add_slide_family(w, id) }
+}
+
+// chrome_add_slide_family names the slide face for a label of slide text
+// that names no family of its own, so it is not drawn in the desktop's
+// font while the host follows it (content_font.odin).
+chrome_add_slide_family :: proc(w: ^Window, id: dagda.Object_Id) {
+	c := &w.chrome
+	if family := content_family(""); family != "" && c.families_used < len(c.families) {
 		c.families[c.families_used] = {id = id, family = family}
 		c.families_used += 1
 	}
@@ -310,15 +322,11 @@ chrome_add_optional_a11y :: proc(w: ^Window, node: sdlhost.Accessibility_Node) -
 
 // Measure single-line text width at exact logical point size px using the
 // host's loaded font when inside a live builder, falling back to a safe
-// estimate in headless unit tests. interface_font is for a chrome label
-// (chrome_add_label_style), which may draw in the desktop's family: it
-// gets the wider of the two widths, so the label fits in either.
-chrome_measure_text :: proc(w: ^Window, text: string, px: f32, interface_font := false) -> f32 {
+// estimate in headless unit tests. The host's face is the one the chrome
+// is drawn in, the desktop's interface font while it follows it.
+chrome_measure_text :: proc(w: ^Window, text: string, px: f32) -> f32 {
 	if len(text) == 0 {
 		return 0
-	}
-	if interface_font {
-		return max(chrome_measure_text(w, text, px), desktop_measure_text(w, text, px))
 	}
 	slot := len(w.label_styles) - 1
 	id := w.chrome.measure_label_id

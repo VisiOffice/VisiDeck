@@ -326,7 +326,7 @@ guides_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.Canvas_Eleme
 	if gv.drag.active {
 		text := guide_readout(w, gv.drag.position, gv.drag.off)
 		px := w.chrome.small_px / max(z, 1e-3)
-		width := f32(math.ceil(chrome_measure_text(w, text, w.chrome.small_px, true))) + 14
+		width := f32(math.ceil(chrome_measure_text(w, text, w.chrome.small_px))) + 14
 		height := math.ceil(w.chrome.small_px) + 10
 		width, height = width / max(z, 1e-3), height / max(z, 1e-3)
 		offset := 10 / max(z, 1e-3)

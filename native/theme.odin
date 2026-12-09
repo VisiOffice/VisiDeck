@@ -36,6 +36,7 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
 		labels = labels, labels_used = &texts, text_base = text_base, text_role = ROLE_BACKGROUND_TEXT,
 	}, out[1:len(out) - 1])
+	for k in 0 ..< texts { chrome_add_slide_family(w, text_base + dagda.Object_Id(k)) }
 	w.backdrop_text_used += texts
 	if corrupt { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
 	n += footer_elements(w.doc, s, bounds, window_footer_target(w, 0, EDITOR_FOOTER_ROLES), out[1 + n:len(out) - 1])

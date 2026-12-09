@@ -181,7 +181,7 @@ test_ribbon_shrinks_groups_in_order_without_clipping :: proc(t: ^testing.T) {
 					}
 				}
 				testing.expect(t, px > 0)
-				testing.expectf(t, chrome_measure_text(w, el.text, px, true) <= el.bounds.width - 2 * inset + 0.5,
+				testing.expectf(t, chrome_measure_text(w, el.text, px) <= el.bounds.width - 2 * inset + 0.5,
 					"%v at %v: %q is clipped", tab, width, el.text)
 			}
 			dagda.frame_destroy(&frame)

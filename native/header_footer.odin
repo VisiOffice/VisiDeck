@@ -105,8 +105,8 @@ footer_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: Foo
 			valign    = .Middle,
 			inset     = 7.2 * scale,
 		}}
-		if i < len(t.families) && item.family != "" {
-			t.families[i] = {id = id, family = item.family}
+		if family := content_family(item.family); i < len(t.families) && family != "" {
+			t.families[i] = {id = id, family = family}
 		}
 		n += 1
 	}

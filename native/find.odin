@@ -636,7 +636,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	word_w := max(bh, math.ceil(chrome_measure_text(w, "Word", px)) + 16)
 	close_w := max(bh, math.ceil(chrome_measure_text(w, "×", px)) + 14)
 	status_sample := len(status) > 0 ? status : "No matches"
-	status_w := len(status) > 0 ? math.ceil(chrome_measure_text(w, status_sample, spx, true)) + 16 : f32(0)
+	status_w := len(status) > 0 ? math.ceil(chrome_measure_text(w, status_sample, spx)) + 16 : f32(0)
 
 	controls_w := prev_w + next_w + case_w + word_w + close_w + 5 * gap + (status_w > 0 ? status_w + gap : 0)
 	avail_w := max(f32(60), bar.width - 2 * pad_x)

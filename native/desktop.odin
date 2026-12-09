@@ -12,19 +12,27 @@
 // slide pictures, Present, Presenter View and exports keep the deck's own
 // theme.
 //
-// The seam. Dagda does not report a desktop palette yet (dagda#308), so a
-// watcher here reads Omarchy's files and hands the host thread a
-// Desktop_Palette. desktop_palette is the one place the chrome asks for
-// it: when System_Appearance carries a palette, read it there and drop the
-// watcher. The interface font likewise waits on dagda#307 for the host's
-// menus; until then only VisiDeck's own labels use it.
+// The palette. A watcher here reads Omarchy's files and hands the host
+// thread a Desktop_Palette; desktop_palette is the one place the chrome
+// asks for it. Dagda v0.17 reports Omarchy's palette too (dagda#308), but
+// VisiDeck keeps its own reader: Dagda's palette has no darker_background
+// (VisiDeck's fields), lifts short text straight to black or white where
+// VisiDeck makes the least change that reaches 4.5:1, does not lift
+// borders, the accent or the focus ring to 3:1, misses an edit of
+// colors.toml that does not bump theme.generation, and on a headless run
+// reads a theme only from DAGDA_OMARCHY_STATE_HOME, a whole state root.
+//
+// The font. While VisiDeck follows Omarchy the host follows the desktop's
+// interface font (App.follow_desktop_font, dagda#307), so every button,
+// menu, field, tooltip and label of the chrome is drawn in it, at
+// Omarchy's own type sizes (theme/shell.toml), and the host reloads it when
+// the desktop changes it. Slide text keeps its face (content_font.odin).
 package main
 
-import "core:c"
-import "core:dynlib"
 import "core:math"
 import "core:os"
 import "core:path/filepath"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -57,6 +65,11 @@ DESKTOP_POLL :: time.Second
 
 DESKTOP_FAMILY_MAX :: 128
 DESKTOP_PATH_MAX :: 1024
+
+// Omarchy's shell sets its body text at the theme's [font] base-size,
+// 12 pixels unless a theme says otherwise, and small text at 0.917 of it.
+OMARCHY_FONT_BASE :: 12
+OMARCHY_SMALL_SCALE :: 0.917
 
 // Desktop_Palette is the desktop's theme in VisiDeck's semantic terms,
 // whatever it came from. omarchy_palette builds one; desktop_palette_raise
@@ -411,47 +424,62 @@ omarchy_read :: proc(dir: string) -> (p: Desktop_Palette, present: bool, ok: boo
 	return omarchy_palette(colors), true, true
 }
 
-// --- The interface font ---
+// --- The interface font's sizes ---
 
-// desktop_resolve_font asks fontconfig for the desktop font, which is
-// what `omarchy font current` prints: the family fontconfig matches for
-// "monospace", and its file. It is slow enough (a fresh fontconfig
-// configuration) that only the watcher thread calls it.
-desktop_resolve_font :: proc(family_out: []u8, path_out: []u8) -> (family_len, path_len: int, ok: bool) {
-	when ODIN_OS != .Linux { return }
-	lib, loaded := dynlib.load_library("libfontconfig.so.1")
-	if !loaded { return }
-	defer dynlib.unload_library(lib)
-	init_load := cast(proc "c" () -> rawptr)dynlib.symbol_address(lib, "FcInitLoadConfigAndFonts")
-	name_parse := cast(proc "c" (cstring) -> rawptr)dynlib.symbol_address(lib, "FcNameParse")
-	config_sub := cast(proc "c" (rawptr, rawptr, c.int) -> c.int)dynlib.symbol_address(lib, "FcConfigSubstitute")
-	default_sub := cast(proc "c" (rawptr))dynlib.symbol_address(lib, "FcDefaultSubstitute")
-	font_match := cast(proc "c" (rawptr, rawptr, ^c.int) -> rawptr)dynlib.symbol_address(lib, "FcFontMatch")
-	get_str := cast(proc "c" (rawptr, cstring, c.int, ^cstring) -> c.int)dynlib.symbol_address(lib, "FcPatternGetString")
-	pat_destroy := cast(proc "c" (rawptr))dynlib.symbol_address(lib, "FcPatternDestroy")
-	cfg_destroy := cast(proc "c" (rawptr))dynlib.symbol_address(lib, "FcConfigDestroy")
-	if init_load == nil || name_parse == nil || config_sub == nil || default_sub == nil || font_match == nil ||
-	   get_str == nil || pat_destroy == nil || cfg_destroy == nil {
+// omarchy_parse_font_sizes reads the [font] table of Omarchy's
+// shell.toml: body and small text in pixels, as the shell computes them
+// (base-size, then the body and body-small overrides). ok is false when
+// the table gives nothing, and the sizes are Omarchy's defaults.
+omarchy_parse_font_sizes :: proc(text: string) -> (body, small: f32, ok: bool) {
+	base, body_px, small_px := -1, -1, -1
+	in_font := false
+	rest := text
+	for len(rest) > 0 {
+		line := rest
+		if nl := strings.index_byte(rest, '\n'); nl >= 0 {
+			line, rest = rest[:nl], rest[nl + 1:]
+		} else {
+			rest = ""
+		}
+		s := strings.trim_space(line)
+		if len(s) == 0 || s[0] == '#' { continue }
+		if s[0] == '[' {
+			in_font = strings.trim_space(strings.trim(s, "[]")) == "font"
+			continue
+		}
+		if !in_font { continue }
+		eq := strings.index_byte(s, '=')
+		if eq <= 0 { continue }
+		key := strings.trim_space(s[:eq])
+		value, is_string, valid := omarchy_toml_value(s[eq + 1:])
+		if !valid || is_string { continue }
+		n, number := strconv.parse_int(value, 10)
+		if !number || n < 1 || n > 96 { continue }
+		switch key {
+		case "base-size":  base = n
+		case "body":       body_px = n
+		case "body-small": small_px = n
+		}
+	}
+	ok = base > 0 || body_px > 0 || small_px > 0
+	if base < 1 { base = OMARCHY_FONT_BASE }
+	if body_px < 1 { body_px = max(1, int(math.round(f32(base)))) }
+	if small_px < 1 { small_px = max(1, int(math.round(f32(base) * OMARCHY_SMALL_SCALE))) }
+	return f32(body_px), f32(small_px), ok
+}
+
+// omarchy_font_sizes reads the current theme's sizes, or Omarchy's
+// defaults when it has no shell.toml.
+omarchy_font_sizes :: proc(dir: string) -> (body, small: f32) {
+	path := filepath.join({dir, "theme", "shell.toml"}, context.temp_allocator) or_else ""
+	bytes, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		body, small, _ = omarchy_parse_font_sizes("")
 		return
 	}
-	cfg := init_load()
-	if cfg == nil { return }
-	defer cfg_destroy(cfg)
-	pat := name_parse("monospace:weight=80:slant=0")
-	if pat == nil { return }
-	defer pat_destroy(pat)
-	_ = config_sub(cfg, pat, 0) // FcMatchPattern
-	default_sub(pat)
-	result: c.int
-	m := font_match(cfg, pat, &result)
-	if m == nil { return }
-	defer pat_destroy(m)
-	fam, file: cstring
-	if get_str(m, "family", 0, &fam) != 0 || fam == nil { return }
-	if get_str(m, "file", 0, &file) != 0 || file == nil { return }
-	f, p := string(fam), string(file)
-	if len(f) == 0 || len(f) > len(family_out) || len(p) == 0 || len(p) > len(path_out) { return }
-	return copy(family_out, f), copy(path_out, p), true
+	defer delete(bytes)
+	body, small, _ = omarchy_parse_font_sizes(string(bytes))
+	return
 }
 
 // --- The watcher ---
@@ -487,12 +515,8 @@ desktop_stamp :: proc(dir: string) -> Desktop_Stamp {
 
 // What the watcher hands the host thread.
 Desktop_Snapshot :: struct {
-	present:    bool, // the state directory exists
-	palette:    Maybe(Desktop_Palette),
-	family:     [DESKTOP_FAMILY_MAX]u8,
-	family_len: int,
-	path:       [DESKTOP_PATH_MAX]u8,
-	path_len:   int,
+	present: bool, // the state directory exists
+	palette: Maybe(Desktop_Palette),
 }
 
 Desktop_Watch :: struct {
@@ -528,9 +552,6 @@ desktop_worker :: proc(watch: ^Desktop_Watch) {
 		palette, present, ok := omarchy_read(watch.dir)
 		snap.present = present
 		if ok { snap.palette = palette }
-		if present {
-			snap.family_len, snap.path_len, _ = desktop_resolve_font(snap.family[:], snap.path[:])
-		}
 		free_all(context.temp_allocator)
 		sync.mutex_lock(&watch.mutex)
 		// A half-written theme keeps what the host has.
@@ -554,9 +575,7 @@ desktop_worker :: proc(watch: ^Desktop_Watch) {
 desktop_snapshot_same :: proc(a, b: ^Desktop_Snapshot) -> bool {
 	pa, has_a := a.palette.?
 	pb, has_b := b.palette.?
-	return a.present == b.present && has_a == has_b && (!has_a || pa == pb) &&
-	       string(a.family[:a.family_len]) == string(b.family[:b.family_len]) &&
-	       string(a.path[:a.path_len]) == string(b.path[:b.path_len])
+	return a.present == b.present && has_a == has_b && (!has_a || pa == pb)
 }
 
 // --- The window's side ---
@@ -567,12 +586,14 @@ Desktop_State :: struct {
 	menu_ids:      [4]dagda.Object_Id, // Appearance, Follow System, Light, Dark
 	watch:         ^Desktop_Watch,
 	palette:       Maybe(Desktop_Palette), // the desktop's, while Omarchy is followed
-	family:        [DESKTOP_FAMILY_MAX]u8,
-	family_len:    int,
-	font_path:     [DESKTOP_PATH_MAX]u8,
-	font_path_len: int,
-	measure:       sdlhost.Font, // the interface font, for measuring labels
-	revision:      int, // counts the palettes and fonts taken from the watcher
+	revision:      int, // counts the palettes taken from the watcher
+	// The host follows the desktop's interface font (App.follow_desktop_font)
+	// for the whole run: set at start in a windowed run on Omarchy.
+	follow_font:   bool,
+	// The chrome's text sizes in pixels while it does (Omarchy's body and
+	// small text), else 0 for VisiDeck's own.
+	body_px:       f32,
+	small_px:      f32,
 }
 
 desktop_settings_file :: proc() -> string {
@@ -631,6 +652,13 @@ desktop_init :: proc(w: ^Window, settings_path: string, headless: bool) {
 		watch.next.palette = p
 	}
 	d.watch = watch
+	// The host loads its face once, at start, so the font and its sizes
+	// hold for the run whatever View > Appearance picks; without a face
+	// for the slides the host does not follow the desktop at all.
+	if !headless && content_font_start() {
+		d.follow_font = true
+		d.body_px, d.small_px = omarchy_font_sizes(dir)
+	}
 	chrome_refresh_tokens(w)
 }
 
@@ -657,8 +685,8 @@ desktop_destroy :: proc(w: ^Window) {
 		free(watch)
 		d.watch = nil
 	}
-	if d.measure.loaded || d.measure.lib != nil { sdlhost.font_destroy(&d.measure) }
-	d.measure = {}
+	if d.follow_font { content_font_stop() }
+	d.follow_font = false
 }
 
 // desktop_take is called on every frame: one atomic load unless the
@@ -681,23 +709,8 @@ desktop_apply :: proc(w: ^Window, snap: ^Desktop_Snapshot) {
 	if !snap.present {
 		// Omarchy has gone: back to the system's light/dark and accent.
 		d.palette = nil
-		d.family_len = 0
 	} else if p, ok := snap.palette.?; ok {
 		d.palette = p
-	}
-	if snap.present && snap.family_len > 0 {
-		d.family_len = copy(d.family[:], snap.family[:snap.family_len])
-	}
-	path := string(snap.path[:snap.path_len])
-	if snap.present && path != "" && path != string(d.font_path[:d.font_path_len]) {
-		if d.measure.loaded || d.measure.lib != nil { sdlhost.font_destroy(&d.measure) }
-		d.measure = {}
-		if sdlhost.font_init_with_paths(&d.measure, path) {
-			d.font_path_len = copy(d.font_path[:], path)
-		} else {
-			d.measure = {}
-			d.font_path_len = 0
-		}
 	}
 }
 
@@ -727,19 +740,12 @@ desktop_chrome_tokens :: proc(w: ^Window, app: dagda.System_Appearance, scale: f
 	return t
 }
 
-// desktop_interface_family is the family VisiDeck's own labels use, or
-// "" for the UI font: the desktop font while following Omarchy.
-desktop_interface_family :: proc(w: ^Window) -> string {
-	d := &w.desktop
-	if d.choice != .Follow_System || d.palette == nil || d.family_len == 0 { return "" }
-	return string(d.family[:d.family_len])
-}
-
-// desktop_measure_text measures text in the interface family, or returns
-// 0 when VisiDeck has no face for it.
-desktop_measure_text :: proc(w: ^Window, text: string, px: f32) -> f32 {
-	if desktop_interface_family(w) == "" || !w.desktop.measure.loaded { return 0 }
-	return sdlhost.font_measure_width(&w.desktop.measure, text, px)
+// desktop_chrome_font is what the host draws its menus, tooltips, lists
+// and command palette with: Omarchy's body size while following the
+// desktop's font, else the host's own.
+desktop_chrome_font :: proc(w: ^Window) -> sdlhost.Chrome_Font {
+	if !w.desktop.follow_font { return {} }
+	return {size = w.desktop.body_px}
 }
 
 // desktop_choose sets and saves the choice, and restyles at once.

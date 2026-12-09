@@ -22,7 +22,7 @@ Format_View :: struct {
 
 canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) -> dagda.Text_Style {
 	s := deck.run_style(c.bits)
-	if c.family != 0 { s.font_family = deck.font_name(fonts, c.family) }
+	if c.family != 0 { s.font_family = content_family(deck.font_name(fonts, c.family)) }
 	if c.size != 0 { s.font_size = f32(c.size)*scale/100 }
 	if c.ink != 0 { s.color = deck.ink_color(c.ink,{}) }
 	if c.highlight != 0 {
@@ -43,10 +43,10 @@ append_look_span :: proc(spans: ^[dynamic]dagda.Text_Style_Span, look: ^deck.Pla
 }
 
 // look_family is the font a placeholder's text is drawn in: the master's
-// pick, else the deck's default font.
+// pick, else the deck's default font, as content_family draws it.
 look_family :: proc(doc: ^deck.Deck, look: ^deck.Placeholder_Look) -> string {
-	if look != nil && look.family != "" { return look.family }
-	return deck.font_name(&doc.fonts, doc.fonts.default_family)
+	if look != nil && look.family != "" { return content_family(look.family) }
+	return content_family(deck.font_name(&doc.fonts, doc.fonts.default_family))
 }
 
 // set_styled_into projects deck formatting into an arbitrary window's styled

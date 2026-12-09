@@ -102,13 +102,13 @@ import_notice_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 	details_w := has_details ? math.ceil(chrome_measure_text(w, "Hide Details", c.control_px)) + 20 : 0
 	close_w := max(bh, math.ceil(chrome_measure_text(w, "×", c.control_px)) + 14)
 	summary := import_notice_summary(w)
-	summary_w := math.ceil(chrome_measure_text(w, summary, c.small_px, true)) + 24
+	summary_w := math.ceil(chrome_measure_text(w, summary, c.small_px)) + 24
 	width := 2 * pad + summary_w + gap + (has_details ? details_w + gap : 0) + close_w
 	// The panel keeps one width whether Details is open or not, so × stays
 	// where it was.
 	rest := import_notice_lines(w)
 	for line in strings.split_lines_iterator(&rest) {
-		width = max(width, math.ceil(chrome_measure_text(w, line, c.small_px, true)) + 2 * pad + 8)
+		width = max(width, math.ceil(chrome_measure_text(w, line, c.small_px)) + 2 * pad + 8)
 	}
 	width = min(stage.width - 24, width)
 	line_h := math.ceil(c.small_px * 1.6)

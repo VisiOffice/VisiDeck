@@ -486,10 +486,10 @@ ribbon_entry_width :: proc(w: ^Window, e: Ribbon_Entry, level: Ribbon_Level) -> 
 	chevron := ribbon_is_submenu(e.command) ? f32(12) : 0
 	switch size {
 	case .Large:
-		return max(rh * 2, math.ceil(chrome_measure_text(w, label, c.small_px, true)) + 12 + 2 * RIBBON_LABEL_INSET)
+		return max(rh * 2, math.ceil(chrome_measure_text(w, label, c.small_px)) + 12 + 2 * RIBBON_LABEL_INSET)
 	case .Small:
 		icon_w := has_icon ? f32(16 + 6) : 0
-		return math.ceil(chrome_measure_text(w, label, c.control_px, true)) + icon_w + 14 + 2 * RIBBON_LABEL_INSET + chevron
+		return math.ceil(chrome_measure_text(w, label, c.control_px)) + icon_w + 14 + 2 * RIBBON_LABEL_INSET + chevron
 	case .Icon:
 		return rh + chevron
 	}
@@ -500,7 +500,7 @@ ribbon_entry_width :: proc(w: ^Window, e: Ribbon_Entry, level: Ribbon_Level) -> 
 ribbon_group_width :: proc(w: ^Window, g: Ribbon_Group, level: Ribbon_Level) -> f32 {
 	c := &w.chrome
 	if level == .Hidden { return 0 }
-	caption := math.ceil(chrome_measure_text(w, g.name, c.small_px, true)) + 12
+	caption := math.ceil(chrome_measure_text(w, g.name, c.small_px)) + 12
 	if level == .Collapsed {
 		return max(caption, ribbon_row_h(w) * 2)
 	}
@@ -573,7 +573,7 @@ ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: in
 RIBBON_MORE_LABEL :: "More"
 
 ribbon_more_width :: proc(w: ^Window) -> f32 {
-	return max(ribbon_row_h(w) * 2, math.ceil(chrome_measure_text(w, RIBBON_MORE_LABEL, w.chrome.small_px, true)) + 28)
+	return max(ribbon_row_h(w) * 2, math.ceil(chrome_measure_text(w, RIBBON_MORE_LABEL, w.chrome.small_px)) + 28)
 }
 
 // What the measured group widths depend on: the tab and the chrome's type.
@@ -583,7 +583,7 @@ Ribbon_Fit_Key :: struct {
 	small_px:   f32,
 	button_h:   f32,
 	text_scale: f32,
-	family:     u64,
+	face:       u64,
 }
 
 // ribbon_measured returns each group's width at each level, measuring
@@ -591,9 +591,11 @@ Ribbon_Fit_Key :: struct {
 ribbon_measured :: proc(w: ^Window, tab: Ribbon_Tab) -> ^[RIBBON_GROUP_CAP][Ribbon_Level]f32 {
 	b := &w.ribbon_body
 	c := &w.chrome
-	family := desktop_interface_family(w)
+	// The host's face: the desktop's interface font, which the host
+	// reloads when the desktop changes it, while it follows it.
+	face := sdlhost.default_font_path()
 	hash := u64(14695981039346656037)
-	for ch in transmute([]u8)family { hash = (hash ~ u64(ch)) * 1099511628211 }
+	for ch in transmute([]u8)face { hash = (hash ~ u64(ch)) * 1099511628211 }
 	key := Ribbon_Fit_Key{tab, c.control_px, c.small_px, c.button_h, c.text_scale, hash}
 	if !b.measured_valid || b.measured_key != key {
 		b.measured = {}

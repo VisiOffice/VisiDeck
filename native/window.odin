@@ -1423,7 +1423,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
 		style := canvas_character(bits, slide_bounds.width / 960, &w.doc.fonts)
-		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = family }
+		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = content_family(family) }
 		// Preedit inherits surrounding runs. An explicit off must override that inheritance.
 		style.bold = bits.bits & deck.BOLD != 0
 		style.italic = bits.bits & deck.ITALIC != 0
@@ -1780,6 +1780,10 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		tab_text_targets      = w.tab_targets[:],
 		styled_texts          = w.format.styled[:],
 		text_families         = w.text_families,
+		// The desktop's interface font for the chrome while following
+		// Omarchy (desktop.odin); slide text names its family.
+		follow_desktop_font   = w.desktop.follow_font,
+		chrome_font           = desktop_chrome_font(w),
 		on_text_before_commit = format_before_commit,
 		keep_text_focus_on_press = status_keep_focus,
 		menus                 = w.menus.bar[:],

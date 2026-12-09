@@ -389,6 +389,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				rc := deck.resolve_character_in(d, m, text_owner, 0, {}, default_size = obj.box.default_size)
 				labels[li] = {id = id, style = {box = .None, color = rc.color, font_size = max(4, f32(rc.size) / 100 * text_scale), align = .Left, valign = .Top}}
 				li += 1
+				chrome_add_slide_family(w, id)
 				role := pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_TEXT_BOX
 				out[n] = {info = {id = id, role = role}, kind = .Label, text = string(obj.box.field.text), bounds = bounds}
 				n += 1
@@ -429,6 +430,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				area := deck.slide_bounds(deck.resolve_shape_text_rect(moved, deck.resolve_body_props(d, nil, sh.text.body_props, is_shape = true)), sheet)
 				labels[li] = {id = tid, style = {box = .None, color = rc.color, font_size = px, align = .Center, valign = .Middle, inset = 0}}
 				li += 1
+				chrome_add_slide_family(w, tid)
 				out[n] = {info = {id = tid, role = ROLE_MASTER_ART_TEXT}, kind = .Label, text = string(sh.text.text), bounds = area}
 				n += 1
 			}

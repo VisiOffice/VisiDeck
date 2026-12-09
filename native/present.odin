@@ -1145,9 +1145,13 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		n += drawn
 		corrupt_picture ||= bad
 		// Those slots hold no styled text this frame.
+		// Art text names the slide face (content_font.odin), or nothing.
+		art_family := content_family("")
 		for i in target.box_style_start ..< target.box_style_start + art_labels {
 			if i < len(target.styled_texts) { target.styled_texts[i] = {} }
-			if i < len(target.text_families) { target.text_families[i] = {} }
+			if i >= len(target.text_families) { continue }
+			target.text_families[i] = {}
+			if art_family != "" { target.text_families[i] = {id = target.backdrop_text_base + dagda.Object_Id(i - target.box_style_start), family = art_family} }
 		}
 	}
 	// The date, footer and slide number take the next box style slots.

@@ -35,7 +35,8 @@ Canvas_Storage :: struct {
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
 	// The slide's text (format.families), then the chrome's labels.
-	families:      [LAYER_STYLES + CHROME_LABELS_CAP]sdlhost.Text_Family_Entry,
+	// The slide's, then chrome labels' and art text's (chrome_add_slide_family).
+	families:      [LAYER_STYLES + CHROME_LABELS_CAP + BACKDROP_LABELS + BACKDROP_ART_CAP]sdlhost.Text_Family_Entry,
 	elements:        [ELEMENT_COUNT]dagda.Canvas_Element,
 	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS + IMPORT_NOTICE_VIEW_ID_COUNT]dagda.Canvas_Element,
 	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
@@ -178,6 +179,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 			picture_role = "thumbnail.background_picture", art_role = "thumbnail.background_art",
 			labels = labels, labels_used = &texts, text_base = text_base, text_role = "thumbnail.background_text",
 		}, out[n:])
+		for k in 0 ..< texts { chrome_add_slide_family(w, text_base + dagda.Object_Id(k)) }
 		w.backdrop_text_used += texts
 		n += drawn
 	}
