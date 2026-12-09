@@ -24,7 +24,15 @@ ribbon_reachable :: proc(t: ^testing.T, f: ^Fixture, o: Ribbon_Test_Objects) -> 
 					if _, on := ribbon_test_find(frame, w.appearance.ids[int(k)]); on { found += {e.command} }
 					continue
 				}
-				if _, on := ribbon_test_find(frame, w.ribbon_body.ids.buttons[e.command]); on { found += {e.command} }
+				if _, on := ribbon_test_find(frame, w.ribbon_body.ids.buttons[e.command]); on {
+					found += {e.command}
+					// A submenu's button lists its items, so they are reachable too.
+					if ribbon_is_submenu(e.command) {
+						for item in ribbon_submenu_items(w, e.command) {
+							for c in Command { if item.info.id != 0 && command_id(w, c)^ == item.info.id { found += {c} } }
+						}
+					}
+				}
 			}
 		}
 	}
@@ -56,6 +64,8 @@ RIBBON_MENU_ONLY := [?]Ribbon_Menu_Only {
 	{.Appearance_Light, "window appearance, a View menu setting"},
 	{.Appearance_Dark, "window appearance, a View menu setting"},
 	{.Toolbar_Layout_Menu, "a submenu heading"},
+	{.List_Menu, "a submenu heading; Bullets, Numbering and the indents are in the Paragraph group"},
+	{.Text_Valign, "a submenu heading; Text at Top, Middle and Bottom are in the Paragraph group"},
 	{.Toolbar_Compact, "chooses the layout itself"},
 	{.Toolbar_Ribbon, "chooses the layout itself"},
 	{.Collapse_Ribbon, "Ctrl+F1, or clicking the chosen tab"},

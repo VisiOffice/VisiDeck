@@ -94,9 +94,10 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 	{"Font", "ribbon.group.font", .Rows, {
 		{.Font_Family, .Small, 0}, {.Point_Size, .Small, 0}, {.Larger_Text, .Icon, 0}, {.Smaller_Text, .Icon, 0},
 		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Text_Color, .Small, 1},
+		{.Highlight, .Small, 2}, {.Change_Case, .Small, 2}, {.Clear_Formatting, .Small, 2},
 	}},
 	{"Paragraph", "ribbon.group.paragraph", .Rows, {
-		{.Bullets, .Icon, 0}, {.Decrease_Indent, .Icon, 0}, {.Increase_Indent, .Icon, 0},
+		{.Bullets, .Icon, 0}, {.Numbering, .Small, 0}, {.Decrease_Indent, .Icon, 0}, {.Increase_Indent, .Icon, 0},
 		{.Align_Left, .Icon, 1}, {.Align_Center, .Icon, 1}, {.Align_Right, .Icon, 1},
 		{.Text_Top, .Icon, 2}, {.Text_Middle, .Icon, 2}, {.Text_Bottom, .Icon, 2},
 	}},
@@ -171,9 +172,10 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 	{"Font", "ribbon.group.text_font", .Rows, {
 		{.Font_Family, .Small, 0}, {.Point_Size, .Small, 0}, {.Larger_Text, .Icon, 0}, {.Smaller_Text, .Icon, 0},
 		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Text_Color, .Small, 1},
+		{.Highlight, .Small, 2}, {.Change_Case, .Small, 2}, {.Clear_Formatting, .Small, 2},
 	}},
 	{"Paragraph", "ribbon.group.text_paragraph", .Rows, {
-		{.Bullets, .Icon, 0}, {.Decrease_Indent, .Icon, 0}, {.Increase_Indent, .Icon, 0},
+		{.Bullets, .Icon, 0}, {.Numbering, .Small, 0}, {.Decrease_Indent, .Icon, 0}, {.Increase_Indent, .Icon, 0},
 		{.Align_Left, .Icon, 1}, {.Align_Center, .Icon, 1}, {.Align_Right, .Icon, 1},
 		{.Text_Top, .Icon, 2}, {.Text_Middle, .Icon, 2}, {.Text_Bottom, .Icon, 2},
 	}},
@@ -287,7 +289,7 @@ ribbon_submenu_items :: proc(w: ^Window, command: Command) -> []sdlhost.Menu_Ite
 
 ribbon_is_submenu :: proc(command: Command) -> bool {
 	#partial switch command {
-	case .Layout, .Audience_Display, .Select, .Grid_Spacing: return true
+	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case: return true
 	}
 	return false
 }
@@ -316,11 +318,12 @@ ribbon_toggle_state :: proc(w: ^Window, command: Command) -> (state: dagda.Toggl
 	case .Text_Top, .Text_Middle, .Text_Bottom: return shape_text_valign_state(w, command), true
 	case .Format_Painter: return painter_toggle_state(w), true
 	case .Slide_Sorter: return w.sorter.active ? .On : .Off, true
-	case .Bullets:
+	case .Bullets, .Numbering:
 		if lf, lo, hi := list_selection(w); lf != nil {
-			state, _ = list_state(string(lf.text), lo, hi)
+			state, _ = field_list_state(lf, lo, hi, command == .Numbering)
 		}
 		return state, true
+	case .Highlight: return highlight_button_state(w), true
 	}
 	if ribbon_is_submenu(command) { return .Off, false }
 	if checked, checkable := ribbon_checked(w, command_id(w, command)^); checkable {
