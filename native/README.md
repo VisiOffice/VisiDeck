@@ -157,15 +157,23 @@ until it has checked and written its recovery copy.
   text field, selection and IME composition. A restored deck reads “Recovered, not saved yet” until saved.
 - View > Hide Toolbar takes the toolbar away and moves the outline and slide
   up into its room. View > Show Toolbar puts it back.
-- View > Toolbar Layout chooses **Compact** (the default) or **Ribbon**, which
-  puts a row of tabs over the toolbar's commands. **Ctrl+F1** (View > Toolbar
+- View > Toolbar Layout chooses **Compact** (the default) or **Ribbon**:
+  tabs (Home, Insert, Design, Slide Show and View) over captioned groups of
+  the same commands the menus run. **Ctrl+F1** (View > Toolbar
   Layout > Collapse Ribbon) collapses the ribbon to its tabs; clicking a tab
   then shows its commands until one is used. The layout and whether the
   ribbon is collapsed are kept in `~/.config/visideck/toolbar.txt` and change
   the window at once, keeping the selection, the caret and undo. A headless
   run starts in Compact unless `VISIDECK_TOOLBAR_SETTINGS` names a file to
-  use instead. The ribbon has a Home tab today; its other tabs and groups
-  are tracked in #68.
+  use instead.
+- Each ribbon button runs its command through the same handler as its menu
+  item, is enabled exactly when that item is, and shows the same on state
+  (Bold, alignment, Gridlines, the theme in use). As the window narrows,
+  groups shrink from the right a step at a time: large buttons become small,
+  small buttons lose their labels, then a group becomes one button that lists
+  its commands. Layout, Audience Display, Select and Grid Spacing open a list
+  of their menu items. An icon-only button is named by its tooltip and its
+  accessible name.
 - View > Zoom In (**Ctrl+=** or **Ctrl++**), View > Zoom Out (**Ctrl+-**), and
   View > Fit Slide (**Ctrl+0**) zoom the slide between 25% and 400% relative to
   its 960×540 logical point size without changing the document, undo history,
@@ -347,7 +355,15 @@ The driver can edit every title by ID across pages and the selected body.
 This is the first of two layouts named as VisiGrid names its own: Compact, a
 classic menu bar over a short toolbar, and Ribbon, tabs over the same
 commands. `menu.odin` holds the commands and the Compact toolbar;
-`toolbar_layout.odin` holds the choice and the ribbon's tabs.
+`toolbar_layout.odin` holds the choice and the ribbon's tab row, and
+`ribbon.odin` holds each tab's groups, how they shrink, and the lists that
+collapsed groups and submenu buttons open.
+
+Dagda buttons draw text only, and an image drawn over a button would take
+its clicks. So a ribbon button is a transparent Button over its own
+background, icon and label, which are drawn beneath it. The button keeps the
+clicks, hover, focus, tooltip and accessible name; the ribbon repaints its
+face when the pointer moves on or off it.
 
 A command is one entry in `Command`. It has one role, one availability rule
 (`command_available`) and one place it runs (`command_run`). The toolbar and

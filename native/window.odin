@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: RIBBON_ELEMENTS + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -346,8 +346,8 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [len(TOOLBAR_COMMANDS)+len(Appearance)+10]dagda.Tooltip,
-	notes_toggle: [HF_TOGGLE_END]dagda.Toggle_Button,
+	tooltips: [RIBBON_TOOLTIP_BASE + RIBBON_TOOLTIPS]dagda.Tooltip,
+	notes_toggle: [RIBBON_TOGGLE_BASE + RIBBON_TOGGLES]dagda.Toggle_Button,
 	field_colors: [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
@@ -366,6 +366,8 @@ Window :: struct {
 	present:     Presentation,
 	layout:     Toolbar_Layout,
 	ribbon:     Ribbon_State,
+	ribbon_body: Ribbon_Body,
+	app_images: []sdlhost.Image_Source, // shapes' images, then the ribbon's icons
 	// Where Save writes: the file the deck was opened from, or the one
 	// the last Save As that worked wrote. Empty for a deck that has
 	// neither, which Save cannot save. The window keeps its own copy,
@@ -441,7 +443,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -575,6 +577,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += chrome_view_ids(w, ids[n:])
 	n += selection_pane_view_ids(w, ids[n:])
 	n += ribbon_view_ids(w, ids[n:])
+	n += ribbon_view_ids_body(w, ids[n:])
 	return
 }
 
@@ -791,7 +794,10 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.format.pending_runs = &storage.paste_runs
 	w.format.paste_buf = &storage.paste_buf
 	w.shapes.graphics = storage.graphics[:]
-	w.shapes.images = storage.images[:]
+	w.shapes.images = storage.images[:BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS]
+	w.ribbon_body.images = storage.images[BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS:]
+	w.ribbon_body.icons = &storage.ribbon_icons
+	w.app_images = storage.images[:]
 	w.shapes.zones = storage.zones[:]
 	w.shapes.picture_views = &storage.picture_views
 	order, count := deck.slide_order(doc)
@@ -1158,6 +1164,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		w.keyboard.canvas_active = false
 	}
 	ribbon_end_peek(w, id)
+	if changed, handled := ribbon_action(w, id); handled {
+		return changed
+	}
 	if changed, handled := ribbon_tab_action(w, id); handled {
 		return changed
 	}
@@ -1302,6 +1311,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	for &z in w.shapes.zones { z = {} }
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
 	chrome_frame_reset(w)
+	ribbon_frame_reset(w)
 	w.zoom.canvas_zoom = {}
 	w.zoom.chrome_used = 0
 	window_sync(w)
@@ -1562,6 +1572,10 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 	if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) {
 		w.keyboard.canvas_active = false
 	}
+	if ribbon_popover_open(w) && ev.phase == .Press && !(ev.has_target && ribbon_owns(w, ev.target_id)) {
+		ribbon_close_popover(w)
+		if !(ev.has_target && ribbon_is_control(w, ev.target_id)) { return true }
+	}
 	if w.chrome.layout_menu_open && ev.phase == .Press {
 		inside := ev.has_target && (ev.target_id == w.chrome.layout_btn_id || ev.target_id == w.chrome.layout_popover_id)
 		for opt_id in w.chrome.layout_option_ids { inside ||= ev.has_target && ev.target_id == opt_id }
@@ -1717,7 +1731,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		pointer_shape         = box_pointer_shape,
 		edge_zones            = w.shapes.zones[:],
 		graphics              = w.shapes.graphics[:],
-		images                = w.shapes.images[:],
+		images                = w.app_images,
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
 		field_editing_colors  = w.field_colors[:],

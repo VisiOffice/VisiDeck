@@ -406,6 +406,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	}
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
+	if ribbon_popover_open(w) && key == .Escape { ribbon_close_popover(w); return true }
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
 	if w.find.open && key == .Escape && mods == {} { return find_close(w) }
 	if w.painter.mode != .Off && key == .Escape && mods == {} { painter_cancel(w); return true }

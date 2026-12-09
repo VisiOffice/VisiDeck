@@ -245,7 +245,7 @@ window_zoom :: proc(user_data: rawptr, ev: sdlhost.Zoom_Event) -> bool {
 window_wheel :: proc(user_data: rawptr, ev: sdlhost.Wheel_Event) -> bool {
 	w := (^Window)(user_data)
 	if !w.zoom.manual || w.zoom.drag != .None || w.presenting || w.sorter.active ||
-	   dialog_open(w) || w.choosing != .None || w.chrome.layout_menu_open {
+	   dialog_open(w) || w.choosing != .None || w.chrome.layout_menu_open || ribbon_popover_open(w) {
 		return false
 	}
 	if .Ctrl in ev.modifiers || .GUI in ev.modifiers {
