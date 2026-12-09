@@ -1193,7 +1193,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		eye_style.corner_radius = 4
 		if hidden { eye_style.text = t.accent }
 		chrome_add_button_style(w, eye_id, eye_style)
-		chrome_add_a11y(w, {id = eye_id, role = .Button, name = eye_name})
+		_ = chrome_add_optional_a11y(w, {id = eye_id, role = .Button, name = eye_name})
 		st_rows.tab_order[sp.tab_used] = {id = eye_id, index = -1}
 		sp.tab_used += 1
 		st_rows.child_ids[children] = eye_id
@@ -1259,7 +1259,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			chrome_add_button_style(w, row_id, st)
 		}
 		if hidden {
-			chrome_add_a11y(w, {id = row_id, role = .Button, name = row_a11y})
+			_ = chrome_add_optional_a11y(w, {id = row_id, role = .Button, name = row_a11y})
 		}
 		st_rows.child_ids[children] = row_id
 		children += 1

@@ -114,9 +114,9 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.thumbs.graphics_used += 1
 		}
 		out[i] = {info={id=id, role=role}, kind=kinds[sh.kind], bounds=bounds}
-		if editor && !thumbnail && !sh.hidden {
-			// Its own name, else the Selection Pane's default ("Rectangle 2").
-			chrome_add_a11y(w, {id = id, role = .Auto, name = object_a11y_name(w, s, sh.id, "")})
+		if editor && !thumbnail && !sh.hidden && sh.name.length > 0 {
+			// A name given in the Selection Pane is its accessible name.
+			_ = chrome_add_optional_a11y(w, {id = id, role = .Auto, name = object_a11y_name(w, s, sh.id, "")})
 		}
 		g := sdlhost.Graphic{id=id, fill = deck.resolve_color(w.doc, s, sh.fill), stroke = deck.resolve_color(w.doc, s, sh.outline), stroke_width = f32(sh.outline_width)*scale,
 			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},

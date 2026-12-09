@@ -35,7 +35,13 @@ STAGE_MARGIN :: f32(24)
 CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT
 CHROME_LABELS_CAP :: 200 + RIBBON_LABELS
 CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + 2 * deck.MAX_LAYERS
-CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + 3 * deck.MAX_LAYERS
+// Dagda looks each element up in the whole accessibility table on every
+// frame, so its length costs time on every keystroke. Selection Pane rows and
+// buttons and named shapes share a small budget of their own; past it they
+// keep the accessible name of their visible text. The one extra slot is the
+// Selection Pane's rename field.
+CHROME_A11Y_OPTIONAL :: 48
+CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + 1
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -135,6 +141,7 @@ Chrome_State :: struct {
 	button_styles_used: int,
 	a11y_nodes:         []sdlhost.Accessibility_Node,
 	a11y_used:          int,
+	a11y_optional_used: int,
 	graphics_used:      int,
 	labels_used:        int,
 	measure_label_id:   dagda.Object_Id,
@@ -231,6 +238,7 @@ chrome_frame_reset :: proc(w: ^Window) {
 	c := &w.chrome
 	c.button_styles_used = 0
 	c.a11y_used = 0
+	c.a11y_optional_used = 0
 	w.selection_pane.a11y_names_used = 0
 	c.graphics_used = 0
 	c.labels_used = 0
@@ -288,6 +296,16 @@ chrome_add_a11y :: proc(w: ^Window, node: sdlhost.Accessibility_Node) {
 		c.a11y_nodes[c.a11y_used] = node
 		c.a11y_used += 1
 	}
+}
+
+// chrome_add_optional_a11y adds a node from the CHROME_A11Y_OPTIONAL budget,
+// so it never takes the place of one the window always has.
+chrome_add_optional_a11y :: proc(w: ^Window, node: sdlhost.Accessibility_Node) -> bool {
+	c := &w.chrome
+	if c.a11y_optional_used >= CHROME_A11Y_OPTIONAL { return false }
+	c.a11y_optional_used += 1
+	chrome_add_a11y(w, node)
+	return true
 }
 
 // Measure single-line text width at exact logical point size px using the
