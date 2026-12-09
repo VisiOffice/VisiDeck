@@ -297,3 +297,21 @@ slide_has_backdrop :: proc(d: ^Deck, s: ^Slide) -> bool {
 	art := resolve_art(d, s)
 	return len(art.master_art) > 0 || len(art.layout_art) > 0
 }
+
+// backdrop_shapes appends what slide s draws between its background colour
+// and its content, bottom first: a picture background as a picture shape
+// placed by its fill or fit, then the master's art and the layout's art.
+// Text in master and layout art is left out.
+backdrop_shapes :: proc(d: ^Deck, s: ^Slide, out: ^[dynamic]Shape) {
+	if bg := resolve_background(d, s); bg.kind == .Picture {
+		if _, rect, ok := resolved_background_picture(d, s); ok {
+			append(out, Shape{kind = .Picture, rect = rect, image = bg.image})
+		}
+	}
+	art := resolve_art(d, s)
+	for objects in ([2][]Art_Object{art.master_art, art.layout_art}) {
+		for obj in objects {
+			if obj.kind == .Shape { append(out, obj.shape) }
+		}
+	}
+}

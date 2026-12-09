@@ -734,6 +734,38 @@ build_notes_slide_xml :: proc(b: ^strings.Builder, notes: ^deck.Field, fonts:^de
 	strings.write_string(b, `</p:notes>` + "\n")
 }
 
+// The slide's background as it resolves through its layout and master
+// (which are not exported): a solid colour, or a picture that fills the
+// slide (cropped) or fits inside it (inset), on the colour it lies on.
+@(private = "file")
+write_slide_background :: proc(d: ^deck.Deck, b: ^strings.Builder, slide: ^deck.Slide, media: []PPTX_Media, slide_media: []PPTX_Slide_Media) {
+	bg := deck.resolve_background(d, slide)
+	rid := 0
+	_, rect, placed := deck.resolved_background_picture(d, slide)
+	if bg.kind == .Picture && placed {
+		if midx, found := find_pptx_media(media, bg.image); found {
+			for sm in slide_media { if sm.media_idx == midx { rid = sm.rid } }
+		}
+	}
+	if rid == 0 {
+		strings.write_string(b, `  <p:cSld><p:bg><p:bgPr><a:solidFill>`)
+		write_srgb_clr(b, bg.color)
+		strings.write_string(b, `</a:solidFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
+		return
+	}
+	fmt.sbprintf(b, `  <p:cSld><p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="rId%d"/>`, rid)
+	sw, sh := deck.slide_dimensions(d)
+	if bg.fit == .Fill {
+		c := picture_src_rect(rect, deck.visible_picture_rect(rect, sw, sh))
+		fmt.sbprintf(b, `<a:srcRect l="%d" t="%d" r="%d" b="%d"/><a:stretch><a:fillRect/></a:stretch>`, c[0], c[1], c[2], c[3])
+	} else {
+		part :: proc(n, whole: i32) -> i64 { return (i64(n) * 100000 + i64(whole) / 2) / i64(whole) }
+		fmt.sbprintf(b, `<a:srcRect/><a:stretch><a:fillRect l="%d" t="%d" r="%d" b="%d"/></a:stretch>`,
+			part(rect.x, sw), part(rect.y, sh), part(sw - rect.x - rect.width, sw), part(sh - rect.y - rect.height, sh))
+	}
+	strings.write_string(b, `</a:blipFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
+}
+
 @(private = "file")
 build_slide_xml :: proc(
 	d: ^deck.Deck,
@@ -751,10 +783,10 @@ build_slide_xml :: proc(
 	strings.write_string(b, `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`)
 	// A hidden slide stays in the file, marked so a show skips it.
 	if slide != nil && slide.hidden { strings.write_string(b, ` show="0"`) }
+	// Hide Background Graphics.
+	if slide != nil && !slide.show_master_shapes { strings.write_string(b, ` showMasterSp="0"`) }
 	strings.write_string(b, ">\n")
-	strings.write_string(b, `  <p:cSld><p:bg><p:bgPr><a:solidFill>`)
-	write_srgb_clr(b, colors.background)
-	strings.write_string(b, `</a:solidFill><a:effectLst/></p:bgPr></p:bg>` + "\n")
+	write_slide_background(d, b, slide, media, slide_media)
 	strings.write_string(b, `    <p:spTree>` + "\n")
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
@@ -839,7 +871,17 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 	}
 	for slide_id in order[:count] {
 		if slide := deck.slide_by_id(d, slide_id); slide != nil {
-			for sh in slide.shapes {
+			// A picture background is the slide's first picture.
+			backdrop: [1]deck.Shape
+			pictures := 0
+			if bg := deck.resolve_background(d, slide); bg.kind == .Picture {
+				if _, _, placed := deck.resolved_background_picture(d, slide); placed {
+					backdrop[0] = {kind = .Picture, image = bg.image}
+					pictures = 1
+				}
+			}
+			for i in 0 ..< pictures + len(slide.shapes) {
+				sh := i < pictures ? backdrop[0] : slide.shapes[i - pictures]
 				if sh.kind != .Picture {
 					continue
 				}
@@ -910,7 +952,18 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 
 		clear(&slide_media)
 		next_rid := 3
-		for sh in shapes {
+		backdrop: [1]deck.Shape
+		pictures := 0
+		if slide != nil {
+			if bg := deck.resolve_background(d, slide); bg.kind == .Picture {
+				if _, _, placed := deck.resolved_background_picture(d, slide); placed {
+					backdrop[0] = {kind = .Picture, image = bg.image}
+					pictures = 1
+				}
+			}
+		}
+		for i in 0 ..< pictures + len(shapes) {
+			sh := i < pictures ? backdrop[0] : shapes[i - pictures]
 			if sh.kind != .Picture {
 				continue
 			}

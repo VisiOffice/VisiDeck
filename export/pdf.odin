@@ -1127,9 +1127,14 @@ emit_slide_stream :: proc(
 	clear(body_lines)
 	layout_body_lines(fonts, body.text, BODY_FONT_PT, body_box.width, body_lines,deck.body_field(slide))
 
-	// Slide sheet background.
-	write_pdf_color(cb, colors.background)
+	// Slide sheet background: the resolved colour, then a picture
+	// background and the master's and layout's art.
+	write_pdf_color(cb, deck.resolve_background(d, slide).color)
 	fmt.sbprintf(cb, "0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+	backdrop: [dynamic]deck.Shape
+	backdrop.allocator = context.temp_allocator
+	deck.backdrop_shapes(d, slide, &backdrop)
+	emit_pdf_shapes(d, slide, cb, backdrop[:], pdf_images, alpha_states)
 
 	// Shapes and embedded pictures in slide order, behind and around text.
 	for i in 0..<deck.layer_count(slide) {
@@ -1470,12 +1475,17 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		}
 		delete(alpha_states)
 	}
+	backdrop := make([dynamic]deck.Shape, 0, 8, allocator)
+	defer delete(backdrop)
 	for slide_id in order[:count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if slide == nil {
 			continue
 		}
-		for sh in slide.shapes {
+		clear(&backdrop)
+		deck.backdrop_shapes(d, slide, &backdrop)
+		for i in 0 ..< len(backdrop) + len(slide.shapes) {
+			sh := i < len(backdrop) ? backdrop[i] : slide.shapes[i - len(backdrop)]
 			if sh.kind == .Picture {
 				if _, seen := find_pdf_image(pdf_images[:], sh.image); !seen {
 					pic := deck.picture_by_hash(d, sh.image)

@@ -471,6 +471,69 @@ import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, a
 
 // Import title, content and notes placeholders into a fresh document. Loading
 // its native encoding adopts it atomically and preserves observers on target.
+// import_background reads a slide's own <p:bg>: a solid colour (sRGB or a
+// theme colour) or a picture, filling the slide or fitted inside it. A
+// colour the slide would have anyway stays inherited, so a deck that comes
+// back from its own export still follows its theme. Gradients, patterns
+// and background references are left to the layout.
+@(private = "file")
+import_background :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide) -> bool {
+	csld, has_csld := xml_child(doc, 0, "cSld"); if !has_csld { return true }
+	bg, has_bg := xml_child(doc, csld, "bg"); if !has_bg { return true }
+	pr, has_pr := xml_child(doc, bg, "bgPr"); if !has_pr { return true }
+	if fill, solid := xml_child(doc, pr, "solidFill"); solid {
+		color: deck.Color_Value
+		if rgb, found := xml_child(doc, fill, "srgbClr"); found {
+			c, valid := strconv.parse_uint(xml_attr(doc, rgb, "val"), 16)
+			if !valid || c > 0xFFFFFF { return true }
+			color = deck.color_from_rgba({u8(c >> 16), u8(c >> 8), u8(c), 255})
+		} else if scheme, is_scheme := xml_child(doc, fill, "schemeClr"); is_scheme {
+			Named :: struct { name: string, role: deck.Color_Role }
+			NAMES :: [?]Named{
+				{"bg1", .Bg1}, {"lt1", .Bg1}, {"tx1", .Tx1}, {"dk1", .Tx1}, {"bg2", .Bg2}, {"lt2", .Bg2}, {"tx2", .Tx2}, {"dk2", .Tx2},
+				{"accent1", .Accent1}, {"accent2", .Accent2}, {"accent3", .Accent3}, {"accent4", .Accent4}, {"accent5", .Accent5},
+				{"accent6", .Accent6}, {"hlink", .Hlink}, {"folHlink", .Fol_Hlink},
+			}
+			val := xml_attr(doc, scheme, "val")
+			role: deck.Color_Role
+			known := false
+			for named in NAMES { if named.name == val { role, known = named.role, true } }
+			if !known { return true }
+			color = deck.color_scheme(role)
+		} else {
+			return true
+		}
+		inherited := deck.resolve_background(d, s).color
+		if s.background.kind == .Inherit && deck.resolve_color(d, s, color) == inherited && color.kind != .Scheme { return true }
+		res := deck.set_slide_background(d, s.id, deck.solid_background(color), {})
+		return res.err == .None
+	}
+	fill, has_fill := xml_child(doc, pr, "blipFill"); if !has_fill { return true }
+	blip, has_blip := xml_child(doc, fill, "blip"); if !has_blip { return true }
+	rid := xml_attr(doc, blip, "r:embed")
+	if rid == "" { return true }
+	rels := part_relations(z, part)
+	defer if rels != nil { xml.destroy(rels) }
+	name := related_part(rels, part, rid, "/image")
+	entry, e := zip.find(z, name)
+	if e != nil || entry.size < 0 || entry.size > deck.MAX_PICTURE_BYTES { return true }
+	data: [dynamic]u8
+	defer delete(data)
+	if zip.extract(z, entry.handle, &data) != nil || !deck.picture_format_ok(data[:]) { return true }
+	// Insets on the stretch's fill rectangle fit the picture inside the
+	// slide; otherwise it fills it.
+	fit := deck.Background_Fit.Fill
+	if stretch, has_stretch := xml_child(doc, fill, "stretch"); has_stretch {
+		if rect, has_rect := xml_child(doc, stretch, "fillRect"); has_rect {
+			for side in ([4]string{"l", "t", "r", "b"}) {
+				if n, ok := strconv.parse_int(xml_attr(doc, rect, side)); ok && n > 0 { fit = .Fit }
+			}
+		}
+	}
+	res := deck.set_slide_background(d, s.id, deck.picture_background({}, fit), {}, data[:])
+	return res.err == .None || res.err == .Invalid_Position
+}
+
 import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 	z: zip.Reader
 	if zip.open(&z, bytes) != nil { return false }
@@ -502,6 +565,10 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 		if len(doc.elements) > 0 && xml_name(doc.elements[0].ident) == "sld" {
 			show := xml_attr(doc, 0, "show")
 			s.hidden = show == "0" || show == "false"
+			// showMasterSp="0" is Hide Background Graphics.
+			master_shapes := xml_attr(doc, 0, "showMasterSp")
+			s.show_master_shapes = !(master_shapes == "0" || master_shapes == "false")
+			if !import_background(&z, part, doc, &d, s) { return false }
 		}
 		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(&z, part, doc, &d, s) { return false }
 		if sr := part_relations(&z, part); sr != nil {
