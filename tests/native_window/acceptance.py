@@ -4551,6 +4551,110 @@ def check_slide_master(binary: Path, client: Path, sock: Path, capture: Path, tm
     print("[slide master] rail, title style on every slide and thumbnail, drag, layouts added/renamed/deleted, picture placeholder in New Slide, present, undo/redo, save and reopen passed")
 
 
+def check_pptx_template(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Opening a PowerPoint template brings its look: the master's picture
+    background and logo, its title and body styles, and its layouts by name.
+    A notice says what came across and, under Details, what was
+    approximated; it dismisses. A slide added from one of the template's
+    layouts takes its styles as it is typed into, in the editor, its
+    thumbnail, Present and PDF."""
+    source = Path(__file__).resolve().parents[1] / "fixtures/templates/midnight.pptx"
+    deck_path = tmp / "midnight.pptx"
+    shutil.copyfile(source, deck_path)
+    choice = tmp / "template-choice"
+    amber = (242, 169, 59)
+    mist = (201, 209, 224)
+    w = Window(binary, sock, capture, deck_path, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def inked(shot, bounds, colour, tolerance=24):
+        return sum(1 for _, _, p in shot.pixels(bounds) if close(p, colour, tolerance))
+
+    try:
+        summary = agent.one("import.summary")
+        assert summary["text"] == "Imported 1 master and 4 layouts from PowerPoint with 1 difference", summary
+        assert not agent.any("import.lines")
+        w.click(*middle(agent.one("import.details")))
+        w.settle()
+        assert agent.one("import.lines")["text"] == '1 gradient fill drawn in one colour (on layout "Title Slide")'
+        assert agent.one("import.details")["text"] == "Hide Details"
+        # The notice does not block editing: the title takes a click.
+        shot = w.screenshot("template-open")
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == "Quarterly Review"
+        assert inked(shot, headline["bounds"], amber) > 50, shot.path
+        w.click(*middle(agent.one("import.dismiss")))
+        w.settle()
+        assert not agent.any("import.notice") and not agent.any("import.summary")
+
+        # The second slide: the master's picture background and logo, and
+        # its body style.
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        shot = w.screenshot("template-content")
+        sheet = agent.one("canvas.slide")["bounds"]
+        corner = rgb_at_fraction(shot, sheet, 0.02, 0.6)
+        assert sum(corner) < 200, (corner, shot.path)
+        logo = {"x": sheet["x"] + sheet["width"] * 0.92, "y": sheet["y"] + sheet["height"] * 0.04,
+                "width": sheet["width"] * 0.05, "height": sheet["height"] * 0.08}
+        assert inked(shot, logo, amber) > 20, shot.path
+        assert inked(shot, agent.one(BODY_ROLE)["bounds"], mist, 40) > 50, shot.path
+
+        # The Layout menu lists the template's layouts by name; a slide
+        # added from Title and Content takes its styles as it is typed into.
+        start = agent.status()
+        w.click(*middle(agent.one("toolbar.layout")))
+        w.settle()
+        names = [e["text"] for e in agent.elements("toolbar.layout.option")]
+        assert names[:4] == ["Title Slide", "Title and Content", "Section Header", "Blank"], names
+        option = next(e for e in agent.elements("toolbar.layout.option") if e["text"] == "Title and Content")
+        w.click(*middle(option))
+        w.settle()
+        assert agent.status()[1] == start[1] + 1 and len(agent.elements(TITLE_ROLE)) == 5
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("ctrl+a")
+        w.text("Typed Title")
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        w.text("Typed body")
+        w.settle()
+        typed = (agent.one(HEADLINE_ROLE)["text"], agent.one(BODY_ROLE)["text"])
+        assert typed == ("Typed Title", "Typed body"), typed
+        w.key("escape")
+        w.settle()
+        shot = w.screenshot("template-typed")
+        assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], amber) > 50, shot.path
+        assert inked(shot, agent.one(BODY_ROLE)["bounds"], mist, 40) > 30, shot.path
+        tile = agent.elements(TITLE_ROLE)[4]
+        assert inked(shot, thumbnail_title(agent, tile)["bounds"], amber) > 3, shot.path
+
+        command(PRESENT_ROLE)
+        shot = w.screenshot("template-present")
+        title = agent.one(PRESENT_TITLE_ROLE)
+        assert title["text"] == "Typed Title"
+        assert inked(shot, title["bounds"], amber) > 50, shot.path
+        w.key("escape")
+        w.settle()
+
+        pdf = tmp / "template.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        await_state(lambda: pdf.exists() and pdf.stat().st_size > 0, "exported template PDF")
+        assert b"Typed Title" in subprocess.check_output(["pdftotext", "-f", "5", "-l", "5", str(pdf), "-"])
+        page = tmp / "template-page"
+        subprocess.run(["pdftoppm", "-f", "5", "-l", "5", "-r", "24", "-png", "-singlefile", str(pdf), str(page)], check=True)
+        image = Image(page.with_suffix(".png"))
+        whole = {"x": 0, "y": 0, "width": image.width, "height": image.height}
+        assert inked(image, whole, amber, 40) > 10
+        assert sum(rgb_at_fraction(image, whole, 0.02, 0.6)) < 200
+    finally:
+        w.close()
+    print("[pptx template] notice with details and dismiss, background, logo, title and body styles, layouts by name, typed slide in editor, thumbnail, Present and PDF passed")
+
+
 def check_mixed_bidi_body(binary: Path, client: Path, sock: Path, capture: Path) -> None:
     w = Window(binary, sock, capture)
     agent = Agent(client, sock)
@@ -12868,6 +12972,7 @@ def main() -> int:
         check_editor_features(binary, client, sock, capture_dir, tmp)
         check_sorter(binary, client, sock, capture_dir, tmp)
         check_slide_master(binary, client, sock, capture_dir, tmp)
+        check_pptx_template(binary, client, sock, capture_dir, tmp)
         check_mixed_bidi_body(binary, client, sock, capture_dir)
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
