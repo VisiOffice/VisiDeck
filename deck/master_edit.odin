@@ -772,15 +772,15 @@ master_style_list :: proc(m: ^Master, kind: Placeholder_Type) -> ^Text_Style_Lis
 // level) of a text style. On a master placeholder it is the master's style
 // for that kind of placeholder (title, body or other), which every slide
 // placeholder of the kind inherits; on a layout placeholder it is that
-// placeholder's own levels; on the master itself it is the master's title
-// style.
-set_text_style :: proc(d: ^Deck, id: dagda.Object_Id, level: int, edit: Text_Style_Edit, actor: Actor, apply := true) -> Commit_Result {
+// placeholder's own levels; on the master itself it is the master's style
+// for placeholders of kind bucket.
+set_text_style :: proc(d: ^Deck, id: dagda.Object_Id, level: int, edit: Text_Style_Edit, actor: Actor, apply := true, bucket := Placeholder_Type.Title) -> Commit_Result {
 	if level < -1 || level >= MAX_TEXT_LEVELS { return {err = .Invalid_Position} }
 	work, obj, err := begin_master(d, u64(id))
 	if err != .None { return {err = err} }
 	list: ^Text_Style_List
 	switch {
-	case obj.kind == .Master: list = &work.title_style
+	case obj.kind == .Master: list = master_style_list(&work, bucket)
 	case obj.kind == .Placeholder && obj.layout < 0: list = master_style_list(&work, work.placeholders[obj.index].kind)
 	case obj.kind == .Placeholder: list = &work.layouts[obj.layout].placeholders[obj.index].levels
 	case:

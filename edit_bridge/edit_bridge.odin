@@ -30,6 +30,7 @@ Bridge :: struct {
 	edits: []dagda.Advertised_Edit,
 	owned: [dynamic]dagda.Advertised_Edit,
 	fields: [MAX_EDITS]dagda.Advertised_Edit,
+	master_table: [MASTER_VIEW_EDITS]dagda.Advertised_Edit,
 }
 
 // Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
@@ -308,7 +309,9 @@ preview :: proc(
 		return {}, {result = validation}
 	}
 	check: deck.Commit_Result
-	if edit == "insert_text_box" {
+	if is_master_target(b.d, target.id) {
+		check = edit == EDIT_SET_RECT ? master_rect_edit(b.d, target, arg.rect, {}, false) : master_edit(b.d, target, edit, arg.text, {}, false)
+	} else if edit == "insert_text_box" {
 		check = insert_box_edit(b.d, target, arg.rect, {}, false)
 	} else if edit == EDIT_REPLACE_ALL {
 		check = replace_all_edit(b.d, target, arg.text, {}, false)
@@ -353,7 +356,9 @@ handle_edit :: proc(
 	ctx := (^Dispatch_Context)(user_data)
 	ctx.dispatched = true
 
-	if edit == "insert_text_box" {
+	if is_master_target(ctx.d, target.id) {
+		ctx.commit_res = edit == EDIT_SET_RECT ? master_rect_edit(ctx.d, target, arg.rect, ctx.actor, true) : master_edit(ctx.d, target, edit, arg.text, ctx.actor, true)
+	} else if edit == "insert_text_box" {
 		ctx.commit_res = insert_box_edit(ctx.d, target, arg.rect, ctx.actor, true)
 	} else if edit == EDIT_REPLACE_ALL {
 		ctx.commit_res = replace_all_edit(ctx.d, target, arg.text, ctx.actor, true)
