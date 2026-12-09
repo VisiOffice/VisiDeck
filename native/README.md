@@ -1067,22 +1067,43 @@ choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
   Follow System falls back to the system's light/dark.
 - **Follow System elsewhere.** Without Omarchy it is the system's light or
   dark scheme with the system accent, as before.
-- **Interface font.** On Omarchy VisiDeck resolves the desktop font as
-  `omarchy font current` does (fontconfig's `monospace` match), on the worker
-  thread, at start and after each theme change, and uses it for its own
-  labels: the status bar, dialog text, Selection Pane rows, the
-  Find bar's status and the guide readout. Buttons, toolbar labels, menus,
-  dropdowns and fields cannot take a family yet and stay in the UI font
-  ([Dagda #307](https://github.com/dagda-framework/dagda/issues/307)).
+- **Interface font.** In a windowed run on Omarchy the host follows the
+  desktop's interface font (`App.follow_desktop_font`,
+  [Dagda #307](https://github.com/dagda-framework/dagda/issues/307)), the
+  family `omarchy font set` chose. The whole chrome is drawn in it: menus,
+  buttons, toolbar and ribbon labels, dropdowns, fields, dialogs, panes, the
+  status bar, tooltips and the command palette. Its sizes are Omarchy's own
+  (the shell's type scale in the theme's `shell.toml`: body text at
+  `[font] base-size`, 12 pixels by default, small text at 11), and the host's
+  menus are sized to match (`App.chrome_font`), so menus are no bigger than
+  the toolbar. When the desktop's font changes the host loads the new one and
+  the window restyles without a restart. The host picks its face once, at
+  start, so the font and sizes hold for the run whatever View > Appearance
+  picks, which chooses colours only. Elsewhere, and in headless runs, the
+  chrome keeps the host's UI font at VisiDeck's own sizes.
+- **Slides keep their face.** While the host draws in the desktop's font,
+  every piece of slide text names a family (`content_font.odin`): the deck's
+  when it is installed, else the face slides were drawn in before, which is
+  fontconfig's `sans-serif` (a deck with no font of its own, or one that is not
+  installed, looks as it did). The prompts of empty placeholders ("Click to add
+  text") are drawn by Dagda in the host's face and so take the desktop's font;
+  they never show in thumbnails, Present or exports.
 - **What never changes.** Slides, their text, thumbnails, Present (sheet and
   letterbox), Presenter View's slides and every export keep the deck's own
   look whatever the appearance.
 - **Testing.** `VISIDECK_OMARCHY_STATE` points VisiDeck at another state
   directory (a fake theme); set but empty, it ignores Omarchy. Headless runs
   (`SDL_VIDEODRIVER=dummy` or `offscreen`) ignore the desktop unless it is set.
-  `desktop_palette` in `desktop.odin` is the one place the palette comes from,
-  so a palette from Dagda ([Dagda #308](https://github.com/dagda-framework/dagda/issues/308))
-  can replace the Omarchy reader there.
+  `desktop_palette` in `desktop.odin` is the one place the palette comes from.
+  Dagda v0.17 reports Omarchy's palette too
+  ([Dagda #308](https://github.com/dagda-framework/dagda/issues/308)), but VisiDeck
+  keeps its own reader: Dagda's palette has no `darker_background` (VisiDeck's
+  fields), lifts short text straight to black or white rather than making the
+  least change that reaches 4.5:1, does not lift borders, the accent or the focus
+  ring to 3:1, misses an edit of `colors.toml` that does not bump
+  `theme.generation`, and on a headless run reads a theme only from a whole
+  state root named by `DAGDA_OMARCHY_STATE_HOME`, not from
+  `VISIDECK_OMARCHY_STATE`.
 
 ### Insert Symbol
 
