@@ -548,6 +548,16 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 	d: deck.Deck
 	if deck.init(&d, {"", ""}) != .None { return false }
 	defer deck.destroy(&d)
+	// The master's header and footer are the deck's.
+	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
+		if doc := pptx_xml(&z, master); doc != nil {
+			defer xml.destroy(doc)
+			hf: Pptx_Header_Footer
+			if read_master_header_footer(doc, &hf) {
+				if deck.apply_header_footer_to_all(&d, d.order[0], pptx_header_footer_settings(&hf), {}).err != .None { return false }
+			}
+		}
+	}
 	count := 0
 	for el in pres.elements {
 		if xml_name(el.ident) != "sldId" { continue }
@@ -571,6 +581,13 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 			if !import_background(&z, part, doc, &d, s) { return false }
 		}
 		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(&z, part, doc, &d, s) { return false }
+		// A slide whose date, footer or slide number differ from the
+		// deck's has its own.
+		hf: Pptx_Header_Footer
+		read_header_footer_placeholders(doc, &hf)
+		if settings := pptx_header_footer_settings(&hf); !shows_the_same(deck.resolve_header_footer(&d, s), settings) {
+			if deck.set_slide_header_footer(&d, s.id, settings, {}).err != .None { return false }
+		}
 		if sr := part_relations(&z, part); sr != nil {
 			defer xml.destroy(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {

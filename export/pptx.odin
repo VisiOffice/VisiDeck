@@ -185,7 +185,7 @@ zip_finish :: proc(z: ^Zip_Writer) -> []u8 {
 
 // --- XML helpers ---
 
-@(private = "file")
+@(private)
 xml_write_escaped :: proc(b: ^strings.Builder, text: string) {
 	for ch in text {
 		switch ch {
@@ -208,7 +208,7 @@ xml_write_escaped :: proc(b: ^strings.Builder, text: string) {
 	}
 }
 
-@(private = "file")
+@(private)
 write_xfrm :: proc(b: ^strings.Builder, box: PPTX_Box) {
 	fmt.sbprintf(b, `<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>`, box.x, box.y, box.cx, box.cy)
 }
@@ -295,7 +295,7 @@ find_pptx_media :: proc(media: []PPTX_Media, hash: deck.Image_Hash) -> (idx: int
 	return -1, false
 }
 
-@(private = "file")
+@(private)
 write_srgb_clr :: proc(b: ^strings.Builder, c: dagda.Color) {
 	if c.a == 255 {
 		fmt.sbprintf(b, `<a:srgbClr val="%02X%02X%02X"/>`, c.r, c.g, c.b)
@@ -593,7 +593,8 @@ build_presentation_rels :: proc(b: ^strings.Builder, slide_count: int) {
 }
 
 @(private = "file")
-build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement) {
+build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placement, d: ^deck.Deck, today: deck.Calendar_Date) {
+	header_footer := deck.deck_uses_header_footer(d)
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` + "\n")
@@ -608,10 +609,12 @@ build_slide_master_xml :: proc(b: ^strings.Builder, placement: PPTX_Slide_Placem
 	strings.write_string(b, `      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>`)
 	write_xfrm(b, placement.body)
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>` + "\n")
+	if header_footer { write_master_header_footer(b, d, today) }
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
 	strings.write_string(b, `  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` + "\n")
 	strings.write_string(b, `  <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>` + "\n")
+	if header_footer { write_master_hf(b, d) }
 	strings.write_string(b, `  <p:txStyles>` + "\n")
 	strings.write_string(b, `    <p:titleStyle><a:lvl1pPr algn="l"><a:defRPr sz="3600"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>` + "\n")
 	strings.write_string(b, `    <p:bodyStyle>` + "\n")
@@ -777,6 +780,7 @@ build_slide_xml :: proc(
 	shapes: []deck.Shape,
 	media: []PPTX_Media,
 	slide_media: []PPTX_Slide_Media,
+	today: deck.Calendar_Date,
 ) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -790,6 +794,8 @@ build_slide_xml :: proc(
 	strings.write_string(b, `    <p:spTree>` + "\n")
 	strings.write_string(b, `      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` + "\n")
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
+	// The date, footer and slide number sit beneath the slide's own content.
+	if slide != nil { write_slide_header_footer(b, d, slide, 4 + len(shapes) + deck.layer_count(slide), today) }
 	for at in 0..<deck.layer_count(slide) {
 		id := deck.layer_id(slide, at)
 		if !deck.layer_visible(slide, id) { continue }
@@ -845,11 +851,15 @@ build_slide_xml :: proc(
 // export_pptx_bytes builds a complete, deterministic 16:9 PowerPoint (.pptx)
 // package in memory for every slide of d in presentation order. The returned
 // bytes are owned by the caller (free with delete).
-export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (data: []u8, err: Error) {
+//
+// today is the date a date that updates by itself shows; left out, it is
+// today on this computer's clock.
+export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today := deck.Calendar_Date{}) -> (data: []u8, err: Error) {
 	if d == nil || deck.slide_count(d) == 0 {
 		return nil, .Empty_Deck
 	}
 	order, count := deck.slide_order(d)
+	today := deck.deck_uses_header_footer(d) ? today_or_local(today) : today
 
 	z: Zip_Writer
 	zip_init(&z, allocator)
@@ -925,7 +935,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 
 	zip_add_string(&z, "ppt/theme/theme1.xml", PPTX_THEME_XML)
 
-	build_slide_master_xml(&xml, default_placement)
+	build_slide_master_xml(&xml, default_placement, d, today)
 	zip_add_string(&z, "ppt/slideMasters/slideMaster1.xml", strings.to_string(xml))
 	zip_add_string(&z, "ppt/slideMasters/_rels/slideMaster1.xml.rels", PPTX_SLIDE_MASTER_RELS)
 
@@ -984,7 +994,7 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator) -> (dat
 			}
 		}
 
-		build_slide_xml(d, deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:])
+		build_slide_xml(d, deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:], today)
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 

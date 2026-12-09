@@ -270,6 +270,7 @@ Header_Footer_Item :: struct {
 	rect:   Box_Rect,
 	text:   string,
 	family: string,
+	family_index: u8, // into deck.fonts, 0 for the default
 	size:   u16, // hundredths of a point
 	color:  dagda.Color,
 	align:  Paragraph_Align,
@@ -313,7 +314,7 @@ header_footer_items :: proc(d: ^Deck, s: ^Slide, today: Calendar_Date, out: ^Hea
 		}
 		item.align = paragraph.mask & PARA_ALIGN != 0 ? paragraph.align : (kind == .Date ? .Left : kind == .Footer ? .Center : .Right)
 		item.size = character.size != 0 ? character.size : HEADER_FOOTER_POINTS
-		item.family, _ = resolve_font_family(d, m, character.family != 0 ? character.family : FONT_SCHEME_MINOR)
+		item.family, item.family_index = resolve_font_family(d, m, character.family != 0 ? character.family : FONT_SCHEME_MINOR)
 		if character.ink != 0 {
 			item.color = resolve_ink_in(m, l, character.ink)
 		} else {

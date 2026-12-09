@@ -1093,6 +1093,35 @@ write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
 	fmt.sbprintf(cb, "%.5f %.5f %.5f rg\n", f32(color.r)/255, f32(color.g)/255, f32(color.b)/255)
 }
 
+// emit_pdf_header_footer draws the slide's date, footer and slide number,
+// each on one line in its placeholder's rectangle, centred vertically and
+// aligned as the placeholder says, above the backdrop and below the
+// slide's own content.
+@(private = "file")
+emit_pdf_header_footer :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builder, fonts: []Loaded_Font, active_fonts: []Active_Font, ascent: f32, today: deck.Calendar_Date) {
+	if !deck.slide_has_header_footer(d, slide) { return }
+	items: deck.Header_Footer_Items
+	deck.header_footer_items(d, slide, today, &items)
+	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	for item in items.items[:items.count] {
+		r := deck.slide_bounds(item.rect, page)
+		if !(r.width > 0 && r.height > 0) { continue }
+		size := f32(item.size) / 100
+		inset := f32(7.2)
+		width := measure_text_pt(fonts, item.text, size, item.family_index)
+		x := r.x + inset
+		#partial switch item.align {
+		case .Center: x = r.x + (r.width - width) / 2
+		case .Right:  x = r.x + r.width - inset - width
+		}
+		baseline := PAGE_HEIGHT - r.y - (r.height - size) / 2 - size * ascent
+		fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT - r.y - r.height, r.width, r.height)
+		write_pdf_color(cb, item.color)
+		emit_text_line(cb, fonts, active_fonts, item.text, x, baseline, size, family = item.family_index)
+		strings.write_string(cb, "Q\n")
+	}
+}
+
 @(private = "file")
 emit_slide_stream :: proc(
 	d: ^deck.Deck,
@@ -1109,6 +1138,7 @@ emit_slide_stream :: proc(
 	alpha_states: []PDF_Alpha_State,
 	title_lines: ^[dynamic]string,
 	body_lines: ^[dynamic]Body_Line,
+	today: deck.Calendar_Date,
 ) {
 	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
 	// Keep the PDF's original spacing for empty and wrapped titles.
@@ -1138,6 +1168,7 @@ emit_slide_stream :: proc(
 	backdrop.allocator = context.temp_allocator
 	deck.backdrop_shapes(d, slide, &backdrop)
 	emit_pdf_shapes(d, slide, cb, backdrop[:], pdf_images, alpha_states)
+	emit_pdf_header_footer(d, slide, cb, fonts, active_fonts, primary_ascent_ratio, today)
 
 	// Shapes and embedded pictures in slide order, behind and around text.
 	for i in 0..<deck.layer_count(slide) {
@@ -1286,8 +1317,19 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		}
 	}
 
+	today := today_or_local(opts.today)
 	for slide_id in order[:count] {
 		slide := deck.slide_by_id(d, slide_id)
+		if deck.slide_has_header_footer(d, slide) {
+			items: deck.Header_Footer_Items
+			deck.header_footer_items(d, slide, today, &items)
+			for item in items.items[:items.count] {
+				for ch in item.text {
+					fi, gid := font_for_rune(fonts[:], ch, item.family_index)
+					if gid != 0 { append(&per_font_runes[fi], ch) } else { append(&unmapped_runes, ch) }
+				}
+			}
+		}
 		collect_text(fonts[:], per_font_runes[:], &unmapped_runes, string(deck.title_field(slide).text), deck.title_field(slide))
 		collect_body(fonts[:], per_font_runes[:], &unmapped_runes, deck.body_field(slide))
 		it := 0
@@ -1583,7 +1625,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		defer strings.builder_destroy(&cb)
 
 		if !include_notes {
-			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines, today)
 		} else {
 			// Portrait notes page: white sheet, scaled 16:9 slide preview in
 			// the upper half with a light frame, speaker notes below.
@@ -1595,7 +1637,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 
 			fmt.sbprintf(&cb, "q %.6f 0 0 %.6f %.2f %.2f cm\n", preview_scale, preview_scale, preview_x, preview_y)
-			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines)
+			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines, today)
 			strings.write_string(&cb, "Q\n")
 			fmt.sbprintf(&cb, "0.76 0.80 0.86 RG 0.75 w %.2f %.2f %.2f %.2f re S\n", preview_x, preview_y, preview_w, preview_h)
 
