@@ -341,11 +341,12 @@ test_view_appearance_menu_checks_and_remembers_the_choice :: proc(t: ^testing.T)
 	w.desktop.settings_path = path
 	menus_sync(w)
 
-	// View ends with Appearance, which opens Follow System, Light and Dark.
+	// View ends with Appearance, which opens Follow System, Light and Dark,
+	// then Toolbar Layout.
 	view := w.menus.bar[int(Menu.View)].items
-	testing.expect_value(t, view[len(view) - 1].info.role, ROLE_APPEARANCE_MENU)
-	testing.expect_value(t, view[len(view) - 1].text, "Appearance")
-	testing.expect_value(t, view[len(view) - 2].info.role, ROLE_GRID_GUIDES_MENU)
+	testing.expect_value(t, view[len(view) - 2].info.role, ROLE_APPEARANCE_MENU)
+	testing.expect_value(t, view[len(view) - 2].text, "Appearance")
+	testing.expect_value(t, view[len(view) - 3].info.role, ROLE_GRID_GUIDES_MENU)
 	sub := w.menus.objects.submenus[APPEARANCE_SUBMENU_INDEX]
 	testing.expect_value(t, sub.item_id, command_id(w, .Appearance_Menu)^)
 	testing.expect_value(t, len(sub.items), 3)

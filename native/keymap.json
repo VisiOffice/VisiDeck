@@ -2,6 +2,7 @@
   {"keys": "primary-m", "action": "deck.add_slide"},
   {"keys": "primary-d", "action": "deck.duplicate_slide"},
   {"keys": "f5", "action": "view.present_first"},
+  {"keys": "primary-f1", "action": "view.collapse_ribbon"},
   {"keys": "shift-f5", "action": "view.present"},
   {"keys": "primary-equal", "action": "view.zoom_in"},
   {"keys": "primary-shift-equal", "action": "view.zoom_in"},
