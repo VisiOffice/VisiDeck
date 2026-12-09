@@ -77,8 +77,10 @@ write_hf_paragraph :: proc(b: ^strings.Builder, kind: deck.Placeholder_Type, hf:
 			fmt.sbprintf(b, `<a:rPr lang="%s"/>`, lang)
 			return
 		}
-		fmt.sbprintf(b, `<a:rPr lang="%s" sz="%d">`, lang, item.size)
+		fmt.sbprintf(b, `<a:rPr lang="%s" sz="%d"><a:solidFill>`, lang, item.size)
 		write_srgb_clr(b, item.color)
+		strings.write_string(b, `</a:solidFill>`)
+		write_latin(b, item.family)
 		strings.write_string(b, `</a:rPr>`)
 	}
 	buf: [48]u8
@@ -122,10 +124,10 @@ write_hf_paragraph :: proc(b: ^strings.Builder, kind: deck.Placeholder_Type, hf:
 }
 
 @(private = "file")
-write_hf_placeholder :: proc(b: ^strings.Builder, shape_id, i: int, rect: deck.Box_Rect, hf: deck.Resolved_Header_Footer, today: deck.Calendar_Date, item: ^deck.Header_Footer_Item) {
+write_hf_placeholder :: proc(b: ^strings.Builder, shape_id, i: int, rect: deck.Box_Rect, hf: deck.Resolved_Header_Footer, today: deck.Calendar_Date, item: ^deck.Header_Footer_Item, index := -1) {
 	types, names, kinds, indices := PPTX_HF_TYPES, PPTX_HF_NAMES, PPTX_HF_KINDS, PPTX_HF_INDEX
 	fmt.sbprintf(b, `      <p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s %d"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="%s" sz="quarter" idx="%d"/></p:nvPr></p:nvSpPr><p:spPr>`,
-		shape_id, names[i], shape_id - 1, types[i], indices[i])
+		shape_id, names[i], shape_id - 1, types[i], index >= 0 ? index : indices[i])
 	write_xfrm(b, {i64(rect.x), i64(rect.y), i64(rect.width), i64(rect.height)})
 	strings.write_string(b, `</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/>`)
 	write_hf_paragraph(b, kinds[i], hf, today, item)
@@ -214,7 +216,15 @@ write_slide_header_footer :: proc(b: ^strings.Builder, d: ^deck.Deck, s: ^deck.S
 		item: ^deck.Header_Footer_Item
 		for &it in items.items[:items.count] { if it.kind == kind { item = &it } }
 		rect := item != nil ? item.rect : deck.layout_placeholder_rect(m, l, kind, 0)
-		write_hf_placeholder(b, id, i, rect, hf, today, item)
+		// The index of the placeholder it fills on the layout, else the
+		// master, so PowerPoint matches it there.
+		index := -1
+		if lph := deck.match_layout_placeholder(l, kind, 0); lph != nil && lph.kind == kind {
+			index = int(lph.index)
+		} else if mph := deck.match_master_placeholder(m, kind); mph != nil && mph.kind == kind {
+			index = int(mph.index)
+		}
+		write_hf_placeholder(b, id, i, rect, hf, today, item, index)
 		id += 1
 	}
 }
