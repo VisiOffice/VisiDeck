@@ -120,17 +120,21 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		n += 1
 		at := THUMB_STYLES_START+2*OUTLINE_PAGE_SIZE+w.box_styles_used
 		w.box_styles_used += 1
-		box_pt := f32(t.default_size) / 100.0
-		w.label_styles[at] = {id = id, style = {box = .None, color = colors.body, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
+		look := deck.Placeholder_Look{color = colors.body, scale = 1}
+		if t.placeholder != nil { look = deck.placeholder_look(w.doc, s, t.placeholder.kind, t.placeholder.index) }
+		// A placeholder's default size is already the size its master and
+		// layout give it.
+		box_pt := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
+		w.label_styles[at] = {id = id, style = {box = .None, color = look.color, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
-		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text))
+		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text), &look)
 		if view == .Editor {
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			if w.painter.mode == .Off {
 				w.shapes.zones[len(s.shapes)+2+j] = {id = id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}
 			}
-			w.field_colors[3+j] = {id = id, text = sdl.Color{colors.body.r, colors.body.g, colors.body.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
+			w.field_colors[3+j] = {id = id, text = sdl.Color{look.color.r, look.color.g, look.color.b, 255}, background = sdl.Color{}, border = sdl.Color{0, 0, 0, 0}}
 			// The host keeps the name past this frame, so it is a constant.
 			chrome_add_a11y(w, {id = id, role = .Text_Field, name = t.box != nil ? "Text box" : placeholder_a11y_name(t.placeholder.kind)})
 		}
@@ -218,7 +222,8 @@ GRID_SPACING_SUBMENU_INDEX :: 6
 AUDIENCE_SUBMENU_INDEX :: 7     // View > Audience Display
 APPEARANCE_SUBMENU_INDEX :: 8   // View > Appearance
 TOOLBAR_LAYOUT_SUBMENU_INDEX :: 9 // View > Toolbar Layout
-TEXT_SUBMENU_BASE :: 10
+MASTER_PLACEHOLDER_SUBMENU_INDEX :: 10 // Insert > Placeholder (master_view.odin)
+TEXT_SUBMENU_BASE :: 11
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
@@ -788,6 +793,7 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 	if has_focus || w.format.selection.active {
 		return 0, false
 	}
+	if w.master_view.active { return dagda.Object_Id(w.master_view.owner), true }
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil {
 		return 0, false

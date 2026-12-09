@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import exporter "../export"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
@@ -83,6 +84,7 @@ run :: proc() -> int {
 	}
 
 	doc: deck.Deck
+	report: exporter.Import_Report
 	if document == "" {
 		if err := deck.init(&doc, {"Quarterly results", "Next steps"}); err != .None {
 			fmt.eprintf("deck.init failed: %v\n", err)
@@ -94,7 +96,7 @@ run :: proc() -> int {
 			fmt.eprintf("could not read %q: %v\n", document, read_err)
 			return 1
 		}
-		err := load_document_bytes(&doc, document, bytes)
+		err := load_document_bytes(&doc, document, bytes, &report)
 		delete(bytes)
 		if err != .None {
 			fmt.eprintf("could not open %q: %v\n", document, err)
@@ -125,7 +127,10 @@ run :: proc() -> int {
 		fmt.eprintf("the path %q is too long\n", document)
 		return 1
 	}
-	if is_pptx(document) { window.saved_revision = 0 }
+	if is_pptx(document) {
+		window.saved_revision = 0
+		import_notice_show(&window, &report)
+	}
 	defer strings.builder_destroy(&window.bullet_edit_text)
 	defer present_destroy(&window)
 	window_set_pdf_exporter(&window, export_pdf_document)

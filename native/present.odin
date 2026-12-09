@@ -1063,6 +1063,8 @@ Present_Slide_Target :: struct {
 	backdrop_graphics: []sdlhost.Graphic,
 	backdrop_images:   []sdlhost.Image_Source,
 	backdrop_base:     dagda.Object_Id,
+	// The view ID of the slide's first art text label.
+	backdrop_text_base: dagda.Object_Id,
 	// Where the slide's date and slide number text live for the frame;
 	// without it no date, footer or number is drawn. Their view IDs are
 	// the last of the backdrop run's.
@@ -1088,13 +1090,14 @@ present_scale_rect :: proc(src: dagda.Rect, sheet: dagda.Rect) -> dagda.Rect {
 }
 
 @(private = "file")
-present_set_styled :: proc(target: ^Present_Slide_Target, slot: int, id: dagda.Object_Id, f: deck.Formatting, scale: f32) {
+present_set_styled :: proc(target: ^Present_Slide_Target, slot: int, id: dagda.Object_Id, f: deck.Formatting, scale: f32, look: ^deck.Placeholder_Look = nil, length := 0) {
 	spans := &target.span_storage[slot]
 	clear(spans)
+	append_look_span(spans, look, length)
 	for run in f.runs {
 		append(spans, dagda.Text_Style_Span{run.start, run.end, canvas_character(run.style, scale, &target.doc.fonts)})
 	}
-	target.text_families[slot] = {id = id, family = deck.font_name(&target.doc.fonts, target.doc.fonts.default_family)}
+	target.text_families[slot] = {id = id, family = look_family(target.doc, look)}
 	target.styled_texts[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
 }
 
@@ -1128,21 +1131,32 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	target.graphics[deck.MAX_SLIDE_SHAPES] = {id = target.sheet_id, fill = backdrop_color(doc, s)}
 	target.elements[n] = {info = {id = target.sheet_id, role = slide_roles.sheet}, kind = .Rectangle, bounds = sheet}
 	n += 1
+	// Art text takes the first box styles.
+	art_labels := 0
 	if deck.slide_has_backdrop(doc, s) {
+		labels: []dagda.Label_Style_Entry
+		if target.box_style_start < len(target.label_styles) { labels = target.label_styles[target.box_style_start:] }
 		drawn, bad := backdrop_elements(doc, s, sheet, {
 			graphics = target.backdrop_graphics, images = target.backdrop_images, base = target.backdrop_base,
 			views = target.picture_views, pic_scale = pic_scale, clip = clip,
 			picture_role = "present.background_picture", art_role = "present.background_art",
+			labels = labels, labels_used = &art_labels, text_base = target.backdrop_text_base, text_role = "present.background_text",
 		}, target.elements[n:])
 		n += drawn
 		corrupt_picture ||= bad
+		// Those slots hold no styled text this frame.
+		for i in target.box_style_start ..< target.box_style_start + art_labels {
+			if i < len(target.styled_texts) { target.styled_texts[i] = {} }
+			if i < len(target.text_families) { target.text_families[i] = {} }
+		}
 	}
-	// The date, footer and slide number take the first box style slots.
+	// The date, footer and slide number take the next box style slots.
 	footers := 0
-	if target.backdrop_base != 0 && target.box_style_start + FOOTER_IDS <= len(target.label_styles) {
+	footer_at := target.box_style_start + art_labels
+	if target.backdrop_base != 0 && footer_at + FOOTER_IDS <= len(target.label_styles) {
 		footers = footer_elements(doc, s, sheet, {
-			styles = target.label_styles[target.box_style_start:][:FOOTER_IDS],
-			families = target.text_families[target.box_style_start:][:FOOTER_IDS],
+			styles = target.label_styles[footer_at:][:FOOTER_IDS],
+			families = target.text_families[footer_at:][:FOOTER_IDS],
 			base = backdrop_footer_base(target.backdrop_base), clip = clip,
 			roles = PRESENT_FOOTER_ROLES, today = target.today, texts = target.footer_texts,
 		}, target.elements[n:])
@@ -1198,7 +1212,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 
 	// Text inside rectangles and ellipses, ordered above each shape below.
 	labels := 0
-	box_idx := footers
+	box_idx := art_labels + footers
 	if target.text_mask != 0 {
 		for &sh in s.shapes {
 			if !deck.shape_takes_text(sh.kind) || !sh.has_text || len(sh.text.text) == 0 { continue }
@@ -1221,17 +1235,19 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		}
 	}
 
+	title_look := deck.slide_title_look(doc, s)
+	body_look := deck.slide_body_look(doc, s)
 	target.label_styles[0] = {
 		id = target.title_id,
 		style = {
 			box       = .None,
-			color     = colors.title,
-			font_size = PRESENT_TITLE_FONT_SIZE * scale,
+			color     = title_look.color,
+			font_size = PRESENT_TITLE_FONT_SIZE * scale * title_look.scale,
 			align     = .Left,
 			valign    = .Middle,
 		},
 	}
-	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale)
+	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale, &title_look, len(deck.title_field(s).text))
 	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, present_scale_rect(PRESENT_TITLE, sheet))
 	if clip { title_bounds = thumbnail_clip(title_bounds, sheet) }
 	target.elements[n] = {info = {id = target.title_id, role = slide_roles.title}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
@@ -1246,13 +1262,13 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		id = target.body_id,
 		style = {
 			box       = .None,
-			color     = colors.body,
-			font_size = PRESENT_BODY_FONT_SIZE * scale,
+			color     = body_look.color,
+			font_size = PRESENT_BODY_FONT_SIZE * scale * body_look.scale,
 			align     = .Left,
 			valign    = .Top,
 		},
 	}
-	present_set_styled(target, 1, target.body_id, body_format, text_scale)
+	present_set_styled(target, 1, target.body_id, body_format, text_scale, &body_look, len(body_label))
 	target.elements[n] = {info = {id = target.body_id, role = slide_roles.body}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
 
@@ -1264,17 +1280,19 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		at := target.box_style_start + box_idx
 		box_idx += 1
+		look := deck.Placeholder_Look{color = colors.body, scale = 1}
+		if t.placeholder != nil { look = deck.placeholder_look(doc, s, t.placeholder.kind, t.placeholder.index) }
 		target.label_styles[at] = {
 			id = id,
 			style = {
 				box       = .None,
-				color     = colors.body,
-				font_size = max(4, (f32(t.default_size) / 100.0) * text_scale),
+				color     = look.color,
+				font_size = max(4, (f32(t.default_size) / 100.0) * text_scale * (t.placeholder != nil ? 1 : look.scale)),
 				valign    = .Top,
 				align     = .Left,
 			},
 		}
-		present_set_styled(target, at, id, f.format, text_scale)
+		present_set_styled(target, at, id, f.format, text_scale, &look, len(f.text))
 		target.elements[n] = {info = {id = id, role = t.box != nil ? slide_roles.text_box : slide_roles.placeholder}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1
 	}
@@ -1436,6 +1454,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		picture_views   = w.shapes.picture_views,
 	}
 	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
+	if target.backdrop_base != 0 { target.backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET }
 	target.footer_texts = &w.footer_texts[0]
 	canvas := build_audience_canvas(w, &target, w.present.position_id, w.present.control_ids, w.present.position_buf[:], present_controls_visible(w))
 	if w.present.blank == .None {
@@ -1525,6 +1544,7 @@ show_render_slide :: proc(
 		backdrop_graphics = t.graphics[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_images   = t.images[t.gfx_used + deck.MAX_SLIDE_SHAPES + 1:][:BACKDROP_IDS],
 		backdrop_base     = w.backdrop_base + dagda.Object_Id(t.slides_used * BACKDROP_IDS),
+		backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET + dagda.Object_Id(min(t.slides_used, 2) * BACKDROP_ART_CAP),
 		footer_texts      = t.slides_used < len(t.footer_texts) ? &t.footer_texts[t.slides_used] : nil,
 		label_styles    = t.label_styles[t.style_used:],
 		styled_texts    = t.styled[t.styled_used:],

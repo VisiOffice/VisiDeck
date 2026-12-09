@@ -37,6 +37,7 @@ shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor:
 }
 
 shape_picture_chosen :: proc(w: ^Window, path: string) {
+	if w.master_view.active { master_view_picture_chosen(w, path); return }
 	_, _ = insert_picture_file(w, w.shapes.picture_slide, path, true, 0, 0, w.shapes.picture_actor)
 }
 

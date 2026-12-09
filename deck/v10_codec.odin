@@ -2726,3 +2726,16 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	}
 	return .None
 }
+
+// master_encoding is a master's MSTR record, the bytes a save would write
+// for it. Two masters with the same encoding save and draw the same, so
+// master edits compare them to tell a change from a no-op. Revisions are
+// not part of it.
+master_encoding :: proc(m: ^Master, alloc: mem.Allocator) -> (out: []u8, ok: bool) {
+	n, err := v10_master_size(m)
+	if err != .None || n > u64(max(int)) { return nil, false }
+	buf, e := make([]u8, int(n), alloc)
+	if e != nil { return nil, false }
+	write_v10_master(buf, 0, m)
+	return buf, true
+}

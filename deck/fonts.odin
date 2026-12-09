@@ -54,6 +54,8 @@ record_font :: proc(d: ^Deck, pair: [2]u8, actor: Actor, kind: Change_Kind) {
 		m := &d.masters[0]
 		if m.major_font == old_fam { m.major_font = new_fam }
 		if m.minor_font == old_fam { m.minor_font = new_fam }
+		// A master edit's undo snapshot predates this: make it conflict.
+		m.revision = d.revision
 	}
 	for slide in d.order[:d.count] { slide_by_id(d,slide).layer_revision=d.revision }
 	notify(d,{kind=kind,actor=actor,deck_revision=d.revision})

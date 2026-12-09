@@ -145,16 +145,16 @@ png_preset_label :: proc(
 @(private = "file")
 PNG_Render_Context :: struct {
 	target:        Present_Slide_Target,
-	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS + FOOTER_IDS]dagda.Canvas_Element,
+	elements:      [deck.MAX_LAYERS + deck.MAX_SLIDE_SHAPES + 4 + BACKDROP_SLOTS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Canvas_Element,
 	footer_texts:  Footer_Texts,
 	// The slide's shapes and sheet, then its backdrop's run.
 	graphics:      [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
 	images:        [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
-	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Label_Style_Entry,
-	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Styled_Text_Entry,
-	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS]dagda.Text_Family_Entry,
-	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Style_Span,
-	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS][dynamic]dagda.Text_Paragraph_Align,
+	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Label_Style_Entry,
+	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Styled_Text_Entry,
+	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Text_Family_Entry,
+	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Style_Span,
+	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
 }
@@ -191,10 +191,10 @@ png_pick_text_mask :: proc(s: ^deck.Slide, bg: dagda.Object_Id) -> dagda.Object_
 	}
 }
 
-// A run of BACKDROP_IDS view IDs clear of the slide's own and its text's.
+// A run of BACKDROP_IDS view IDs, and the art text's after it, clear of the slide's own and its text's.
 @(private = "file")
 png_pick_backdrop_base :: proc(s: ^deck.Slide, bg_id, text_mask: dagda.Object_Id) -> dagda.Object_Id {
-	inside :: proc(id, base: dagda.Object_Id) -> bool { return id >= base && id - base < BACKDROP_IDS }
+	inside :: proc(id, base: dagda.Object_Id) -> bool { return id >= base && id - base < BACKDROP_IDS + BACKDROP_ART_CAP }
 	base := dagda.Object_Id(0x5bd1_e995_0000_0000)
 	for {
 		clash := inside(bg_id, base) || inside(deck.title_field(s).info.id, base) || inside(deck.body_field(s).info.id, base)
@@ -332,6 +332,7 @@ export_slide_png_bytes :: proc(
 		today             = today,
 	}
 	ctx.target.backdrop_base = png_pick_backdrop_base(s, bg_id, ctx.target.text_mask)
+	ctx.target.backdrop_text_base = ctx.target.backdrop_base + BACKDROP_IDS
 
 	tables := sdlhost.Render_Png_Tables{
 		graphics      = ctx.graphics[:],

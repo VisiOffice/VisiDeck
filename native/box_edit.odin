@@ -411,6 +411,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.find.open && key == .Escape && mods == {} { return find_close(w) }
 	if w.painter.mode != .Off && key == .Escape && mods == {} { painter_cancel(w); return true }
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
+	if w.master_view.active { return w.file.prompt == .None && master_view_key(w, key, mods) }
 	if w.sorter.active { return mods == {} && w.file.prompt == .None && sorter_key(w, key) }
 	if w.file.prompt == .None && selection_pane_key(w, key, mods) { return true }
 	if w.thumbs.navigating && mods == {} && w.file.prompt == .None && thumbnail_key(w, key) { return true }

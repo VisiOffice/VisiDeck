@@ -18,17 +18,26 @@ import deck "../deck"
 // elements, so its canvases are what they were before backdrops.
 BACKDROP_ART_CAP :: 2 * deck.MAX_ART_OBJECTS
 BACKDROP_SLOTS :: 1 + BACKDROP_ART_CAP
-// The next ID of a run fills the editor's sheet when a backdrop covers
-// it; the slide's own ID then becomes a clear hit surface above it. The
-// last FOOTER_IDS are the slide's date, footer and slide number
+// After the graphic slots, one ID fills the editor's sheet when a backdrop
+// covers it (the slide's own ID then becomes a clear hit surface above
+// it); the last FOOTER_IDS are the slide's date, footer and slide number
 // (header_footer.odin).
 BACKDROP_IDS :: BACKDROP_SLOTS + 1 + FOOTER_IDS
 BACKDROP_CANVAS_SLOTS :: 1 + OUTLINE_PAGE_SIZE
 BACKDROP_GRAPHIC_START :: THUMB_GRAPHIC_START + THUMB_GRAPHICS
 BACKDROP_GRAPHICS :: BACKDROP_CANVAS_SLOTS * BACKDROP_IDS
+// Art text (text boxes, and text in art shapes) is drawn as labels whose
+// IDs follow the runs: BACKDROP_TEXT_IDS of them, room for the window's
+// pool and for each slide a show canvas draws. The window's slots share
+// one pool of BACKDROP_LABELS label styles a frame, so the host's tables
+// do not grow by a run per slot (they are searched element by element).
+BACKDROP_TEXT_OFFSET :: BACKDROP_GRAPHICS
+BACKDROP_TEXT_IDS :: 3 * BACKDROP_ART_CAP
+BACKDROP_LABELS :: BACKDROP_ART_CAP
 
 ROLE_BACKGROUND_PICTURE :: "slide.background_picture"
 ROLE_BACKGROUND_ART :: "slide.background_art"
+ROLE_BACKGROUND_TEXT :: "slide.background_text"
 ROLE_SLIDE_SHEET :: "slide.sheet"
 
 Backdrop_Target :: struct {
@@ -43,6 +52,13 @@ Backdrop_Target :: struct {
 	thumbnail: bool,
 	clip:      bool,
 	picture_role, art_role: string,
+	// Label styles for art text, and the view ID of the first; nil or a
+	// zero text_base draws no art text. labels_used, when set, receives
+	// how many were written.
+	labels:      []dagda.Label_Style_Entry,
+	labels_used: ^int,
+	text_base:   dagda.Object_Id,
+	text_role:   string,
 }
 
 // backdrop_color is the sheet's fill: the resolved solid background, or
@@ -62,7 +78,18 @@ backdrop_slot :: proc(w: ^Window, slot: int) -> (graphics: []sdlhost.Graphic, im
 
 // backdrop_frame_reset empties the runs the last frame drew, so no picture
 // stays in the host's image table once no slide shows it.
+// backdrop_labels is what is left this frame of the window's art text
+// pool, and the view ID of its first entry; a caller adds what it used to
+// w.backdrop_text_used.
+backdrop_labels :: proc(w: ^Window) -> (labels: []dagda.Label_Style_Entry, text_base: dagda.Object_Id) {
+	used := clamp(w.backdrop_text_used, 0, BACKDROP_LABELS)
+	if w.backdrop_base == 0 || BACKDROP_LABELS_START + BACKDROP_LABELS > len(w.label_styles) { return }
+	return w.label_styles[BACKDROP_LABELS_START + used:BACKDROP_LABELS_START + BACKDROP_LABELS], w.backdrop_base + BACKDROP_TEXT_OFFSET + dagda.Object_Id(used)
+}
+
 backdrop_frame_reset :: proc(w: ^Window) {
+	// The pool's styles are cleared with the frame's other label styles.
+	w.backdrop_text_used = 0
 	for &drawn, slot in w.backdrop_drawn {
 		if !drawn { continue }
 		drawn = false
@@ -117,13 +144,24 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 
 	art := deck.resolve_art(d, s)
 	slot := 1
+	text_at := 0
+	if t.labels_used != nil { t.labels_used^ = 0 }
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	scale := sheet.width / deck.SLIDE_WIDTH_EMU
 	for objects in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
 		for &obj in objects {
 			if slot >= BACKDROP_SLOTS || n >= len(out) { return }
-			// Text in master and layout art is not drawn yet.
-			if obj.kind != .Shape { continue }
+			if obj.kind == .Text_Box {
+				// A text box is only its text.
+				box := &obj.box
+				if len(box.field.text) == 0 { continue }
+				rc := deck.resolve_character(d, s, 0, deck.character_at(box.field.format, 0), default_size = box.default_size)
+				px := max(f32(4), f32(rc.size) / 100 * sheet.width / 960)
+				bounds := deck.slide_bounds(box.field.rect, sheet)
+				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
+				n += backdrop_text(t, &text_at, string(box.field.text), bounds, {box = .None, color = rc.color, font_size = px, align = .Left, valign = .Top}, out[n:])
+				continue
+			}
 			sh := &obj.shape
 			id := t.base + dagda.Object_Id(slot)
 			bounds := deck.slide_bounds(sh.rect, sheet)
@@ -149,21 +187,43 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			} else if t.clip {
 				bounds = thumbnail_clip(bounds, sheet)
 			}
+			if sh.kind == .Line { bounds, g.start, g.end = art_line_bounds(bounds, g) }
 			t.graphics[slot] = g
 			out[n] = {info = {id = id, role = t.art_role}, kind = kind, bounds = bounds}
 			n += 1
 			slot += 1
+			if deck.shape_takes_text(sh.kind) && sh.has_text && len(sh.text.text) > 0 && n < len(out) {
+				px := max(f32(4), f32(deck.shape_text_points(sh)) * sheet.width / 960)
+				area := deck.slide_bounds(deck.shape_text_rect(d, s, sh, sh.rect), sheet)
+				if t.clip { area = thumbnail_clip(area, sheet) }
+				valign: dagda.Label_V_Align = deck.shape_text_body(d, s, sh).valign == .Top ? .Top : .Middle
+				n += backdrop_text(t, &text_at, string(sh.text.text), area, {box = .None, color = deck.shape_text_color(d, s, sh), font_size = px, align = .Center, valign = valign, inset = 0}, out[n:])
+			}
 		}
 	}
 	return
+}
+
+// backdrop_text writes one label for art text, styled by style, when the
+// target takes art text and has room. It returns how many elements it wrote.
+@(private = "file")
+backdrop_text :: proc(t: Backdrop_Target, at: ^int, text: string, bounds: dagda.Rect, style: dagda.Label_Style, out: []dagda.Canvas_Element) -> int {
+	if t.labels == nil || t.text_base == 0 || at^ >= len(t.labels) || at^ >= BACKDROP_ART_CAP || len(out) == 0 { return 0 }
+	id := t.text_base + dagda.Object_Id(at^)
+	t.labels[at^] = {id = id, style = style}
+	at^ += 1
+	if t.labels_used != nil { t.labels_used^ = at^ }
+	role := t.text_role != "" ? t.text_role : ROLE_BACKGROUND_TEXT
+	out[0] = {info = {id = id, role = role}, kind = .Label, text = text, bounds = bounds}
+	return 1
 }
 
 // backdrop_namespace reserves the backdrop's run of view IDs: a block
 // free of every document and view ID, kept while it stays free.
 backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 	free :: proc(base: dagda.Object_Id, used: ^map[dagda.Object_Id]bool) -> bool {
-		if base == 0 || base + BACKDROP_GRAPHICS < base { return false }
-		for i in 0 ..< BACKDROP_GRAPHICS {
+		if base == 0 || base + BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS < base { return false }
+		for i in 0 ..< BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS {
 			if used^[base + dagda.Object_Id(i)] { return false }
 		}
 		return true
@@ -174,7 +234,24 @@ backdrop_namespace :: proc(w: ^Window, used: ^map[dagda.Object_Id]bool) {
 		base += 0x9e37_79b9_7f4a_7c15
 	}
 	w.backdrop_base = base
-	for i in 0 ..< BACKDROP_GRAPHICS {
+	for i in 0 ..< BACKDROP_GRAPHICS + BACKDROP_TEXT_IDS {
 		used^[base + dagda.Object_Id(i)] = true
 	}
+}
+
+// art_line_bounds gives a level or upright line a box as wide as its
+// stroke, drawn through the middle: the host clips a line to its bounds,
+// and a horizontal line's bounds are no taller than a pixel's sliver.
+art_line_bounds :: proc(b: dagda.Rect, g: sdlhost.Graphic) -> (dagda.Rect, dagda.Point, dagda.Point) {
+	out, start, end := b, g.start, g.end
+	pad := max(g.stroke_width, 1)
+	if b.height < pad {
+		out.y, out.height = b.y + b.height / 2 - pad / 2, pad
+		start.y, end.y = 0.5, 0.5
+	}
+	if b.width < pad {
+		out.x, out.width = b.x + b.width / 2 - pad / 2, pad
+		start.x, end.x = 0.5, 0.5
+	}
+	return out, start, end
 }

@@ -273,12 +273,14 @@ Window :: struct {
 	shape_text: Shape_Text_State,
 	thumbs: Thumbnails,
 	sorter: Sorter,
+	master_view: Master_View,
 	selection_pane: Selection_Pane,
 	help:   Help_State,
 	symbol: Symbol_State,
 	png_export: PNG_Export_State,
 	format_bg: Format_Background_State,
 	hf: Header_Footer_Dialog,
+	import_notice: Import_Notice,
 	find:   Find_State,
 	guides: Guides_View,
 	desktop: Desktop_State,
@@ -307,6 +309,7 @@ Window :: struct {
 	slide_id:   dagda.Object_Id,
 	// The first of the backdrops' view IDs (see backdrop_namespace).
 	backdrop_base: dagda.Object_Id,
+	backdrop_text_used: int, // of the art text label pool, this frame
 	backdrop_drawn: [BACKDROP_CANVAS_SLOTS]bool,
 	// The date and slide number text each canvas slot draws this frame.
 	footer_texts: [BACKDROP_CANVAS_SLOTS]Footer_Texts,
@@ -440,7 +443,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -534,6 +537,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.find.storage.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.import_notice.view_ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -639,6 +646,7 @@ sync_view_ids :: proc(w: ^Window) {
 	for id in view[:n] {
 		keep(id, &used)
 	}
+	master_view_keep_ids(w, &used)
 	for &field in w.fields[:w.count] {
 		assign(&field.headline, &next, &used)
 		for &id in field.row_ids {
@@ -652,6 +660,8 @@ sync_view_ids :: proc(w: ^Window) {
 		assign(id, &next, &used)
 	}
 	object_menus_sync_ids(w, &next, &used)
+	// Last, so Slide Master view's IDs leave every other view ID as it was.
+	master_view_assign_ids(w, &next, &used)
 	w.box.decorations[BOX_DECORATIONS] = {id=w.mark_id, role=.Selection}
 	backdrop_namespace(w, &used)
 	thumbnail_namespace(w, used)
@@ -707,7 +717,9 @@ window_sync :: proc(w: ^Window) {
 	for &id in w.editable[3:] { id = body.object.id }
 	for &id in w.tab_targets { id = body.object.id }
 	tabs := 1
-	if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
+	if w.master_view.active && !w.presenting {
+		master_view_sync_editable(w, w.editable[3:], w.multiline[2:])
+	} else if s := deck.slide_by_id(w.doc, w.selected); s != nil && !w.presenting && !w.sorter.active {
 		j := 0
 		it := 0
 		for t in deck.next_free_text(w.doc, s, &it) {
@@ -1159,6 +1171,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		return changed
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if changed, handled := master_view_action(w, id, sdlhost.current_action_origin()); handled {
+			return changed
+		}
 		if id == w.chrome.layout_btn_id {
 			if !command_available(w, .Add_Slide) { return false }
 			w.chrome.layout_menu_open = !w.chrome.layout_menu_open
@@ -1310,6 +1325,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.chrome.palette.sheet = w.chrome.tokens.sheet
 	w.label_styles[0] = {}
 	w.label_styles[1] = {}
+	if w.master_view.active { return master_view_canvas(w) }
 	if w.sorter.active { return sorter_canvas(w) }
 	if w.find.open { find_ensure_matches(w) }
 	// This first editor frame covers Escape, the Exit button and the end
@@ -1336,8 +1352,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
 	slide_text_px := max(f32(12), 24.0 * slide_bounds.width / 824.89)
-	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.title_field(s).text))
-	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px, len(deck.body_field(s).text))
+	title_look, body_look := deck.slide_title_look(w.doc, s), deck.slide_body_look(w.doc, s)
+	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px * title_look.scale, len(deck.title_field(s).text), &title_look)
+	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px * body_look.scale, len(deck.body_field(s).text), &body_look)
 	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
 	box_sync(w, title, body, headline)
 	if w.chrome.rail_shown {
@@ -1471,6 +1488,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	if w.file.prompt == .Recovery {
 		return false
 	}
+	if w.master_view.active {
+		if ok, handled := master_view_commit(w, field, new_text); handled { return ok }
+	}
 	snapshot, found := field_snapshot(w, field)
 	if !found {
 		return false
@@ -1532,6 +1552,10 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 	ev := event
 	if w.symbol.open { return symbol_pointer(w, ev) }
 	if dialog_open(w) { return false }
+	if w.master_view.active && !w.presenting && w.file.prompt == .None {
+		if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) { w.keyboard.canvas_active = false }
+		return master_view_pointer(w, ev)
+	}
 	// A press on a shape's text, while it is not being edited, is a press on
 	// the shape. A double-click on a rectangle or ellipse edits its text.
 	if ev.has_target && !w.presenting {

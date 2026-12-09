@@ -173,9 +173,15 @@ resolve_ink_in :: proc(m: ^Master, l: ^Layout, ink: u32, fallback := dagda.Color
 
 resolve_background :: proc(d: ^Deck, s: ^Slide) -> Resolved_Background {
 	m, l := slide_master_layout(d, s)
+	return resolve_background_in(m, l, s != nil ? s.background : {kind = .Inherit})
+}
+
+// resolve_background_in resolves a slide background over layout l (nil for
+// the master's own) of master m.
+resolve_background_in :: proc(m: ^Master, l: ^Layout, own: Background) -> Resolved_Background {
 	bg := Background{kind = .Inherit}
-	if s != nil && s.background.kind != .Inherit {
-		bg = s.background
+	if own.kind != .Inherit {
+		bg = own
 	} else if l != nil && l.background.kind != .Inherit {
 		bg = l.background
 	} else if m != nil && m.background.kind != .Inherit {
@@ -508,8 +514,26 @@ resolve_character :: proc(
 	is_shape := false,
 	shape_fill := Color_Value{},
 ) -> Resolved_Character {
-	lvl := int(min(level, u8(MAX_TEXT_LEVELS - 1)))
 	m, l := slide_master_layout(d, s)
+	return resolve_character_in(d, m, l, level, run, is_placeholder, ph_kind, ph_index, default_size, is_shape, shape_fill)
+}
+
+// resolve_character_in is resolve_character over layout l (nil for the
+// master's own text) of master m.
+resolve_character_in :: proc(
+	d: ^Deck,
+	m: ^Master,
+	l: ^Layout,
+	level: u8,
+	run: Character,
+	is_placeholder := false,
+	ph_kind := Placeholder_Type.Body,
+	ph_index: u32 = 0,
+	default_size: u16 = 0,
+	is_shape := false,
+	shape_fill := Color_Value{},
+) -> Resolved_Character {
+	lvl := int(min(level, u8(MAX_TEXT_LEVELS - 1)))
 
 	sources: [4]Character
 	n := 0

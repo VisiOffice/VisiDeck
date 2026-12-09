@@ -52,6 +52,7 @@ Command :: enum {
 	Use_Presenter_View,
 	Audience_Display,
 	Slide_Sorter,
+	Slide_Master,
 	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
 	Appearance_Menu, Appearance_System, Appearance_Light, Appearance_Dark,
 	Toolbar_Layout_Menu, Toolbar_Compact, Toolbar_Ribbon, Collapse_Ribbon,
@@ -60,7 +61,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
-	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number,
+	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
 	Bold, Italic, Underline, Align_Left, Align_Center, Align_Right, Bullets, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
@@ -95,13 +96,13 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
-	.Slide_Sorter = .View,
+	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
 	.Toolbar_Layout_Menu = .View, .Toolbar_Compact = .View, .Toolbar_Ribbon = .View, .Collapse_Ribbon = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
-	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert,
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
@@ -150,14 +151,14 @@ COMMAND_ROLES :: [Command]string {
 	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
-	.Slide_Sorter = "view.slide_sorter",
+	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
 	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
 	.Appearance_Menu = ROLE_APPEARANCE_MENU, .Appearance_System = "view.appearance_system", .Appearance_Light = "view.appearance_light", .Appearance_Dark = "view.appearance_dark",
 	.Toolbar_Layout_Menu = ROLE_TOOLBAR_LAYOUT_MENU, .Toolbar_Compact = "view.toolbar_compact", .Toolbar_Ribbon = "view.toolbar_ribbon", .Collapse_Ribbon = ROLE_COLLAPSE_RIBBON,
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
-	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU,
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -327,6 +328,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.desktop.menu_ids[int(command) - int(Command.Appearance_Menu)]
 	case .Toolbar_Layout_Menu, .Toolbar_Compact, .Toolbar_Ribbon, .Collapse_Ribbon:
 		return &w.ribbon.menu_ids[int(command) - int(Command.Toolbar_Layout_Menu)]
+	case .Slide_Master: return &w.master_view.command
+	case .Insert_Placeholder: return &w.master_view.placeholder_command
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right, .Bullets, .Increase_Indent, .Decrease_Indent: return &w.format.ids[int(command)-int(Command.Bold)]
@@ -414,6 +417,9 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	if w.file.prompt == .Recovery || w.presenting {
 		return false
 	}
+	if w.master_view.active {
+		if available, handled := master_view_command_available(w, command); handled { return available }
+	}
 	switch command {
 	case .Bullets, .Increase_Indent, .Decrease_Indent:
 		field, lo, hi := list_selection(w)
@@ -444,6 +450,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Format_Painter:
 		return painter_can_activate(w)
 	case .Slide_Sorter: return w.file.prompt == .None && w.choosing == .None
+	case .Slide_Master: return w.file.prompt == .None && w.choosing == .None && len(w.doc.masters) > 0
+	case .Insert_Placeholder: return false // Slide Master view only
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return guides_command_available(w, command)
 	case .Smaller_Text, .Larger_Text:
@@ -592,6 +600,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	switch command {
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: return APPEARANCE_NAMES[appearance_kind(command)]
 	case .Slide_Sorter: return w.sorter.active ? "Normal View" : "Slide Sorter"
+	case .Slide_Master: return w.master_view.active ? "Close Master View" : "Slide Master"
+	case .Insert_Placeholder: return "Placeholder"
 	case .Grid_Guides: return "Grid and Guides"
 	case .Show_Grid: return "Show Grid"
 	case .Show_Guides: return "Show Guides"
@@ -729,7 +739,12 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	if !command_available(w, command) {
 		return false
 	}
+	if w.master_view.active {
+		if changed, handled := master_view_command_run(w, command, origin); handled { return changed }
+	}
 	switch command {
+	case .Slide_Master: return master_view_toggle(w)
+	case .Insert_Placeholder: return false // The host opens the submenu.
 	case .Default_Font,.Font_Family,.Point_Size,.Text_Color,.Shape_Fill,.Shape_Outline: w.appearance.panel=appearance_kind(command); return true
 	case .Bullets, .Increase_Indent, .Decrease_Indent:
 		return list_command(w, command, action_actor(origin))
@@ -1245,6 +1260,7 @@ menus_sync :: proc(w: ^Window) {
 	guides_menu_sync(w)
 	select_menu_sync(w)
 	file_sync(w)
+	master_view_menu_sync(w)
 }
 
 Toolbar_Item :: struct {
@@ -1325,14 +1341,14 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 	// Group 0: Undo, Redo, Format Painter.
 	add_cmd(w, out, &n, .Undo, 0, "Undo", px, bh, pad_x)
 	add_cmd(w, out, &n, .Redo, 0, "Redo", px, bh, pad_x)
-	if !w.sorter.active {
+	if !w.sorter.active && !w.master_view.active {
 		fp_label := (compact || w.viewport.width < 480 || w.chrome.text_scale > 2.0) ? "Paint" : "Format Painter"
 		add_cmd(w, out, &n, .Format_Painter, 0, fp_label, px, bh, pad_x, toggle_slot = 8, toggle_state = painter_toggle_state(w))
 	}
 
 	// Group 1: Add Slide + layout dropdown.
 	add_cmd(w, out, &n, .Add_Slide, 1, ADD_SLIDE_LABEL, px, bh, pad_x)
-	if !omit_layout && !w.sorter.active {
+	if !omit_layout && !w.sorter.active && !w.master_view.active {
 		w.tooltips[len(TOOLBAR_COMMANDS) + len(Appearance)] = {
 			id      = w.chrome.layout_btn_id,
 			text    = "Add Slide with Layout",
@@ -1352,8 +1368,23 @@ toolbar_collect_items :: proc(w: ^Window, compact: bool, omit_layout: bool, out:
 		n += 1
 	}
 
-	// Group 2: Contextual controls for the current selection.
-	if !w.sorter.active && w.file.prompt == .None {
+	// Group 2: Contextual controls for the current selection. In Slide
+	// Master view: a placeholder's text style, or an art shape's colours.
+	if w.master_view.active && w.file.prompt == .None {
+		for k in ([5]Appearance{.Family, .Size, .Text, .Fill, .Outline}) {
+			if !appearance_available(w, k) { continue }
+			if k == .Text {
+				add_cmd(w, out, &n, .Bold, 2, "B", px, bh, pad_x, square = true)
+				add_cmd(w, out, &n, .Italic, 2, "I", px, bh, pad_x, square = true)
+				add_cmd(w, out, &n, .Underline, 2, "U", px, bh, pad_x, square = true)
+			}
+			id, role, label, avail := appearance_prepare_control(w, k, compact)
+			item := Toolbar_Item{id = id, role = role, text = label, group = 2, available = avail, host_dropdown = true}
+			measure_item(w, &item, px, bh, pad_x)
+			out[n] = item
+			n += 1
+		}
+	} else if !w.sorter.active && w.file.prompt == .None {
 		field, _, _ := appearance_selection(w)
 		_, shape, _ := deck.find_shape(w.doc, w.box.selected)
 		if field != nil {

@@ -84,8 +84,10 @@ until it has checked and written its recovery copy.
   colour, or the picture as `a:blipFill`, cropped with `a:srcRect` to fill
   or inset with `a:fillRect` to fit; Hide Background Graphics is
   `showMasterSp="0"`. Import reads a slide's own `p:bg` (an sRGB or theme
-  colour, or a picture) and `showMasterSp`. Masters and layouts themselves
-  are not exported or imported yet, so their art does not reach PowerPoint.
+  colour, or a picture) and `showMasterSp`, and a PowerPoint template's
+  master and layout backgrounds and art (see "Opening PowerPoint
+  templates"). Masters and layouts are not exported yet, so their art does
+  not reach PowerPoint.
 - Insert > Header & Footer… opens a dialog for the selected slide's date,
   footer and slide number; **Date and Time…** and **Slide Number…** open
   the same dialog with that item focused. The date updates by itself in
@@ -397,6 +399,8 @@ anything to undo.
 | View | Present from First Slide | `view.present_first` | editing |
 | View | Use Presenter View | `view.use_presenter_view` | always (checked by default with two displays) |
 | View | Audience Display ▸ Automatic, or a display | `view.audience_display.*` | always |
+| View | Slide Master / Close Master View | `view.slide_master` | editing, not in a dialog |
+| Insert | Placeholder ▸ Title, Content, Text, Picture, Date, Footer, Slide Number | `insert.placeholder_*` | in Slide Master view; a master holds one of each kind |
 | View | Grid and Guides ▸ Show Grid | `view.show_grid` | in Normal View |
 | View | Grid and Guides ▸ Show Guides | `view.show_guides` | in Normal View |
 | View | Grid and Guides ▸ Grid Spacing ▸ | `view.grid_spacing.*` | in Normal View |
@@ -484,6 +488,82 @@ placeholder edits as a list like the body: its text menu has Bullets and
 Indent, Tab and Shift+Tab indent there, Return continues a bullet, and the
 Format Painter carries list formatting into it. A title placeholder has the
 text box's menu.
+
+### Slide Master view
+
+**View > Slide Master** (`view.slide_master`) edits the deck's master and
+its layouts in place. The rail (`master.row`) lists the master and, indented
+under it, each layout with the slides that use it ("Title and Content ·
+slide 2, 3" or "· unused"); the canvas shows the one selected, opening on
+the selected slide's layout, with its background, the master's art under a
+layout's, its own art (`master.art`, `master.text_box`, `master.art_text`;
+the master's art on a layout is `master.inherited_art`) and its
+placeholders (`master.placeholder`, with "Click to edit title style" and
+the other prompts drawn in the style the slides get, in a grey
+`master.placeholder_frame`).
+
+- Click a placeholder or art object to select it (`master.frame` and eight
+  `master.handle`s); drag it or its edges to move or resize it, or use the
+  arrow keys (Shift for ten steps); Delete removes it. Escape ends a rename
+  or drag, then clears the selection, then closes the view. With nothing
+  selected Up, Down, Home and End move through the rail.
+- The toolbar's Font, Size, B, I, U and Text Colour, and Format's Bold,
+  Italic, Underline, Larger and Smaller Text, set the selected placeholder's
+  style on the master or layout (the master's title style, or its body
+  style for the other placeholders); Fill and Outline colour an art shape.
+  Design's themes apply to the master. Insert's Rectangle, Ellipse, Line,
+  Picture and Text Box add art, and Insert > Placeholder ▸ adds a
+  placeholder. A selected art text box is typed into in place.
+- Right-click a rail row for **Add Layout**, **Duplicate Layout**, **Rename
+  Layout** (typed into the row, Enter to keep it) and **Delete Layout**
+  (`master.add_layout` and so on). The master's row only adds. Deleting a
+  layout moves its slides to the nearest remaining layout with their
+  content, the way Slide > Layout does; undo puts them back.
+- Every change is one undo step and shows at once on every slide that
+  uses the master or layout, in the editor, the rail, Slide Sorter,
+  Present and exports. Slide commands, Find, Zoom, Slide Sorter and the
+  Format Painter wait for Normal View.
+- **Close Master View** (`master.close`), the same View item, or Escape
+  returns to Normal View on the slide that was selected. **Present** closes
+  Slide Master view first and presents from that slide.
+
+An agent edits a master or layout through the edits it advertises in the
+edit bridge (`add_layout`, `insert_placeholder`, `insert_art`,
+`set_text_style`, `apply_theme`, `set_background`, `rename_layout`,
+`duplicate_layout`, `delete_layout`, `move_layout`,
+`set_show_master_shapes`, and `set_rect`, `delete`, `set_text`, `set_fill`
+and `set_outline` on its objects); each is the same one undo step a person
+gets. A deck whose master was never edited draws, saves and exports
+exactly as before.
+
+### Opening PowerPoint templates
+
+File > Open of a `.pptx` whose template is its own (any file VisiDeck did
+not write) brings the template across: each theme's colours, colour map and
+heading and body fonts; every master (up to eight) with its background,
+title, body and other text styles for levels 1 to 9, placeholders and art
+(shapes, pictures, lines and text boxes); and every layout (up to 32 a
+master) with its name, placeholders, art, background, colour map override
+and "show master shapes". Slide > Layout, the toolbar's Layout menu and the
+rail's menus list those layouts by name, and a slide added from one takes
+its placeholders and styles. Each slide keeps the layout PowerPoint gave
+it; its placeholders are matched to the layout's by `idx`, then by type,
+and one without a place or style of its own takes the layout's, then the
+master's. The body font becomes the deck's default font. A file VisiDeck
+exported, or one with no master, opens on the built-in master as before.
+
+What VisiDeck cannot draw becomes the closest thing it can: a gradient its
+first colour, a pattern its foreground colour, a picture-filled shape a
+rectangular picture, a group its objects, a rotated object upright, a
+numbered list bullets, and a slide of another size stretched to 16:9.
+Shadows and other effects, 3-D, dashes and arrowheads are left off, and
+tables, charts, custom shapes and pictures that are not PNG or JPEG are
+left out. A small panel at the top of the slide (`import.notice`) says
+what came across ("Imported 1 master and 4 layouts from PowerPoint with 1
+difference", `import.summary`); **Details** (`import.details`) lists each
+kind of difference with how many there were and where the first was
+(`import.lines`), and **×** (`import.dismiss`) closes it. It does not
+block editing and does not come back for that file.
 
 ### Rail and Slide Sorter menus
 
@@ -1003,8 +1083,19 @@ Run the same checks with the offscreen driver using
   outline therefore scales with the slide, and both fields use one text size.
 - Titles are edited as a single line, and text wider than its field is not
   clipped.
-- Text in master and layout art (text boxes, and text inside art shapes)
-  is not drawn on any surface yet; art shapes and pictures are.
+- The editor's slide and the rail's thumbnails share 128 labels a frame for
+  master and layout art text; past that, thumbnails leave the rest of it
+  out (shapes and pictures still draw).
+- An imported template's vertical text anchors, paragraph spacing and
+  indents are kept in the deck but not drawn, and a level's bullet is
+  written into the text as "• " rather than drawn from the style, so text
+  typed later into an imported body has no bullet until Bullets is
+  turned on. A placeholder after the title and body draws at its
+  physical size, which is smaller than the title and body, as before.
+- PDF export draws a placeholder in its master's colour and size but not
+  in the master's font family or base bold, italic and underline; PPTX
+  export does not yet write the master or layouts (format v10 slices 11
+  and 12), so their edits reach PPTX only through the slides' own text.
 - The menu titles' IDs are the host's, chosen from the top of the ID range,
   which is where the deck allocates body IDs; a title's ID can change when a
   body with that ID comes on screen.

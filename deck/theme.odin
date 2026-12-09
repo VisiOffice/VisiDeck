@@ -54,6 +54,8 @@ record_theme :: proc(d: ^Deck, change: Theme_Change, actor: Actor, kind: Change_
 	}
 	if len(d.masters) > 0 {
 		sync_master_theme(&d.masters[0], d.theme)
+		// A master edit's undo must not quietly take the theme back.
+		d.masters[0].revision = d.revision
 	}
 	notify(d, {kind = kind, actor = actor, deck_revision = d.revision})
 }

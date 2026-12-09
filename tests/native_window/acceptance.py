@@ -258,7 +258,7 @@ COMMAND_MENUS = {
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     "design.format_background": "Design",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
-                                                                    "header_footer", "date_time", "slide_number")},
+                                                                    "header_footer", "date_time", "slide_number", "placeholder")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
@@ -283,6 +283,7 @@ COMMAND_MENUS = {
     "view.use_presenter_view": "View",
     "view.audience_display": "View",
     "view.slide_sorter": "View",
+    "view.slide_master": "View",
     "view.grid_guides": "View",
     "view.appearance": "View",
     "deck.add_slide": "Slide",
@@ -306,6 +307,7 @@ COMMAND_SUBMENUS = {
     "deck.export_png": ("File", "file.export"),
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
+    **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -2777,8 +2779,9 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, grid, appearance = open_items(agent)
+        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
         assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
+        assert (master["role"], master["text"]) == ("view.slide_master", "Slide Master"), master
         assert (audience["role"], audience["text"], bool(audience.get("submenu"))) == ("view.audience_display", "Audience Display", True), audience
         assert (use_presenter["role"], use_presenter["text"]) == ("view.use_presenter_view", "Use Presenter View"), use_presenter
         assert (grid["role"], grid["text"], bool(grid.get("submenu"))) == ("view.grid_guides", "Grid and Guides", True), grid
@@ -4381,6 +4384,275 @@ def check_sorter(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
     finally:
         w.close()
     print("[sorter] grid, paging, stable IDs, focused Enter, double-click, insertion marker, drag, cancel, history and slide commands passed")
+
+
+def check_slide_master(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """View > Slide Master: the rail lists the master and its layouts; the
+    master title's font and colour change on every slide and thumbnail; a
+    new layout, renamed from its row's menu and given a picture placeholder,
+    is there for New Slide; deleting a layout in use keeps the slides'
+    content; everything undoes, redoes, saves and reopens."""
+    doc = tmp / "slide-master.vdeck"
+    write_document(doc, [(1, 2, "Slide 1"), (3, 4, "Slide 2"), (5, 6, "Slide 3")])
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def rows():
+        return sorted(agent.any("master.row") + agent.any("master.rename"), key=lambda e: e["bounds"]["y"])
+
+    def row_menu(row, role):
+        w.right_click(*middle(row))
+        w.settle()
+        item = next(e for e in agent.elements(role) if on_screen(e))
+        w.click(*middle(item))
+        w.settle()
+
+    def choose(control, role, name):
+        w.click(*middle(agent.one(control)))
+        w.settle()
+        option = await_state(lambda: next((el for el in agent.any(role) if el["text"] == name and on_screen(el)), None), name)
+        colour = rgb_at_fraction(w.screenshot("master-" + name), option["bounds"], 0.5, 0.5) if role == "appearance.swatch" else None
+        w.click(*middle(option))
+        w.settle()
+        return colour
+
+    def inked(shot, bounds, colour):
+        return sum(1 for _, _, p in shot.pixels(bounds) if close(p, colour, 24))
+
+    def master_title():
+        return next(e for e in agent.elements("master.placeholder") if e["text"] == "Click to edit title style")
+
+    try:
+        start = agent.status()
+        command("view.slide_master")
+        assert agent.one("view.slide_master")["text"] == "Close Master View"
+        assert not agent.any(HEADLINE_ROLE) and len(rows()) == 8, rows()
+        assert rows()[0]["text"].endswith("Master"), rows()
+        w.click(*middle(rows()[0]))
+        w.settle()
+        assert len(agent.elements("master.placeholder")) == 5
+        w.click(*middle(master_title()))
+        w.settle()
+        assert same_box(agent.one("master.frame")["bounds"], master_title()["bounds"]), (agent.one("master.frame"), master_title())
+        assert len(agent.elements("master.handle")) == 8
+        accent = choose("toolbar.text_color", "appearance.swatch", "Accent")
+        choose("toolbar.font_family", "appearance.option", "Liberation Serif")
+        assert agent.status()[1] == start[1] + 2
+        assert inked(w.screenshot("master-title"), master_title()["bounds"], accent) > 50
+        # A drag moves the title placeholder; its frame follows.
+        box = master_title()["bounds"]
+        x, y = middle(master_title())
+        w.batch(f"down {x} {y}", f"move {x + 12} {y + 9}", f"move {x + 24} {y + 18}", f"up {x + 24} {y + 18}")
+        w.settle()
+        moved = master_title()["bounds"]
+        assert abs(moved["x"] - box["x"] - 24) < 1.5 and abs(moved["y"] - box["y"] - 18) < 1.5, (box, moved)
+        assert same_box(agent.one("master.frame")["bounds"], moved)
+        assert agent.status()[1] == start[1] + 3
+        w.key("ctrl+z")
+        w.settle()
+        assert same_box(master_title()["bounds"], box)
+
+        # Close Master View: every slide and thumbnail has the new title.
+        w.click(*middle(agent.one("master.close")))
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1" and not agent.any("master.row")
+        shot = w.screenshot("master-slides")
+        assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], accent) > 50, shot.path
+        for tile in agent.elements(TITLE_ROLE):
+            label = thumbnail_title(agent, tile)
+            assert inked(shot, label["bounds"], accent) > 3, (label, shot.path)
+
+        # Add a layout from the master's row, rename it, give it a picture
+        # placeholder; New Slide offers it.
+        command("view.slide_master")
+        depth = agent.status()[1]
+        row_menu(rows()[0], "master.add_layout")
+        assert len(rows()) == 9 and agent.status()[1] == depth + 1, (rows(), agent.status(), depth)
+        added = next(r for r in rows() if r["text"].startswith("Custom Layout"))
+        row_menu(added, "master.rename_layout")
+        field = agent.one("master.rename")
+        w.click(*middle(field))
+        w.key("ctrl+a")
+        w.text("Photo Page")
+        w.key("enter")
+        w.settle()
+        assert any(r["text"] == "Photo Page · unused" for r in rows()), rows()
+        placeholders = len(agent.any("master.placeholder"))
+        command("insert.placeholder_picture")
+        assert len(agent.elements("master.placeholder")) == placeholders + 1
+        assert any(e["text"] == "Picture" for e in agent.elements("master.placeholder"))
+        assert agent.status()[1] == depth + 3
+        # Escape clears the new placeholder's selection, then closes.
+        w.key("escape")
+        w.settle()
+        assert agent.any("master.row") and not agent.any("master.frame")
+        w.key("escape")
+        w.settle()
+        assert not agent.any("master.row")
+        w.click(*middle(agent.one("toolbar.layout")))
+        w.settle()
+        option = next(e for e in agent.elements("toolbar.layout.option") if e["text"] == "Photo Page")
+        w.click(*middle(option))
+        w.settle()
+        assert agent.status()[1] == depth + 4
+        assert len(agent.elements("slide.placeholder")) >= 1
+
+        # Delete the layout slide 1 uses: its content stays.
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        command("view.slide_master")
+        used = next(r for r in rows() if " · slide 1" in r["text"])
+        row_menu(used, "master.delete_layout")
+        assert len(rows()) == 8 and agent.status()[1] == depth + 5
+        assert not any(r["text"] == used["text"] for r in rows())
+        command("view.slide_master")
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1"
+
+        # Present leaves Slide Master view.
+        command("view.slide_master")
+        command(PRESENT_ROLE)
+        assert agent.any("present.slide") and not agent.any("master.row")
+        w.key("escape")
+        w.settle()
+
+        # Undo all of it, then redo it.
+        done = agent.status()[1]
+        while agent.status()[1] > start[1]:
+            w.key("ctrl+z")
+            w.settle()
+        shot = w.screenshot("master-undone")
+        assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], accent) < 10, shot.path
+        command("view.slide_master")
+        assert len(rows()) == 8 and not any(r["text"].startswith("Photo Page") for r in rows())
+        command("view.slide_master")
+        while agent.status()[1] < done:
+            w.key("ctrl+shift+z")
+            w.settle()
+        w.key("ctrl+s")
+        w.settle()
+    finally:
+        w.close()
+
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        shot = w.screenshot("master-reopened")
+        assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], accent) > 50, shot.path
+        command("view.slide_master")
+        assert any(r["text"].startswith("Photo Page") for r in rows()) and len(rows()) == 8, rows()
+        w.key("escape")
+        w.settle()
+        assert agent.one(HEADLINE_ROLE)["text"] == "Slide 1"
+    finally:
+        w.close()
+    print("[slide master] rail, title style on every slide and thumbnail, drag, layouts added/renamed/deleted, picture placeholder in New Slide, present, undo/redo, save and reopen passed")
+
+
+def check_pptx_template(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Opening a PowerPoint template brings its look: the master's picture
+    background and logo, its title and body styles, and its layouts by name.
+    A notice says what came across and, under Details, what was
+    approximated; it dismisses. A slide added from one of the template's
+    layouts takes its styles as it is typed into, in the editor, its
+    thumbnail, Present and PDF."""
+    source = Path(__file__).resolve().parents[1] / "fixtures/templates/midnight.pptx"
+    deck_path = tmp / "midnight.pptx"
+    shutil.copyfile(source, deck_path)
+    choice = tmp / "template-choice"
+    amber = (242, 169, 59)
+    mist = (201, 209, 224)
+    w = Window(binary, sock, capture, deck_path, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def inked(shot, bounds, colour, tolerance=24):
+        return sum(1 for _, _, p in shot.pixels(bounds) if close(p, colour, tolerance))
+
+    try:
+        summary = agent.one("import.summary")
+        assert summary["text"] == "Imported 1 master and 4 layouts from PowerPoint with 1 difference", summary
+        assert not agent.any("import.lines")
+        w.click(*middle(agent.one("import.details")))
+        w.settle()
+        assert agent.one("import.lines")["text"] == '1 gradient fill drawn in its first colour (on layout "Title Slide")'
+        assert agent.one("import.details")["text"] == "Hide Details"
+        # The notice does not block editing: the title takes a click.
+        shot = w.screenshot("template-open")
+        headline = agent.one(HEADLINE_ROLE)
+        assert headline["text"] == "Quarterly Review"
+        assert inked(shot, headline["bounds"], amber) > 50, shot.path
+        w.click(*middle(agent.one("import.dismiss")))
+        w.settle()
+        assert not agent.any("import.notice") and not agent.any("import.summary")
+
+        # The second slide: the master's picture background and logo, and
+        # its body style.
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        w.settle()
+        shot = w.screenshot("template-content")
+        sheet = agent.one("canvas.slide")["bounds"]
+        corner = rgb_at_fraction(shot, sheet, 0.02, 0.6)
+        assert sum(corner) < 200, (corner, shot.path)
+        logo = {"x": sheet["x"] + sheet["width"] * 0.92, "y": sheet["y"] + sheet["height"] * 0.04,
+                "width": sheet["width"] * 0.05, "height": sheet["height"] * 0.08}
+        assert inked(shot, logo, amber) > 20, shot.path
+        assert inked(shot, agent.one(BODY_ROLE)["bounds"], mist, 40) > 50, shot.path
+
+        # The Layout menu lists the template's layouts by name; a slide
+        # added from Title and Content takes its styles as it is typed into.
+        start = agent.status()
+        w.click(*middle(agent.one("toolbar.layout")))
+        w.settle()
+        names = [e["text"] for e in agent.elements("toolbar.layout.option")]
+        assert names[:4] == ["Title Slide", "Title and Content", "Section Header", "Blank"], names
+        option = next(e for e in agent.elements("toolbar.layout.option") if e["text"] == "Title and Content")
+        w.click(*middle(option))
+        w.settle()
+        assert agent.status()[1] == start[1] + 1 and len(agent.elements(TITLE_ROLE)) == 5
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("ctrl+a")
+        w.text("Typed Title")
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        w.text("Typed body")
+        w.settle()
+        typed = (agent.one(HEADLINE_ROLE)["text"], agent.one(BODY_ROLE)["text"])
+        assert typed == ("Typed Title", "Typed body"), typed
+        w.key("escape")
+        w.settle()
+        shot = w.screenshot("template-typed")
+        assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], amber) > 50, shot.path
+        assert inked(shot, agent.one(BODY_ROLE)["bounds"], mist, 40) > 30, shot.path
+        tile = agent.elements(TITLE_ROLE)[4]
+        assert inked(shot, thumbnail_title(agent, tile)["bounds"], amber) > 3, shot.path
+
+        command(PRESENT_ROLE)
+        shot = w.screenshot("template-present")
+        title = agent.one(PRESENT_TITLE_ROLE)
+        assert title["text"] == "Typed Title"
+        assert inked(shot, title["bounds"], amber) > 50, shot.path
+        w.key("escape")
+        w.settle()
+
+        pdf = tmp / "template.pdf"
+        choice.write_text(str(pdf))
+        command("deck.export_pdf")
+        await_state(lambda: pdf.exists() and pdf.stat().st_size > 0, "exported template PDF")
+        assert b"Typed Title" in subprocess.check_output(["pdftotext", "-f", "5", "-l", "5", str(pdf), "-"])
+        page = tmp / "template-page"
+        subprocess.run(["pdftoppm", "-f", "5", "-l", "5", "-r", "24", "-png", "-singlefile", str(pdf), str(page)], check=True)
+        image = Image(page.with_suffix(".png"))
+        whole = {"x": 0, "y": 0, "width": image.width, "height": image.height}
+        assert inked(image, whole, amber, 40) > 10
+        assert sum(rgb_at_fraction(image, whole, 0.02, 0.6)) < 200
+    finally:
+        w.close()
+    print("[pptx template] notice with details and dismiss, background, logo, title and body styles, layouts by name, typed slide in editor, thumbnail, Present and PDF passed")
 
 
 def check_mixed_bidi_body(binary: Path, client: Path, sock: Path, capture: Path) -> None:
@@ -12699,6 +12971,8 @@ def main() -> int:
         check_slide_history_and_edit_menu(binary, client, sock, capture_dir, tmp)
         check_editor_features(binary, client, sock, capture_dir, tmp)
         check_sorter(binary, client, sock, capture_dir, tmp)
+        check_slide_master(binary, client, sock, capture_dir, tmp)
+        check_pptx_template(binary, client, sock, capture_dir, tmp)
         check_mixed_bidi_body(binary, client, sock, capture_dir)
         check_text_format(binary, client, sock, capture_dir, tmp)
         check_themes(binary, client, sock, capture_dir, tmp)
