@@ -102,16 +102,17 @@ import_notice_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 	details_w := has_details ? math.ceil(chrome_measure_text(w, "Hide Details", c.control_px)) + 20 : 0
 	close_w := max(bh, math.ceil(chrome_measure_text(w, "×", c.control_px)) + 14)
 	summary := import_notice_summary(w)
-	summary_w := math.ceil(chrome_measure_text(w, summary, c.small_px, true)) + 8
-	width := min(stage.width - 24, 2 * pad + summary_w + gap + (has_details ? details_w + gap : 0) + close_w)
-	line_h := math.ceil(c.small_px * 1.35)
-	lines_h := notice.details ? f32(notice.line_count) * line_h + 12 : 0
-	if notice.details {
-		rest := import_notice_lines(w)
-		for line in strings.split_lines_iterator(&rest) {
-			width = max(width, min(stage.width - 24, math.ceil(chrome_measure_text(w, line, c.small_px, true)) + 2 * pad + 8))
-		}
+	summary_w := math.ceil(chrome_measure_text(w, summary, c.small_px, true)) + 24
+	width := 2 * pad + summary_w + gap + (has_details ? details_w + gap : 0) + close_w
+	// The panel keeps one width whether Details is open or not, so × stays
+	// where it was.
+	rest := import_notice_lines(w)
+	for line in strings.split_lines_iterator(&rest) {
+		width = max(width, math.ceil(chrome_measure_text(w, line, c.small_px, true)) + 2 * pad + 8)
 	}
+	width = min(stage.width - 24, width)
+	line_h := math.ceil(c.small_px * 1.6)
+	lines_h := notice.details ? f32(notice.line_count) * line_h + 12 : 0
 	height := bh + 12 + lines_h
 	panel := dagda.Rect{stage.x + (stage.width - width) / 2, stage.y + 12, width, height}
 
@@ -126,12 +127,12 @@ import_notice_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 	sid := import_notice_id(w, IMPORT_NOTICE_ID_SUMMARY)
 	summary_rect := dagda.Rect{panel.x + pad, row_y, max(1, details_x - gap - panel.x - pad), bh}
 	out[n] = {info = {id = sid, role = ROLE_IMPORT_SUMMARY}, kind = .Label, text = summary, bounds = summary_rect}
-	chrome_add_label_style(w, sid, {box = .None, color = t.text, font_size = dialog_font_size(w, summary, summary_rect.width + 26, c.small_px), align = .Left, valign = .Middle})
+	chrome_add_label_style(w, sid, {box = .None, color = t.text, font_size = dialog_font_size(w, summary, summary_rect.width + 18, c.small_px), align = .Left, valign = .Middle})
 	n += 1
 
 	if has_details {
 		did := import_notice_id(w, IMPORT_NOTICE_ID_DETAILS)
-		out[n] = {info = {id = did, role = ROLE_IMPORT_DETAILS}, kind = .Button, text = details_label, bounds = {details_x + gap, row_y, details_w, bh}}
+		out[n] = {info = {id = did, role = ROLE_IMPORT_DETAILS}, kind = .Button, text = details_label, bounds = {details_x, row_y, details_w, bh}}
 		chrome_add_button_style(w, did, chrome_ghost_button_style(w, notice.details, c.control_px))
 		chrome_add_a11y(w, {id = did, role = .Button, name = notice.details ? "Hide import details" : "Show import details"})
 		n += 1
