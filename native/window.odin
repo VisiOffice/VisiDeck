@@ -1286,8 +1286,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	window_sync(w)
 	if w.presenting && !w.present.show_windows {
 		w.box.selected, w.box.drag = 0, {}
+		// Present's sheet, like its letterbox, keeps the system's
+		// light/dark whatever the chrome follows (desktop.odin).
+		w.chrome.palette.sheet = w.chrome.palette.letterbox
 		return present_canvas(w)
 	}
+	w.chrome.palette.sheet = w.chrome.tokens.sheet
 	w.label_styles[0] = {}
 	w.label_styles[1] = {}
 	if w.sorter.active { return sorter_canvas(w) }

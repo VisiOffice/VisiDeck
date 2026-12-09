@@ -58,8 +58,15 @@ FOCUS_BORDER = (108, 178, 255)
 CONTEXT_OUTLINE = (47, 107, 224)
 
 
+# Where the window looks for Omarchy's theme (native/desktop.odin). Empty
+# keeps every window here on VisiDeck's own light and dark, whatever the
+# desktop running the checks looks like; check_desktop_appearance points
+# it at a fake theme.
+OMARCHY_STATE_ENV = "VISIDECK_OMARCHY_STATE"
+
+
 class Window:
-    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, config_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None) -> None:
+    def __init__(self, binary: Path, sock: Path, capture_dir: Path, document: Path | None = None, add_file: Path | None = None, umask: int | None = None, save_as_file: Path | None = None, positional: bool = False, state_home: Path | None = None, config_home: Path | None = None, url_log_file: Path | None = None, driven_clock: bool = False, size: str | None = None, env: dict | None = None) -> None:
         self.sock = sock
         self.capture_dir = capture_dir
         self.shots = 0
@@ -84,6 +91,7 @@ class Window:
                 **os.environ,
                 "XDG_STATE_HOME": str(state_home or tempfile.mkdtemp(dir=sock.parent)),
                 **({"XDG_CONFIG_HOME": str(config_home)} if config_home is not None else {}),
+                **(env or {}),
             },
             # The window's own umask, when a test wants one.
             preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
@@ -276,6 +284,7 @@ COMMAND_MENUS = {
     "view.audience_display": "View",
     "view.slide_sorter": "View",
     "view.grid_guides": "View",
+    "view.appearance": "View",
     "deck.add_slide": "Slide",
     "deck.duplicate_slide": "Slide",
     "deck.move_up": "Slide",
@@ -296,6 +305,7 @@ COMMAND_SUBMENUS = {
     "deck.export_pptx": ("File", "file.export"),
     "deck.export_png": ("File", "file.export"),
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
+    **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -2767,7 +2777,8 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, grid = open_items(agent)
+        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, grid, appearance = open_items(agent)
+        assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
         assert (audience["role"], audience["text"], bool(audience.get("submenu"))) == ("view.audience_display", "Audience Display", True), audience
         assert (use_presenter["role"], use_presenter["text"]) == ("view.use_presenter_view", "Use Presenter View"), use_presenter
         assert (grid["role"], grid["text"], bool(grid.get("submenu"))) == ("view.grid_guides", "Grid and Guides", True), grid
@@ -12254,11 +12265,250 @@ def check_presenter_view(binary: Path, client: Path, sock: Path, capture_dir: Pa
     print("[presenter view] simulated displays: audience on a chosen or automatic display, both windows advance once, no notes in the audience tree or capture, disconnect fallback and reconnect, timer, notes sizing, blank/jump/Escape, View > Use Presenter View and the single-display P swap passed")
 
 
+# Two Omarchy themes, as they ship: a dark one and a light one.
+ETHEREAL_THEME = """mode = "dark"
+accent = "#7d82d9"
+selection = "#252e56"
+muted = "#6d7db6"
+background = "#060B1E"
+dark_background = "#040816"
+darker_background = "#030610"
+lighter_background = "#131a3a"
+foreground = "#ffcead"
+dark_foreground = "#6d7db6"
+red = "#ED5B5A"
+"""
+FLEXOKI_LIGHT_THEME = """mode = "light"
+accent = "#205EA6"
+selection = "#CECDC3"
+muted = "#B7B5AC"
+background = "#FFFCF0"
+dark_background = "#f2efe4"
+darker_background = "#e5e2d8"
+lighter_background = "#E6E4D9"
+foreground = "#100F0F"
+dark_foreground = "#878580"
+red = "#D14D41"
+"""
+
+
+def write_omarchy_theme(state: Path, name: str, colors: str, generation: int) -> None:
+    """Switch a fake Omarchy state the way `omarchy theme set` does: the
+    palette, the name, then a new generation, each replaced whole."""
+    (state / "theme").mkdir(parents=True, exist_ok=True)
+    for path, text in ((state / "theme" / "colors.toml", colors), (state / "theme.name", name + "\n"), (state / "theme.generation", f"{generation}\n")):
+        pending = path.with_name(path.name + ".new")
+        pending.write_text(text, encoding="utf-8")
+        pending.replace(path)
+
+
+def top_pixel(path: Path, x: int, y: int) -> tuple[int, int, int]:
+    """One pixel near the top of a PNG, decoding only the rows above it."""
+    data = path.read_bytes()
+    pos, width, bpp = 8, 0, 3
+    inflate = zlib.decompressobj()
+    raw = bytearray()
+    while pos < len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind, chunk = data[pos + 4 : pos + 8], data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, _, _, colour = struct.unpack(">IIBB", chunk[:10])
+            bpp = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            raw.extend(inflate.decompress(chunk))
+            if len(raw) >= (y + 1) * (width * bpp + 1):
+                break
+    stride = width * bpp
+    prev = bytes(stride)
+    for row_y in range(y + 1):
+        filt, src = raw[row_y * (stride + 1)], raw[row_y * (stride + 1) + 1 : (row_y + 1) * (stride + 1)]
+        out = bytearray(stride)
+        for i in range(stride):
+            a = out[i - bpp] if i >= bpp else 0
+            b, c = prev[i], prev[i - bpp] if i >= bpp else 0
+            if filt == 0:
+                pred = 0
+            elif filt == 1:
+                pred = a
+            elif filt == 2:
+                pred = b
+            elif filt == 3:
+                pred = (a + b) >> 1
+            else:
+                p0 = a + b - c
+                pa, pb, pc = abs(p0 - a), abs(p0 - b), abs(p0 - c)
+                pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            out[i] = (src[i] + pred) & 0xFF
+        prev = bytes(out)
+    return tuple(prev[x * bpp : x * bpp + 3])
+
+
+def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #65: on Omarchy the chrome and the host's menus take the
+    current theme's colours, restyle within a second of a theme switch,
+    View > Appearance overrides it and is remembered, and the slide,
+    thumbnails and Present never change."""
+    state, config = tmp / "omarchy-state", tmp / "appearance-config"
+    write_omarchy_theme(state, "ethereal", ETHEREAL_THEME, 1)
+    doc = tmp / "appearance.vdeck"
+    shutil.copyfile(SIX_SLIDES, doc)
+    env = {OMARCHY_STATE_ENV: str(state)}
+    rgb = lambda h: tuple(bytes.fromhex(h))
+    # Window (background) and pane (bars, rail, menu bar) of each look.
+    looks = {
+        "ethereal": (rgb("060B1E"), rgb("040816")),
+        "flexoki-light": (rgb("FFFCF0"), rgb("F2EFE4")),
+        "dark": (rgb("16191F"), rgb("1E222A")),
+        "light": (rgb("F4F5F7"), rgb("FFFFFF")),
+    }
+    w = Window(binary, sock, capture_dir, doc, config_home=config, env=env)
+    agent = Agent(client, sock)
+    width, height = 1180, 612
+
+    def chrome(name: str, look: str):
+        """The window, the rail, the menu bar and an open host menu are the
+        look's; returns the screenshot."""
+        window_bg, pane = looks[look]
+        image = w.screenshot(f"appearance-{name}")
+        slide = agent.one(SLIDE_ROLE)["bounds"]
+        stage = next(image.pixels(dict(x=slide["x"] - 10, y=slide["y"] + slide["height"] / 2, width=1, height=1)))[2]
+        rail = next(image.pixels(dict(x=3, y=slide["y"] + slide["height"] - 6, width=1, height=1)))[2]
+        bar = next(image.pixels(dict(x=width - 6, y=6, width=1, height=1)))[2]
+        assert (stage, rail, bar) == (window_bg, pane, pane), (name, look, stage, rail, bar, image.path)
+        return image
+
+    def slide_pixels(image):
+        """The slide and the thumbnails' slides, pixel for pixel."""
+        sheets = [agent.one(SLIDE_ROLE)] + agent.elements("thumbnail.background")
+        return [list(image.pixels(el["bounds"], inset=2)) for el in sheets]
+
+    def open_view_menu_pixel() -> tuple[int, int, int]:
+        w.key("alt+v")
+        w.settle()
+        # The first item has the keyboard highlight; the second shows the menu.
+        item = agent.one(TOGGLE_NOTES_ROLE)
+        assert on_screen(item), item
+        image = w.screenshot("appearance-view-menu")
+        b = item["bounds"]
+        pixel = next(image.pixels(dict(x=b["x"] + b["width"] - 6, y=b["y"] + b["height"] - 3, width=1, height=1)))[2]
+        w.key("escape")
+        w.settle()
+        return pixel
+
+    def choose(key: str, role: str) -> None:
+        """View > Appearance > item, from the keyboard alone."""
+        w.key("alt+v")
+        w.settle()
+        appearance = agent.one("view.appearance")
+        assert on_screen(appearance) and appearance.get("submenu"), appearance
+        w.key("a")
+        w.settle()
+        item = agent.one(role)
+        assert on_screen(item), f"Appearance did not open its submenu: {item}"
+        w.key(key)
+        w.settle()
+        assert not on_screen(agent.one(role)), "the menu stayed open"
+
+    def checked() -> list[str]:
+        return [r for r in ("view.appearance_system", "view.appearance_light", "view.appearance_dark") if agent.one(r).get("checked")]
+
+    def present_pixels(name: str):
+        """Present's window, less its own controls."""
+        w.key("f5")
+        w.settle()
+        assert agent.any("present.slide"), "Present did not start"
+        image = w.screenshot(f"appearance-present-{name}")
+        controls = [el["bounds"] for el in agent.elements() if el["role"] in ("present.previous", "present.next", "present.exit", "present.position", "present.swap_view") and on_screen(el)]
+        inside = lambda x, y: any(b["x"] - 2 <= x <= b["x"] + b["width"] + 2 and b["y"] - 2 <= y <= b["y"] + b["height"] + 2 for b in controls)
+        kept = [p for p in image.pixels(dict(x=0, y=0, width=image.width, height=image.height)) if not inside(p[0], p[1])]
+        w.key("escape")
+        w.settle()
+        assert not agent.any("present.slide"), "Escape did not end Present"
+        return kept
+
+    try:
+        w.control(f"resize {width}x{height}")
+        w.settle()
+        # Follow System is the default and, on Omarchy, is Ethereal.
+        assert checked() == ["view.appearance_system"], checked()
+        first = chrome("ethereal", "ethereal")
+        slides = slide_pixels(first)
+        assert open_view_menu_pixel() == looks["ethereal"][0], "the host menu is not Ethereal's"
+        shown = present_pixels("ethereal")
+
+        # Switching the Omarchy theme restyles the chrome within a poll,
+        # without a restart, and leaves the slides alone.
+        write_omarchy_theme(state, "flexoki-light", FLEXOKI_LIGHT_THEME, 2)
+        started = time.monotonic()
+        probe = capture_dir / "appearance-probe.png"
+        while True:
+            w.control(f"screenshot {probe}")
+            if top_pixel(probe, width - 6, 6) == looks["flexoki-light"][1]:
+                break
+            assert time.monotonic() - started < 3, "the chrome did not follow the theme switch"
+            time.sleep(0.02)
+        restyled = time.monotonic() - started
+        assert restyled < 1.5, f"restyled after {restyled:.2f}s"
+        light = chrome("flexoki-light", "flexoki-light")
+        assert slide_pixels(light) == slides, "a theme switch changed the slide"
+        assert open_view_menu_pixel() == looks["flexoki-light"][0], "the host menu is not Flexoki Light's"
+        assert present_pixels("flexoki-light") == shown, "a theme switch changed Present"
+
+        # A half-written theme keeps the last palette.
+        (state / "theme" / "colors.toml").write_text('mode = "dark"\nbackground = "#06', encoding="utf-8")
+        (state / "theme.generation").write_text("3\n", encoding="utf-8")
+        time.sleep(2.2)
+        chrome("half-written", "flexoki-light")
+
+        # View > Appearance > Dark overrides the desktop and is remembered.
+        choose("d", "view.appearance_dark")
+        assert checked() == ["view.appearance_dark"], checked()
+        dark = chrome("dark", "dark")
+        assert slide_pixels(dark) == slides, "Dark changed the slide"
+        assert present_pixels("dark") == shown, "Dark changed Present"
+        saved = config / "visideck" / "appearance.txt"
+        assert saved.read_text(encoding="utf-8") == "dark\n", saved.read_text(encoding="utf-8")
+        # A driver may not change it.
+        agent.call("invoke", str(agent.one("view.appearance_light")["id"]), "activate")
+        w.settle()
+        assert checked() == ["view.appearance_dark"], checked()
+        assert w.quit() == 0
+
+        # The next launch starts in Dark, whatever the desktop shows.
+        write_omarchy_theme(state, "ethereal", ETHEREAL_THEME, 4)
+        w = Window(binary, sock, capture_dir, doc, config_home=config, env=env)
+        w.control(f"resize {width}x{height}")
+        w.settle()
+        assert checked() == ["view.appearance_dark"], checked()
+        chrome("dark-again", "dark")
+        choose("l", "view.appearance_light")
+        assert slide_pixels(chrome("light", "light")) == slides, "Light changed the slide"
+        choose("f", "view.appearance_system")
+        assert checked() == ["view.appearance_system"], checked()
+        assert slide_pixels(chrome("follow-again", "ethereal")) == slides
+        assert saved.read_text(encoding="utf-8") == "system\n"
+        assert w.quit() == 0
+
+        # Without Omarchy, Follow System is the system's light or dark.
+        w = Window(binary, sock, capture_dir, doc, config_home=config)
+        w.control(f"resize {width}x{height}")
+        for scheme in ("light", "dark"):
+            w.control(f"appearance scheme={scheme}")
+            w.settle()
+            assert slide_pixels(chrome(f"system-{scheme}", scheme)) == slides
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print(f"[appearance] the chrome and host menus followed a fake Omarchy theme, restyled {restyled:.2f}s after a switch, kept the last palette over a half-written one, and View > Appearance (keyboard, remembered) overrode it; the slide, thumbnails and Present stayed pixel-identical")
+
+
 def main() -> int:
     if len(sys.argv) < 5:
         print(__doc__, file=sys.stderr)
         return 2
     binary, normal, client, measure = (Path(p).resolve() for p in sys.argv[1:5])
+    os.environ[OMARCHY_STATE_ENV] = ""
     tmp = Path(tempfile.mkdtemp(prefix="visideck-window."))
     capture_dir = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else tmp / "capture"
     capture_dir.mkdir(parents=True, exist_ok=True)
@@ -12496,6 +12746,7 @@ def main() -> int:
         check_find_and_replace(binary, client, sock, capture_dir, tmp)
         check_grid_and_guides(binary, client, sock, capture_dir, tmp)
         check_presenter_view(binary, client, sock, capture_dir, tmp)
+        check_desktop_appearance(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
