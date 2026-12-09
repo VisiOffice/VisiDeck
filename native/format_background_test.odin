@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:image"
 import "core:image/png"
 import "core:testing"
@@ -248,7 +249,8 @@ test_backdrop_draws_on_every_surface :: proc(t: ^testing.T) {
 	clear(&f.doc.masters[0].art)
 	counts = roles_in(w)
 	testing.expect_value(t, counts[ROLE_SLIDE_SHEET], 0)
-	testing.expect_value(t, w.shapes.graphics[deck.MAX_SLIDE_SHAPES], sdlhost.Graphic{id = w.slide_id, fill = {9, 8, 7, 255}})
+	// Graphic holds a surface since Dagda v0.17, so it is compared in print.
+	testing.expect_value(t, fmt.tprint(w.shapes.graphics[deck.MAX_SLIDE_SHAPES]), fmt.tprint(sdlhost.Graphic{id = w.slide_id, fill = {9, 8, 7, 255}}))
 	testing.expect_value(t, w.field_colors[0].background.? or_else {}, sdl.Color{9, 8, 7, 255})
 }
 

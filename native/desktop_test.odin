@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -308,7 +309,7 @@ test_desktop_choice_follows_or_overrides_and_never_touches_the_slide :: proc(t: 
 
 	w.desktop.choice = .Light
 	_ = window_canvas(w)
-	testing.expect_value(t, w.chrome.tokens, controls.tokens(.Light, 1, false))
+	testing.expect(t, same_tokens(w.chrome.tokens, controls.tokens(.Light, 1, false)))
 	testing.expect_value(t, desktop_interface_family(w), "")
 	testing.expect_value(t, w.chrome.families_used, 0)
 	fill, title, body = slide_look(w)
@@ -317,7 +318,7 @@ test_desktop_choice_follows_or_overrides_and_never_touches_the_slide :: proc(t: 
 
 	w.desktop.choice = .Dark
 	_ = window_canvas(w)
-	testing.expect_value(t, w.chrome.tokens, controls.tokens(.Dark, 1, false))
+	testing.expect(t, same_tokens(w.chrome.tokens, controls.tokens(.Dark, 1, false)))
 
 	// Without a desktop palette, Follow System is the system's light/dark.
 	w.desktop.choice = .Follow_System
@@ -399,4 +400,10 @@ test_view_appearance_menu_checks_and_remembers_the_choice :: proc(t: ^testing.T)
 	testing.expect_value(t, desktop_parse_choice("dark\n"), Appearance_Choice.Dark)
 	testing.expect_value(t, desktop_parse_choice("sepia"), Appearance_Choice.Follow_System)
 	testing.expect_value(t, desktop_load_choice(""), Appearance_Choice.Follow_System)
+}
+
+// Tokens hold surfaces, whose gradients are slices, so since Dagda v0.17
+// two Tokens cannot be compared with ==. Compare their printed form.
+same_tokens :: proc(a, b: controls.Tokens) -> bool {
+	return fmt.tprint(a) == fmt.tprint(b)
 }
