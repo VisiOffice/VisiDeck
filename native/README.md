@@ -1081,6 +1081,29 @@ choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
   start, so the font and sizes hold for the run whatever View > Appearance
   picks, which chooses colours only. Elsewhere, and in headless runs, the
   chrome keeps the host's UI font at VisiDeck's own sizes.
+- **Sized from the face's line.** Rows are sized from the line of the face
+  the chrome is drawn in (its ascender plus descender at the size in use, as
+  FreeType rounds them; `chrome_text.odin`), not from the font size. Buttons,
+  the compact toolbar, the ribbon's rows and group labels, dialogs, editable
+  chrome fields, the status bar and the Selection pane grow with a tall face
+  such as JetBrains Mono, so nothing is cropped at Omarchy's sizes, and keep
+  their old heights in the host's own face. Dagda centres a line's em box,
+  which puts a tall face's text low; until it centres the line box, a pass
+  over each frame moves each chrome label to centre its line and paints each
+  styled chrome button's face and text under a transparent Dagda button,
+  which keeps its role, name, hit area, focus ring and a dropdown's chevron.
+  A colour picker's text sits above its value bar.
+- **Unavailable commands** are drawn in the theme's text faded halfway to the
+  pane, then lifted back to 4.5:1 if it needs it (`text_disabled`), so they
+  read as off rather than in the theme's `muted` colour, which some themes make
+  a strong blue. VisiDeck's own Light, Dark and High Contrast keep their grey.
+- **Omarchy chrome hierarchy.** While following an Omarchy desktop palette
+  (not high contrast), fields, drop-downs and neutral dialog buttons sit on
+  the theme's lighter control surface with a thin edge and 4 px corners,
+  ribbon group captions sit smaller and muted beneath their controls, and
+  spacing and dividers follow Strata's quiet rhythm. Without Omarchy, or when
+  Light or Dark is chosen explicitly, VisiDeck keeps its own look apart from
+  the cropping and centring fixes.
 - **Slides keep their face.** While the host draws in the desktop's font,
   every piece of slide text names a family (`content_font.odin`): the deck's
   when it is installed, else the face slides were drawn in before, which is
