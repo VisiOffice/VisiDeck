@@ -1001,7 +1001,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	t := c.tokens
 	pad := SELECTION_PANE_PAD
 	px := c.small_px
-	btn_h := max(f32(24), math.ceil(px) + 10)
+	btn_h := max(f32(24), math.ceil(c.small_line.height) + 8)
 	// Header bar: single row at normal scale, or 2-row stack when large text
 	// scale leaves too little horizontal room for title + 3 action buttons.
 	icon_w := max(btn_h, math.ceil(px) + 14)
@@ -1143,7 +1143,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		return n
 	}
 
-	row_h := max(f32(26), math.ceil(px) + 10)
+	row_h := max(f32(26), math.ceil(chrome_line(w, px).height) + 8)
 	row_step := row_h + SELECTION_PANE_ROW_GAP
 	sp.row_step = row_step
 	content_h := f32(count) * row_step

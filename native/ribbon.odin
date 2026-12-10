@@ -441,18 +441,72 @@ ribbon_view_ids_body :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 
 // --- Metrics ---
 
+// A row of small buttons, fields and colour pickers: room for a picker's
+// line of text above its value bar (chrome_text.odin), with breathing room
+// on Omarchy where pickers carry a filled frame.
 ribbon_row_h :: proc(w: ^Window) -> f32 {
-	return math.ceil(max(f32(22), w.chrome.button_h - 4))
+	pad := w.chrome.omarchy_look ? f32(2) : f32(0)
+	picker := chrome_grid(math.ceil(w.chrome.control_line.height) + CHROME_PICKER_BAR + pad)
+	return math.ceil(max(f32(22), w.chrome.button_h - 4, picker))
 }
 
+// Group captions sit smaller and quieter beneath the controls on Omarchy,
+// as Strata's section headings do.
+ribbon_caption_px :: proc(w: ^Window) -> f32 {
+	c := &w.chrome
+	if c.omarchy_look {
+		return max(f32(9), math.round(c.control_px * 0.8))
+	}
+	return c.small_px
+}
+
+ribbon_caption_color :: proc(w: ^Window) -> dagda.Color {
+	return chrome_muted_text(w)
+}
+
+// A group caption's row: the caption's line and a little room either side.
 ribbon_caption_h :: proc(w: ^Window) -> f32 {
-	return math.ceil(w.chrome.small_px + 8)
+	if w.chrome.omarchy_look {
+		return chrome_grid(math.ceil(chrome_line(w, ribbon_caption_px(w)).height) + 4)
+	}
+	return max(math.ceil(w.chrome.small_px + 8), chrome_grid(math.ceil(w.chrome.small_line.height) + 6))
+}
+
+RIBBON_TOP :: f32(6) // above the rows
+RIBBON_CAPTION_GAP :: f32(2) // between the rows and the captions
+RIBBON_BOTTOM :: f32(2) // under the captions, above the border
+
+ribbon_gap :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(4) : RIBBON_GAP
+}
+
+ribbon_group_pad :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(8) : RIBBON_GROUP_PAD
+}
+
+ribbon_divider_w :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(11) : RIBBON_DIVIDER
+}
+
+ribbon_caption_gap :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(4) : RIBBON_CAPTION_GAP
+}
+
+ribbon_bottom_pad :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(4) : RIBBON_BOTTOM
 }
 
 // ribbon_body_height is the height under the tabs: three rows and the
-// group captions.
+// group captions, which end above the toolbar's bottom border.
 ribbon_body_height :: proc(w: ^Window) -> f32 {
-	return 6 + 3 * ribbon_row_h(w) + 4 + ribbon_caption_h(w)
+	return RIBBON_TOP + 3 * ribbon_row_h(w) + 2 * ribbon_gap(w) + ribbon_caption_gap(w) + ribbon_caption_h(w) + ribbon_bottom_pad(w)
+}
+
+// ribbon_large_label_rect is the row a large button's label sits in, at
+// the bottom of the button: the small line, with room either side.
+ribbon_large_label_rect :: proc(w: ^Window, r: dagda.Rect) -> dagda.Rect {
+	h := math.ceil(w.chrome.small_line.height) + 4
+	return {r.x, r.y + r.height - h - 4, r.width, h}
 }
 
 RIBBON_GAP :: f32(2)
@@ -498,9 +552,10 @@ ribbon_entry_width :: proc(w: ^Window, e: Ribbon_Entry, level: Ribbon_Level) -> 
 
 // How wide a group is at a level, captions included.
 ribbon_group_width :: proc(w: ^Window, g: Ribbon_Group, level: Ribbon_Level) -> f32 {
-	c := &w.chrome
 	if level == .Hidden { return 0 }
-	caption := math.ceil(chrome_measure_text(w, g.name, c.small_px)) + 12
+	gap := ribbon_gap(w)
+	gpad := ribbon_group_pad(w)
+	caption := math.ceil(chrome_measure_text(w, g.name, ribbon_caption_px(w))) + 12
 	if level == .Collapsed {
 		return max(caption, ribbon_row_h(w) * 2)
 	}
@@ -511,25 +566,25 @@ ribbon_group_width :: proc(w: ^Window, g: Ribbon_Group, level: Ribbon_Level) -> 
 		for e in g.entries {
 			ew := ribbon_entry_width(w, e, level)
 			if e.size == .Large && level == .Full {
-				if used > 0 { content += col + RIBBON_GAP; col, used = 0, 0 }
-				content += ew + RIBBON_GAP
+				if used > 0 { content += col + gap; col, used = 0, 0 }
+				content += ew + gap
 				continue
 			}
 			col = max(col, ew)
 			used += 1
-			if used == 3 { content += col + RIBBON_GAP; col, used = 0, 0 }
+			if used == 3 { content += col + gap; col, used = 0, 0 }
 		}
-		if used > 0 { content += col + RIBBON_GAP }
+		if used > 0 { content += col + gap }
 	case .Rows:
 		rows: [3]f32
 		for e in g.entries {
 			r := clamp(int(e.row), 0, 2)
-			if rows[r] > 0 { rows[r] += RIBBON_GAP }
+			if rows[r] > 0 { rows[r] += gap }
 			rows[r] += ribbon_entry_width(w, e, level)
 		}
 		content = max(rows[0], rows[1], rows[2])
 	}
-	return max(caption, content + 2 * RIBBON_GROUP_PAD)
+	return max(caption, content + 2 * gpad)
 }
 
 // ribbon_fit chooses each group's level so the tab fits in width,
@@ -541,30 +596,30 @@ ribbon_fit :: proc(w: ^Window, groups: []Ribbon_Group, width: f32) -> (levels: [
 	for g, i in groups[:min(len(groups), RIBBON_GROUP_CAP)] {
 		for level in Ribbon_Level { widths[i][level] = ribbon_group_width(w, g, level) }
 	}
-	return ribbon_fit_widths(widths, len(groups), width)
+	return ribbon_fit_widths(widths, len(groups), width, 0, ribbon_divider_w(w))
 }
 
 // ribbon_fit_widths shrinks groups from the right, one level at a time,
 // until the tab fits in width. Groups that still don't fit once all are
 // collapsed are hidden from the right, and more_w (the More button that
 // lists them) is then counted in.
-ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, width: f32, more_w: f32 = 0) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
+ribbon_fit_widths :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, width: f32, more_w: f32 = 0, div_w: f32 = RIBBON_DIVIDER) -> (levels: [RIBBON_GROUP_CAP]Ribbon_Level) {
 	count := min(count, RIBBON_GROUP_CAP)
-	total :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, levels: [RIBBON_GROUP_CAP]Ribbon_Level, more_w: f32) -> f32 {
+	total :: proc(widths: [RIBBON_GROUP_CAP][Ribbon_Level]f32, count: int, levels: [RIBBON_GROUP_CAP]Ribbon_Level, more_w, div_w: f32) -> f32 {
 		sum := f32(8)
 		hidden := false
 		for i in 0 ..< count {
 			if levels[i] == .Hidden { hidden = true; continue }
-			sum += widths[i][levels[i]] + RIBBON_DIVIDER
+			sum += widths[i][levels[i]] + div_w
 		}
-		if hidden { sum += more_w + RIBBON_DIVIDER }
+		if hidden { sum += more_w + div_w }
 		return sum
 	}
-	if total(widths, count, levels, more_w) <= width { return }
+	if total(widths, count, levels, more_w, div_w) <= width { return }
 	for level in Ribbon_Level.Small ..= Ribbon_Level.Hidden {
 		for i := count - 1; i >= 0; i -= 1 {
 			levels[i] = level
-			if total(widths, count, levels, more_w) <= width { return }
+			if total(widths, count, levels, more_w, div_w) <= width { return }
 		}
 	}
 	return
@@ -578,12 +633,14 @@ ribbon_more_width :: proc(w: ^Window) -> f32 {
 
 // What the measured group widths depend on: the tab and the chrome's type.
 Ribbon_Fit_Key :: struct {
-	tab:        Ribbon_Tab,
-	control_px: f32,
-	small_px:   f32,
-	button_h:   f32,
-	text_scale: f32,
-	face:       u64,
+	tab:          Ribbon_Tab,
+	control_px:   f32,
+	small_px:     f32,
+	button_h:     f32,
+	text_scale:   f32,
+	face:         u64,
+	line_h:       f32, // the face's line at control_px, which sizes the rows
+	omarchy_look: bool,
 }
 
 // ribbon_measured returns each group's width at each level, measuring
@@ -596,7 +653,7 @@ ribbon_measured :: proc(w: ^Window, tab: Ribbon_Tab) -> ^[RIBBON_GROUP_CAP][Ribb
 	face := sdlhost.default_font_path()
 	hash := u64(14695981039346656037)
 	for ch in transmute([]u8)face { hash = (hash ~ u64(ch)) * 1099511628211 }
-	key := Ribbon_Fit_Key{tab, c.control_px, c.small_px, c.button_h, c.text_scale, hash}
+	key := Ribbon_Fit_Key{tab, c.control_px, c.small_px, c.button_h, c.text_scale, hash, c.control_line.height, c.omarchy_look}
 	if !b.measured_valid || b.measured_key != key {
 		b.measured = {}
 		b.measured_entries = {}
@@ -702,7 +759,7 @@ ribbon_face :: proc(w: ^Window, out: []dagda.Canvas_Element, f: Ribbon_Face) -> 
 		out[n] = {info = {id = back}, kind = .Rectangle, bounds = r}
 		n += 1
 	}
-	ink := f.available ? (on ? t.selection_text : t.text) : t.text_muted
+	ink := f.available ? (on ? t.selection_text : t.text) : c.text_disabled
 	text_x := r.x + 7
 	if f.icon != .None {
 		size := f.size == .Large ? Icon_Size.Large : Icon_Size.Small
@@ -724,7 +781,7 @@ ribbon_face :: proc(w: ^Window, out: []dagda.Canvas_Element, f: Ribbon_Face) -> 
 		lr: dagda.Rect
 		align := dagda.Label_H_Align.Left
 		if f.size == .Large {
-			lr = {r.x, r.y + r.height - px - 10, r.width, px + 6}
+			lr = ribbon_large_label_rect(w, r)
 			align = .Center
 		} else {
 			lr = {text_x - RIBBON_LABEL_INSET, r.y, max(1, r.x + r.width - text_x + RIBBON_LABEL_INSET - (f.chevron ? 12 : 4)), r.height}
@@ -783,13 +840,20 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 	groups := ribbon_groups(w.ribbon.tab)
 	measured := ribbon_measured(w, w.ribbon.tab)
 	more_w := ribbon_more_width(w)
-	levels := ribbon_fit_widths(measured^, len(groups), bar.width, more_w)
+	gap := ribbon_gap(w)
+	gpad := ribbon_group_pad(w)
+	div_w := ribbon_divider_w(w)
+	levels := ribbon_fit_widths(measured^, len(groups), bar.width, more_w, div_w)
 	b.levels = levels
 	b.more_rect = {}
 	rh := ribbon_row_h(w)
-	top := bar.y + 6
-	content_h := 3 * rh + 2 * RIBBON_GAP
-	caption_y := top + content_h + 2
+	top := bar.y + RIBBON_TOP
+	content_h := 3 * rh + 2 * gap
+	caption_y := top + content_h + ribbon_caption_gap(w)
+	cap_px := ribbon_caption_px(w)
+	cap_col := ribbon_caption_color(w)
+	cap_h := ribbon_caption_h(w)
+	div_col := chrome_divider_color(w)
 	x := bar.x + 8
 	slot := 0
 	for g, gi in groups {
@@ -818,7 +882,7 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 			b.scope_members[1 + gi][0] = id
 			members = 1
 		} else {
-			inner := x + RIBBON_GROUP_PAD
+			inner := x + gpad
 			col_x, col_w, used := inner, f32(0), 0
 			row_x: [3]f32 = {inner, inner, inner}
 			for e in g.entries {
@@ -833,19 +897,19 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 				switch g.layout {
 				case .Columns:
 					if size == .Large {
-						if used > 0 { col_x += col_w + RIBBON_GAP; col_w, used = 0, 0 }
+						if used > 0 { col_x += col_w + gap; col_w, used = 0, 0 }
 						rect = {col_x, top, ew, content_h}
-						col_x += ew + RIBBON_GAP
+						col_x += ew + gap
 					} else {
-						rect = {col_x, top + f32(used) * (rh + RIBBON_GAP), ew, rh}
+						rect = {col_x, top + f32(used) * (rh + gap), ew, rh}
 						col_w = max(col_w, ew)
 						used += 1
-						if used == 3 { col_x += col_w + RIBBON_GAP; col_w, used = 0, 0 }
+						if used == 3 { col_x += col_w + gap; col_w, used = 0, 0 }
 					}
 				case .Rows:
 					r := clamp(int(e.row), 0, 2)
-					rect = {row_x[r], top + f32(r) * (rh + RIBBON_GAP), ew, rh}
-					row_x[r] += ew + RIBBON_GAP
+					rect = {row_x[r], top + f32(r) * (rh + gap), ew, rh}
+					row_x[r] += ew + gap
 				}
 				avail := command_available(w, e.command)
 				if k, is_dropdown := ribbon_dropdown(e.command); is_dropdown {
@@ -874,13 +938,13 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 		// divider before the next group.
 		if level != .Collapsed {
 			cap_id := ids.captions[gi]
-			chrome_add_label_style(w, cap_id, {box = .None, color = t.text_muted, font_size = c.small_px, align = .Center, valign = .Middle, inset = 0})
-			out[n] = {info = {id = cap_id, role = "ribbon.caption"}, kind = .Label, text = g.name, bounds = {x, caption_y, gw, ribbon_caption_h(w)}}
+			chrome_add_label_style(w, cap_id, {box = .None, color = cap_col, font_size = cap_px, align = .Center, valign = .Middle, inset = 0})
+			out[n] = {info = {id = cap_id, role = "ribbon.caption"}, kind = .Label, text = g.name, bounds = {x, caption_y, gw, cap_h}}
 			n += 1
 		}
 		div := ids.dividers[gi]
-		chrome_add_graphic(w, {id = div, fill = t.border})
-		out[n] = {info = {id = div}, kind = .Rectangle, bounds = {math.floor(x + gw + RIBBON_DIVIDER * 0.5), top, 1, content_h + ribbon_caption_h(w)}}
+		chrome_add_graphic(w, {id = div, fill = div_col})
+		out[n] = {info = {id = div}, kind = .Rectangle, bounds = {math.floor(x + gw + div_w * 0.5), top, 1, content_h + cap_h}}
 		n += 1
 		if members > 0 {
 			c.scopes[RIBBON_SCOPE_BASE + 1 + gi] = {
@@ -888,7 +952,7 @@ ribbon_body_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, bar: dagda
 				members = b.scope_members[1 + gi][:members],
 			}
 		}
-		x += gw + RIBBON_DIVIDER
+		x += gw + div_w
 	}
 	// The groups that don't fit, behind one button.
 	if len(groups) > 0 && levels[min(len(groups), RIBBON_GROUP_CAP) - 1] == .Hidden {
@@ -988,7 +1052,7 @@ ribbon_popover_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	pop_y := a.y + a.height + 4
 	// A list too long to fit below its button moves up to stay on screen.
 	if pop_y + pop_h > w.viewport.height - 4 { pop_y = max(4, w.viewport.height - pop_h - 4) }
-	chrome_add_graphic(w, {id = b.ids.popover, fill = t.surface_raised, stroke = t.border, stroke_width = 1, corner_radius = 6})
+	chrome_add_graphic(w, {id = b.ids.popover, fill = t.surface_raised, stroke = t.border, stroke_width = 1, corner_radius = chrome_control_radius(w)})
 	out[n] = {info = {id = b.ids.popover, role = "ribbon.list"}, kind = .Rectangle, bounds = {pop_x, pop_y, pop_w, pop_h}}
 	n += 1
 	for it, i in b.popover_items[:b.popover_count] {

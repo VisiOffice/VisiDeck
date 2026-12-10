@@ -587,8 +587,8 @@ find_bar_height :: proc(w: ^Window) -> f32 {
 	if !w.find.open || w.presenting || w.sorter.active {
 		return 0
 	}
-	c := &w.chrome
-	row_h := max(f32(34), c.button_h + 6)
+	fh := chrome_field_h(w)
+	row_h := max(f32(34), fh + 6)
 	rows := w.find.replace_mode ? f32(2) : f32(1)
 	return rows * row_h + 10
 }
@@ -611,7 +611,8 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	px := c.control_px
 	spx := c.small_px
 	bh := c.button_h
-	row_h := max(f32(34), bh + 6)
+	fh := chrome_field_h(w)
+	row_h := max(f32(34), fh + 6)
 	pad_x := f32(10)
 	gap := f32(6)
 
@@ -621,7 +622,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	chrome_add_graphic(w, {id = bg_id, fill = t.surface})
 	out[n] = {info = {id = bg_id}, kind = .Rectangle, bounds = bar}
 	n += 1
-	chrome_add_graphic(w, {id = border_id, fill = t.border})
+	chrome_add_graphic(w, {id = border_id, fill = chrome_divider_color(w)})
 	out[n] = {info = {id = border_id}, kind = .Rectangle, bounds = {bar.x, bar.y + bar.height - 1, bar.width, 1}}
 	n += 1
 
@@ -655,6 +656,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	}
 
 	row1_y := bar.y + 5 + math.floor((row_h - bh) * 0.5)
+	row1_fy := bar.y + 5 + math.floor((row_h - fh) * 0.5)
 	x := bar.x + pad_x
 
 	// Search input.
@@ -663,7 +665,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		info   = {id = qid, role = ROLE_FIND_QUERY},
 		kind   = .Label,
 		text   = find_query(w),
-		bounds = {x, row1_y, input_w, bh},
+		bounds = {x, row1_fy, input_w, fh},
 	}
 	chrome_add_a11y(w, {id = qid, role = .Text_Field, name = "Find"})
 	n += 1
@@ -681,7 +683,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		st_px := dialog_font_size(w, status, status_w, spx)
 		chrome_add_label_style(w, sid, {
 			box       = .None,
-			color     = t.text_muted,
+			color     = chrome_muted_text(w),
 			font_size = st_px,
 			align     = .Left,
 			valign    = .Middle,
@@ -746,6 +748,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	// Row 2: Replace input, Replace, Replace All (when in Replace mode).
 	if w.find.replace_mode {
 		row2_y := bar.y + 5 + row_h + math.floor((row_h - bh) * 0.5)
+		row2_fy := bar.y + 5 + row_h + math.floor((row_h - fh) * 0.5)
 		rx := bar.x + pad_x
 		repl_w := max(bh, math.ceil(chrome_measure_text(w, "Replace", px)) + 18)
 		rall_w := max(bh, math.ceil(chrome_measure_text(w, "Replace All", px)) + 18)
@@ -765,7 +768,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			info   = {id = rid, role = ROLE_FIND_REPLACE_INPUT},
 			kind   = .Label,
 			text   = find_replace_text(w),
-			bounds = {rx, row2_y, r_input_w, bh},
+			bounds = {rx, row2_fy, r_input_w, fh},
 		}
 		chrome_add_a11y(w, {id = rid, role = .Text_Field, name = "Replace with"})
 		n += 1

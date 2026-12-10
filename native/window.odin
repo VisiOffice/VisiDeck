@@ -1379,11 +1379,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w.placeholders = {0 = {id = headline, text = "Click to add title", color = ph_col}, 1 = {id = body.object.id, text = "Click to add text", color = ph_col}}
 	if w.symbol.open {
 		tok := w.chrome.tokens
+		ph := chrome_muted_text(w)
 		sid := symbol_id(w, SYMBOL_ID_SEARCH)
 		w.placeholders[len(w.placeholders) - 3] = {
 			id    = sid,
 			text  = "Search symbols…",
-			color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+			color = {ph.r, ph.g, ph.b, ph.a},
 		}
 		w.field_colors[len(w.field_colors) - 3] = {
 			id         = sid,
@@ -1394,11 +1395,12 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	}
 	if w.find.open {
 		tok := w.chrome.tokens
+		ph := chrome_muted_text(w)
 		qid := find_id(w, FIND_ID_QUERY)
 		w.placeholders[len(w.placeholders) - 2] = {
 			id    = qid,
 			text  = "Find…",
-			color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+			color = {ph.r, ph.g, ph.b, ph.a},
 		}
 		w.field_colors[len(w.field_colors) - 2] = {
 			id         = qid,
@@ -1411,7 +1413,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 			w.placeholders[len(w.placeholders) - 1] = {
 				id    = rid,
 				text  = "Replace with…",
-				color = {tok.text_muted.r, tok.text_muted.g, tok.text_muted.b, tok.text_muted.a},
+				color = {ph.r, ph.g, ph.b, ph.a},
 			}
 			w.field_colors[len(w.field_colors) - 1] = {
 				id         = rid,

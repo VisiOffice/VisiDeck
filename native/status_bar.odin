@@ -92,7 +92,7 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 	notes_label := command_label(w, .Toggle_Notes)
 	px := c.small_px
 	row_h := c.status_row_h
-	btn_h := max(f32(22), min(row_h - 4, math.ceil(px) + 10))
+	btn_h := max(f32(22), min(row_h - 4, math.ceil(c.small_line.height) + 6))
 	pad_x := f32(12)
 
 	pos_w := math.ceil(chrome_measure_text(w, pos_text, px)) + 34
@@ -142,7 +142,7 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 	// Plain text, no boxes.
 	plain_style := dagda.Label_Style{
 		box       = .None,
-		color     = t.text_muted,
+		color     = chrome_muted_text(w),
 		font_size = px,
 		align     = .Left,
 		valign    = .Middle,

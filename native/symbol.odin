@@ -721,14 +721,14 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	compact := cw < 420
 
 	// 1. Dialog title.
-	title_h := clamp(math.ceil(w.chrome.control_px * 1.4), 24, 42)
+	title_h := clamp(max(math.ceil(w.chrome.control_px * 1.4), chrome_line_h(w, w.chrome.control_px * 1.25) + 8), 24, 48)
 	title_id := symbol_id(w, SYMBOL_ID_TITLE)
 	dialog_element(out, &n, title_id, ROLE_SYMBOL_TITLE, .Label, "Insert Symbol", {x, y, cw, title_h})
 	dialog_label(w, out[n - 1], w.chrome.control_px * 1.25)
 	y += title_h + 6
 
 	// 2. Search input field.
-	search_h := clamp(w.chrome.button_h, 28, 44)
+	search_h := clamp(chrome_field_h(w), 28, 48)
 	search_id := symbol_id(w, SYMBOL_ID_SEARCH)
 	dialog_element(out, &n, search_id, ROLE_SYMBOL_SEARCH, .Label, symbol_query(w), {x, y, cw, search_h})
 	chrome_add_a11y(w, {id = search_id, role = .Text_Field, name = "Search symbols by name"})
@@ -737,7 +737,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	// 3. Category filter buttons (auto-wrapping flow rows, nested Toolbar scope).
 	cat_labels := SYMBOL_CATEGORY_LABELS
 	cat_px := min(w.chrome.small_px, max(f32(12), panel.height * 0.036))
-	cat_h := clamp(math.ceil(cat_px) + 12, 24, 34)
+	cat_h := clamp(max(math.ceil(cat_px) + 12, chrome_line_h(w, cat_px) + 8), 24, 38)
 	cat_gap := f32(4)
 	cx := x
 	cy := y
@@ -781,7 +781,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		recent_show = min(recent_avail, cols * 2)
 	}
 	recent_rows := recent_show > 0 ? (recent_show + cols - 1) / cols : 0
-	header_h := clamp(math.ceil(w.chrome.small_px) + 6, 18, 28)
+	header_h := clamp(max(math.ceil(w.chrome.small_px) + 6, chrome_line_h(w, w.chrome.small_px) + 6), 18, 32)
 
 	// Fit recent section + main grid cleanly inside body_h.
 	overhead := header_h + (recent_rows > 0 ? header_h + 8 : 0)

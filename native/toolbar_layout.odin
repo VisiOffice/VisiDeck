@@ -288,8 +288,9 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 		widths[tab] = max(h, math.ceil(chrome_measure_text(w, labels[tab], c.control_px)) + 24)
 		shown += {tab}
 	}
-	row_width :: proc(widths: [Ribbon_Tab]f32, shown: bit_set[Ribbon_Tab]) -> (sum: f32) {
-		for tab in shown { sum += widths[tab] + 2 }
+	tab_gap := c.omarchy_look ? f32(4) : f32(2)
+	row_width :: proc(widths: [Ribbon_Tab]f32, shown: bit_set[Ribbon_Tab], gap: f32) -> (sum: f32) {
+		for tab in shown { sum += widths[tab] + gap }
 		if shown & RIBBON_CONTEXTUAL != {} { sum += 6 }
 		return
 	}
@@ -297,14 +298,14 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 	more_w := max(h, math.ceil(chrome_measure_text(w, more_label, c.control_px)) + 20)
 	room := strip.width - 16
 	r.hidden_tabs = {}
-	if row_width(widths, shown) > room {
+	if row_width(widths, shown, tab_gap) > room {
 		// Fixed tabs go first, from the right: while the selection shows a
 		// contextual tab, it is the one most likely to be wanted.
 		for pass in 0 ..< 2 {
 			for i := len(Ribbon_Tab) - 1; i >= 0; i -= 1 {
 				tab := Ribbon_Tab(i)
 				if (tab in RIBBON_CONTEXTUAL) != (pass == 1) { continue }
-				if tab in shown && tab != r.tab && row_width(widths, shown - r.hidden_tabs) + more_w > room {
+				if tab in shown && tab != r.tab && row_width(widths, shown - r.hidden_tabs, tab_gap) + more_w > room {
 					r.hidden_tabs += {tab}
 				}
 			}
@@ -326,7 +327,7 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 		if contextual && !(tab == r.tab && !ribbon_body_hidden(w)) { style.text = t.accent }
 		chrome_add_button_style(w, id, style)
 		n += 1
-		x += width + 2
+		x += width + tab_gap
 	}
 	r.tabs_more_rect = {}
 	if r.hidden_tabs != {} {
@@ -336,13 +337,13 @@ ribbon_tab_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, strip: dagd
 		chrome_add_a11y(w, {id = r.tabs_more_id, role = .Button, name = "More tabs"})
 		n += 1
 		if w.ribbon_body.popover == .Tabs { w.ribbon_body.popover_anchor = r.tabs_more_rect }
-		x += more_w + 2
+		x += more_w + tab_gap
 	} else if w.ribbon_body.popover == .Tabs {
 		ribbon_close_popover(w)
 	}
 	if context_x >= 0 {
 		chrome_add_graphic(w, {id = r.context_id, fill = t.accent})
-		out[n] = {info = {id = r.context_id}, kind = .Rectangle, bounds = {context_x, max(strip.y, y - 3), x - 2 - context_x, 2}}
+		out[n] = {info = {id = r.context_id}, kind = .Rectangle, bounds = {context_x, max(strip.y, y - 3), x - tab_gap - context_x, 2}}
 		n += 1
 	}
 	return

@@ -93,10 +93,17 @@ Desktop_Palette :: struct {
 	focus:          dagda.Color,
 	danger:         dagda.Color,
 	danger_text:    dagda.Color,
+	// A command that is not available: the text, faded toward the pane
+	// (DISABLED_FADE) and kept at 4.5:1 like dim text, so it reads as off
+	// rather than as a second colour, whatever the theme's muted colour is.
+	text_disabled:  dagda.Color,
 }
 
 TEXT_CONTRAST :: 4.5
 BORDER_CONTRAST :: 3.0
+// How far disabled text fades from the text toward the pane before it is
+// lifted back to TEXT_CONTRAST.
+DISABLED_FADE :: 0.5
 
 // --- Colour arithmetic ---
 
@@ -164,6 +171,10 @@ desktop_palette_raise :: proc(p: Desktop_Palette) -> Desktop_Palette {
 	panes := [?]dagda.Color{p.window, p.pane, p.raised}
 	out.text = desktop_raise(p.text, surfaces[:], TEXT_CONTRAST, light)
 	out.text_dim = desktop_raise(p.text_dim, panes[:], TEXT_CONTRAST, light)
+	// Disabled text sits on the panes, on a disabled field's face, and as
+	// placeholder or muted label text on filled controls.
+	off := [?]dagda.Color{p.window, p.pane, p.raised, p.sunken, p.control}
+	out.text_disabled = desktop_raise(desktop_mix(out.text, p.pane, DISABLED_FADE), off[:], TEXT_CONTRAST, light)
 	sel := [1]dagda.Color{p.selection}
 	out.selection_text = desktop_raise(p.selection_text, sel[:], TEXT_CONTRAST, light)
 	out.border = desktop_raise(p.border, panes[:], BORDER_CONTRAST, light)
@@ -381,7 +392,10 @@ omarchy_palette :: proc(c: Omarchy_Colors) -> Desktop_Palette {
 	p.sunken = c.colors[.Darker_Background].? or_else desktop_mix(bg, deep, dark ? 0.45 : 0.08)
 	p.hover = c.colors[.Lighter_Background].? or_else desktop_mix(bg, fg, 0.08)
 	p.raised = bg
-	p.control = desktop_mix(p.pane, p.hover, 0.5)
+	// Fields, dropdowns and neutral dialog buttons sit on the lighter
+	// surface, as Strata's controls do, so they read as filled rather than
+	// blending into the pane.
+	p.control = p.hover
 	p.text = fg
 	p.text_dim = c.colors[.Dark_Foreground].? or_else desktop_mix(fg, bg, 0.4)
 	p.accent = c.colors[.Accent].? or_else (c.colors[.Blue].? or_else fg)
@@ -738,6 +752,24 @@ desktop_chrome_tokens :: proc(w: ^Window, app: dagda.System_Appearance, scale: f
 	t := controls.tokens(controls.scheme_for(app), scale, high_contrast)
 	if app.has_accent { t = desktop_tokens_with_accent(t, app.accent) }
 	return t
+}
+
+// desktop_disabled_text is the text of what is not available: the desktop
+// palette's faded text while following one, else the tokens' muted text,
+// as VisiDeck's own Light and Dark and High Contrast always had.
+desktop_disabled_text :: proc(w: ^Window, app: dagda.System_Appearance, t: controls.Tokens) -> dagda.Color {
+	if p, ok := desktop_palette(w, app); ok && !t.high_contrast { return p.text_disabled }
+	return t.text_muted
+}
+
+// desktop_omarchy_look reports whether the chrome is following an Omarchy
+// desktop palette (and not high contrast), where controls take Strata's
+// quiet hierarchy, filled fields and tighter radius while VisiDeck's own
+// Light, Dark and High Contrast keep their look.
+desktop_omarchy_look :: proc(w: ^Window, app: dagda.System_Appearance, high_contrast: bool) -> bool {
+	if high_contrast { return false }
+	_, ok := desktop_palette(w, app)
+	return ok
 }
 
 // desktop_chrome_font is what the host draws its menus, tooltips, lists

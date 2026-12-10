@@ -245,16 +245,22 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		return 0
 	}
 	t := w.chrome.tokens
-	panel := dialog_bounds(w, 640, 460)
+	bh := max(f32(28), w.chrome.button_h)
+	fh := chrome_field_h(w)
+	title_h := max(f32(32), chrome_line_h(w, w.chrome.control_px * 1.25) + 8)
+	gap := f32(8)
+	sub_gap := f32(4)
+	sec_gap := f32(16)
+	pad := f32(20)
+	panel_h := max(f32(460), 2 * pad + title_h + 12 + (bh + gap) + (bh + sub_gap) + (2 * bh + sub_gap + gap) + (fh + sec_gap) + (bh + gap) + (fh + sec_gap) + bh + 20 + bh)
+	panel := dialog_bounds(w, 640, panel_h)
 	dialog_surface(w, out, {id = hf_id(w, HF_ID_PANEL), role = ROLE_HF_PANEL}, panel)
 	n = 2
-	x, y := panel.x + 20, panel.y + 20
-	width := panel.width - 40
-	bh := max(f32(28), w.chrome.button_h)
-	gap := f32(8)
+	x, y := panel.x + pad, panel.y + pad
+	width := panel.width - 2 * pad
 	left_w := width - 156
 
-	dialog_element(out, &n, hf_id(w, HF_ID_TITLE), "header_footer.title", .Label, "Header and Footer", {x, y, width, 32})
+	dialog_element(out, &n, hf_id(w, HF_ID_TITLE), "header_footer.title", .Label, "Header and Footer", {x, y, width, title_h})
 	dialog_label(w, out[n - 1], w.chrome.control_px * 1.25)
 
 	toggle :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, slot, toggle_slot: int, role, text: string, on: bool, bounds: dagda.Rect) {
@@ -263,11 +269,16 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		dialog_button(w, out[n^ - 1], false)
 		w.notes_toggle[toggle_slot] = {id = id, state = on ? .On : .Off}
 		// A styled button draws no toggle bar, so one that is on is
-		// pressed in, with an accent edge.
+		// pressed in, with an accent edge (or uses the selection surface on
+		// Omarchy, matching Strata).
 		if c := &w.chrome; on && c.button_styles_used > 0 && c.button_styles[c.button_styles_used - 1].id == id {
 			t := c.tokens
 			entry := &c.button_styles[c.button_styles_used - 1]
-			entry.style.fill, entry.style.border, entry.style.hover = t.control_pressed, t.accent, t.control_pressed
+			if c.omarchy_look {
+				entry.style.fill, entry.style.border, entry.style.hover, entry.style.text = t.selection, t.accent, t.selection, t.selection_text
+			} else {
+				entry.style.fill, entry.style.border, entry.style.hover = t.control_pressed, t.accent, t.control_pressed
+			}
 		}
 	}
 	field :: proc(w: ^Window, out: []dagda.Canvas_Element, n: ^int, slot, from_end: int, role, text, hint, name: string, bounds: dagda.Rect) {
@@ -276,7 +287,8 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		dialog_element(out, n, id, role, .Label, text, bounds)
 		chrome_add_a11y(w, {id = id, role = .Text_Field, name = name})
 		chrome_add_label_style(w, id, {box = .Box, color = t.text, font_size = w.chrome.control_px, align = .Left, valign = .Middle})
-		w.placeholders[len(w.placeholders) - from_end] = {id = id, text = hint, color = {t.text_muted.r, t.text_muted.g, t.text_muted.b, t.text_muted.a}}
+		ph_col := chrome_muted_text(w)
+		w.placeholders[len(w.placeholders) - from_end] = {id = id, text = hint, color = {ph_col.r, ph_col.g, ph_col.b, ph_col.a}}
 		w.field_colors[len(w.field_colors) - from_end] = {
 			id         = id,
 			text       = {t.text.r, t.text.g, t.text.b, t.text.a},
@@ -285,34 +297,37 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		}
 	}
 
-	row := y + 44
+	row := y + title_h + 12
+	preview_y := row
 	toggle(w, out, &n, HF_ID_DATE, HF_TOGGLE_DATE, ROLE_HF_DATE, "Date and time", d.flags & deck.FOOTER_SHOW_DATE != 0, {x, row, 200, bh})
 	row += bh + gap
 	toggle(w, out, &n, HF_ID_AUTO, HF_TOGGLE_AUTO, ROLE_HF_AUTO, "Update automatically", d.auto, {x + 24, row, 200, bh})
-	row += bh + 4
+	row += bh + sub_gap
 	// The formats, as today's date in each, three to a row.
 	roles := HF_FORMAT_ROLES
-	fw := (left_w - 24 - 2 * 4) / 3
+	fw := (left_w - 24 - 2 * sub_gap) / 3
 	for format in deck.Date_Format {
 		i := int(format)
 		text := string(d.format_texts[i][:d.format_lens[i]])
-		at := dagda.Rect{x + 24 + f32(i % 3) * (fw + 4), row + f32(i / 3) * (bh + 4), fw, bh}
+		at := dagda.Rect{x + 24 + f32(i % 3) * (fw + sub_gap), row + f32(i / 3) * (bh + sub_gap), fw, bh}
 		toggle(w, out, &n, HF_ID_FORMAT + i, HF_TOGGLE_FORMAT + i, roles[format], text, d.auto && d.format == format, at)
 	}
-	row += 2 * (bh + 4) + gap - 4
-	toggle(w, out, &n, HF_ID_FIXED, HF_TOGGLE_FIXED, ROLE_HF_FIXED, "Fixed", !d.auto, {x + 24, row, 90, bh})
-	field(w, out, &n, HF_ID_DATE_TEXT, HF_FIELD_SLOTS_FROM_END, ROLE_HF_DATE_TEXT, string(d.date_buf[:d.date_len]), "Date text", "Fixed date", {x + 24 + 90 + gap, row, left_w - 24 - 90 - gap, bh})
-	row += bh + 16
+	row += 2 * bh + sub_gap + gap
+	fixed_btn_y := row + (fh - bh) * 0.5
+	toggle(w, out, &n, HF_ID_FIXED, HF_TOGGLE_FIXED, ROLE_HF_FIXED, "Fixed", !d.auto, {x + 24, fixed_btn_y, 90, bh})
+	field(w, out, &n, HF_ID_DATE_TEXT, HF_FIELD_SLOTS_FROM_END, ROLE_HF_DATE_TEXT, string(d.date_buf[:d.date_len]), "Date text", "Fixed date", {x + 24 + 90 + gap, row, left_w - 24 - 90 - gap, fh})
+	row += fh + sec_gap
 	toggle(w, out, &n, HF_ID_NUMBER, HF_TOGGLE_NUMBER, ROLE_HF_NUMBER, "Slide number", d.flags & deck.FOOTER_SHOW_SLIDE_NUMBER != 0, {x, row, 200, bh})
 	row += bh + gap
-	toggle(w, out, &n, HF_ID_FOOTER, HF_TOGGLE_FOOTER, ROLE_HF_FOOTER, "Footer", d.flags & deck.FOOTER_SHOW_FOOTER != 0, {x, row, 90, bh})
-	field(w, out, &n, HF_ID_FOOTER_TEXT, HF_FIELD_SLOTS_FROM_END - 1, ROLE_HF_FOOTER_TEXT, string(d.footer_buf[:d.footer_len]), "Footer text", "Footer text", {x + 90 + gap, row, left_w - 90 - gap, bh})
-	row += bh + 16
+	footer_btn_y := row + (fh - bh) * 0.5
+	toggle(w, out, &n, HF_ID_FOOTER, HF_TOGGLE_FOOTER, ROLE_HF_FOOTER, "Footer", d.flags & deck.FOOTER_SHOW_FOOTER != 0, {x, footer_btn_y, 90, bh})
+	field(w, out, &n, HF_ID_FOOTER_TEXT, HF_FIELD_SLOTS_FROM_END - 1, ROLE_HF_FOOTER_TEXT, string(d.footer_buf[:d.footer_len]), "Footer text", "Footer text", {x + 90 + gap, row, left_w - 90 - gap, fh})
+	row += fh + sec_gap
 	toggle(w, out, &n, HF_ID_NOT_ON_TITLE, HF_TOGGLE_NOT_ON_TITLE, ROLE_HF_NOT_ON_TITLE, "Don't show on title slide", d.flags & deck.FOOTER_DONT_SHOW_ON_TITLE != 0, {x, row, 260, bh})
 
 	// The preview: a small slide with the three places, filled when on.
 	pw := f32(128)
-	preview := dagda.Rect{x + width - pw, y + 44, pw, pw * 9 / 16}
+	preview := dagda.Rect{x + width - pw, preview_y, pw, pw * 9 / 16}
 	pid := hf_id(w, HF_ID_PREVIEW)
 	dialog_element(out, &n, pid, ROLE_HF_PREVIEW, .Rectangle, "", preview)
 	chrome_add_graphic(w, {id = pid, fill = t.surface, stroke = t.border_strong, stroke_width = 1, corner_radius = 2})

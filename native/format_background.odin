@@ -198,19 +198,25 @@ format_background_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (
 		return 0
 	}
 	t := w.chrome.tokens
-	panel := dialog_bounds(w, 560, 316)
+	bh := max(f32(30), w.chrome.button_h)
+	title_h := max(f32(32), chrome_line_h(w, w.chrome.control_px * 1.25) + 8)
+	sec_h := max(f32(22), chrome_line_h(w, w.chrome.small_px) + 6)
+	gap := f32(8)
+	pad := f32(20)
+	panel_h := max(f32(316), 2 * pad + title_h + 8 + sec_h + 4 + bh + 14 + sec_h + 4 + bh + 16 + bh + 20 + bh)
+	panel := dialog_bounds(w, 560, panel_h)
 	dialog_surface(w, out, {id = fb_id(w, FB_ID_PANEL), role = ROLE_BACKGROUND_PANEL}, panel)
 	n = 2
-	x, y := panel.x + 20, panel.y + 20
-	width := panel.width - 40
-	bh := max(f32(30), w.chrome.button_h)
-	gap := f32(8)
+	x, y := panel.x + pad, panel.y + pad
+	width := panel.width - 2 * pad
 
-	dialog_element(out, &n, fb_id(w, FB_ID_TITLE), "background.title", .Label, "Format Background", {x, y, width, 32})
+	dialog_element(out, &n, fb_id(w, FB_ID_TITLE), "background.title", .Label, "Format Background", {x, y, width, title_h})
 	dialog_label(w, out[n - 1], w.chrome.control_px * 1.25)
 
-	dialog_element(out, &n, fb_id(w, FB_ID_COLOR_LABEL), "background.color_label", .Label, "Solid colour", {x, y + 40, width, 22})
+	row := y + title_h + 8
+	dialog_element(out, &n, fb_id(w, FB_ID_COLOR_LABEL), "background.color_label", .Label, "Solid colour", {x, row, width, sec_h})
 	dialog_label(w, out[n - 1], w.chrome.small_px, muted = true)
+	row += sec_h + 4
 	resolved := deck.resolve_background(w.doc, s)
 	sw := f32(36)
 	names := FB_ROLE_NAMES
@@ -219,20 +225,21 @@ format_background_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (
 		id := fb_id(w, FB_ID_SWATCH + i)
 		color := deck.resolve_color(w.doc, s, deck.color_scheme(role))
 		current := s.background.kind == .Solid && s.background.color == deck.color_scheme(role)
-		dialog_element(out, &n, id, roles[i], .Button, "", {x + f32(i) * (sw + 6), y + 66, sw, bh})
+		dialog_element(out, &n, id, roles[i], .Button, "", {x + f32(i) * (sw + 6), row, sw, bh})
 		chrome_add_button_style(w, id, {fill = color, hover = color, pressed = color, border = current ? t.accent : t.border, corner_radius = 4})
 		chrome_add_a11y(w, {id = id, role = .Button, name = names[i]})
 		w.format_bg.swatches[i] = {info = {id = fb_id(w, FB_ID_PICKER_SWATCH + i), role = "background.picker_swatch"}, name = names[i], color = color}
 	}
 	more_x := x + f32(len(FB_ROLES)) * (sw + 6) + 4
 	more_id := fb_id(w, FB_ID_MORE)
-	dialog_element(out, &n, more_id, ROLE_BACKGROUND_MORE, .Button, "More Colours…", {more_x, y + 66, x + width - more_x, bh})
+	dialog_element(out, &n, more_id, ROLE_BACKGROUND_MORE, .Button, "More Colours…", {more_x, row, x + width - more_x, bh})
 	dialog_button(w, out[n - 1], false)
 	w.appearance.pickers[FB_PICKER] = {id = more_id, kind = .Full, swatches = w.format_bg.swatches[:], value = resolved.color}
 
-	dialog_element(out, &n, fb_id(w, FB_ID_PICTURE_LABEL), "background.picture_label", .Label, "Picture", {x, y + 110, width, 22})
+	row += bh + 14
+	dialog_element(out, &n, fb_id(w, FB_ID_PICTURE_LABEL), "background.picture_label", .Label, "Picture", {x, row, width, sec_h})
 	dialog_label(w, out[n - 1], w.chrome.small_px, muted = true)
-	py := y + 136
+	py := row + sec_h + 4
 	dialog_element(out, &n, fb_id(w, FB_ID_PICTURE), ROLE_BACKGROUND_PICTURE_BUTTON, .Button, "Picture…", {x, py, 120, bh})
 	out[n - 1].disabled = w.choose == nil || w.choosing != .None
 	dialog_button(w, out[n - 1], false)

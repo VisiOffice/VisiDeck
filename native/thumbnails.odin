@@ -30,7 +30,7 @@ Canvas_Storage :: struct {
 	shape_aligns:  [LAYER_STYLES][dynamic]dagda.Text_Paragraph_Align,
 	paste_runs:    [dynamic]deck.Run,
 	paste_buf:     strings.Builder,
-	labels:        [CHROME_LABELS_START + CHROME_LABELS_CAP]dagda.Label_Style_Entry,
+	labels:        [CHROME_LABELS_START + CHROME_LABELS_CAP + CHROME_FACES_CAP]dagda.Label_Style_Entry,
 	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
@@ -39,7 +39,9 @@ Canvas_Storage :: struct {
 	families:      [LAYER_STYLES + CHROME_LABELS_CAP + BACKDROP_LABELS + BACKDROP_ART_CAP]sdlhost.Text_Family_Entry,
 	elements:        [ELEMENT_COUNT]dagda.Canvas_Element,
 	combined:        [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS + IMPORT_NOTICE_VIEW_ID_COUNT]dagda.Canvas_Element,
-	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
+	zoom_chrome_ids: [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS + CHROME_FACE_PARTS * CHROME_FACES_CAP]dagda.Object_Id,
+	// The frame with its chrome text centred (chrome_text.odin).
+	faced:           [ELEMENT_COUNT + SYMBOL_DIALOG_ELEMENTS + IMPORT_NOTICE_VIEW_ID_COUNT + CHROME_FACE_PARTS * CHROME_FACES_CAP]dagda.Canvas_Element,
 	graphics:        [CHROME_GRAPHICS_START + CHROME_GRAPHICS_CAP]sdlhost.Graphic,
 	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS + RIBBON_IMAGES]sdlhost.Image_Source,
 	// Decoded ribbon icons, kept across frames.

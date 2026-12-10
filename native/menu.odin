@@ -1681,7 +1681,7 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			// never depends on a font glyph and never intercepts clicks.
 			chev_x := x + it.width - 15
 			chev_y := y + it.height * 0.5 - 2
-			col := it.available ? w.chrome.tokens.text_muted : w.chrome.tokens.border_strong
+			col := it.available ? chrome_muted_text(w) : w.chrome.text_disabled
 			c0 := w.chrome.layout_chevron_ids[0]
 			c1 := w.chrome.layout_chevron_ids[1]
 			chrome_add_graphic(w, {id = c0, stroke = col, stroke_width = 1.5, start = {0, 0}, end = {1, 1}})
@@ -1735,7 +1735,7 @@ toolbar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 						div_h := max(f32(16), w.chrome.button_h - 8)
 						div_id := w.chrome.toolbar_div_ids[div_used]
 						div_used += 1
-						chrome_add_graphic(w, {id = div_id, fill = t.border})
+						chrome_add_graphic(w, {id = div_id, fill = chrome_divider_color(w)})
 						out[n] = {info = {id = div_id}, kind = .Rectangle, bounds = {div_x, bar.y + (row_h - div_h) * 0.5, 1, div_h}}
 						n += 1
 					}

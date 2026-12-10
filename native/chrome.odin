@@ -20,6 +20,8 @@ SMALL_FONT_BASE :: f32(12)
 BUTTON_HEIGHT_BASE :: f32(28)
 TOOLBAR_HEIGHT_BASE :: f32(40)
 STATUS_HEIGHT_BASE :: f32(28)
+// Room above and below a control's line of text.
+CONTROL_PAD_Y :: f32(6)
 
 RAIL_DEFAULT_WIDTH :: f32(220)
 RAIL_MIN_WIDTH :: f32(160)
@@ -32,7 +34,7 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT
+CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
 CHROME_LABELS_CAP :: 200 + RIBBON_LABELS
 CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + 2 * deck.MAX_LAYERS
 // Dagda looks each element up in the whole accessibility table on every
@@ -63,6 +65,10 @@ Split_Drag :: enum {
 Chrome_State :: struct {
 	tokens:  controls.Tokens,
 	palette: dagda.Palette,
+	// The text of a command that is not available (desktop.odin).
+	text_disabled: dagda.Color,
+	// True while following an Omarchy desktop palette (not high contrast).
+	omarchy_look:  bool,
 
 	// Scaled chrome metrics for the current frame.
 	text_scale:    f32,
@@ -71,6 +77,11 @@ Chrome_State :: struct {
 	button_h:      f32,
 	toolbar_row_h: f32,
 	status_row_h:  f32,
+	// The line of the chrome's face at control_px and small_px
+	// (chrome_text.odin): every row is sized from these.
+	control_line:  Chrome_Line,
+	small_line:    Chrome_Line,
+	face:          Chrome_Face,
 
 	// Resizable split state (kept for the session).
 	rail_width:           f32,
@@ -149,6 +160,11 @@ Chrome_State :: struct {
 	// the slide's in text_families.
 	families:           []sdlhost.Text_Family_Entry,
 	families_used:      int,
+	// The pass that centres the chrome's text (chrome_text.odin): its
+	// output, and the buttons whose faces it painted this frame.
+	faced_out:          []dagda.Canvas_Element,
+	faced:              [CHROME_FACES_CAP]dagda.Object_Id,
+	faced_count:        int,
 }
 
 chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
@@ -160,6 +176,7 @@ chrome_init :: proc(w: ^Window, storage: ^Canvas_Storage) {
 	c.a11y_nodes = storage.a11y_nodes[:]
 	c.dialog_members = storage.dialog_members[:]
 	c.families = storage.families[LAYER_STYLES:]
+	c.faced_out = storage.faced[:]
 	w.viewport = DEFAULT_WINDOW_SIZE
 	chrome_refresh_tokens(w)
 }
@@ -211,14 +228,22 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 	content_font_refresh()
 	t := desktop_chrome_tokens(w, app, scale, hc)
 	c.tokens = t
+	c.text_disabled = desktop_disabled_text(w, app, t)
+	c.omarchy_look = desktop_omarchy_look(w, app, hc)
 	c.text_scale = scale
 	// While the host follows the desktop's font, its sizes are the desktop's.
 	d := &w.desktop
 	c.control_px = (d.follow_font && d.body_px > 0 ? d.body_px : CONTROL_FONT_BASE) * scale
 	c.small_px = (d.follow_font && d.small_px > 0 ? d.small_px : SMALL_FONT_BASE) * scale
-	c.button_h = max(BUTTON_HEIGHT_BASE, math.ceil(c.control_px) + 12)
+	// Rows are sized from the face's line, not its pixel size: a face
+	// with a tall ascender or deep descender needs more room than its
+	// size says (chrome_text.odin).
+	chrome_face_sync(w)
+	c.control_line = chrome_line(w, c.control_px)
+	c.small_line = chrome_line(w, c.small_px)
+	c.button_h = max(BUTTON_HEIGHT_BASE, chrome_grid(math.ceil(c.control_line.height) + 2 * CONTROL_PAD_Y))
 	c.toolbar_row_h = max(TOOLBAR_HEIGHT_BASE, c.button_h + 12)
-	c.status_row_h = max(STATUS_HEIGHT_BASE, math.ceil(c.small_px) + 12)
+	c.status_row_h = max(STATUS_HEIGHT_BASE, chrome_grid(math.ceil(c.small_line.height) + 2 * CONTROL_PAD_Y))
 
 	// Adopt Dagda v0.10.0 host chrome theming (#238) and disabled button tokens (#243):
 	// controls.palette_of fills chrome_bar, chrome_surface, chrome_border, chrome_text,
@@ -234,7 +259,7 @@ chrome_refresh_tokens :: proc(w: ^Window) {
 	pal.field_caret = nil
 	pal.button_disabled_fill = dagda.Color{}
 	pal.button_disabled_border = dagda.Color{}
-	pal.button_disabled_text = t.text_muted
+	pal.button_disabled_text = c.text_disabled
 	c.palette = pal
 }
 
@@ -276,7 +301,9 @@ chrome_add_graphic :: proc(w: ^Window, g: sdlhost.Graphic) {
 chrome_add_label_style :: proc(w: ^Window, id: dagda.Object_Id, style: dagda.Label_Style, slide_font := false) {
 	c := &w.chrome
 	idx := CHROME_LABELS_START + c.labels_used
-	if idx < len(w.label_styles) - 1 { // reserve final slot for text measurement
+	// The slots after these hold painted buttons' text (chrome_text.odin),
+	// then one for text measurement.
+	if idx < CHROME_FACE_LABELS_START {
 		w.label_styles[idx] = {id = id, style = style}
 		c.labels_used += 1
 	}
@@ -343,11 +370,25 @@ chrome_measure_text :: proc(w: ^Window, text: string, px: f32) -> f32 {
 	return math.ceil(f32(len(text)) * px * 0.62)
 }
 
+chrome_control_radius :: proc(w: ^Window) -> f32 {
+	return w.chrome.omarchy_look ? f32(4) : f32(6)
+}
+
+chrome_divider_color :: proc(w: ^Window) -> dagda.Color {
+	t := w.chrome.tokens
+	return w.chrome.omarchy_look ? desktop_mix(t.border, t.surface, 0.45) : t.border
+}
+
+chrome_muted_text :: proc(w: ^Window) -> dagda.Color {
+	return w.chrome.omarchy_look ? w.chrome.text_disabled : w.chrome.tokens.text_muted
+}
+
 // Style presets matching the spec: ghost, dropdown/picker, and primary (Present)
 // button styles, all from dagda/controls tokens with #243 disabled colours.
 chrome_ghost_button_style :: proc(w: ^Window, active := false, font_px: f32 = 0) -> dagda.Button_Style {
 	t := w.chrome.tokens
 	px := font_px > 0 ? font_px : w.chrome.control_px
+	r := chrome_control_radius(w)
 	if active {
 		return {
 			fill            = t.selection,
@@ -355,11 +396,11 @@ chrome_ghost_button_style :: proc(w: ^Window, active := false, font_px: f32 = 0)
 			pressed         = t.control_pressed,
 			border          = t.high_contrast ? t.accent : dagda.Color{},
 			text            = t.selection_text,
-			corner_radius   = 6,
+			corner_radius   = r,
 			font_size       = px,
 			disabled_fill   = dagda.Color{},
 			disabled_border = dagda.Color{},
-			disabled_text   = t.text_muted,
+			disabled_text   = w.chrome.text_disabled,
 		}
 	}
 	return {
@@ -368,28 +409,30 @@ chrome_ghost_button_style :: proc(w: ^Window, active := false, font_px: f32 = 0)
 		pressed         = t.control_pressed,
 		border          = t.high_contrast ? t.border_strong : dagda.Color{},
 		text            = t.text,
-		corner_radius   = 6,
+		corner_radius   = r,
 		font_size       = px,
 		disabled_fill   = dagda.Color{},
 		disabled_border = dagda.Color{},
-		disabled_text   = t.text_muted,
+		disabled_text   = w.chrome.text_disabled,
 	}
 }
 
 chrome_dropdown_button_style :: proc(w: ^Window) -> dagda.Button_Style {
 	t := w.chrome.tokens
+	disabled_fill := w.chrome.omarchy_look ? desktop_mix(t.surface, t.control, 0.65) : t.surface_sunken
+	disabled_border := w.chrome.omarchy_look ? chrome_divider_color(w) : t.border
 	return {
 		fill            = t.control,
 		hover           = t.control_hover,
 		pressed         = t.control_pressed,
 		border          = t.border,
 		text            = t.text,
-		corner_radius   = 6,
+		corner_radius   = chrome_control_radius(w),
 		font_size       = w.chrome.control_px,
 		inset           = 8,
-		disabled_fill   = t.surface_sunken,
-		disabled_border = t.border,
-		disabled_text   = t.text_muted,
+		disabled_fill   = disabled_fill,
+		disabled_border = disabled_border,
+		disabled_text   = w.chrome.text_disabled,
 	}
 }
 
@@ -401,11 +444,11 @@ chrome_primary_button_style :: proc(w: ^Window) -> dagda.Button_Style {
 		pressed         = t.accent_pressed,
 		border          = dagda.Color{},
 		text            = t.text_on_accent,
-		corner_radius   = 6,
+		corner_radius   = chrome_control_radius(w),
 		font_size       = w.chrome.control_px,
 		disabled_fill   = t.surface_sunken,
 		disabled_border = dagda.Color{},
-		disabled_text   = t.text_muted,
+		disabled_text   = w.chrome.text_disabled,
 	}
 }
 
@@ -414,7 +457,7 @@ chrome_disabled_label_style :: proc(w: ^Window, font_px: f32 = 0, align := dagda
 	px := font_px > 0 ? font_px : w.chrome.control_px
 	return {
 		box       = .None,
-		color     = t.text_muted,
+		color     = w.chrome.text_disabled,
 		font_size = px,
 		align     = align,
 		valign    = .Middle,
@@ -472,8 +515,9 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	region_els: [11]dagda.Canvas_Element
 	scratch := dagda.Canvas{size = vp, elements = region_els[:]}
 
+	menu_h := sdlhost.menu_bar_height()
 	find_h := find_bar_height(w)
-	body_h_est := max(1, vp.height - MENU_BAR_HEIGHT - toolbar_height - status_height - find_h)
+	body_h_est := max(1, vp.height - menu_h - toolbar_height - status_height - find_h)
 	notes_h: f32
 	if w.notes_shown && !w.sorter.active {
 		min_nh := max(NOTES_MIN_HEIGHT, math.ceil(c.small_px) + 52)
@@ -517,7 +561,7 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 
 	top_children: [4]dagda.Layout_Node
 	top_n := 0
-	top_children[top_n] = dagda.layout_element(0, height = dagda.layout_fixed(MENU_BAR_HEIGHT))
+	top_children[top_n] = dagda.layout_element(0, height = dagda.layout_fixed(menu_h))
 	top_n += 1
 	if toolbar_height > 0 {
 		top_children[top_n] = dagda.layout_element(1, height = dagda.layout_fixed(toolbar_height))
@@ -531,7 +575,7 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	root := dagda.layout_column(top_children[:top_n], width = dagda.layout_fixed(vp.width), height = dagda.layout_fixed(vp.height), align = .Stretch)
 	_ = dagda.layout_compute(&scratch, root, allocator = context.temp_allocator)
 
-	c.toolbar_rect = toolbar_height > 0 ? region_els[1].bounds : dagda.Rect{0, MENU_BAR_HEIGHT, vp.width, 0}
+	c.toolbar_rect = toolbar_height > 0 ? region_els[1].bounds : dagda.Rect{0, menu_h, vp.width, 0}
 	c.find_rect = find_h > 0 ? region_els[10].bounds : dagda.Rect{}
 	c.rail_rect = c.rail_shown ? region_els[2].bounds : dagda.Rect{}
 	c.rail_div_rect = c.rail_shown ? region_els[3].bounds : dagda.Rect{}
@@ -788,7 +832,7 @@ chrome_split_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			max_w := min(RAIL_MAX_WIDTH, max(RAIL_MIN_WIDTH, w.viewport.width - 240))
 			c.rail_width = clamp(c.split_origin + (ev.point.x - c.split_press.x), RAIL_MIN_WIDTH, max_w)
 		case .Notes:
-			body_h := max(1, w.viewport.height - MENU_BAR_HEIGHT - c.toolbar_rect.height - c.status_rect.height)
+			body_h := max(1, w.viewport.height - sdlhost.menu_bar_height() - c.toolbar_rect.height - c.status_rect.height)
 			min_nh := max(NOTES_MIN_HEIGHT, math.ceil(c.small_px) + 52)
 			max_nh := max(min_nh, body_h * 0.5)
 			c.notes_height = clamp(c.split_origin - (ev.point.y - c.split_press.y), min_nh, max_nh)
@@ -836,7 +880,7 @@ chrome_split_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods) -
 		}
 	}
 	if fid == c.notes_divider_id {
-		body_h := max(1, w.viewport.height - MENU_BAR_HEIGHT - c.toolbar_rect.height - c.status_rect.height)
+		body_h := max(1, w.viewport.height - sdlhost.menu_bar_height() - c.toolbar_rect.height - c.status_rect.height)
 		min_nh := max(NOTES_MIN_HEIGHT, math.ceil(c.small_px) + 52)
 		max_nh := max(min_nh, body_h * 0.5)
 		if key == .Up {
@@ -898,6 +942,10 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	changed := next_thumb != c.hovered_thumb
 	// A ribbon button draws its own hover beneath it.
 	if target != c.hovered_id && w.layout == .Ribbon && (ribbon_is_control(w, target) || ribbon_is_control(w, c.hovered_id)) {
+		changed = true
+	}
+	// So does a button whose face the chrome paints (chrome_text.odin).
+	if target != c.hovered_id && (chrome_text_faced(w, target) || chrome_text_faced(w, c.hovered_id)) {
 		changed = true
 	}
 	c.hovered_id = target

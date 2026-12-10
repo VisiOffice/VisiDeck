@@ -154,6 +154,7 @@ run :: proc() -> int {
 	// VISIDECK_TOOLBAR_SETTINGS names a file to use instead.
 	toolbar_layout_init(&window, toolbar_settings_for_run(toolbar_settings, sdlhost.run_is_headless(opts)))
 	defer desktop_destroy(&window)
+	defer chrome_face_destroy(&window)
 	app := window_app(&window)
 	app.user_keymap_path = user_keymap_file()
 	defer delete(app.user_keymap_path)
@@ -175,6 +176,7 @@ run :: proc() -> int {
 	save_as_attach(&app, rawptr(&window), choose)
 	defer save_as_detach()
 	file_attach(&app, rawptr(&window))
+	chrome_text_attach(&app, &window)
 	when TEST_ADD_SLIDE {
 		if add_file != "" {
 			return run_with_add_trigger(app, opts, &window, add_file)

@@ -26,7 +26,7 @@ dialog_surface :: proc(w: ^Window, out: []dagda.Canvas_Element, panel: dagda.Obj
 	out[0] = {info={id=scrim, role="dialog.backdrop"}, kind=.Rectangle, bounds={0, 0, w.viewport.width, w.viewport.height}}
 	out[1] = {info=panel, kind=.Rectangle, bounds=bounds}
 	chrome_add_graphic(w, {id=scrim, fill=t.scrim})
-	chrome_add_graphic(w, {id=panel.id, fill=t.surface_raised, stroke=t.border, stroke_width=1, corner_radius=t.radius})
+	chrome_add_graphic(w, {id=panel.id, fill=t.surface_raised, stroke=t.border, stroke_width=1, corner_radius=w.chrome.omarchy_look ? f32(4) : t.radius})
 }
 
 // Dagda restores the opener when the scope leaves the frame. The scrim is
@@ -52,7 +52,7 @@ dialog_label :: proc(w: ^Window, el: dagda.Canvas_Element, preferred: f32, muted
 	lines := 1 + strings.count(el.text, "\n")
 	available := el.bounds.height - (lines > 1 ? 24 : 2)
 	px := dialog_font_size(w, el.text, el.bounds.width, min(preferred, max(1, available)/(1+1.35*f32(lines-1))))
-	chrome_add_label_style(w, el.info.id, {box=.None, color=muted ? t.text_muted : t.text, font_size=px, align=.Left, valign=valign})
+	chrome_add_label_style(w, el.info.id, {box=.None, color=muted ? chrome_muted_text(w) : t.text, font_size=px, align=.Left, valign=valign})
 }
 
 dialog_button :: proc(w: ^Window, el: dagda.Canvas_Element, primary: bool) {
