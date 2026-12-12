@@ -7,6 +7,9 @@
 #   NODE         the Node.js that runs the js_wasm32 build (default: node
 #                on PATH; without one the build still runs, the run is
 #                reported as skipped)
+#   VDECK_STATIC 1 builds the static vdeck (scripts/vdeck-static.sh, which
+#                needs podman or docker) and runs it in a FROM scratch
+#                container; CONTAINER picks the engine (default: podman)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,6 +32,17 @@ ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pptx/tes
 # run with no display.
 ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/native.sh" vdeck
 python3 tests/vdeck/test_vdeck.py build/vdeck
+
+# The static vdeck for server images must behave as build/vdeck does.
+# Building it needs a container, so that is asked for with VDECK_STATIC=1;
+# otherwise a build/vdeck-static already made from this commit is checked
+# with env -i, which takes seconds, and one from another commit is skipped.
+if [[ "${VDECK_STATIC:-}" == 1 ]]; then
+  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/vdeck-static.sh"
+  python3 tests/vdeck/test_vdeck_static.py build/vdeck build/vdeck-static --container "${CONTAINER:-podman}"
+elif [[ -x build/vdeck-static ]]; then
+  python3 tests/vdeck/test_vdeck_static.py build/vdeck build/vdeck-static --if-current
+fi
 
 # Hostile and broken .pptx files are refused, or imported within the
 # importer's limits, without a crash, hang or leak. PPTX_HOSTILE_ASAN=1
