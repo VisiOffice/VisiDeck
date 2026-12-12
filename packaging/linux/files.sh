@@ -2,6 +2,7 @@
 install_visideck_files() {
   local root=$1 prefix=$2
   install -Dm755 -- "$root/build/visideck" "$prefix/bin/visideck"
+  install -Dm755 -- "$root/build/vdeck" "$prefix/bin/vdeck"
   install -Dm644 -- "$root/packaging/linux/visideck.desktop" "$prefix/share/applications/visideck.desktop"
   install -Dm644 -- "$root/packaging/linux/visideck.svg" "$prefix/share/icons/hicolor/scalable/apps/visideck.svg"
   install -Dm644 -- "$root/packaging/linux/visideck.xml" "$prefix/share/mime/packages/visideck.xml"

@@ -16,7 +16,7 @@ mime="$PREFIX/share/mime"
 definition="$mime/packages/visideck.xml"
 
 "$root/scripts/install.sh"
-[[ -x "$PREFIX/bin/visideck" && -s "$icon" ]]
+[[ -x "$PREFIX/bin/visideck" && -x "$PREFIX/bin/vdeck" && -s "$icon" ]]
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$desktop"
 fi
@@ -69,6 +69,17 @@ for doc in "${docs[@]}"; do
   SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software visideck "$doc" --control-stdin <<< quit
 done
 
+# The installed vdeck converts with no display at all.
+want_vdeck="vdeck $(git -C "$root" describe --tags 2>/dev/null || echo 0.1.0-alpha)"
+[[ "$(env -u DISPLAY -u WAYLAND_DISPLAY -u SDL_VIDEODRIVER vdeck --version)" == "$want_vdeck" ]]
+env -u DISPLAY -u WAYLAND_DISPLAY -u SDL_VIDEODRIVER vdeck convert "$fixture" --to png --width 320 -o "$scratch/slide.png"
+python3 - "$scratch/slide.png" <<'PYPNG'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n"
+assert struct.unpack(">II", data[16:24]) == (320, 180)
+PYPNG
+
 # Verify the installed binary's About VisiDeck build ID carries the real git commit and Dagda version.
 if [[ -z "${DAGDA_DIR:-}" ]]; then
   DAGDA_DIR="$root/.deps/dagda"
@@ -112,7 +123,7 @@ finally:
 PYABOUT
 touch "$PREFIX/bin/keep"
 "$root/scripts/uninstall.sh"
-for file in "$PREFIX/bin/visideck" "$desktop" "$icon" "$definition"; do
+for file in "$PREFIX/bin/visideck" "$PREFIX/bin/vdeck" "$desktop" "$icon" "$definition"; do
   [[ ! -e "$file" ]]
 done
 for doc in "${docs[@]}"; do

@@ -1,7 +1,7 @@
 pkgname=visideck-git
 pkgver=r57.88f61b1
 pkgrel=1
-pkgdesc='Native slide editor and presentation viewer'
+pkgdesc='Native slide editor and presentation viewer, with the vdeck converter'
 arch=('x86_64')
 url='https://github.com/VisiOffice/VisiDeck'
 license=('AGPL-3.0-or-later')
