@@ -1,6 +1,5 @@
 package export
 
-import "core:archive/zip"
 import "core:encoding/xml"
 import "core:fmt"
 import "core:math"
@@ -63,7 +62,7 @@ Tpl_Layout :: struct {
 
 @(private = "file")
 Tpl :: struct {
-	z:        ^zip.Reader,
+	pkg:      ^Pptx_Package,
 	d:        ^deck.Deck,
 	report:   ^Import_Report,
 	used:     map[u64]bool,
@@ -85,18 +84,18 @@ Xform :: struct { ox, oy, sx, sy: f64 }
 // VisiDeck's own exporter writes under its "VisiDeck Theme", with no art.
 // Such files import exactly as they always have, keeping the deck's
 // built-in masters and layouts.
-pptx_is_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Document) -> bool {
+pptx_is_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document) -> bool {
 	masters := 0
 	for el in pres.elements { if xml_name(el.ident) == "sldMasterId" { masters += 1 } }
 	if masters == 0 { return true }
 	if masters > 1 { return false }
 	master := related_part(rels, "ppt/presentation.xml", "", "/slideMaster")
 	if master == "" { return true }
-	doc := pptx_xml(z, master)
+	doc := pptx_xml(pkg, master)
 	if doc == nil { return true }
 	defer xml.destroy(doc)
 	if has_art(doc) { return false }
-	mrels := part_relations(z, master)
+	mrels := part_relations(pkg, master)
 	if mrels == nil { return false }
 	defer xml.destroy(mrels)
 	layouts := 0
@@ -108,14 +107,14 @@ pptx_is_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Document) 
 	}
 	if layouts > 1 { return false }
 	if theme := related_part(mrels, master, "", "/theme"); theme != "" {
-		if tdoc := pptx_xml(z, theme); tdoc != nil {
+		if tdoc := pptx_xml(pkg, theme); tdoc != nil {
 			defer xml.destroy(tdoc)
 			if len(tdoc.elements) > 0 { theme_name = strings.clone(xml_attr(tdoc, 0, "name"), context.temp_allocator) }
 		}
 	}
 	if theme_name != "VisiDeck Theme" { return false }
 	if layout := related_part(mrels, master, "", "/slideLayout"); layout != "" {
-		if ldoc := pptx_xml(z, layout); ldoc != nil {
+		if ldoc := pptx_xml(pkg, layout); ldoc != nil {
 			defer xml.destroy(ldoc)
 			if has_art(ldoc) { return false }
 		}
@@ -191,7 +190,8 @@ tpl_xfrm :: proc(doc: ^xml.Document, x: xml.Element_ID, xf: Xform) -> (r: deck.B
 	fw := f64(cx) * xf.sx
 	fh := f64(cy) * xf.sy
 	lim :: f64(max(i32) / 2)
-	if abs(fx) > lim || abs(fy) > lim || fw > lim || fh > lim { return {}, rotated, false }
+	// Written so NaN, from a group scale of inf * 0, fails too.
+	if !(abs(fx) <= lim && abs(fy) <= lim && fw >= 0 && fw <= lim && fh >= 0 && fh <= lim) { return {}, rotated, false }
 	r = {i32(math.round(fx)), i32(math.round(fy)), i32(math.round(fw)), i32(math.round(fh))}
 	return r, rotated, true
 }
@@ -312,44 +312,27 @@ ph_idx :: proc(doc: ^xml.Document, ph: xml.Element_ID) -> (u32, bool) {
 	return u32(v), true
 }
 
-@(private = "file")
-part_bytes :: proc(z: ^zip.Reader, name: string, data: ^[dynamic]u8) -> (size_ok: bool, ok: bool) {
-	entry, e := zip.find(z, name)
-	if e != nil || entry.size < 0 { return true, false }
-	if entry.size > deck.MAX_PICTURE_BYTES { return false, false }
-	if zip.extract(z, entry.handle, data) != nil { return true, false }
-	return true, true
-}
-
 // tpl_picture reads the picture blip names into data. A picture that is
-// missing, too large or not PNG or JPEG is noted and ok is false.
+// missing, too large, not PNG or JPEG, or over the package's picture
+// limits is noted and ok is false.
 @(private = "file")
 tpl_picture :: proc(t: ^Tpl, doc: ^xml.Document, blip_fill: xml.Element_ID, rels: ^xml.Document, part: string, place: string, data: ^[dynamic]u8) -> bool {
 	blip, has := xml_child(doc, blip_fill, "blip")
 	if !has { return false }
 	rid := xml_attr(doc, blip, "r:embed")
 	if rid == "" { return false }
-	name := related_part(rels, part, rid, "/image")
-	if name == "" { return false }
-	size_ok, ok := part_bytes(t.z, name, data)
-	if !size_ok {
-		import_report_add(t.report, .Picture_Too_Large, place)
-		return false
-	}
-	if !ok { return false }
-	if !deck.picture_format_ok(data[:]) {
-		import_report_add(t.report, .Picture_Format, place)
-		return false
-	}
-	return true
+	got := pptx_picture(t.pkg, t.d, related_part(rels, part, rid, "/image"), data)
+	import_picture_note(t.report, got, place)
+	return got == .Ok
 }
 
 // add_asset puts picture bytes in the deck's assets and names them.
 @(private = "file")
 add_asset :: proc(d: ^deck.Deck, bytes: []u8) -> (hash: deck.Image_Hash, ok: bool) {
-	if _, _, valid := deck.picture_dimensions(bytes); !valid { return {}, false }
+	// A picture the deck has is not decoded again.
 	hash = deck.picture_hash(bytes)
 	if deck.picture_by_hash(d, hash) != nil { return hash, true }
+	if _, _, valid := deck.picture_dimensions(bytes); !valid { return {}, false }
 	d.pictures.allocator = d.allocator
 	data, e := make([]u8, len(bytes), d.allocator)
 	if e != nil { return {}, false }
@@ -909,16 +892,22 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 	return emit_shape(t, sink, shape, data[:], locked_of(doc, id))
 }
 
-// tpl_tree walks a shape tree (or a group) in back-to-front order.
+// tpl_tree walks a shape tree (or a group) in back-to-front order. depth
+// counts the groups and fallbacks it is inside; past the package's
+// group_depth they are left out, as each is a stack frame.
 @(private = "file")
-tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, sink: ^Sink) -> bool {
+tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, sink: ^Sink, depth := 0) -> bool {
 	for v in doc.elements[tree].value {
 		id, ok := v.(xml.Element_ID)
 		if !ok { continue }
 		name := xml_name(doc.elements[id].ident)
+		if (name == "AlternateContent" || name == "grpSp") && depth >= t.pkg.limits.group_depth {
+			import_report_add(t.report, .Group_Depth, sink.place)
+			continue
+		}
 		if name == "AlternateContent" {
 			if fallback, has := xml_child(doc, id, "Fallback"); has {
-				if !tpl_tree(t, doc, fallback, xf, sink) { return false }
+				if !tpl_tree(t, doc, fallback, xf, sink, depth + 1) { return false }
 			}
 			continue
 		}
@@ -948,6 +937,7 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 		case "sp", "cxnSp":
 			if !tpl_sp(t, doc, id, xf, sink) { return false }
 		case "pic":
+			if pic_is_media(doc, id) { import_report_add(t.report, .Media, sink.place) }
 			if !tpl_pic(t, doc, id, xf, sink) { return false }
 		case "grpSp":
 			import_report_add(t.report, .Group, sink.place)
@@ -983,8 +973,10 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 					if rot, rot_ok := strconv.parse_int(xml_attr(doc, x, "rot")); rot_ok && rot % 21_600_000 != 0 { import_report_add(t.report, .Rotation, sink.place) }
 				}
 			}
-			if !tpl_tree(t, doc, id, inner, sink) { return false }
-		case "graphicFrame", "contentPart":
+			if !tpl_tree(t, doc, id, inner, sink, depth + 1) { return false }
+		case "graphicFrame":
+			import_report_add(t.report, frame_note(doc, id), sink.place)
+		case "contentPart":
 			import_report_add(t.report, .Graphic_Frame, sink.place)
 		}
 	}
@@ -1171,11 +1163,11 @@ LAYOUT_TYPES :: [?]struct { type: string, kind: deck.Layout_Kind }{
 @(private = "file")
 tpl_layout :: proc(t: ^Tpl, ti: int, m: ^deck.Master, part: string) -> bool {
 	tm := &t.masters[ti]
-	doc := pptx_xml(t.z, part)
+	doc := pptx_xml(t.pkg, part)
 	if doc == nil { return true }
 	defer xml.destroy(doc)
 	if len(doc.elements) == 0 || xml_name(doc.elements[0].ident) != "sldLayout" { return true }
-	rels := part_relations(t.z, part)
+	rels := part_relations(t.pkg, part)
 	defer if rels != nil { xml.destroy(rels) }
 	alloc := t.d.allocator
 	l := deck.Layout{id = deck.Layout_Id(tpl_id(t)), kind = .Custom, show_master_shapes = true}
@@ -1219,17 +1211,17 @@ tpl_layout :: proc(t: ^Tpl, ti: int, m: ^deck.Master, part: string) -> bool {
 @(private = "file")
 tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: bool) {
 	alloc := t.d.allocator
-	doc := pptx_xml(t.z, part)
+	doc := pptx_xml(t.pkg, part)
 	if doc == nil || len(doc.elements) == 0 || xml_name(doc.elements[0].ident) != "sldMaster" {
 		if doc != nil { xml.destroy(doc) }
 		return {}, true
 	}
 	defer xml.destroy(doc)
-	rels := part_relations(t.z, part)
+	rels := part_relations(t.pkg, part)
 	defer if rels != nil { xml.destroy(rels) }
 	tm := Tpl_Master{part = strings.clone(part, context.temp_allocator)}
 	if theme := related_part(rels, part, "", "/theme"); theme != "" {
-		tm.theme = pptx_parse_theme(pptx_xml(t.z, theme))
+		tm.theme = pptx_parse_theme(pptx_xml(t.pkg, theme))
 	} else {
 		tm.theme = pptx_parse_theme(nil)
 	}
@@ -1303,7 +1295,7 @@ tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: b
 
 @(private = "file")
 tpl_slide_background :: proc(t: ^Tpl, doc: ^xml.Document, part: string, s: ^deck.Slide, cc: ^Pptx_Colors, theme: ^Pptx_Theme, place: string) -> bool {
-	rels := part_relations(t.z, part)
+	rels := part_relations(t.pkg, part)
 	defer if rels != nil { xml.destroy(rels) }
 	bg, picture := tpl_background(t, doc, rels, part, cc, theme, place)
 	defer delete(picture)
@@ -1326,7 +1318,7 @@ tpl_slide_background :: proc(t: ^Tpl, doc: ^xml.Document, part: string, s: ^deck
 tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> bool {
 	d := t.d
 	place := fmt.tprintf("on slide %d", number)
-	srels := part_relations(t.z, part)
+	srels := part_relations(t.pkg, part)
 	defer if srels != nil { xml.destroy(srels) }
 	layout_part := related_part(srels, part, "", "/slideLayout")
 	li := -1
@@ -1398,7 +1390,7 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 		if deck.set_slide_header_footer(d, s.id, settings, {}).err != .None { return false }
 	}
 	if np := related_part(srels, part, "", "/notesSlide"); np != "" {
-		nd := pptx_xml(t.z, np)
+		nd := pptx_xml(t.pkg, np)
 		if nd != nil {
 			defer xml.destroy(nd)
 			if !import_placeholders(nd, s, true, d.allocator, &d.fonts) { return false }
@@ -1409,9 +1401,9 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 
 // import_pptx_template builds d from a package whose template is its own.
 // d is a freshly initialised deck.
-import_pptx_template :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck, report: ^Import_Report) -> bool {
+import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck, report: ^Import_Report) -> bool {
 	main_part :: "ppt/presentation.xml"
-	t := Tpl{z = z, d = d, report = report, cursor = deck.MASTER_ID_START, sx = 1, sy = 1}
+	t := Tpl{pkg = pkg, d = d, report = report, cursor = deck.MASTER_ID_START, sx = 1, sy = 1}
 	t.used.allocator = context.allocator
 	defer delete(t.used)
 	defer {
@@ -1473,7 +1465,7 @@ import_pptx_template :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Doc
 	original, count := deck.slide_order(d)
 	// The first master's header and footer are the deck's.
 	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
-		if doc := pptx_xml(z, master); doc != nil {
+		if doc := pptx_xml(pkg, master); doc != nil {
 			defer xml.destroy(doc)
 			hf: Pptx_Header_Footer
 			if read_master_header_footer(doc, &hf) {
@@ -1492,7 +1484,7 @@ import_pptx_template :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Doc
 		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
-		doc := pptx_xml(z, part)
+		doc := pptx_xml(pkg, part)
 		if doc == nil { return false }
 		defer xml.destroy(doc)
 		if d.count >= deck.MAX_SLIDES {

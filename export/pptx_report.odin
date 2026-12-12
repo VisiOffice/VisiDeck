@@ -34,6 +34,26 @@ Import_Note_Kind :: enum u8 {
 	Too_Many_Fonts,
 	Too_Many_Objects,
 	Too_Many_Slides,
+	// Kinds of object a preview would otherwise drop without a word, so a
+	// caller can say the preview is partial.
+	Table,
+	Chart,
+	Diagram,
+	OLE_Object,
+	Media,
+	Group_Left_Out,
+	Group_Depth,
+	Picture_Missing,
+	Picture_Budget,
+}
+
+// The limit (Pptx_Limits) a file met, if any.
+Import_Limit :: enum u8 {
+	None,
+	Entries,       // more ZIP members than limits.entries
+	Part_Size,     // an XML part over limits.part_bytes
+	Part_Elements, // an XML part with more tags than limits.part_elements
+	Bytes,         // more XML read in all than limits.xml_bytes
 }
 
 IMPORT_NOTE_PLACE_BYTES :: 80
@@ -53,6 +73,9 @@ Import_Report :: struct {
 	layouts:  int,
 	// Slide size of a file that is not 16:9, in EMU.
 	slide_cx, slide_cy: i64,
+	// The limit the file met. With an import that failed, it is why; with
+	// one that succeeded, parts over it were left out.
+	limit:    Import_Limit,
 }
 
 @(private = "file")
@@ -66,7 +89,7 @@ IMPORT_NOTE_TEXT := [Import_Note_Kind][2]string{
 	.Shape_Geometry        = {"shape VisiDeck cannot draw left out", "shapes VisiDeck cannot draw left out"},
 	.Rotation              = {"rotated object drawn upright", "rotated objects drawn upright"},
 	.Group                 = {"group taken apart into its objects", "groups taken apart into their objects"},
-	.Graphic_Frame         = {"table, chart or diagram left out", "tables, charts or diagrams left out"},
+	.Graphic_Frame         = {"ink or other object VisiDeck cannot show left out", "ink or other objects VisiDeck cannot show left out"},
 	.Picture_Format        = {"picture that is not PNG or JPEG left out", "pictures that are not PNG or JPEG left out"},
 	.Picture_Too_Large     = {"picture over 25 MB left out", "pictures over 25 MB left out"},
 	.Tiled_Background      = {"tiled picture background stretched to fill the slide", "tiled picture backgrounds stretched to fill the slide"},
@@ -82,6 +105,15 @@ IMPORT_NOTE_TEXT := [Import_Note_Kind][2]string{
 	.Too_Many_Fonts        = {"font beyond 64 shown in the default font", "fonts beyond 64 shown in the default font"},
 	.Too_Many_Objects      = {"object beyond 200 on a slide left out", "objects beyond 200 on a slide left out"},
 	.Too_Many_Slides       = {"slide beyond 200 left out", "slides beyond 200 left out"},
+	.Table                 = {"table left out", "tables left out"},
+	.Chart                 = {"chart left out", "charts left out"},
+	.Diagram               = {"diagram left out", "diagrams left out"},
+	.OLE_Object            = {"embedded object left out", "embedded objects left out"},
+	.Media                 = {"video or sound shown as a still picture", "videos or sounds shown as still pictures"},
+	.Group_Left_Out        = {"group left out", "groups left out"},
+	.Group_Depth           = {"group nested too deeply left out", "groups nested too deeply left out"},
+	.Picture_Missing       = {"picture missing from the file left out", "pictures missing from the file left out"},
+	.Picture_Budget        = {"picture beyond the import's picture limit left out", "pictures beyond the import's picture limit left out"},
 }
 
 // import_report_add counts one more of kind, remembering where the first

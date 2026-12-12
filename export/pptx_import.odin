@@ -3,6 +3,7 @@ package export
 import "core:archive/zip"
 import "core:encoding/xml"
 import "core:fmt"
+import "core:image"
 import "core:mem"
 import path "core:path/slashpath"
 import "core:strconv"
@@ -11,20 +12,185 @@ import "core:unicode/utf8"
 import "dagda:dagda"
 import deck "../deck"
 
-// OPC part names are ZIP members. Resolve relationships within the package;
-// the importer never extracts to disk or follows external relationships.
-pptx_xml :: proc(z: ^zip.Reader, name: string) -> ^xml.Document {
-	entry, e := zip.find(z, name)
-	if e != nil || entry.size < 0 || entry.size > 64 * 1024 * 1024 { return nil }
+// What one import may read. A PPTX file can come from anyone (a preview
+// server imports uploads), and a small file can claim a great deal: a
+// part that deflates a thousandfold, a slide listed 100 000 times, a
+// picture of 8192 × 8192 pixels in a few kilobytes. Each limit bounds one
+// such cost well above what real decks need; a file over one is refused,
+// or the pictures over it left out with a note, rather than read.
+Pptx_Limits :: struct {
+	// ZIP members. A 200-slide deck with notes, layouts and media has a
+	// few thousand.
+	entries:        int,
+	// One XML part, uncompressed. The largest real slides, full of
+	// vector art, are a few megabytes.
+	part_bytes:     i64,
+	// Tags in one XML part; an element has one or two. Each element
+	// costs the parsed document about 170 bytes, so this keeps one part's
+	// tree under about 85 MB whatever its byte size. The largest real
+	// slides have tens of thousands.
+	part_elements:  int,
+	// All XML read, counting a part again each time it is read (a slide
+	// listed twice is parsed twice). This bounds parsing time.
+	xml_bytes:      i64,
+	// All picture bytes read, counted the same way. This bounds
+	// inflating time, and the memory of the pictures the deck keeps.
+	picture_bytes:  i64,
+	// Pixels of the distinct pictures decoded. Every picture is decoded
+	// to check it, and the decoder takes up to 8192 × 8192 pixels from a
+	// few kilobytes, so bytes alone do not bound the work. 2^30 is about
+	// 85 twelve-megapixel photos.
+	picture_pixels: i64,
+	// Groups (and alternate-content fallbacks) inside one another. Each
+	// level is a native stack frame; real files nest a handful.
+	group_depth:    int,
+}
+
+PPTX_LIMITS :: Pptx_Limits{
+	entries        = 10_000,
+	part_bytes     = 16 * 1024 * 1024,
+	part_elements  = 500_000,
+	xml_bytes      = 256 * 1024 * 1024,
+	picture_bytes  = 512 * 1024 * 1024,
+	picture_pixels = 1 << 30,
+	group_depth    = 32,
+}
+
+// Each read is charged at least this much, so a file cannot make the
+// importer read a tiny part millions of times within the byte budgets.
+PPTX_MIN_READ_COST :: 4096
+
+// An open package and what the import has read from it so far. OPC part
+// names are ZIP members. Relationships resolve within the package; the
+// importer never extracts to disk or follows external relationships.
+Pptx_Package :: struct {
+	reader:  zip.Reader,
+	limits:  Pptx_Limits,
+	xml_read, picture_read, pixels: i64,
+	// The first limit the file met.
+	limit:   Import_Limit,
+}
+
+@(private = "file")
+pptx_charge :: proc(used: ^i64, size, budget: i64) -> bool {
+	cost := max(size, PPTX_MIN_READ_COST)
+	if cost > budget - used^ { return false }
+	used^ += cost
+	return true
+}
+
+@(private = "file")
+pptx_met :: proc(pkg: ^Pptx_Package, limit: Import_Limit) {
+	if pkg.limit == .None { pkg.limit = limit }
+}
+
+pptx_xml :: proc(pkg: ^Pptx_Package, name: string) -> ^xml.Document {
+	entry, e := zip.find(&pkg.reader, name)
+	if e != nil || entry.size < 0 { return nil }
+	if entry.size > pkg.limits.part_bytes { pptx_met(pkg, .Part_Size); return nil }
+	if !pptx_charge(&pkg.xml_read, entry.size, pkg.limits.xml_bytes) { pptx_met(pkg, .Bytes); return nil }
 	data: [dynamic]u8
 	defer delete(data)
-	if zip.extract(z, entry.handle, &data) != nil { return nil }
+	// The reader stops at the declared size, so the charge above is all
+	// this can inflate.
+	if zip.extract(&pkg.reader, entry.handle, &data) != nil { return nil }
+	// Every tag starts with '<' (in text it is escaped), so this counts
+	// the elements before they are allocated.
+	tags := 0
+	for c in data { if c == '<' { tags += 1 } }
+	if tags > pkg.limits.part_elements { pptx_met(pkg, .Part_Elements); return nil }
+	// The parser is iterative, and expands only the predefined entities
+	// and character references, never a DOCTYPE's own.
 	doc, err := xml.parse(data[:])
 	if err != .None {
 		if doc != nil { xml.destroy(doc) }
 		return nil
 	}
 	return doc
+}
+
+// How reading a picture part went.
+Pptx_Picture :: enum u8 { Ok, Missing, Too_Large, Format, Over_Limit }
+
+// pptx_picture reads the picture part name into data and checks the deck
+// can take it: present, at most MAX_PICTURE_BYTES, PNG or JPEG, within the
+// package's picture budgets, and decodable. A picture the deck already
+// holds is not decoded again.
+pptx_picture :: proc(pkg: ^Pptx_Package, d: ^deck.Deck, name: string, data: ^[dynamic]u8) -> Pptx_Picture {
+	if name == "" { return .Missing }
+	entry, e := zip.find(&pkg.reader, name)
+	if e != nil || entry.size < 0 { return .Missing }
+	if entry.size > deck.MAX_PICTURE_BYTES { return .Too_Large }
+	if !pptx_charge(&pkg.picture_read, entry.size, pkg.limits.picture_bytes) { return .Over_Limit }
+	if zip.extract(&pkg.reader, entry.handle, data) != nil { return .Missing }
+	if !deck.picture_format_ok(data[:]) { return .Format }
+	if deck.picture_by_hash(d, deck.picture_hash(data[:])) != nil { return .Ok }
+	if w, h, known := picture_header_size(data[:]); known {
+		// The decoder refuses these itself, before allocating.
+		if w <= 0 || h <= 0 || w * h > image.MAX_DIMENSIONS { return .Format }
+		if !pptx_charge(&pkg.pixels, i64(w) * i64(h), pkg.limits.picture_pixels) { return .Over_Limit }
+	}
+	if !picture_decodes(data[:]) { return .Format }
+	return .Ok
+}
+
+// import_picture_note notes a picture pptx_picture turned away.
+import_picture_note :: proc(r: ^Import_Report, result: Pptx_Picture, place: string) {
+	switch result {
+	case .Ok:
+	case .Missing:    import_report_add(r, .Picture_Missing, place)
+	case .Too_Large:  import_report_add(r, .Picture_Too_Large, place)
+	case .Format:     import_report_add(r, .Picture_Format, place)
+	case .Over_Limit: import_report_add(r, .Picture_Budget, place)
+	}
+}
+
+// picture_header_size reads a PNG's or baseline JPEG's pixel size from its
+// header, without decoding it.
+@(private = "file")
+picture_header_size :: proc(b: []u8) -> (w, h: int, ok: bool) {
+	be16 :: proc(b: []u8) -> int { return int(b[0]) << 8 | int(b[1]) }
+	be32 :: proc(b: []u8) -> int { return int(b[0]) << 24 | int(b[1]) << 16 | int(b[2]) << 8 | int(b[3]) }
+	if len(b) >= 24 && b[0] == 0x89 && string(b[12:16]) == "IHDR" {
+		return be32(b[16:]), be32(b[20:]), true
+	}
+	if len(b) < 4 || b[0] != 0xFF || b[1] != 0xD8 { return }
+	at := 2
+	for at + 4 <= len(b) {
+		if b[at] != 0xFF { return }
+		marker := b[at + 1]
+		if marker == 0xFF { at += 1; continue }
+		if marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) { at += 2; continue }
+		size := be16(b[at + 2:])
+		if size < 2 { return }
+		// Start of frame, any kind but DHT (C4), JPG (C8) and DAC (CC).
+		if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+			if at + 9 > len(b) { return }
+			return be16(b[at + 7:]), be16(b[at + 5:]), true
+		}
+		at += 2 + size
+	}
+	return
+}
+
+// picture_decodes reports whether bytes decode, as the deck decodes them
+// to size and draw them. core:image/png leaks its image and metadata on
+// some errors (a broken zlib stream), so the
+// check runs under its own tracking allocator and frees whatever the
+// decoder left behind; a picture that fails never reaches the deck.
+@(private = "file")
+picture_decodes :: proc(bytes: []u8) -> bool {
+	backing := context.allocator
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, backing, backing)
+	defer mem.tracking_allocator_destroy(&track)
+	ok: bool
+	{
+		context.allocator = mem.tracking_allocator(&track)
+		_, _, ok = deck.picture_dimensions(bytes)
+	}
+	for ptr, entry in track.allocation_map { mem.free_with_size(ptr, entry.size, backing) }
+	return ok
 }
 
 xml_name :: proc(tag: string) -> string {
@@ -44,11 +210,15 @@ xml_attr :: proc(d: ^xml.Document, id: xml.Element_ID, key: string) -> string {
 	return val
 }
 
-part_relations :: proc(z: ^zip.Reader, part: string) -> ^xml.Document {
+part_relations :: proc(pkg: ^Pptx_Package, part: string) -> ^xml.Document {
 	name := fmt.aprintf("%s/_rels/%s.rels", path.dir(part, context.temp_allocator), path.base(part), allocator = context.temp_allocator)
-	return pptx_xml(z, name)
+	return pptx_xml(pkg, name)
 }
 
+// related_part is the part a relationship of kind names, by id or else
+// the first. Only part names inside the package are returned: a target
+// with a scheme ("http:", "file:") or a backslash, or one that climbs
+// above the package root, is someone else's and is not followed.
 related_part :: proc(rels: ^xml.Document, part, id, kind: string) -> string {
 	if rels == nil { return "" }
 	for el, i in rels.elements {
@@ -56,10 +226,53 @@ related_part :: proc(rels: ^xml.Document, part, id, kind: string) -> string {
 		idx := xml.Element_ID(i)
 		if (id != "" && xml_attr(rels, idx, "Id") != id) || !strings.has_suffix(xml_attr(rels, idx, "Type"), kind) || xml_attr(rels, idx, "TargetMode") == "External" { continue }
 		target := xml_attr(rels, idx, "Target")
-		if strings.has_prefix(target, "/") { return target[1:] }
-		return path.join({path.dir(part, context.temp_allocator), target}, context.temp_allocator)
+		if target == "" || strings.contains_any(target, ":\\") { continue }
+		name: string
+		if strings.has_prefix(target, "/") {
+			name = path.clean(target[1:], context.temp_allocator)
+		} else {
+			name = path.join({path.dir(part, context.temp_allocator), target}, context.temp_allocator)
+		}
+		if name == ".." || strings.has_prefix(name, "../") || strings.has_prefix(name, "/") { continue }
+		return name
 	}
 	return ""
+}
+
+// frame_note is the note for a graphic frame the deck cannot hold, by
+// what its graphicData carries.
+frame_note :: proc(doc: ^xml.Document, frame: xml.Element_ID) -> Import_Note_Kind {
+	graphic, has_graphic := xml_child(doc, frame, "graphic")
+	if !has_graphic { return .Graphic_Frame }
+	data, has_data := xml_child(doc, graphic, "graphicData")
+	if !has_data { return .Graphic_Frame }
+	uri := xml_attr(doc, data, "uri")
+	switch {
+	case strings.has_suffix(uri, "/table"): return .Table
+	// DrawingML charts, and the newer chartex ones.
+	case strings.contains(uri, "chart"):    return .Chart
+	case strings.has_suffix(uri, "/diagram"): return .Diagram
+	case strings.has_suffix(uri, "/ole"):   return .OLE_Object
+	}
+	return .Graphic_Frame
+}
+
+// pic_is_media reports whether a p:pic is a video or sound, which shows
+// only its poster picture.
+pic_is_media :: proc(doc: ^xml.Document, pic: xml.Element_ID) -> bool {
+	nv, has_nv := xml_child(doc, pic, "nvPicPr"); if !has_nv { return false }
+	pr, has_pr := xml_child(doc, nv, "nvPr"); if !has_pr { return false }
+	for v in doc.elements[pr].value {
+		child, ok := v.(xml.Element_ID)
+		if !ok { continue }
+		switch xml_name(doc.elements[child].ident) {
+		case "videoFile", "audioFile", "quickTimeFile", "audioCd", "wavAudioFile": return true
+		case "extLst":
+			// p14:media, for media embedded in the package.
+			if _, found := find_descendant(doc, child, "media"); found { return true }
+		}
+	}
+	return false
 }
 
 pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character, fonts:^deck.Font_Table) -> (style:deck.Character,ok:bool) {
@@ -375,7 +588,7 @@ pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) 
 	return false
 }
 
-import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,locked:=false) -> bool {
+import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
@@ -425,6 +638,7 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 		deck.free_format(sh.text.format)
 	}
 	shape_id,e:=deck.insert_shape(d,s.id,sh,{})
+	if e==.Deck_Full { import_report_add(report,.Too_Many_Objects,place); return true }
 	if e==.None && locked {
 		if _,live,_:=deck.find_shape(d,shape_id); live!=nil { live.locked=true }
 	}
@@ -432,8 +646,8 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 	return e==.None
 }
 
-import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide) -> bool {
-	rels := part_relations(z, part)
+import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
+	rels := part_relations(pkg, part)
 	defer if rels != nil { xml.destroy(rels) }
 	has_placeholder := false
 	title_locked, body_locked := false, false
@@ -445,18 +659,26 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 			if !ok { continue }
 			rect, placed := import_rect(doc, id)
 			kind := xml_name(doc.elements[id].ident)
+			// This path takes text, simple shapes and pictures; the
+			// rest is noted.
+			switch kind {
+			case "graphicFrame": import_report_add(report, frame_note(doc, id), place)
+			case "grpSp": import_report_add(report, .Group_Left_Out, place)
+			case "cxnSp": import_report_add(report, .Shape_Geometry, place)
+			case "AlternateContent", "contentPart": import_report_add(report, .Graphic_Frame, place)
+			}
 			if kind == "pic" && placed {
 				fill, found := xml_child(doc, id,"blipFill"); if !found { continue }
 				blip, has_blip := xml_child(doc, fill,"blip"); if !has_blip { continue }
 				rid := xml_attr(doc, blip,"r:embed")
 				if rid == "" { continue }
-				name := related_part(rels, part, rid,"/image")
-				entry, e := zip.find(z, name)
-				if e != nil || entry.size<0 || entry.size>deck.MAX_PICTURE_BYTES { return false }
+				if pic_is_media(doc, id) { import_report_add(report, .Media, place) }
 				data: [dynamic]u8
 				defer delete(data)
-				if zip.extract(z, entry.handle, &data) != nil { return false }
-				if !deck.picture_format_ok(data[:]) { continue }
+				if got := pptx_picture(pkg, d, related_part(rels, part, rid, "/image"), &data); got != .Ok {
+					import_picture_note(report, got, place)
+					continue
+				}
 				shape := deck.Shape{kind=.Picture, rect=rect}
 				if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
 					sides: [4]int
@@ -470,6 +692,8 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					if full, ok := expand_picture_rect(rect, sides); ok { shape.rect = full }
 				}
 				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
+				if err == .Deck_Full { import_report_add(report, .Too_Many_Objects, place); continue }
+				if err == .Invalid_Position || err == .Picture_Too_Large { continue }
 				if err != .None { return false }
 				apply_cnvpr(doc, id, s, pic_id)
 				if nv, has_nv := xml_child(doc, id, "nvPicPr"); has_nv {
@@ -485,7 +709,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 			tx, has_text := xml_child(doc, id,"txBody")
 			locked := pptx_locked(doc, nonvisual, "spLocks")
 			if !has_text {
-				if !import_graphic(doc,id,rect,d,s,locked) { return false }
+				if !import_graphic(doc,id,rect,d,s,report,place,locked) { return false }
 				continue
 			}
 			flag := xml_attr(doc, nonvisual,"txBox")
@@ -500,6 +724,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					}
 				}
 				box, e := deck.insert_text_box(d, s.id, rect, {}, points = points)
+				if e == .Deck_Full { import_report_add(report, .Too_Many_Objects, place); continue }
 				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
 				deck.text_box(s, box).locked = locked
 				deck.text_box(s, box).body_props.valign = pptx_anchor(doc, tx)
@@ -543,7 +768,7 @@ import_slide_objects :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d
 					// Applied after the loop, since a locked placeholder cannot be restacked.
 					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
 					apply_cnvpr(doc, id, s, f.info.id)
-				} else if !import_graphic(doc, id, rect, d, s, locked) {
+				} else if !import_graphic(doc, id, rect, d, s, report, place, locked) {
 					// Some producers attach an empty text body to a graphic.
 					return false
 				}
@@ -601,7 +826,7 @@ import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, a
 // back from its own export still follows its theme. Gradients, patterns
 // and background references are left to the layout.
 @(private = "file")
-import_background :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide) -> bool {
+import_background :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
 	csld, has_csld := xml_child(doc, 0, "cSld"); if !has_csld { return true }
 	bg, has_bg := xml_child(doc, csld, "bg"); if !has_bg { return true }
 	pr, has_pr := xml_child(doc, bg, "bgPr"); if !has_pr { return true }
@@ -636,14 +861,14 @@ import_background :: proc(z: ^zip.Reader, part: string, doc: ^xml.Document, d: ^
 	blip, has_blip := xml_child(doc, fill, "blip"); if !has_blip { return true }
 	rid := xml_attr(doc, blip, "r:embed")
 	if rid == "" { return true }
-	rels := part_relations(z, part)
+	rels := part_relations(pkg, part)
 	defer if rels != nil { xml.destroy(rels) }
-	name := related_part(rels, part, rid, "/image")
-	entry, e := zip.find(z, name)
-	if e != nil || entry.size < 0 || entry.size > deck.MAX_PICTURE_BYTES { return true }
 	data: [dynamic]u8
 	defer delete(data)
-	if zip.extract(z, entry.handle, &data) != nil || !deck.picture_format_ok(data[:]) { return true }
+	if got := pptx_picture(pkg, d, related_part(rels, part, rid, "/image"), &data); got != .Ok {
+		import_picture_note(report, got, place)
+		return true
+	}
 	// Insets on the stretch's fill rectangle fit the picture inside the
 	// slide; otherwise it fills it.
 	fit := deck.Background_Fit.Fill
@@ -668,25 +893,40 @@ import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 // (see pptx_template.odin); one without, or one VisiDeck wrote itself,
 // keeps the deck's built-in masters and layouts.
 import_pptx_report :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Report) -> bool {
-	if report != nil { report^ = {} }
-	z: zip.Reader
-	if zip.open(&z, bytes) != nil { return false }
-	defer zip.close(&z)
+	return import_pptx_limits(target, bytes, report, PPTX_LIMITS)
+}
+
+// import_pptx_limits is import_pptx_report within limits other than
+// PPTX_LIMITS, for a caller that wants to spend less on a file it does not
+// trust. When a file meets a limit, report.limit says which: with false,
+// that is why the file was refused; with true, parts over it were left
+// out.
+import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Report, limits: Pptx_Limits) -> bool {
+	local: Import_Report
+	report := report != nil ? report : &local
+	report^ = {}
+	package_state := Pptx_Package{limits = limits}
+	pkg := &package_state
+	defer report.limit = pkg.limit
+	// Opening reads the whole central directory, which is linear in the
+	// file's size; the caller bounds that.
+	if zip.open(&pkg.reader, bytes) != nil { return false }
+	defer zip.close(&pkg.reader)
+	if zip.info(&pkg.reader).member_count > limits.entries { pkg.limit = .Entries; return false }
 	main_part :: "ppt/presentation.xml"
-	pres := pptx_xml(&z, main_part)
+	pres := pptx_xml(pkg, main_part)
 	if pres == nil { return false }
 	defer xml.destroy(pres)
-	rels := part_relations(&z, main_part)
+	rels := part_relations(pkg, main_part)
 	if rels == nil { return false }
 	defer xml.destroy(rels)
 	d: deck.Deck
 	if deck.init(&d, {"", ""}) != .None { return false }
 	defer deck.destroy(&d)
-	if pptx_is_plain(&z, pres, rels) {
-		if !import_pptx_plain(&z, pres, rels, &d) { return false }
+	if pptx_is_plain(pkg, pres, rels) {
+		if !import_pptx_plain(pkg, pres, rels, &d, report) { return false }
 	} else {
-		local: Import_Report
-		if !import_pptx_template(&z, pres, rels, &d, report != nil ? report : &local) { return false }
+		if !import_pptx_template(pkg, pres, rels, &d, report) { return false }
 	}
 	data, e := deck.save(&d)
 	if e != .None { return false }
@@ -697,11 +937,11 @@ import_pptx_report :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 // import_pptx_plain reads the slides of a file without a template of its
 // own into d, on the deck's built-in masters and layouts.
 @(private = "file")
-import_pptx_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck) -> bool {
+import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck, report: ^Import_Report) -> bool {
 	main_part :: "ppt/presentation.xml"
 	// The master's header and footer are the deck's.
 	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
-		if doc := pptx_xml(z, master); doc != nil {
+		if doc := pptx_xml(pkg, master); doc != nil {
 			defer xml.destroy(doc)
 			hf: Pptx_Header_Footer
 			if read_master_header_footer(doc, &hf) {
@@ -712,12 +952,16 @@ import_pptx_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Docume
 	count := 0
 	for el in pres.elements {
 		if xml_name(el.ident) != "sldId" { continue }
-		if count == deck.MAX_SLIDES { return false }
+		if count == deck.MAX_SLIDES {
+			import_report_add(report, .Too_Many_Slides, "")
+			continue
+		}
 		rid: string
 		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
-		doc := pptx_xml(z, part)
+		place := fmt.tprintf("on slide %d", count + 1)
+		doc := pptx_xml(pkg, part)
 		if doc == nil { return false }
 		defer xml.destroy(doc)
 		if count >= d.count { if _, e := deck.add_slide(d, "", {}); e != .None { return false } }
@@ -729,9 +973,9 @@ import_pptx_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Docume
 			// showMasterSp="0" is Hide Background Graphics.
 			master_shapes := xml_attr(doc, 0, "showMasterSp")
 			s.show_master_shapes = !(master_shapes == "0" || master_shapes == "false")
-			if !import_background(z, part, doc, d, s) { return false }
+			if !import_background(pkg, part, doc, d, s, report, place) { return false }
 		}
-		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(z, part, doc, d, s) { return false }
+		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(pkg, part, doc, d, s, report, place) { return false }
 		// A slide whose date, footer or slide number differ from the
 		// deck's has its own.
 		hf: Pptx_Header_Footer
@@ -739,10 +983,10 @@ import_pptx_plain :: proc(z: ^zip.Reader, pres: ^xml.Document, rels: ^xml.Docume
 		if settings := pptx_header_footer_settings(&hf); !shows_the_same(deck.resolve_header_footer(d, s), settings) {
 			if deck.set_slide_header_footer(d, s.id, settings, {}).err != .None { return false }
 		}
-		if sr := part_relations(z, part); sr != nil {
+		if sr := part_relations(pkg, part); sr != nil {
 			defer xml.destroy(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {
-				nd := pptx_xml(z, np)
+				nd := pptx_xml(pkg, np)
 				if nd == nil { return false }
 				defer xml.destroy(nd)
 				if !import_placeholders(nd, s, true, d.allocator,&d.fonts) { return false }
