@@ -6,6 +6,9 @@
 #                             (includes Present keys and menu visibility)
 #   scripts/native.sh build   build build/visideck and build/vdeck
 #   scripts/native.sh vdeck   build only build/vdeck, the command-line tool
+#   scripts/native.sh vdeck-object <file.o>
+#                             build vdeck as one object file, for
+#                             scripts/vdeck-static.sh to link statically
 #
 # test never writes build/visideck. It builds its own executables under
 # build/acceptance: visideck-acceptance, which has the test-only
@@ -81,8 +84,14 @@ case "${1:-}" in
     shift
     exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/vdeck "${vdeck_flags[@]}" "$@"
     ;;
+  vdeck-object)
+    shift
+    out=${1:?usage: scripts/native.sh vdeck-object <file.o> [odin flags]}
+    shift
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out" -build-mode:obj "${vdeck_flags[@]}" "$@"
+    ;;
   *)
-    echo "usage: scripts/native.sh test|build|vdeck [odin flags]" >&2
+    echo "usage: scripts/native.sh test|build|vdeck|vdeck-object [odin flags]" >&2
     exit 2
     ;;
 esac
