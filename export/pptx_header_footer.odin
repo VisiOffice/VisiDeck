@@ -246,25 +246,32 @@ pptx_header_footer_settings :: proc(p: ^Pptx_Header_Footer) -> deck.Header_Foote
 	return {flags = p.flags, date_format = p.format, date_text = p.date_buf[:p.date_len], footer_text = p.footer_buf[:p.footer_len]}
 }
 
+// The parser stores elements in document order, so an element's
+// descendants are the elements right after it whose parent is the element
+// or one of them. These walk that run forwards rather than recursing, as
+// a file can nest elements deeper than the stack goes.
+
+// gather_text writes the text of each a:t at or under id, in order.
 @(private = "file")
 gather_text :: proc(doc: ^xml.Document, id: xml.Element_ID, b: ^strings.Builder) {
-	el := doc.elements[id]
-	if xml_name(el.ident) == "t" {
+	inside_t := -1 // an a:t whose own descendants are passed over
+	for i := int(id); i < len(doc.elements); i += 1 {
+		el := &doc.elements[i]
+		if i > int(id) && int(el.parent) < int(id) { break }
+		if inside_t >= 0 && int(el.parent) >= inside_t { continue }
+		inside_t = -1
+		if xml_name(el.ident) != "t" { continue }
 		for v in el.value { if s, ok := v.(string); ok { strings.write_string(b, s) } }
-		return
-	}
-	for v in el.value {
-		if child, ok := v.(xml.Element_ID); ok { gather_text(doc, child, b) }
+		inside_t = i
 	}
 }
 
-@(private = "file")
+// find_descendant is the first element under id named name.
 find_descendant :: proc(doc: ^xml.Document, id: xml.Element_ID, name: string) -> (xml.Element_ID, bool) {
-	for v in doc.elements[id].value {
-		child, ok := v.(xml.Element_ID)
-		if !ok { continue }
-		if xml_name(doc.elements[child].ident) == name { return child, true }
-		if found, has := find_descendant(doc, child, name); has { return found, true }
+	for i := int(id) + 1; i < len(doc.elements); i += 1 {
+		el := &doc.elements[i]
+		if int(el.parent) < int(id) { break }
+		if xml_name(el.ident) == name { return xml.Element_ID(i), true }
 	}
 	return 0, false
 }
