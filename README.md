@@ -217,13 +217,19 @@ native suites in `tests/deck` and `tests/edit_bridge`. It then builds the save
 and load acceptance (`tests/codec_scenario`) and the open regression
 (`tests/open_scenario`) for `js_wasm32` and runs it under
 Node.js. It also builds `build/vdeck` and runs `tests/vdeck/test_vdeck.py`
-against it with no display. These environment variables adjust it:
+against it with no display.
+`tests/pptx_hostile` generates about a hundred hostile and broken
+`.pptx` files (truncated archives, ZIP bombs, deep XML, relationship cycles and
+escapes, absurd counts, bad pictures) and imports each in a process of its own,
+checking it is refused or imported within time and memory bounds, without a
+crash or a leak. These environment variables adjust it:
 
 | Variable | Meaning |
 |---|---|
 | `ODIN` | Compiler to run. Defaults to `odin` on `PATH`. |
 | `DAGDA_REPO` | Where to clone Dagda from. Defaults to the public repository; a local clone works too. |
 | `NODE` | Node.js to run the `js_wasm32` build with. Defaults to `node` on `PATH`. Without one the build still runs and the run is reported as skipped. |
+| `PPTX_HOSTILE_ASAN` | `1` also imports the hostile `.pptx` files in a `-sanitize:address` build. It takes a few minutes. |
 
 The Dagda commit is pinned in `scripts/dagda.sh`.
 

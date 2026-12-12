@@ -30,6 +30,14 @@ ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pptx/tes
 ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/native.sh" vdeck
 python3 tests/vdeck/test_vdeck.py build/vdeck
 
+# Hostile and broken .pptx files are refused, or imported within the
+# importer's limits, without a crash, hang or leak. PPTX_HOSTILE_ASAN=1
+# runs them again under -sanitize:address, which takes a few minutes.
+ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/pptx_hostile/run.py
+if [[ "${PPTX_HOSTILE_ASAN:-}" == 1 ]]; then
+  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/pptx_hostile/run.py --sanitize
+fi
+
 # The codec and the bridge's open must behave the same in the browser
 # build. Extra arguments are for the native test runner and are not
 # passed on.
