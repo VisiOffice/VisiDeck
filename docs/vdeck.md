@@ -69,6 +69,20 @@ refuse it.
 
 On any non-zero status, standard error has exactly one line, starting `vdeck: `.
 
+A status 3 line names the limit that was met. vdeck's own limits give their
+option and value; a file the PPTX importer refuses gives the importer's limit
+by name. No option raises the importer's limits.
+
+| Line (after `vdeck: `) | Limit |
+|---|---|
+| `<input>: the file is larger than the input limit of 100 MiB (--max-input)` | `--max-input` (also "the input is larger" for standard input) |
+| `the memory limit of 1024 MiB (--max-memory) was exceeded` | `--max-memory` |
+| `the time limit of 60 s (--timeout) was exceeded` | `--timeout` |
+| `<input>: refused at the importer's Entries limit: more than 10000 parts in the file` | `Entries` |
+| `<input>: refused at the importer's Part_Size limit: one part over 16 MiB` | `Part_Size` |
+| `<input>: refused at the importer's Part_Elements limit: one part with more than 500000 tags` | `Part_Elements` |
+| `<input>: refused at the importer's Bytes limit: more than 256 MiB of text to read in all` | `Bytes` |
+
 ## Limits
 
 Every run is bounded, because vdeck is meant for files nobody has checked:
@@ -81,9 +95,20 @@ Every run is bounded, because vdeck is meant for files nobody has checked:
 
 vdeck fetches nothing. A presentation file's parts are read only from inside
 the file: links it marks as external, such as a picture on a web server, are
-ignored. PDF and PNG output
-use the installed fonts, as the editor does; set `DAGDA_FONT` to a TrueType
-file to choose the PDF's primary font.
+ignored.
+
+## Fonts
+
+PDF and PNG output need a TrueType font. vdeck uses `DAGDA_FONT` when it names
+one, else a Liberation Sans, DejaVu Sans or Noto Sans file at one of the
+usual paths under `/usr/share/fonts`. A PNG also uses fonts fontconfig
+finds for the families a deck names; the static build below has no
+fontconfig, so it draws all text in that one font. With no usable font, both
+fail with status 1 and the same line:
+
+```
+vdeck: no TrueType font found for the png; install one or set DAGDA_FONT
+```
 
 ## How it is built
 
@@ -96,3 +121,123 @@ none of the window, menus or event loop.
 
 `tests/vdeck/test_vdeck.py <vdeck>` checks this interface end to end with no
 display; `scripts/test.sh` runs it.
+
+## Static build for servers
+
+`scripts/vdeck-static.sh` builds `build/vdeck-static`: the same vdeck as one
+static x86_64 Linux executable. It needs no libc, shared library, fontconfig,
+shell or writable directory, so it runs in a `FROM scratch` image. It needs
+podman or docker, and the network the first time.
+
+```sh
+scripts/vdeck-static.sh
+VDECK_STATIC=1 scripts/test.sh   # build it, compare it with build/vdeck, run it in a scratch container
+```
+
+How it is made:
+
+- The pinned Odin compiles vdeck on the host, with the release flags, to one
+  object file (`scripts/native.sh vdeck-object`).
+- In an Alpine 3.25 container pinned by digest, SDL3 3.4.22 and FreeType
+  2.15.0 are built from their release tarballs, whose SHA-256 the script
+  checks. They are linked with that object and musl's `libc.a` using
+  `cc -static -no-pie`. The container runs with no network.
+- SDL keeps only its software renderer and the dummy and offscreen video
+  drivers. vdeck paints a slide on an SDL surface and never starts a video
+  or any other subsystem. Audio, GPU, X11, Wayland, KMSDRM, OpenGL, Vulkan,
+  D-Bus, udev and input devices are not built.
+- FreeType is built without zlib, bzip2, PNG, HarfBuzz and Brotli. vdeck
+  loads `.ttf` and `.otf` files by path, which needs none of them.
+- Dagda is not changed. Its foreign imports are `system:SDL3` and
+  `system:freetype`, which Odin passes to the linker as `-lSDL3` and
+  `-lfreetype`, so the static archives on the container's library path
+  satisfy them. Odin's own link line (`odin build -print-linker-flags`)
+  lists every library the link needs.
+
+`build/vdeck-static.manifest` records the executable's SHA-256 and what went
+in: the image digest, its package versions, the tarballs' hashes, the Odin
+and Dagda versions and `file`'s description. The same commit builds the same
+bytes. The version is part of the executable, so each commit has its own
+SHA-256: publish the one from the manifest beside the executable.
+
+`tests/vdeck/test_vdeck_static.py` checks that the executable is static. It
+then runs it with `env -i` in an empty directory, with only `DAGDA_FONT` set,
+and requires byte-for-byte the same info JSON, PDF, PNG of every slide, PPTX,
+visideck output, standard error and exit status as `build/vdeck` on every
+fixture, bad input and limit. `build/vdeck` runs there with
+`DAGDA_FONT_SYSTEM=0`, since fontconfig is the one difference. The test also
+runs the executable in a `FROM scratch` image as uid 65534 with a read-only
+root, a tmpfs `/tmp`, no network and no capabilities, and checks that it
+fails clearly when there is no font.
+
+### What to ship with it
+
+Ship one font: **Liberation Sans Regular 2.1.5**, the file
+`LiberationSans-Regular.ttf` from the upstream release
+`liberation-fonts-ttf-2.1.5.tar.gz`
+(<https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5>,
+tarball SHA-256 `7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0`,
+font SHA-256 `76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8`).
+The repository holds the same file in `tests/fixtures/fonts/`. It is licensed
+under the SIL Open Font License 1.1, which allows bundling it with software.
+Ship the license with it: `LICENSE` from the same tarball, kept in the
+repository as `tests/fixtures/fonts/LiberationSans-LICENSE.txt`. The OFL
+requires the copyright notice and license to go with the font, and the font
+must not be sold on its own.
+
+Text needing glyphs Liberation Sans lacks, such as Arabic or CJK, is drawn
+with fallback fonts. Those are loaded only from fixed paths, for example
+`/usr/share/fonts/noto/NotoSansArabic-Regular.ttf`; Dagda's
+`DEFAULT_FALLBACK_FONT_PATHS` lists them. A server that previews such decks
+can put those fonts at those paths.
+
+### Environment for a server
+
+| Variable | Value |
+|---|---|
+| `DAGDA_FONT` | Required: the font's absolute path, for example `/usr/share/fonts/visideck/LiberationSans-Regular.ttf`. Without it, vdeck looks only in `/usr/share/fonts`, as above. |
+
+Nothing else is read: no `HOME`, `TMPDIR`, locale, `PATH` or display
+variable is needed. vdeck writes nothing but its output, so it runs on a
+read-only root; `-o` replaces a file through a temporary one in the same
+directory, so that directory must be writable (a tmpfs `/tmp` will do).
+Standard output needs nothing.
+
+Under rlimits, give vdeck its own limits inside them, so it stops with status
+3 and a line naming the limit before the kernel stops it. Under an
+`RLIMIT_AS` of 1 GiB, pass `--max-memory 768`, which leaves room for the
+executable, its stacks, and SDL's and FreeType's own memory, which the
+budget does not count. Pass `--timeout` a little under the caller's own wall
+clock. Under those limits a slide at 800 px wide takes about 20 ms and 20 MiB.
+
+### Releases
+
+Releases are tags with notes (`gh release list`); none has attached files
+yet. To add the static vdeck to a release, without changing how the rest is
+made:
+
+1. On a clean checkout of the tag, run `VDECK_STATIC=1 scripts/test.sh`, which
+   builds `build/vdeck-static` and checks it.
+2. Name the files for the release and platform, and write the checksum:
+
+   ```sh
+   v=v0.3.0
+   cp build/vdeck-static "vdeck-static-$v-linux-x86_64"
+   sha256sum "vdeck-static-$v-linux-x86_64" > "vdeck-static-$v-linux-x86_64.sha256"
+   cp build/vdeck-static.manifest "vdeck-static-$v-linux-x86_64.manifest"
+   ```
+
+3. Attach them, with the font and its license:
+
+   ```sh
+   gh release upload "$v" "vdeck-static-$v-linux-x86_64" "vdeck-static-$v-linux-x86_64.sha256" \
+     "vdeck-static-$v-linux-x86_64.manifest" \
+     tests/fixtures/fonts/LiberationSans-Regular.ttf tests/fixtures/fonts/LiberationSans-LICENSE.txt
+   ```
+
+4. Give the SHA-256 in the release notes. Anyone can check it by building the
+   tag with `scripts/vdeck-static.sh` and comparing.
+
+Only x86_64 is built. An arm64 build would need the Odin object built with
+`-target:linux_arm64`, `kb_text_shape` compiled for arm64 (Odin ships it for
+x86_64 only), and an arm64 Alpine image.

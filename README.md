@@ -92,7 +92,9 @@ vdeck info talk.pptx
 It reads `.pptx`, `.vdeck` and `.visideck` files, or standard input with
 `--from`, and writes PPTX, VisiDeck, PDF or PNG. `vdeck --help` lists every
 option; [docs/vdeck.md](docs/vdeck.md) describes the JSON, exit statuses and
-limits other programs can rely on.
+limits other programs can rely on. `scripts/vdeck-static.sh` builds it as one
+static executable for server images with no libc or fonts; see
+[docs/vdeck.md](docs/vdeck.md#static-build-for-servers).
 
 Use **Insert** to add a rectangle, ellipse, line, or PNG or JPEG picture. Drag a
 shape to move it or drag a handle to resize it. **Edit > Bring Forward** and
@@ -230,6 +232,7 @@ crash or a leak. These environment variables adjust it:
 | `DAGDA_REPO` | Where to clone Dagda from. Defaults to the public repository; a local clone works too. |
 | `NODE` | Node.js to run the `js_wasm32` build with. Defaults to `node` on `PATH`. Without one the build still runs and the run is reported as skipped. |
 | `PPTX_HOSTILE_ASAN` | `1` also imports the hostile `.pptx` files in a `-sanitize:address` build. It takes a few minutes. |
+| `VDECK_STATIC` | `1` also builds the static `build/vdeck-static` (needs podman or docker), compares it with `build/vdeck` and runs it in a `FROM scratch` container. Without it, a `build/vdeck-static` built from the same commit is still compared. |
 
 The Dagda commit is pinned in `scripts/dagda.sh`.
 
