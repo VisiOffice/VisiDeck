@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -181,10 +182,12 @@ def test_stdin_and_notes():
 
 
 def test_failures():
-    def failure(name, status, *args, stdin=b""):
+    def failure(name, status, *args, stdin=b"", says=b""):
         res = run(*args, stdin=stdin)
         check(f"{name}: exit {status}", res.returncode == status, f"got {res.returncode}: {res.stderr!r}")
         check(f"{name}: one-line reason", one_line_reason(res), res.stderr)
+        if says:
+            check(f"{name}: names {says.decode()}", says in res.stderr, res.stderr)
 
     junk = SCRATCH / "junk.pptx"
     junk.write_bytes(os.urandom(4096))
@@ -219,9 +222,10 @@ def test_failures():
     big = SCRATCH / "big.pptx"
     with open(big, "wb") as f:
         f.truncate(3 * 1024 * 1024)  # sparse: refused before it is read
-    failure("file over the input limit", 3, "info", big, "--max-input", 2)
-    failure("stdin over the input limit", 3, "info", "-", "--from", "pptx", "--max-input", 1, stdin=b"\0" * (2 * 1024 * 1024))
-    failure("over the memory limit", 3, "convert", LIMITS, "--to", "pdf", "--max-memory", 1)
+    failure("file over the input limit", 3, "info", big, "--max-input", 2, says=b"limit of 2 MiB (--max-input)")
+    failure("stdin over the input limit", 3, "info", "-", "--from", "pptx", "--max-input", 1, stdin=b"\0" * (2 * 1024 * 1024),
+            says=b"limit of 1 MiB (--max-input)")
+    failure("over the memory limit", 3, "convert", LIMITS, "--to", "pdf", "--max-memory", 1, says=b"limit of 1 MiB (--max-memory)")
 
     # Standard input that never ends: only the clock can stop this run.
     start = time.monotonic()
@@ -238,7 +242,8 @@ def test_failures():
     proc.stderr.close()
     elapsed = time.monotonic() - start
     check("over the time limit: exit 3", proc.returncode == 3, proc.returncode)
-    check("over the time limit: one-line reason", err.decode().splitlines() == ["vdeck: the time limit was exceeded"], err)
+    check("over the time limit: one-line reason naming --timeout",
+          err.decode().splitlines() == ["vdeck: the time limit of 1 s (--timeout) was exceeded"], err)
     check("the time limit is kept", elapsed < 5, elapsed)
 
     res = run("convert", DAYLIGHT, "--to", "pdf", "-o", SCRATCH)
@@ -252,6 +257,55 @@ def test_failures():
         os.close(slave)
         os.close(master)
     check("binary to a terminal: exit 2", res.returncode == 2 and res.stderr.startswith(b"vdeck: "), res.stderr)
+
+
+def test_import_limits():
+    """A file the importer refuses at one of its own limits exits 3, and the
+    line names that limit (report.limit) so a caller knows raising vdeck's
+    options will not help."""
+    sys.path.insert(0, str(ROOT / "tests" / "pptx_hostile"))
+    import make_fixtures  # the hostile-file generator; it knows which file meets which limit
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # some fixtures repeat a ZIP member name on purpose
+        built = make_fixtures.build()
+    for fixture, limit in (("many-entries", "Entries"), ("bomb-huge-part", "Part_Size"),
+                           ("bomb-many-tags", "Part_Elements"), ("bomb-one-slide-200-times", "Bytes")):
+        res = run("info", "-", "--from", "pptx", stdin=built[fixture], timeout=90)
+        check(f"{fixture}: exit 3", res.returncode == 3, f"got {res.returncode}: {res.stderr!r}")
+        check(f"{fixture}: one line naming the {limit} limit",
+              one_line_reason(res) and f"importer's {limit} limit".encode() in res.stderr, res.stderr)
+
+
+def font_hiding_prefix():
+    """A command prefix that runs vdeck where no font can be found: a user
+    and mount namespace with an empty /usr/share/fonts and libfontconfig
+    replaced by an empty file. None when namespaces are not available."""
+    libs = sorted({str(p) for d in ("/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu")
+                   for p in Path(d).glob("libfontconfig.so*") if p.exists()})
+    script = ("set -e; [ ! -d /usr/share/fonts ] || mount -t tmpfs tmpfs /usr/share/fonts; "
+              'for f in "$@"; do case $f in --) shift; break;; esac; mount --bind /dev/null "$f"; shift; done; exec "$@"')
+    prefix = ["unshare", "--user", "--map-root-user", "--mount", "sh", "-c", script, "sh", *libs, "--"]
+    if shutil.which("unshare") is None or subprocess.run([*prefix, "true"], capture_output=True).returncode != 0:
+        return None
+    return prefix
+
+
+def test_no_font():
+    """With no usable font, PNG output fails as PDF output does: exit 1 and
+    one line saying to set DAGDA_FONT."""
+    prefix = font_hiding_prefix()
+    if prefix is None:
+        print("SKIP no-font checks: cannot make a user and mount namespace here")
+        return
+    env = {**ENV, "DAGDA_FONT": str(SCRATCH / "no-such-font.ttf")}
+    reasons = {}
+    for fmt in ("pdf", "png"):
+        res = subprocess.run([*prefix, VDECK, "convert", DAYLIGHT, "--to", fmt], capture_output=True, env=env, timeout=60)
+        check(f"no font, {fmt}: exit 1", res.returncode == 1, f"got {res.returncode}: {res.stderr!r}")
+        check(f"no font, {fmt}: one line saying to set DAGDA_FONT",
+              one_line_reason(res) and b"no TrueType font found" in res.stderr and b"DAGDA_FONT" in res.stderr, res.stderr)
+        reasons[fmt] = res.stderr.replace(fmt.encode(), b"<format>")
+    check("no font: png says what pdf says", reasons["pdf"] == reasons["png"], reasons)
 
 
 def test_broken_pptx():
@@ -294,7 +348,7 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         SCRATCH = Path(scratch)
         for test in (test_help_and_version, test_info_json, test_round_trips, test_png,
-                     test_stdin_and_notes, test_failures, test_broken_pptx):
+                     test_stdin_and_notes, test_failures, test_import_limits, test_no_font, test_broken_pptx):
             test()
     if failures:
         print(f"vdeck: {len(failures)} check(s) failed: {', '.join(failures)}", file=sys.stderr)

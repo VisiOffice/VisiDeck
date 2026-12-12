@@ -1,7 +1,10 @@
 package main
 
 import "base:runtime"
+import "core:fmt"
+import "core:strings"
 import "core:testing"
+import exporter "../export"
 
 @(test)
 vdeck_parse_reads_a_png_conversion :: proc(t: ^testing.T) {
@@ -106,4 +109,20 @@ vdeck_budget_counts_live_bytes_and_stops_at_the_limit :: proc(t: ^testing.T) {
 	testing.expect_value(t, over_err, runtime.Allocator_Error.Out_Of_Memory)
 	testing.expect_value(t, budget_test_overs, 1)
 	testing.expect_value(t, b.live, 0)
+}
+
+@(test)
+vdeck_limit_messages_name_the_limit :: proc(t: ^testing.T) {
+	// A caller tells the importer's limits apart by their Import_Limit name.
+	for limit in exporter.Import_Limit {
+		if limit == .None { continue }
+		reason := vdeck_import_limit_reason(limit)
+		name := fmt.tprintf("%v limit", limit)
+		testing.expectf(t, strings.contains(reason, name), "%v: %q does not say %q", limit, reason, name)
+	}
+	buf: [96]u8
+	line := vdeck_timeout_message(buf[:], 60)
+	testing.expect_value(t, line, "vdeck: the time limit of 60 s (--timeout) was exceeded\n")
+	// The line is made before the alarm is set: even a huge value fits.
+	testing.expect(t, strings.has_suffix(vdeck_timeout_message(buf[:], max(int)), "was exceeded\n"))
 }

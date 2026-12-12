@@ -11,8 +11,10 @@ package main
 
 import "base:runtime"
 import "core:c"
+import "core:dynlib"
 import "core:encoding/json"
 import "core:fmt"
+import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
@@ -20,6 +22,8 @@ import "core:sys/posix"
 import aw "../atomic_write"
 import deck "../deck"
 import exporter "../export"
+import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 
 VDECK :: #config(VISIDECK_VDECK, false)
 
@@ -342,19 +346,34 @@ vdeck_parse :: proc(args: []string) -> (o: Vdeck_Options, failure: Vdeck_Failure
 
 // --- Limits ---
 
+// Every exit-3 message names the limit that was met, so a caller can tell
+// a file that needs a higher --max-memory from one the importer will never
+// take: vdeck's own limits by their option and value, the importer's by
+// the Import_Limit name.
+
 // The wall-clock limit is SIGALRM: it stops a run stuck anywhere, in the
 // importer, in a renderer or waiting on a pipe, without the work having to
 // check a clock.
 @(private = "file")
-VDECK_TIMEOUT_LINE := "vdeck: the time limit was exceeded\n"
+vdeck_timeout_buf: [96]u8
+
+@(private = "file")
+vdeck_timeout_line: string
 
 @(private = "file")
 vdeck_on_alarm :: proc "c" (_: posix.Signal) {
-	posix.write(2, raw_data(VDECK_TIMEOUT_LINE), c.size_t(len(VDECK_TIMEOUT_LINE)))
+	posix.write(2, raw_data(vdeck_timeout_line), c.size_t(len(vdeck_timeout_line)))
 	posix._exit(VDECK_EXIT_LIMIT)
 }
 
+// vdeck_timeout_message is the line the alarm prints. It is made before
+// the alarm is set, because a signal handler must not format or allocate.
+vdeck_timeout_message :: proc(buf: []u8, seconds: int) -> string {
+	return fmt.bprintf(buf, "vdeck: the time limit of %d s (--timeout) was exceeded\n", seconds)
+}
+
 vdeck_start_timer :: proc(seconds: int) {
+	vdeck_timeout_line = vdeck_timeout_message(vdeck_timeout_buf[:], seconds)
 	posix.signal(.SIGALRM, vdeck_on_alarm)
 	posix.alarm(c.uint(seconds))
 }
@@ -381,7 +400,7 @@ vdeck_budget_over :: proc(b: ^Vdeck_Budget) {
 		b.on_over(b)
 		return
 	}
-	line := fmt.tprintf("vdeck: the memory limit of %d MiB was exceeded\n", b.limit / runtime.Megabyte)
+	line := fmt.tprintf("vdeck: the memory limit of %d MiB (--max-memory) was exceeded\n", b.limit / runtime.Megabyte)
 	posix.write(2, raw_data(line), c.size_t(len(line)))
 	posix._exit(VDECK_EXIT_LIMIT)
 }
@@ -515,7 +534,7 @@ vdeck_read_input :: proc(o: ^Vdeck_Options) -> (data: []u8, failure: Vdeck_Failu
 		}
 		// A regular file says its size up front: refuse it before reading.
 		if posix.S_ISREG(st.st_mode) && i64(st.st_size) > i64(cap) {
-			return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the file is larger than the input limit of %d MiB", name, o.max_input_mib)
+			return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the file is larger than the input limit of %d MiB (--max-input)", name, o.max_input_mib)
 		}
 		data, over, ok = vdeck_read_fd(fd, cap)
 	}
@@ -523,7 +542,7 @@ vdeck_read_input :: proc(o: ^Vdeck_Options) -> (data: []u8, failure: Vdeck_Failu
 		return nil, vdeck_fail(VDECK_EXIT_FAILED, "%s: cannot read: %s", name, posix.strerror(posix.errno()))
 	}
 	if over {
-		return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the input is larger than the input limit of %d MiB", name, o.max_input_mib)
+		return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the input is larger than the input limit of %d MiB (--max-input)", name, o.max_input_mib)
 	}
 	return data, {}
 }
@@ -557,6 +576,9 @@ vdeck_load :: proc(o: ^Vdeck_Options, format: Vdeck_Format, data: []u8, doc: ^de
 	#partial switch format {
 	case .PPTX:
 		if !exporter.import_pptx_report(doc, data, report) {
+			if report.limit != .None {
+				return vdeck_fail(VDECK_EXIT_LIMIT, "%s: %s", name, vdeck_import_limit_reason(report.limit))
+			}
 			return vdeck_fail(VDECK_EXIT_FAILED, "%s: not a readable .pptx file", name)
 		}
 	case .Visideck:
@@ -573,6 +595,25 @@ vdeck_load :: proc(o: ^Vdeck_Options, format: Vdeck_Format, data: []u8, doc: ^de
 		}
 	}
 	return {}
+}
+
+// vdeck_import_limit_reason says which of the importer's limits refused a
+// file, by its Import_Limit name, and what that limit is. These limits are
+// the importer's own (PPTX_LIMITS); no vdeck option raises them.
+vdeck_import_limit_reason :: proc(limit: exporter.Import_Limit) -> string {
+	l := exporter.PPTX_LIMITS
+	switch limit {
+	case .Entries:
+		return fmt.tprintf("refused at the importer's Entries limit: more than %d parts in the file", l.entries)
+	case .Part_Size:
+		return fmt.tprintf("refused at the importer's Part_Size limit: one part over %d MiB", l.part_bytes / runtime.Megabyte)
+	case .Part_Elements:
+		return fmt.tprintf("refused at the importer's Part_Elements limit: one part with more than %d tags", l.part_elements)
+	case .Bytes:
+		return fmt.tprintf("refused at the importer's Bytes limit: more than %d MiB of text to read in all", l.xml_bytes / runtime.Megabyte)
+	case .None:
+	}
+	return "refused at one of the importer's limits"
 }
 
 // vdeck_notes is the import report as sentences, in the report's order.
@@ -672,11 +713,51 @@ vdeck_png :: proc(o: ^Vdeck_Options, doc: ^deck.Deck) -> (data: []u8, failure: V
 	if !ok {
 		return nil, vdeck_fail(VDECK_EXIT_USAGE, "--width %d gives an image size vdeck cannot draw", o.width)
 	}
+	if !vdeck_font_found(fontconfig = true) {
+		return nil, vdeck_export_failure(.No_Font, "png")
+	}
 	png, err := export_slide_png_bytes(doc, order[o.slide - 1], size)
 	if err != .None {
+		// render_png only says it failed. When no font file is where Dagda
+		// looks, the fontconfig the check above counted on had none either.
+		if err == .Write_Failed && !vdeck_font_found(fontconfig = false) {
+			err = .No_Font
+		}
 		return nil, vdeck_export_failure(err, "png")
 	}
 	return png, {}
+}
+
+// vdeck_font_found says whether Dagda's renderer will find a font, looking
+// where it looks: DAGDA_FONT, then its list of usual files, then
+// fontconfig. Without this, a PNG with no font fails with Dagda's own line
+// on standard error and then a vague one, where a PDF says what is wrong.
+// fontconfig is only asked by the renderer itself, so with fontconfig it
+// counts when it can be loaded at all; a static vdeck never can.
+vdeck_font_found :: proc(fontconfig: bool) -> bool {
+	lib: sdlhost.FT_Library
+	if sdlhost.FT_Init_FreeType(&lib) != 0 { return false }
+	defer sdlhost.FT_Done_FreeType(lib)
+	opens :: proc(lib: sdlhost.FT_Library, path: string) -> bool {
+		face: sdlhost.FT_Face
+		cpath := strings.clone_to_cstring(path, context.temp_allocator)
+		if sdlhost.FT_New_Face(lib, cpath, 0, &face) != 0 { return false }
+		sdlhost.FT_Done_Face(face)
+		return true
+	}
+	if path, ok := os.lookup_env("DAGDA_FONT", context.temp_allocator); ok && opens(lib, path) {
+		return true
+	}
+	for path in dagda.DEFAULT_FONT_PATHS {
+		if opens(lib, path) { return true }
+	}
+	if fontconfig {
+		if fc, ok := dynlib.load_library("libfontconfig.so.1"); ok {
+			dynlib.unload_library(fc)
+			return true
+		}
+	}
+	return false
 }
 
 vdeck_export_failure :: proc(err: exporter.Error, what: string) -> Vdeck_Failure {
