@@ -227,7 +227,14 @@ run_visideck_host :: proc(w: ^Window, app: sdlhost.App, opts: sdlhost.Run_Option
 }
 
 main :: proc() {
-	if code := run(); code != 0 {
-		os.exit(code)
+	// The vdeck build (vdeck.odin) shares this package's slide drawing but
+	// none of the window: with the window's run out of reach here, none of
+	// it is generated.
+	when VDECK {
+		os.exit(vdeck_main(os.args[1:]))
+	} else {
+		if code := run(); code != 0 {
+			os.exit(code)
+		}
 	}
 }

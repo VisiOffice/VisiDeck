@@ -4,7 +4,8 @@
 #   scripts/native.sh test    test the window's deck wiring, then drive the
 #                             running window and a separate dagda-client
 #                             (includes Present keys and menu visibility)
-#   scripts/native.sh build   build build/visideck
+#   scripts/native.sh build   build build/visideck and build/vdeck
+#   scripts/native.sh vdeck   build only build/vdeck, the command-line tool
 #
 # test never writes build/visideck. It builds its own executables under
 # build/acceptance: visideck-acceptance, which has the test-only
@@ -47,6 +48,8 @@ build_defines=(
 )
 
 release_flags=(-o:speed "${build_defines[@]}")
+# vdeck is the same package with a different entry point (native/vdeck.odin).
+vdeck_flags=("${release_flags[@]}" -define:VISIDECK_VDECK=true)
 
 case "${1:-}" in
   test)
@@ -71,10 +74,15 @@ case "${1:-}" in
     ;;
   build)
     shift
-    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "${release_flags[@]}" "$@"
+    "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck "${release_flags[@]}" "$@"
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/vdeck "${vdeck_flags[@]}" "$@"
+    ;;
+  vdeck)
+    shift
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/vdeck "${vdeck_flags[@]}" "$@"
     ;;
   *)
-    echo "usage: scripts/native.sh test|build [odin flags]" >&2
+    echo "usage: scripts/native.sh test|build|vdeck [odin flags]" >&2
     exit 2
     ;;
 esac
