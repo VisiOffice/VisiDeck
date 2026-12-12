@@ -25,6 +25,11 @@ fi
 
 ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pptx/test_export_pptx.py
 
+# vdeck, the command-line converter, built as the package builds it and
+# run with no display.
+ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/native.sh" vdeck
+python3 tests/vdeck/test_vdeck.py build/vdeck
+
 # The codec and the bridge's open must behave the same in the browser
 # build. Extra arguments are for the native test runner and are not
 # passed on.
