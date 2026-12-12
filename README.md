@@ -73,10 +73,26 @@ Decks live wherever you save them. Save As adds `.vdeck` when you enter a name
 without an extension. Older `.visideck` files still open and Ctrl+S saves them at
 their original paths.
 
-The executable is `~/.local/bin/visideck`.
+The executable is `~/.local/bin/visideck`, with `~/.local/bin/vdeck` beside it.
 Its launcher, icon and MIME registration live under `~/.local/share`.
 Run `./scripts/uninstall.sh` from the checkout to remove the app and its
 desktop integration. Your saved decks stay in place.
+
+### Convert from the command line
+
+`vdeck` converts and inspects presentations with no window or display, so
+scripts and servers can use it:
+
+```sh
+vdeck convert talk.pptx --to pdf -o talk.pdf
+vdeck convert talk.pptx --to png --slide 3 --width 640 > slide3.png
+vdeck info talk.pptx
+```
+
+It reads `.pptx`, `.vdeck` and `.visideck` files, or standard input with
+`--from`, and writes PPTX, VisiDeck, PDF or PNG. `vdeck --help` lists every
+option; [docs/vdeck.md](docs/vdeck.md) describes the JSON, exit statuses and
+limits other programs can rely on.
 
 Use **Insert** to add a rectangle, ellipse, line, or PNG or JPEG picture. Drag a
 shape to move it or drag a handle to resize it. **Edit > Bring Forward** and
@@ -200,7 +216,8 @@ The script clones Dagda at the pinned commit into `.deps/dagda` and runs the
 native suites in `tests/deck` and `tests/edit_bridge`. It then builds the save
 and load acceptance (`tests/codec_scenario`) and the open regression
 (`tests/open_scenario`) for `js_wasm32` and runs it under
-Node.js. These environment variables adjust it:
+Node.js. It also builds `build/vdeck` and runs `tests/vdeck/test_vdeck.py`
+against it with no display. These environment variables adjust it:
 
 | Variable | Meaning |
 |---|---|
