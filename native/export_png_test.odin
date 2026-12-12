@@ -559,3 +559,17 @@ test_v10_migration_preserves_present_pixels :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+png_fit_size_keeps_every_width_png_size_for_width_gives :: proc(t: ^testing.T) {
+	// A width asked for is the width drawn (vdeck --width), whatever it is.
+	for width in PNG_MIN_DIM ..= 4000 {
+		size, ok := png_size_for_width(width)
+		if !ok { continue }
+		fitted, fit_ok := png_fit_size(size)
+		if !fit_ok || fitted != size {
+			testing.expectf(t, false, "width %d: %v fitted to %v", width, size, fitted)
+			return
+		}
+	}
+}

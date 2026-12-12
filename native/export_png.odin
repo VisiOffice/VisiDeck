@@ -109,6 +109,11 @@ png_fit_size :: proc(
 	   aspect_w <= 0 || aspect_h <= 0 {
 		return {}, false
 	}
+	// A size png_size_for_width made is already fitted; fitting its rounded
+	// height again could take a pixel off the width that was asked for.
+	if for_width, ok := png_size_for_width(requested.width, aspect_w, aspect_h); ok && for_width == requested {
+		return requested, true
+	}
 	if i64(requested.width) * i64(aspect_h) <= i64(requested.height) * i64(aspect_w) {
 		return png_size_for_width(requested.width, aspect_w, aspect_h)
 	}
