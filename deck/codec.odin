@@ -791,6 +791,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 		free_masters(&deck.masters, alloc)
 		free_header_footer(deck.footer, alloc)
 		delete(deck.guides)
+		free_comments(&deck.comments, alloc)
 		free_unknown_sections(&deck.unknown_sections, alloc)
 		delete(deck.shape_ids)
 		delete(deck.retired_ids)
@@ -816,6 +817,7 @@ load_prepared :: proc(deck: ^Deck, doc: ^Prepared_Document, allocator := context
 	deck.footer = {}
 	deck.guides = nil
 	deck.guides.allocator = alloc
+	deck.comments = {next_id = 1}
 	deck.grid_spacing = 0
 	deck.slide_width = SLIDE_WIDTH_EMU
 	deck.slide_height = SLIDE_HEIGHT_EMU
