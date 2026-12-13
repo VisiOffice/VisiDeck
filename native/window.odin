@@ -280,6 +280,7 @@ Window :: struct {
 	png_export: PNG_Export_State,
 	format_bg: Format_Background_State,
 	hf: Header_Footer_Dialog,
+	comments: Comments_Dialog,
 	import_notice: Import_Notice,
 	find:   Find_State,
 	guides: Guides_View,
@@ -446,7 +447,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -536,6 +537,14 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.hf.commands {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.comments.view_ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.comments.commands {
 		ids[n] = &id
 		n += 1
 	}
@@ -757,6 +766,7 @@ window_sync :: proc(w: ^Window) {
 		w.editable[len(w.editable) - 1] = body.object.id
 	}
 	header_footer_sync(w)
+	comments_sync(w)
 	selection_pane_sync_rename(w)
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
@@ -1486,6 +1496,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 		return true
 	}
 	if accepted, handled := header_footer_commit(w, field, new_text); handled {
+		return accepted
+	}
+	if accepted, handled := comments_commit(w, field, new_text); handled {
 		return accepted
 	}
 	if w.find.open && field == find_id(w, FIND_ID_QUERY) {

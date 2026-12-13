@@ -89,6 +89,24 @@ until it has checked and written its recovery copy.
   templates"). A deck with a template of its own exports its masters' and
   layouts' backgrounds and art too (see "Exporting templates to
   PowerPoint").
+- Insert > Comment… (Ctrl+Alt+M, also on the ribbon's Insert tab) opens
+  the Comments dialog for the selected slide, ready to comment on what is
+  selected: the selected text of a title, body, text box or shape, else the
+  selected object, else the slide. View > Comments… opens the same dialog
+  to read. It lists the slide's threads, one row each (where it is, who
+  started it, the first line, how many replies, whether it is resolved),
+  then any threads whose object or slide has been deleted, marked
+  Detached; the selected thread's conversation shows below, with each
+  author and time. Type in the field and choose **Comment** to start a
+  thread, or **Reply** to answer the selected one; **Resolve** (or
+  **Reopen**) and **Delete** act on the selected thread. Each is one undo
+  step; Close or Escape closes the dialog. The desk's comments carry the
+  login name and the stable ID `desktop`. Threads are saved in the deck
+  (format v10 `cmnt`); duplicating or pasting objects or slides does not
+  copy them. Drivers find the dialog's parts as `comments.panel`,
+  `comments.thread`, `comments.conversation`, `comments.input`,
+  `comments.add`, `comments.reply`, `comments.resolve`, `comments.delete`
+  and `comments.close`.
 - Insert > Header & Footer… opens a dialog for the selected slide's date,
   footer and slide number; **Date and Time…** and **Slide Number…** open
   the same dialog with that item focused. The date updates by itself in

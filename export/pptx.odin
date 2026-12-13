@@ -1012,6 +1012,14 @@ build_slide_xml :: proc(
 //
 // today is the date a date that updates by itself shows; left out, it is
 // today on this computer's clock.
+// TODO(#90): comment threads (deck/comments.odin) are not exported. The
+// format's standard comment parts are ppt/commentAuthors.xml with
+// ppt/comments/commentN.xml per slide (replies by the threadingInfo
+// extension, no resolved state), or the newer threaded parts
+// (ppt/authors.xml, ppt/comments/modernComment_*.xml) that carry replies,
+// resolved state and object/text anchors. Pick one, then write it from both
+// export paths (here and export_pptx_template) and read it in import_pptx
+// and the template importer, mapping each author to a stable ID.
 export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today := deck.Calendar_Date{}) -> (data: []u8, err: Error) {
 	if d == nil || deck.slide_count(d) == 0 {
 		return nil, .Empty_Deck

@@ -275,6 +275,8 @@ COMMAND_MENUS = {
     "view.toggle_toolbar": "View",
     "view.toggle_notes": "View",
     "view.toggle_selection_pane": "View",
+    "view.comments": "View",
+    "insert.comment": "Insert",
     "view.zoom_in": "View",
     "view.zoom_out": "View",
     "view.zoom_fit": "View",
@@ -2783,7 +2785,7 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
+        toggle, notes_item, sel_pane_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
         assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
         assert (master["role"], master["text"]) == ("view.slide_master", "Slide Master"), master
         assert (audience["role"], audience["text"], bool(audience.get("submenu"))) == ("view.audience_display", "Audience Display", True), audience
@@ -2796,6 +2798,7 @@ class CompactMenu(Duplicate):
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
         assert (sel_pane_item["role"], sel_pane_item["text"], sel_pane_item["kind"]) == ("view.toggle_selection_pane", "Selection Pane", "button"), sel_pane_item
+        assert (comments_item["role"], comments_item["text"]) == ("view.comments", "Comments…"), comments_item
         assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
         w.settle()
@@ -7580,6 +7583,82 @@ def check_header_footer(binary: Path, client: Path, sock: Path, capture: Path, t
         assert [n["text"] for n in agent.elements("thumbnail.slide_number")] == ["1", "2", "3", "4"]
         assert [f["text"] for f in agent.elements("thumbnail.slide_footer")] == ["Quarterly review", "Quarterly review", "Appendix", "Quarterly review"]
         assert agent.one("slide.footer")["text"] == "Quarterly review"
+    finally:
+        w.close()
+
+
+def check_comments(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Insert > Comment… with a word of the title selected starts a thread
+    on that text in one undo step; the dialog lists it, takes a reply and a
+    resolve, Escape closes it, View > Comments… reopens it, and the thread
+    is saved with the deck and is there after reopening."""
+    doc = tmp / "comments.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    try:
+        assert agent.one("insert.comment")["text"] == "Comment…", agent.one("insert.comment")
+        assert agent.one("view.comments")["text"] == "Comments…", agent.one("view.comments")
+        w.click(*middle(agent.one(HEADLINE_ROLE)))
+        w.key("ctrl+a")
+        w.text("Plan for the quarter")
+        w.key("home")
+        w.key("shift+right", 4)
+        w.settle()
+        rev, depth = agent.status()
+        command("insert.comment")
+        assert agent.any("comments.panel")
+        target = agent.one("comments.target")["text"]
+        assert target.startswith("New comment on ") and target.endswith(": “Plan”"), target
+        assert agent.any("comments.empty")
+        w.click(*middle(agent.one("comments.input")))
+        w.settle()
+        w.text("Can we say this in fewer words?")
+        w.settle()
+        assert agent.status() == (rev, depth), "typing changes nothing"
+        w.click(*middle(agent.one("comments.add")))
+        w.settle()
+        assert agent.status()[1] == depth + 1, "a comment is one undo step"
+        rows = agent.elements("comments.thread")
+        assert len(rows) == 1 and "fewer words" in rows[0]["text"] and "“Plan”" in rows[0]["text"], rows
+        w.click(*middle(agent.one("comments.input")))
+        w.settle()
+        w.text("Agreed, trimming it.")
+        w.settle()
+        w.click(*middle(agent.one("comments.reply")))
+        w.settle()
+        conversation = agent.one("comments.conversation")["text"]
+        assert "fewer words" in conversation and "Agreed, trimming it." in conversation, conversation
+        w.screenshot("comments-dialog")
+        w.click(*middle(agent.one("comments.resolve")))
+        w.settle()
+        assert agent.one("comments.resolve")["text"] == "Reopen"
+        assert "Resolved" in agent.one("comments.thread")["text"]
+        w.screenshot("comments-dialog-resolved")
+        w.key("escape")
+        w.settle()
+        assert not agent.any("comments.panel")
+        command("view.comments")
+        assert agent.any("comments.panel") and len(agent.elements("comments.thread")) == 1
+        w.key("escape")
+        w.settle()
+        w.key("ctrl+s")
+        w.settle()
+    finally:
+        w.close()
+    assert b"cmnt" in doc.read_bytes()
+
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        command("view.comments")
+        rows = agent.elements("comments.thread")
+        assert len(rows) == 1 and "Resolved" in rows[0]["text"], rows
+        assert "Agreed, trimming it." in agent.one("comments.conversation")["text"]
     finally:
         w.close()
 
@@ -13386,6 +13465,7 @@ def main() -> int:
         check_slide_backgrounds(binary, client, sock, capture_dir, tmp)
         check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_header_footer(binary, client, sock, capture_dir, tmp)
+        check_comments(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_level_line(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)

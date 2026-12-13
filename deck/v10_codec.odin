@@ -67,8 +67,8 @@ V10_RUN_BYTES :: 8 + V10_CHARACTER_BYTES // 24 B
 
 // Zero-allocation index of top-level sections borrowing the validated input buffer.
 V10_Sections :: struct {
-	slsz, font, mstr, hdrf, slds, gude, aset: []u8,
-	has_slsz, has_font, has_mstr, has_hdrf, has_slds, has_gude, has_aset: bool,
+	slsz, font, mstr, hdrf, slds, gude, cmnt, aset: []u8,
+	has_slsz, has_font, has_mstr, has_hdrf, has_slds, has_gude, has_cmnt, has_aset: bool,
 	slide_count: int,
 }
 
@@ -102,18 +102,18 @@ get_i32 :: proc(src: []u8, at: int) -> i32 {
 
 // --- Bounds-checked reader ---
 
-@(private = "file")
+@(private = "package")
 V10_Reader :: struct {
 	data: []u8,
 	pos:  int,
 }
 
-@(private = "file")
+@(private = "package")
 r_rem :: proc(r: ^V10_Reader) -> int {
 	return len(r.data) - r.pos
 }
 
-@(private = "file")
+@(private = "package")
 r_u8 :: proc(r: ^V10_Reader) -> (u8, Codec_Error) {
 	if r_rem(r) < 1 { return 0, .Truncated }
 	v := r.data[r.pos]
@@ -121,7 +121,7 @@ r_u8 :: proc(r: ^V10_Reader) -> (u8, Codec_Error) {
 	return v, .None
 }
 
-@(private = "file")
+@(private = "package")
 r_u16 :: proc(r: ^V10_Reader) -> (u16, Codec_Error) {
 	if r_rem(r) < 2 { return 0, .Truncated }
 	v := get_u16(r.data, r.pos)
@@ -135,7 +135,7 @@ r_i16 :: proc(r: ^V10_Reader) -> (i16, Codec_Error) {
 	return transmute(i16)v, err
 }
 
-@(private = "file")
+@(private = "package")
 r_u32 :: proc(r: ^V10_Reader) -> (u32, Codec_Error) {
 	if r_rem(r) < 4 { return 0, .Truncated }
 	v := get_u32(r.data, r.pos)
@@ -149,7 +149,7 @@ r_i32 :: proc(r: ^V10_Reader) -> (i32, Codec_Error) {
 	return transmute(i32)v, err
 }
 
-@(private = "file")
+@(private = "package")
 r_u64 :: proc(r: ^V10_Reader) -> (u64, Codec_Error) {
 	if r_rem(r) < 8 { return 0, .Truncated }
 	v := get_u64(r.data, r.pos)
@@ -157,7 +157,7 @@ r_u64 :: proc(r: ^V10_Reader) -> (u64, Codec_Error) {
 	return v, .None
 }
 
-@(private = "file")
+@(private = "package")
 r_bytes :: proc(r: ^V10_Reader, n: u64) -> ([]u8, Codec_Error) {
 	if n > u64(r_rem(r)) { return nil, .Truncated }
 	s := r.data[r.pos : r.pos + int(n)]
@@ -505,11 +505,13 @@ V10_Sizes :: struct {
 	hdrf_payload: u64,
 	slds_payload: u64,
 	gude_payload: u64,
+	cmnt_payload: u64,
 	aset_payload: u64,
 	has_slsz:     bool,
 	has_font:     bool,
 	has_hdrf:     bool,
 	has_gude:     bool,
+	has_cmnt:     bool,
 	has_aset:     bool,
 	total:        u64,
 }
@@ -567,6 +569,8 @@ v10_compute_sizes :: proc(d: ^Deck, used: map[Image_Hash]bool, defer_validation 
 		sz.gude_payload = 5 + 5 * u64(len(d.guides))
 	}
 
+	sz.cmnt_payload, sz.has_cmnt = comments_section_size(d) or_return
+
 	for &pic in d.pictures {
 		if used[pic.hash] {
 			if pic.validation == .Invalid || (!defer_validation && !verify_picture(&pic)) {
@@ -588,6 +592,7 @@ v10_compute_sizes :: proc(d: ^Deck, used: map[Image_Hash]bool, defer_validation 
 	if sz.has_hdrf { total += 8 + sz.hdrf_payload }
 	total += 8 + sz.slds_payload
 	if sz.has_gude { total += 8 + sz.gude_payload }
+	if sz.has_cmnt { total += 8 + sz.cmnt_payload }
 	if sz.has_aset { total += 8 + sz.aset_payload }
 	for usec in d.unknown_sections {
 		if u64(len(usec.payload)) > u64(max(u32)) { return {}, .Document_Too_Large }
@@ -1129,6 +1134,11 @@ write_v10_document_payload :: proc(d: ^Deck, dst: []u8, used: map[Image_Hash]boo
 			dst[at] = u8(g.orientation)
 			at = put_i32(dst, at + 1, g.position)
 		}
+	}
+
+	if sz.has_cmnt {
+		at = write_section_header(dst, at, TAG_CMNT, sz.cmnt_payload)
+		at = write_comments_section(d, dst, at)
 	}
 
 	if sz.has_aset {
@@ -2123,6 +2133,9 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 		case TAG_GUDE:
 			if sec.has_gude { return {}, .Corrupt }
 			sec.has_gude, sec.gude = true, payload
+		case TAG_CMNT:
+			if sec.has_cmnt { return {}, .Corrupt }
+			sec.has_cmnt, sec.cmnt = true, payload
 		case TAG_ASET:
 			if sec.has_aset { return {}, .Corrupt }
 			sec.has_aset, sec.aset = true, payload
@@ -2251,6 +2264,11 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 		if r_rem(&gr) != 0 { return {}, .Corrupt }
 	}
 
+	// Validate cmnt.
+	if sec.has_cmnt {
+		_ = read_comments_section(sec.cmnt, context.allocator, false) or_return
+	}
+
 	// Validate ASET.
 	if !sec.has_aset {
 		if len(needed_images) != 0 { return {}, .Corrupt }
@@ -2337,6 +2355,12 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	}
 	defer if !staged_ok { delete(guides) }
 
+	comments: Comments
+	if sec.has_cmnt {
+		comments = read_comments_section(sec.cmnt, alloc, true) or_return
+	}
+	defer if !staged_ok { free_comments(&comments, alloc) }
+
 	// Collect unknown ancillary sections verbatim so re-saving preserves them.
 	unknown_sections: [dynamic]Unknown_Section
 	unknown_sections.allocator = alloc
@@ -2350,7 +2374,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 			upayload := doc.data[uat + 8 : uat + 8 + ulen]
 			uat += 8 + ulen
 			switch tag {
-			case TAG_SLSZ, TAG_FONT, TAG_MSTR, TAG_HDRF, TAG_SLDS, TAG_GUDE, TAG_ASET:
+			case TAG_SLSZ, TAG_FONT, TAG_MSTR, TAG_HDRF, TAG_SLDS, TAG_GUDE, TAG_CMNT, TAG_ASET:
 				// Known section.
 			case:
 				payload_copy, cerr := clone_bytes(upayload, alloc)
@@ -2687,6 +2711,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		free_masters(&d.masters, alloc)
 		free_header_footer(d.footer, alloc)
 		delete(d.guides)
+		free_comments(&d.comments, alloc)
 		free_unknown_sections(&d.unknown_sections, alloc)
 		delete(d.shape_ids)
 		delete(d.retired_ids)
@@ -2724,6 +2749,9 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		d.slides[si] = slides[si]
 		d.order[si] = slides[si].id
 	}
+	d.comments = comments
+	if d.comments.next_id == 0 { d.comments.next_id = 1 }
+	settle_loaded_comments(d)
 	return .None
 }
 

@@ -154,6 +154,30 @@ Deleting the last slide returns `Last_Slide`.
 Ownership of every returned string is documented on the type that carries it in
 `deck/deck.odin`.
 
+### Comments
+
+`deck/comments.odin` holds comment threads (#90). A thread hangs on a slide,
+an object on a slide, or a range of an object's text, and holds the comment
+and its replies, each with the author's stable user ID and display name and
+the time it was written or last edited. A thread is resolved (recording who
+and when) and reopened. `add_comment`, `reply_comment`, `edit_comment` (own
+messages only), `delete_comment` (own messages only; the last one takes the
+thread), `delete_comment_thread`, `resolve_comment` and `reopen_comment` each
+take one step in the acting author's undo history; undo and redo refuse
+when someone else has changed the thread since. Callers pass the time, so the
+engine never reads a clock. `comments_on_slide`, `comments_on_object`,
+`detached_comments`, `comment_thread` and `comments_json` read them; the JSON
+follows VisiWrite's thread shape.
+
+Anchors keep up with edits. Text typed inside a range joins it, text at
+its edges does not, deleted text leaves it, and a range whose text is all
+deleted collapses but keeps its thread; an undo that restores the text
+restores the range. Deleting the object or slide detaches the thread rather
+than deleting it, and undoing the delete attaches it again; a thread saved
+while detached is kept as an orphan. Duplicating or pasting never copies
+threads. Threads are saved in the optional `cmnt` section, which older files
+do not have.
+
 ## Saving and loading
 
 `deck/codec.odin` turns a deck into bytes and back (`save`, `save_into`,

@@ -44,6 +44,7 @@ Command :: enum {
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Toggle_Selection_Pane,
+	View_Comments,
 	Zoom_In,
 	Zoom_Out,
 	Zoom_Fit,
@@ -61,7 +62,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
-	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder,
+	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
 	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock,
@@ -103,7 +104,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Toolbar_Layout_Menu = .View, .Toolbar_Compact = .View, .Toolbar_Ribbon = .View, .Collapse_Ribbon = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
-	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert,
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
@@ -119,6 +120,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Toggle_Toolbar        = .View,
 	.Toggle_Notes          = .View,
 	.Toggle_Selection_Pane = .View,
+	.View_Comments         = .View,
 	.Zoom_In               = .View,
 	.Zoom_Out              = .View,
 	.Zoom_Fit              = .View,
@@ -160,7 +162,7 @@ COMMAND_ROLES :: [Command]string {
 	.Toolbar_Layout_Menu = ROLE_TOOLBAR_LAYOUT_MENU, .Toolbar_Compact = "view.toolbar_compact", .Toolbar_Ribbon = "view.toolbar_ribbon", .Collapse_Ribbon = ROLE_COLLAPSE_RIBBON,
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
-	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER,
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -176,6 +178,7 @@ COMMAND_ROLES :: [Command]string {
 	.Toggle_Toolbar        = ROLE_TOGGLE_TOOLBAR,
 	.Toggle_Notes          = ROLE_TOGGLE_NOTES,
 	.Toggle_Selection_Pane = ROLE_TOGGLE_SELECTION_PANE,
+	.View_Comments         = ROLE_VIEW_COMMENTS,
 	.Zoom_In               = ROLE_ZOOM_IN,
 	.Zoom_Out              = ROLE_ZOOM_OUT,
 	.Zoom_Fit              = ROLE_ZOOM_FIT,
@@ -380,6 +383,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Hide_Slide: return &w.slide_layout.hide_id
 	case .Format_Background: return &w.format_bg.command
 	case .Header_Footer, .Date_Time, .Slide_Number: return &w.hf.commands[int(command) - int(Command.Header_Footer)]
+	case .Insert_Comment: return &w.comments.commands[0]
+	case .View_Comments: return &w.comments.commands[1]
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
 	case .Open:
@@ -521,6 +526,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Format_Background: return format_background_available(w) && !w.sorter.active
 	case .Header_Footer, .Date_Time, .Slide_Number: return header_footer_available(w)
+	case .Insert_Comment, .View_Comments: return comments_available(w)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .New, .Open:
@@ -716,6 +722,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Header_Footer: return HEADER_FOOTER_LABEL
 	case .Date_Time: return DATE_TIME_LABEL
 	case .Slide_Number: return SLIDE_NUMBER_LABEL
+	case .Insert_Comment: return INSERT_COMMENT_LABEL
+	case .View_Comments: return VIEW_COMMENTS_LABEL
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Select: return "Select"
 	case .Find: return "Find…"
@@ -892,6 +900,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return header_footer_open(w, .Date)
 	case .Slide_Number:
 		return header_footer_open(w, .Slide_Number)
+	case .Insert_Comment:
+		return comments_open(w, true)
+	case .View_Comments:
+		return comments_open(w, false)
 	case .New:
 		return file_request_new(w)
 	case .Open:
