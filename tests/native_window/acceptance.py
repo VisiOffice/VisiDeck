@@ -2785,7 +2785,7 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
+        toggle, notes_item, sel_pane_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
         assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
         assert (master["role"], master["text"]) == ("view.slide_master", "Slide Master"), master
         assert (audience["role"], audience["text"], bool(audience.get("submenu"))) == ("view.audience_display", "Audience Display", True), audience
@@ -2798,6 +2798,7 @@ class CompactMenu(Duplicate):
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
         assert (sel_pane_item["role"], sel_pane_item["text"], sel_pane_item["kind"]) == ("view.toggle_selection_pane", "Selection Pane", "button"), sel_pane_item
+        assert (comments_item["role"], comments_item["text"]) == ("view.comments", "Comments…"), comments_item
         assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
         w.settle()
