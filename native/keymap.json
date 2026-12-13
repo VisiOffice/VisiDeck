@@ -41,6 +41,7 @@
   {"keys": "primary-v", "action": "edit.paste"},
   {"keys": "primary-shift-v", "action": "edit.paste_plain"},
   {"keys": "primary-alt-c", "action": "edit.copy_format"},
+  {"keys": "primary-alt-m", "action": "insert.comment"},
   {"keys": "primary-alt-v", "action": "edit.paste_format"},
   {"keys": "primary-f", "action": "edit.find"},
   {"keys": "primary-h", "action": "edit.replace"},

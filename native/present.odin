@@ -481,6 +481,7 @@ present_enter :: proc(w: ^Window, slide: deck.Slide_Id) -> bool {
 	find_reset(w)
 	format_background_close(w)
 	header_footer_close(w)
+	comments_close(w)
 	w.presenting = true
 	w.keyboard.canvas_active = false
 	w.present.slide = slide

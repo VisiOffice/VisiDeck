@@ -653,6 +653,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Zoom_Out:              return 'o'
 	case .Zoom_Fit:              return 'i'
 	case .Toggle_Selection_Pane: return 'e'
+	case .View_Comments:         return 'c'
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
 	case .Use_Presenter_View:    return 'u'
@@ -693,6 +694,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Date_Time:             return 'd'
 	case .Slide_Number:          return 'n'
 	case .Insert_Placeholder:    return 'a'
+	case .Insert_Comment:        return 'm'
 	// Design
 	case .Office_Light:          return 'l'
 	case .Office_Dark:           return 'd'

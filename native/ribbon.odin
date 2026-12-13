@@ -119,6 +119,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 	{"Shapes", "ribbon.group.shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}}},
 	{"Text", "ribbon.group.text", .Columns, {{.Text_Box, .Large, 0}, {.Header_Footer, .Small, 0}, {.Date_Time, .Small, 0}, {.Slide_Number, .Small, 0}}},
 	{"Symbols", "ribbon.group.symbols", .Columns, {{.Symbol, .Small, 0}}},
+	{"Comments", "ribbon.group.comments", .Columns, {{.Insert_Comment, .Small, 0}, {.View_Comments, .Small, 0}}},
 }
 
 @(rodata) RIBBON_DESIGN := [?]Ribbon_Group {
