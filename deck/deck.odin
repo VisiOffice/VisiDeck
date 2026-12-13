@@ -117,6 +117,16 @@ Error :: enum {
 	Object_Locked,
 	// The layout is its master's only one; a master keeps at least one.
 	Last_Layout,
+	// No comment thread or message has this ID.
+	Unknown_Comment,
+	// Only a message's author may edit or delete it.
+	Not_Comment_Author,
+	// A comment needs some text.
+	Empty_Comment,
+	// A comment is longer than MAX_COMMENT_TEXT_LEN bytes.
+	Comment_Too_Long,
+	// A comment's author ID or name is not valid (see valid_comment_person).
+	Invalid_Author,
 }
 
 // Text and revision belong to the field. Only title and body have a box.
@@ -278,6 +288,7 @@ Change :: struct {
 	shape: Shape_Change,
 	guide: Guide_Change,
 	master: Master_Change,
+	comment: Comment_Change,
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -310,6 +321,7 @@ Redo_Entry :: struct {
 	shape: Shape_Change,
 	guide: Guide_Change,
 	master: Master_Change,
+	comment: Comment_Change,
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect: Box_Rect,
@@ -361,6 +373,7 @@ Change_Kind :: enum {
 	Theme, Default_Font, Group,
 	Guides,
 	Master,
+	Comment,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -418,6 +431,7 @@ Deck :: struct {
 	masters:      [dynamic]Master,
 	footer:       Header_Footer,
 	guides:           [dynamic]Guide,
+	comments:         Comments,
 	grid_spacing:     i32,
 	slide_width:      i32,
 	slide_height:     i32,
@@ -571,6 +585,7 @@ clear_history :: proc(deck: ^Deck) {
 		free_background_change(change.background)
 		free_header_footer_change(change.header_footer, deck.allocator)
 		free_master_change(change.master, deck.allocator)
+		free_comment_change(change.comment, deck.allocator)
 		free_format(change.format)
 		delete(change.before, deck.allocator)
 	}
@@ -587,6 +602,7 @@ destroy :: proc(deck: ^Deck) {
 	free_masters(&deck.masters, deck.allocator)
 	free_header_footer(deck.footer, deck.allocator)
 	delete(deck.guides)
+	free_comments(&deck.comments, deck.allocator)
 	free_unknown_sections(&deck.unknown_sections, deck.allocator)
 	delete(deck.shape_ids)
 	delete(deck.retired_ids)
@@ -603,6 +619,7 @@ destroy :: proc(deck: ^Deck) {
 		free_background_change(entry.background)
 		free_header_footer_change(entry.header_footer, deck.allocator)
 		free_master_change(entry.master, deck.allocator)
+		free_comment_change(entry.comment, deck.allocator)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -672,6 +689,7 @@ snapshot_of :: proc(slide: ^Slide) -> Title_Snapshot {
 }
 
 notify :: proc(deck: ^Deck, event: Event) {
+	if len(deck.comments.threads) > 0 { carry_comment_anchors(deck) }
 	for slot in deck.observers {
 		if slot.callback != nil {
 			slot.callback(slot.user_data, event)
@@ -1549,6 +1567,7 @@ clear_redo :: proc(deck: ^Deck, author: Author_Id) {
 			free_background_change(deck.redo[i].background)
 			free_header_footer_change(deck.redo[i].header_footer, deck.allocator)
 			free_master_change(deck.redo[i].master, deck.allocator)
+			free_comment_change(deck.redo[i].comment, deck.allocator)
 			free_group(deck, deck.redo[i].group)
 			check_images ||= deck.redo[i].kind == .Group || deck.redo[i].kind == .Background || deck.redo[i].kind == .Master
 			free_format(deck.redo[i].format)
@@ -1587,6 +1606,7 @@ clear_all_redo :: proc(deck: ^Deck) {
 		free_background_change(entry.background)
 		free_header_footer_change(entry.header_footer, deck.allocator)
 		free_master_change(entry.master, deck.allocator)
+		free_comment_change(entry.comment, deck.allocator)
 		free_format(entry.format)
 		delete(entry.text, deck.allocator)
 	}
@@ -1627,6 +1647,7 @@ undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if change.kind == .Background { return replay_background(deck, index, actor, true) }
 	if change.kind == .Header_Footer { return replay_header_footer(deck, index, actor, true) }
 	if change.kind == .Master { return replay_master(deck, index, actor, true) }
+	if change.kind == .Comment { return replay_comment(deck, index, actor, true) }
 	if change.kind == .Box_Size { return replay_box_size(deck, index, actor, true) }
 	if change.kind == .Layer_Edit { return replay_layer(deck, index, actor, true) }
 	if change.kind == .Shape_Edit { return replay_shape(deck, index, actor, true) }
@@ -1730,6 +1751,7 @@ redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Background { return replay_background(deck, index, actor, false) }
 	if entry.kind == .Header_Footer { return replay_header_footer(deck, index, actor, false) }
 	if entry.kind == .Master { return replay_master(deck, index, actor, false) }
+	if entry.kind == .Comment { return replay_comment(deck, index, actor, false) }
 	if entry.kind == .Box_Size { return replay_box_size(deck, index, actor, false) }
 	if entry.kind == .Layer_Edit { return replay_layer(deck, index, actor, false) }
 	if entry.kind == .Shape_Edit { return replay_shape(deck, index, actor, false) }
