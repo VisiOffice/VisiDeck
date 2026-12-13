@@ -883,6 +883,8 @@ import_background :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, 
 	return res.err == .None || res.err == .Invalid_Position
 }
 
+// TODO(#90): comment parts are not imported yet; see the note on
+// export_pptx_bytes.
 import_pptx :: proc(target: ^deck.Deck, bytes: []u8) -> bool {
 	return import_pptx_report(target, bytes, nil)
 }
