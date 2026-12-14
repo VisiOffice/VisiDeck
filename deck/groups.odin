@@ -506,7 +506,7 @@ swap_tree :: proc(d: ^Deck, s: ^Slide, item: ^Object_Edit) {
 // group takes the members' place in that group and the place of the
 // frontmost member in the stacking order; the others move up to it. An
 // empty name gives the next "Group N".
-group_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: Actor, name := "") -> (dagda.Object_Id, Commit_Result) {
+group_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: Actor, name := "", apply := true) -> (dagda.Object_Id, Commit_Result) {
 	s := slide_by_id(d, slide)
 	if s == nil { return 0, {err = .Unknown_Slide} }
 	members: [MAX_LAYERS]dagda.Object_Id
@@ -566,6 +566,8 @@ group_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: 
 		}
 	}
 
+	// With apply false, only the checks: nothing changes.
+	if !apply { return 0, {revision = s.layer_revision} }
 	if !reserve_shape_ids(d, 1) { return 0, {err = .Alloc_Failed} }
 	if restacked && !prepare_layers(s, d.allocator, 0) { return 0, {err = .Alloc_Failed} }
 	t, err := clone_tree(d, s, restacked)

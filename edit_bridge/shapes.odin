@@ -92,6 +92,11 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		s, rev := deck.object_revision(d, target.id)
 		if s == nil { return {err = .Unknown_Object} }
 		if rev != target.base_revision { return {err = .Stale_Revision, revision = rev} }
+		// On a slide with groups a step moves past a whole group (#85).
+		if len(s.groups) > 0 && (edit == "bring_forward" || edit == "send_backward") {
+			if !apply { return {err = deck.slide_object_locked(s, target.id) ? .Object_Locked : .None, revision = rev} }
+			return deck.group_restack(d, s.id, target.id, edit == "bring_forward" ? .Forward : .Backward, actor)
+		}
 		at := deck.layer_index(s, target.id)
 		switch edit {
 		case "delete_text_box": at = -1
