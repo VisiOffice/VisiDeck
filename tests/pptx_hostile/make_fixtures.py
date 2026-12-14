@@ -408,6 +408,8 @@ def build() -> dict[str, bytes]:
         + pic(44, "rIdImg", nv_extra='<a:videoFile r:link="rIdV"/>')
         + pic(45, "rIdImg", nv_extra='<a:audioFile r:link="rIdA"/>')
         + group(rect(46) + rect(47))
+        # A group that scales its members: kept on the template path, left out on the plain one.
+        + group(rect(48), 51).replace('<a:chExt cx="914400"', '<a:chExt cx="457200"')
         + '<p:contentPart r:id="rIdInk"/>'
     )
     media_rels = rels(("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), ("rIdImg", "image", "../media/image2.png"),
@@ -438,19 +440,19 @@ EXPECT = {
     "bomb-giant-pictures": "ok",
     "bomb-many-large-pictures": "notes=Picture_Budget",
     "deep-xml-plain": "ok", "deep-xml-template": "ok",
-    "deep-groups": "notes=Group,Group_Depth",
-    "deep-groups-shallow": "notes=Group",
+    "deep-groups": "notes=Group_Depth",
+    "deep-groups-shallow": "ok",
     "deep-alternate-content": "notes=Group_Depth",
     "billion-laughs": "ok", "external-entity": "ok",
     "rel-escapes-package": "ok", "rel-file-url": "ok", "rel-http-url": "ok", "rel-external-mode": "ok",
     "slide-id-100000-times": "notes=Too_Many_Slides",
     "many-shapes-template": "notes=Too_Many_Objects",
     "many-shapes-plain": "notes=Too_Many_Objects",
-    "many-groups": "notes=Group,Too_Many_Objects",
+    "many-groups": "notes=Too_Many_Objects",
     "many-runs": "ok", "many-runs-template": "ok", "many-paragraphs": "ok", "many-paragraphs-template": "ok",
     "plain-slide-id-100000-times": "notes=Too_Many_Slides",
     "bomb-picture-reused-plain": "notes=Picture_Budget",
-    "rich-content-template": "notes=Table,Chart,Diagram,OLE_Object,Media,Group,Graphic_Frame",
+    "rich-content-template": "notes=Table,Chart,Diagram,OLE_Object,Media,Graphic_Frame",
     "rich-content-plain": "notes=Table,Chart,Diagram,OLE_Object,Media,Group_Left_Out,Graphic_Frame",
     "plain-rel-escapes": "notes=Picture_Missing",
     "picture-png-bad-idat": "notes=Picture_Format", "picture-png-bad-idat-plain": "notes=Picture_Format",

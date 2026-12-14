@@ -719,9 +719,11 @@ build_slide :: proc(o: ^Tpl_Out, b, rels: ^strings.Builder, s: ^deck.Slide, slid
 	// The date, footer and slide number sit beneath the slide's own content.
 	write_slide_header_footer(b, d, s, 2, o.today)
 	id := 5
+	groups := Pptx_Groups{next_id = 5 + deck.layer_count(s)}
 	for at in 0 ..< deck.layer_count(s) {
 		lid := deck.layer_id(s, at)
 		if !deck.layer_visible(s, lid) { continue }
+		pptx_groups_enter(b, d, s, &groups, lid)
 		if ph := deck.placeholder_by_id(s, lid); ph != nil {
 			write_slide_placeholder(b, d, s, ph, id)
 		} else if box := deck.text_box(s, lid); box != nil {
@@ -736,6 +738,7 @@ build_slide :: proc(o: ^Tpl_Out, b, rels: ^strings.Builder, s: ^deck.Slide, slid
 		}
 		id += 1
 	}
+	pptx_groups_close(b, &groups)
 	strings.write_string(b, `    </p:spTree>` + "\n" + `  </p:cSld>` + "\n")
 	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n" + `</p:sld>` + "\n")
 

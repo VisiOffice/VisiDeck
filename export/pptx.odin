@@ -420,6 +420,54 @@ write_shape_text :: proc(b: ^strings.Builder, p: Pptx_Paint, shape: deck.Shape) 
 	strings.write_string(b, `</p:txBody>`)
 }
 
+// Pptx_Groups writes a slide's groups (#85) as group shapes around their
+// objects while the objects are written back to front. Each group's
+// transform is the identity: its children keep their slide coordinates.
+@(private)
+Pptx_Groups :: struct {
+	open:    [deck.MAX_SLIDE_GROUPS]dagda.Object_Id,
+	n:       int,
+	next_id: int, // the cNvPr ID of the next group shape
+}
+
+// pptx_groups_enter closes the group shapes id is not in and opens the
+// ones it is in, before id is written.
+@(private)
+pptx_groups_enter :: proc(b: ^strings.Builder, d: ^deck.Deck, s: ^deck.Slide, g: ^Pptx_Groups, id: dagda.Object_Id) {
+	if len(s.groups) == 0 && g.n == 0 { return }
+	inner: [deck.MAX_SLIDE_GROUPS]dagda.Object_Id
+	n := 0
+	for p := deck.group_of(s, id); p != 0 && n < len(inner); p = deck.group_of(s, p) {
+		inner[n] = p
+		n += 1
+	}
+	chain: [deck.MAX_SLIDE_GROUPS]dagda.Object_Id
+	for i in 0 ..< n { chain[i] = inner[n - 1 - i] }
+	k := 0
+	for k < g.n && k < n && g.open[k] == chain[k] { k += 1 }
+	for g.n > k {
+		strings.write_string(b, `      </p:grpSp>` + "\n")
+		g.n -= 1
+	}
+	for ; k < n; k += 1 {
+		group := deck.group_by_id(s, chain[k])
+		bounds, _ := deck.group_bounds(d, s, chain[k])
+		strings.write_string(b, `      <p:grpSp><p:nvGrpSpPr>`)
+		write_cnvpr(b, g.next_id, group.name, false, "Group")
+		g.next_id += 1
+		strings.write_string(b, `<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>`)
+		fmt.sbprintf(b, `<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/><a:chOff x="%d" y="%d"/><a:chExt cx="%d" cy="%d"/></a:xfrm></p:grpSpPr>` + "\n",
+			bounds.x, bounds.y, bounds.width, bounds.height, bounds.x, bounds.y, bounds.width, bounds.height)
+		g.open[g.n] = chain[k]
+		g.n += 1
+	}
+}
+
+@(private)
+pptx_groups_close :: proc(b: ^strings.Builder, g: ^Pptx_Groups) {
+	for ; g.n > 0; g.n -= 1 { strings.write_string(b, `      </p:grpSp>` + "\n") }
+}
+
 @(private)
 write_slide_shapes :: proc(
 	p: Pptx_Paint,
@@ -942,9 +990,11 @@ build_slide_xml :: proc(
 	strings.write_string(b, `      <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` + "\n")
 	// The date, footer and slide number sit beneath the slide's own content.
 	if slide != nil { write_slide_header_footer(b, d, slide, 4 + len(shapes) + deck.layer_count(slide), today) }
+	groups := Pptx_Groups{next_id = 4 + len(shapes) + deck.layer_count(slide) + 3}
 	for at in 0..<deck.layer_count(slide) {
 		id := deck.layer_id(slide, at)
 		if !deck.layer_visible(slide, id) { continue }
+		pptx_groups_enter(b, d, slide, &groups, id)
 		switch id {
 		case deck.title_field(slide).info.id:
 			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
@@ -1000,6 +1050,7 @@ build_slide_xml :: proc(
 			}
 		}
 	}
+	pptx_groups_close(b, &groups)
 	strings.write_string(b, `    </p:spTree>` + "\n")
 	strings.write_string(b, `  </p:cSld>` + "\n")
 	strings.write_string(b, `  <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>` + "\n")

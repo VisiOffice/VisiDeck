@@ -926,6 +926,8 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 					apply_cnvpr(doc, id, sink.slide, object)
 				}
 			}
+			// A group shape on a slide stays a group (#85).
+			if name == "grpSp" { _ = add_import_group(t.d, sink.slide, doc, id, sink.order[first:]) }
 		}
 		if ph, is_ph := placeholder_of(doc, id); is_ph {
 			if sink.slide != nil && (name == "sp" || name == "pic") {
@@ -940,7 +942,8 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 			if pic_is_media(doc, id) { import_report_add(t.report, .Media, sink.place) }
 			if !tpl_pic(t, doc, id, xf, sink) { return false }
 		case "grpSp":
-			import_report_add(t.report, .Group, sink.place)
+			// Art on a master or layout has no groups: its group is taken apart.
+			if sink.slide == nil { import_report_add(t.report, .Group, sink.place) }
 			pr, has := xml_child(doc, id, "grpSpPr")
 			inner := xf
 			if has {

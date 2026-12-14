@@ -615,7 +615,8 @@ exported, or one with no master, opens on the built-in master as before.
 
 What VisiDeck cannot draw becomes the closest thing it can: a gradient its
 first colour, a pattern its foreground colour, a picture-filled shape a
-rectangular picture, a group its objects, a rotated object upright, a
+rectangular picture, a group on a master or layout its objects (a group
+on a slide stays a group), a rotated object upright, a
 numbered list bullets, and a slide of another size stretched to 16:9.
 Shadows and other effects, 3-D, dashes and arrowheads are left off, and
 tables, charts, custom shapes and pictures that are not PNG or JPEG are
