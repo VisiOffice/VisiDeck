@@ -38,6 +38,7 @@ layer_shown :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
 // object_name is an object's stored name, or "" when it has none. The
 // string borrows the deck's storage until the next edit.
 object_name :: proc(s: ^Slide, id: dagda.Object_Id) -> string {
+	if g := group_by_id(s, id); g != nil { return name_string(&g.name) }
 	name, _ := object_meta(s, id)
 	if name == nil { return "" }
 	return name_string(name)
