@@ -348,6 +348,29 @@ keeps them, while pasted objects and Duplicate Text Box copies start unlocked.
 PowerPoint export writes the no-move and no-resize locks, and import locks any
 object that has either. Present, thumbnails, PDF and PNG never show the lock.
 
+**Arrange > Group** (**Ctrl+G**, `arrange.group`) puts two or more selected
+objects or groups into a new group named "Group N"; **Arrange > Ungroup**
+(**Ctrl+Shift+G**, `arrange.ungroup`) takes the selected groups apart and
+selects what was in them. Both are one undo step and are also on the ribbon's
+Group panel. Grouping objects that are not next to each other in the stacking
+order brings them together at the frontmost one; a locked object that would
+have to move refuses the group. A click on an object in a group selects the
+group: one frame and handles around all of it (driver role `slide.group`, its
+ID the group's). Dragging moves the whole group; a handle resizes it, scaling
+each object's box in proportion while text keeps its font size. A
+double-click enters the group and selects the object or inner group under the
+pointer; while inside, clicks select its children. **Escape** steps out to the
+group holding the selection, then clears it; a click outside the group leaves
+it. Bring/Send act on a group as one object among its siblings, Align and
+Distribute use its bounds, Copy, Cut, Paste and Delete carry everything in
+it, and a pasted or duplicated group gets a new ID. Locking or hiding a group
+locks or hides every object in it; a group with any locked object cannot be
+moved, resized, restacked or deleted. Comments stay on the objects they were
+made on. The Selection Pane lists each group above its objects, indented by
+depth: click a group row to select the group, rename it with a double-click
+or **F2**, hide it with its Hide button, and move a row among its siblings with
+**Alt+Up**/**Alt+Down** (dragging rows is off on a slide with groups).
+
 The Insert menu adds graphics above the text boxes. Each shape has its own
 stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
 `bring_forward`, and `send_backward`. Filled shapes accept `set_fill`; outlines

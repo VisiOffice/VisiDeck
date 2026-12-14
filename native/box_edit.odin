@@ -26,6 +26,7 @@ Box_Edit :: struct {
 	drag: Box_Drag,
 	ending_edit: dagda.Object_Id,
 	multi: Object_Selection,
+	entered: dagda.Object_Id, // the group a double-click entered (#85)
 	extra_ids: [(deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1]dagda.Object_Id,
 
 	decorations: [BOX_DECORATIONS+1]sdlhost.Decoration_Color,
@@ -93,6 +94,7 @@ box_snapshot :: proc(w: ^Window, id: dagda.Object_Id) -> (deck.Field_Snapshot, b
 		roles := deck.SHAPE_ROLES
 		return {slide=s.id, object={id=sh.id, role=roles[sh.kind]}, revision=sh.revision, rect=sh.rect}, true
 	}
+	if g, ok := group_snapshot(w, id); ok { return g, true }
 	return field_snapshot(w, id)
 }
 
@@ -261,6 +263,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	switch ev.phase {
 	case .Press:
 		if ev.target_id == w.slide_id {
+			w.box.entered = 0
 			select_frame(w, 0, true)
 			w.keyboard.canvas_active = true
 			m.marquee, m.start, m.end = true, ev.point, ev.point
@@ -276,6 +279,13 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		toggle_mod := ev.modifiers & BOX_SELECT_MODS != {}
 		if _, sh, _ := deck.find_shape(w.doc, target_id); sh != nil && edge == .Interior { edge = .Border }
+		// An object in a group selects the group, or in an entered group the
+		// child holding it; the press moves what it selects.
+		if picked := click_target(w, target_id); picked != target_id {
+			target_id, is_border, edge = picked, true, .Border
+		} else if window_is_group(w, target_id) && edge == .Interior {
+			edge = .Border
+		}
 		if edge == .Interior {
 			if is_title(w, target_id) {
 				w.keyboard.canvas_active = false
@@ -447,7 +457,9 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 			return edit_text_object(w, sh.id)
 		}
 	}
+	if key == .Escape && mods == {} && !repeat && w.box.selected != 0 && origin == .Local && group_escape(w) { return true }
 	if key == .Escape && mods == {} && !repeat && (w.box.selected != 0 || w.keyboard.canvas_active) && origin == .Local {
+		w.box.entered = 0
 		select_frame(w, 0)
 		w.keyboard.canvas_active = false
 		return true

@@ -46,7 +46,8 @@ Canvas_Storage :: struct {
 	images:        [BACKDROP_GRAPHIC_START + BACKDROP_GRAPHICS + RIBBON_IMAGES]sdlhost.Image_Source,
 	// Decoded ribbon icons, kept across frames.
 	ribbon_icons:  Ribbon_Icon_Store,
-	zones:         [5 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
+	// Shapes, text, text border strips, then selected groups (#85).
+	zones:         [6 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
 }
 
 Thumbnails :: struct {
