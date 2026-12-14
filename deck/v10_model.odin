@@ -54,6 +54,8 @@ FOOTER_FLAGS_ALL :: u8(0x1F)
 // Non-critical Ext_Block sub-tags for #55 object name and visibility.
 EXT_SUBTAG_OBJECT_NAME :: u8(0x01)
 EXT_SUBTAG_OBJECT_HIDDEN :: u8(0x02)
+// Non-critical Ext_Block sub-tag of a slide record for its groups (#85).
+EXT_SUBTAG_SLIDE_GROUPS :: u8(0x03)
 
 DEFAULT_TEXT_INSETS :: [4]i32{91_440, 45_720, 91_440, 45_720}
 DEFAULT_DATE_RECT :: Box_Rect{727_881, 6_350_000, 2_800_000, 350_000}
