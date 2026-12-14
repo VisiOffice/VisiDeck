@@ -161,6 +161,10 @@ Slide :: struct {
 	// as the second column of Two Content, follow and are always present.
 	placeholders:        [dynamic]Slide_Placeholder,
 	shapes:              [dynamic]Shape,
+	// The slide's groups and which group holds each grouped object (#85);
+	// see groups.odin. Empty on a slide with no groups.
+	groups:              [dynamic]Slide_Group,
+	group_links:         [dynamic]Group_Link,
 	id:                  Slide_Id,
 	notes:               Field,
 }
@@ -247,6 +251,7 @@ free_slide_contents :: proc(s: ^Slide, alloc: mem.Allocator) {
 	for sh in s.shapes { free_shape(sh, alloc) }
 	delete(s.shapes)
 	free_placeholders(s, alloc)
+	free_slide_groups(s)
 	free_header_footer(s.footer, alloc)
 	free_format(s.notes.format)
 	delete(s.notes.text, alloc)
@@ -1125,8 +1130,12 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	extras := Slide{}
 	extras.layers.allocator, extras.boxes.allocator = deck.allocator, deck.allocator
 	slide_ext: []u8
+	dup_groups: [dynamic]Slide_Group
+	dup_links: [dynamic]Group_Link
 	ok := false
 	defer if !ok {
+		delete(dup_groups)
+		delete(dup_links)
 		delete(slide_ext, deck.allocator)
 		free_text_boxes(&extras, deck.allocator)
 		free_header_footer(cloned_footer, deck.allocator)
@@ -1164,6 +1173,7 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 		}
 	}
 	slide_ext = clone_bytes(from.unknown_ext, deck.allocator) or_return
+	if !reserve_slide_groups(deck, from, &dup_groups, &dup_links) { return {}, .Alloc_Failed }
 	ok = true
 	// Nothing below can fail.
 	slide_id, title_id, body_id, note_id := fresh_ids(deck)
@@ -1223,6 +1233,13 @@ duplicate_slide :: proc(deck: ^Deck, source: Slide_Id, actor: Actor) -> (copy: T
 	for id in from.layers {
 		append(&slide.layers, remap_slide_id(from, slide, id))
 	}
+	if len(from.groups) > 0 {
+		old_ids, new_ids: [MAX_LAYERS]dagda.Object_Id
+		n := layer_count(from)
+		for i in 0 ..< n { old_ids[i] = layer_id(from, i); new_ids[i] = remap_slide_id(from, slide, old_ids[i]) }
+		copy_slide_groups(deck, from, &dup_groups, &dup_links, old_ids[:n], new_ids[:n], deck.revision)
+	}
+	slide.groups, slide.group_links = dup_groups, dup_links
 	at := 0
 	for id, i in deck.order[:deck.count] {
 		if id == source {

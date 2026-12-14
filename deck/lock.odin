@@ -33,6 +33,7 @@ slide_object_locked :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
 
 // object_locked reports whether an object is locked. Unknown objects are not.
 object_locked :: proc(d: ^Deck, id: dagda.Object_Id) -> bool {
+	if s, g := group_slide(d, id); g != nil { return group_any_locked(s, id) }
 	_, flag := lock_flag(d, id)
 	return flag != nil && flag^
 }
@@ -40,10 +41,14 @@ object_locked :: proc(d: ^Deck, id: dagda.Object_Id) -> bool {
 // set_locked locks or unlocks the given objects on one slide as a single
 // undo step. Objects already in the requested state are left out; when none
 // change, nothing is recorded. Every ID must be a layer of that slide.
-set_locked :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, locked: bool, actor: Actor) -> Commit_Result {
+set_locked :: proc(d: ^Deck, slide: Slide_Id, ids_in: []dagda.Object_Id, locked: bool, actor: Actor) -> Commit_Result {
 	s := slide_by_id(d, slide)
 	if s == nil { return {err = .Unknown_Slide} }
-	if len(ids) == 0 { return {err = .Unknown_Object} }
+	if len(ids_in) == 0 { return {err = .Unknown_Object} }
+	// Locking a group locks every object in it.
+	ids := ids_in
+	expanded: [MAX_LAYERS]dagda.Object_Id
+	if len(s.groups) > 0 { ids = expanded[:expand_groups(s, ids_in, expanded[:])] }
 	g := Object_Group{slide = slide}
 	g.items.allocator = d.allocator
 	for id in ids {
@@ -63,6 +68,7 @@ set_locked :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, locked: bo
 set_object_locked :: proc(d: ^Deck, target: dagda.Action_Target, locked: bool, actor: Actor) -> Commit_Result {
 	s, revision := object_revision(d, target.id)
 	if s == nil { return {err = .Unknown_Object} }
+	if group_by_id(s, target.id) != nil && !is_group(s, target.id) { return {err = .Unknown_Object} }
 	if revision != target.base_revision { return {revision = revision, err = .Stale_Revision} }
 	result := set_locked(d, s.id, []dagda.Object_Id{target.id}, locked, actor)
 	if result.err == .None && !result.changed { result.revision = revision }
