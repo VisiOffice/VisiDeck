@@ -85,3 +85,33 @@ pptx_slide_size_out_and_in :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.shapes[0].rect, src.shapes[0].rect)
 	testing.expect(t, deck.deck_fits(&back, deck.SLIDE_4_3_WIDTH_EMU, deck.SLIDE_4_3_HEIGHT_EMU))
 }
+
+// A size of the person's own (Design > Slide Size > Custom Size…), here
+// 16:10 at 10 × 6.25 in: the PDF page and the .pptx sldSz follow it, and
+// importing the .pptx keeps it.
+@(test)
+custom_slide_size_pdf_and_pptx :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Sixteen", "Ten"}), deck.Error.None)
+	defer deck.destroy(&d)
+	testing.expect(t, deck.set_slide_size(&d, 9_144_000, 5_715_000, PERSON).changed)
+	testing.expect_value(t, deck.slide_size_preset(&d), deck.Slide_Size_Preset.Custom)
+
+	pdf, err := exporter.export_pdf_bytes(&d)
+	testing.expect_value(t, err, exporter.Error.None)
+	defer delete(pdf)
+	testing.expect(t, strings.contains(string(pdf), "/MediaBox [0 0 720.00 450.00]"))
+
+	pptx, perr := exporter.export_pptx_bytes(&d)
+	testing.expect_value(t, perr, exporter.Error.None)
+	defer delete(pptx)
+	testing.expect(t, strings.contains(pptx_part(t, pptx, "ppt/presentation.xml"), `<p:sldSz cx="9144000" cy="5715000"/>`))
+
+	back: deck.Deck
+	defer deck.destroy(&back)
+	report: exporter.Import_Report
+	testing.expect(t, exporter.import_pptx_report(&back, pptx, &report))
+	testing.expect_value(t, report.notes[.Slide_Size].count, 0)
+	w, h := deck.slide_dimensions(&back)
+	testing.expect(t, w == 9_144_000 && h == 5_715_000)
+}

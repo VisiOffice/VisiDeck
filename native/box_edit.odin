@@ -405,6 +405,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 			return symbol_key(w, key, mods, origin)
 		}
 		if w.size_dialog.open && w.file.prompt == .None { return size_dialog_key(w, key, mods) }
+		if w.slide_size_dialog.open && w.file.prompt == .None { return slide_size_dialog_key(w, key, mods) }
 		if key != .Escape || mods != {} || w.choosing != .None { return false }
 		switch w.file.prompt {
 		case .Guard:    return file_guard_choice(w, .Cancel)

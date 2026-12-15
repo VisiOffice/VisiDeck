@@ -1184,9 +1184,49 @@ as one undo step on the deck's ordinary history; Undo puts every object,
 master and guide back exactly. Agents use `set_slide_size` (see the
 README).
 
+**Custom Size…** (`design.slide_size_custom`, the submenu's third item,
+also in the ribbon's Slide Size list) opens a small dialog
+(`slide_size.panel`) for any other size:
+
+- **Width** and **Height** (`slide_size.width`, `slide_size.height`) open
+  showing the deck's size, and the line under them says what it is
+  ("Current size: 33.867 × 19.05 cm (16:9)", `slide_size.note`). A plain
+  number is in the chosen unit; `in`, `"`, `cm`, `mm` and `pt` are
+  understood too.
+- **Units**: **Inches** or **Centimetres** (`slide_size.inches`,
+  `slide_size.cm`) shows both values in that unit without changing them.
+  The first time, the unit is the locale's (`LC_ALL`, `LC_MEASUREMENT`,
+  then `LANG`): inches for the US, Liberia and Myanmar or when no
+  territory is set, centimetres anywhere else. After that the window
+  keeps the last one chosen.
+- **Presets**: Widescreen (16:9, 13.333 × 7.5 in), Standard (4:3, 10 × 7.5
+  in), 16:10 (10 × 6.25 in), A4 Landscape (297 × 210 mm), Letter Landscape
+  (11 × 8.5 in) and Square (7.5 × 7.5 in) (`slide_size.preset_16_9`,
+  `_4_3`, `_16_10`, `_a4`, `_letter`, `_square`). One fills in both
+  fields; the preset the fields match, either way round, shows pressed.
+- **Orientation**: **Landscape** and **Portrait** (`slide_size.landscape`,
+  `slide_size.portrait`) swap width and height; the current one shows
+  pressed (neither for a square).
+- **OK** (`slide_size.ok`) applies the size with the same adaptation as
+  the two presets, as one undo step; the deck's own size changes
+  nothing. A value that is not a number, or a side outside 1 to 56
+  inches (2.54 to 142.24 cm, the file format's limits), is refused and
+  the note says why, in the dialog's unit. **Cancel** (`slide_size.cancel`)
+  or **Escape** closes it changing nothing.
+
+A value keeps its exact size until it is typed over, so a preset shown in
+centimetres (25.4 × 15.875 for 16:10) applies as that preset exactly. A
+deck of a custom size checks neither Widescreen nor Standard. The width
+field has focus when the dialog opens; Tab goes on to the height, the
+unit and orientation buttons, OK and Cancel, and every field and button
+has a name for screen readers (the fields say their unit: "Width
+(centimetres)"). The buttons show their state as toggles.
+
 The editor, the rail, the Slide Sorter, Slide Master view, Presenter View,
 the audience window, PDF pages, PNG images and exported files all take the
-deck's shape. A 4:3 slide is as tall as a 16:9 one (7.5 in) and narrower,
+deck's shape, whatever it is (a 16:10 deck exports 1920 × 1200 PNGs and
+720 × 450 pt PDF pages, and writes `<p:sldSz cx="9144000" cy="5715000"/>`
+with no type to a .pptx). A 4:3 slide is as tall as a 16:9 one (7.5 in) and narrower,
 so type keeps its size against the slide's height: 24 pt text is the same
 fraction of the slide's height on either.
 
