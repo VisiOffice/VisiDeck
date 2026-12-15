@@ -103,3 +103,41 @@ zoom_slide_base :: proc(w: ^Window) -> (width, height: f32) {
 	_, h := deck.slide_dimensions(w.doc)
 	return slide_points_wide(w.doc), f32(h) / 12700
 }
+
+// Design > Slide Size (#23): Widescreen (16:9) or Standard (4:3), each the
+// deck's own size and one undo step.
+ROLE_SLIDE_SIZE_MENU :: "design.slide_size"
+
+slide_size_command_preset :: proc(command: Command) -> deck.Slide_Size_Preset {
+	return command == .Slide_Size_Standard ? .Standard : .Wide
+}
+
+slide_size_command_available :: proc(w: ^Window, command: Command) -> bool {
+	return w.file.prompt == .None && w.choosing == .None && !w.presenting && !w.master_view.active
+}
+
+slide_size_command_text :: proc(command: Command) -> string {
+	#partial switch command {
+	case .Slide_Size_Menu: return "Slide Size"
+	case .Slide_Size_Standard: return "Standard (4:3)"
+	}
+	return "Widescreen (16:9)"
+}
+
+slide_size_command_run :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
+	preset := slide_size_command_preset(command)
+	if deck.slide_size_preset(w.doc) == preset { return false }
+	return deck.set_slide_size_preset(w.doc, preset, actor).changed
+}
+
+// slide_size_menu_sync checks the deck's size and gives Slide Size its
+// submenu.
+slide_size_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
+	current := deck.slide_size_preset(w.doc)
+	checks[0] = {id = command_id(w, .Slide_Size_Wide)^, checked = current == .Wide}
+	checks[1] = {id = command_id(w, .Slide_Size_Standard)^, checked = current == .Standard}
+	if objs := w.menus.objects; objs != nil {
+		items := w.menus.bar_items[:]
+		objs.submenus[SLIDE_SIZE_SUBMENU_INDEX] = {item_id = command_id(w, .Slide_Size_Menu)^, items = items[int(Command.Slide_Size_Wide):int(Command.Slide_Size_Standard) + 1]}
+	}
+}

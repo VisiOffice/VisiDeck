@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [MAX_LAYOUT_CHOICES]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 16 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 17 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,
@@ -593,7 +593,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
