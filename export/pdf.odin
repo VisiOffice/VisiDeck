@@ -997,11 +997,23 @@ emit_pdf_shapes :: proc(
 		switch sh.kind {
 		case .Picture:
 			if name, ok := find_pdf_image(pdf_images, sh.image); ok {
+				// The whole image at its place, clipped to the frame of a
+				// cropped picture and to the page.
+				full, visible := deck.picture_draw_rects(sh)
+				if visible.width <= 0 || visible.height <= 0 { continue }
 				strings.write_string(cb, "q ")
-				if deck.visible_picture_rect(sh.rect) != sh.rect {
+				if sh.crop != {} {
+					fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f re W n ",
+						f32(visible.x) / PDF_EMU_PER_PT, PAGE_HEIGHT - f32(i64(visible.y) + i64(visible.height)) / PDF_EMU_PER_PT,
+						f32(visible.width) / PDF_EMU_PER_PT, f32(visible.height) / PDF_EMU_PER_PT)
+				} else if visible != sh.rect {
 					fmt.sbprintf(cb, "0 0 %.2f %.2f re W n ", f32(PAGE_WIDTH), f32(PAGE_HEIGHT))
 				}
-				fmt.sbprintf(cb, "%.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", w, h, x, y, name)
+				fw := f32(full.width) / PDF_EMU_PER_PT
+				fh := f32(full.height) / PDF_EMU_PER_PT
+				fx := f32(full.x) / PDF_EMU_PER_PT
+				fy := PAGE_HEIGHT - f32(full.y) / PDF_EMU_PER_PT - fh
+				fmt.sbprintf(cb, "%.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", fw, fh, fx, fy, name)
 			}
 		case .Line:
 			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT
