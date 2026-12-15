@@ -54,7 +54,9 @@ Command :: enum {
 	Audience_Display,
 	Slide_Sorter,
 	Slide_Master,
+	Ruler, Snap_Menu,
 	Grid_Guides, Show_Grid, Show_Guides, Grid_Spacing, Add_Vertical_Guide, Add_Horizontal_Guide,
+	Snap_Objects, Snap_Slide, Snap_Guides, Snap_Grid,
 	Appearance_Menu, Appearance_System, Appearance_Light, Appearance_Dark,
 	Toolbar_Layout_Menu, Toolbar_Compact, Toolbar_Ribbon, Collapse_Ribbon,
 	Add_Slide,
@@ -100,6 +102,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
+	.Ruler = .View, .Snap_Menu = .View, .Snap_Objects = .View, .Snap_Slide = .View, .Snap_Guides = .View, .Snap_Grid = .View,
 	.Appearance_Menu = .View, .Appearance_System = .View, .Appearance_Light = .View, .Appearance_Dark = .View,
 	.Toolbar_Layout_Menu = .View, .Toolbar_Compact = .View, .Toolbar_Ribbon = .View, .Collapse_Ribbon = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
@@ -158,6 +161,7 @@ COMMAND_ROLES :: [Command]string {
 	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
 	.Add_Vertical_Guide = "view.add_vertical_guide", .Add_Horizontal_Guide = "view.add_horizontal_guide",
+	.Ruler = "view.ruler", .Snap_Menu = ROLE_SNAP_MENU, .Snap_Objects = "view.snap_objects", .Snap_Slide = "view.snap_slide", .Snap_Guides = "view.snap_guides", .Snap_Grid = "view.snap_grid",
 	.Appearance_Menu = ROLE_APPEARANCE_MENU, .Appearance_System = "view.appearance_system", .Appearance_Light = "view.appearance_light", .Appearance_Dark = "view.appearance_dark",
 	.Toolbar_Layout_Menu = ROLE_TOOLBAR_LAYOUT_MENU, .Toolbar_Compact = "view.toolbar_compact", .Toolbar_Ribbon = "view.toolbar_ribbon", .Collapse_Ribbon = ROLE_COLLAPSE_RIBBON,
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
@@ -327,7 +331,8 @@ PRESENTER_VIEW_CHECK :: len(deck.Theme) + 3
 AUDIENCE_CHECKS_START :: PRESENTER_VIEW_CHECK + 1
 HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
-VALIGN_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
+SNAP_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
+VALIGN_CHECKS_START :: SNAP_CHECKS_START + SNAP_CHECK_COUNT
 FORMAT_CHECKS_START :: VALIGN_CHECKS_START + 3 // Highlight, Numbering
 APPEARANCE_CHECKS_START :: FORMAT_CHECKS_START + 2
 TOOLBAR_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
@@ -369,6 +374,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Insert_Placeholder: return &w.master_view.placeholder_command
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return &w.guides.ids[GUIDE_ID_COMMANDS + int(command) - int(Command.Grid_Guides)]
+	case .Ruler, .Snap_Menu, .Snap_Objects, .Snap_Slide, .Snap_Guides, .Snap_Grid:
+		return snap_command_id(w, command)
 	case .Bold, .Italic, .Underline: return &w.format.ids[int(command)-int(Command.Bold)]
 	case .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[3+int(command)-int(Command.Align_Left)]
 	case .Bullets: return &w.format.ids[6]
@@ -506,6 +513,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Insert_Placeholder: return false // Slide Master view only
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return guides_command_available(w, command)
+	case .Ruler, .Snap_Menu, .Snap_Objects, .Snap_Slide, .Snap_Guides, .Snap_Grid:
+		return snap_command_available(w, command)
 	case .Smaller_Text, .Larger_Text:
 		return appearance_available(w, .Size)
 	case .Text_Valign, .Text_Top, .Text_Middle, .Text_Bottom:
@@ -658,6 +667,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Slide_Master: return w.master_view.active ? "Close Master View" : "Slide Master"
 	case .Insert_Placeholder: return "Placeholder"
 	case .Grid_Guides: return "Grid and Guides"
+	case .Ruler, .Snap_Menu, .Snap_Objects, .Snap_Slide, .Snap_Guides, .Snap_Grid: return snap_command_label(command)
 	case .Show_Grid: return "Show Grid"
 	case .Show_Guides: return "Show Guides"
 	case .Grid_Spacing: return "Grid Spacing"
@@ -861,6 +871,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Slide_Sorter: return sorter_toggle(w)
 	case .Grid_Guides, .Show_Grid, .Show_Guides, .Grid_Spacing, .Add_Vertical_Guide, .Add_Horizontal_Guide:
 		return guides_command_run(w, command, origin)
+	case .Ruler, .Snap_Menu, .Snap_Objects, .Snap_Slide, .Snap_Guides, .Snap_Grid:
+		return snap_command_run(w, command, origin)
 	case .Appearance_Menu, .Toolbar_Layout_Menu:
 		return false // The host opens the submenu.
 	case .Toolbar_Compact, .Toolbar_Ribbon:
@@ -1256,7 +1268,8 @@ menus_sync :: proc(w: ^Window) {
 	layout_menu_sync(w, w.menus.checks[AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS:HIDE_CHECK])
 	w.menus.checks[HIDE_CHECK] = {id=w.slide_layout.hide_id, checked=slide_is_hidden(w, w.selected)}
 	w.menus.checks[HIDE_CHECK + 1] = {} // set by slide_menu_sync when the slide context menu is live
-	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:VALIGN_CHECKS_START])
+	guides_menu_checks(w, w.menus.checks[GUIDE_CHECKS_START:SNAP_CHECKS_START])
+	snap_menu_checks(w, w.menus.checks[SNAP_CHECKS_START:VALIGN_CHECKS_START])
 	for command, i in ([3]Command{.Text_Top, .Text_Middle, .Text_Bottom}) {
 		w.menus.checks[VALIGN_CHECKS_START + i] = {id = command_id(w, command)^, checked = shape_text_valign_state(w, command) == .On}
 	}
@@ -1346,6 +1359,7 @@ menus_sync :: proc(w: ^Window) {
 	}
 	object_menu_sync(w)
 	guides_menu_sync(w)
+	snap_menu_sync(w)
 	select_menu_sync(w)
 	file_sync(w)
 	master_view_menu_sync(w)

@@ -514,6 +514,8 @@ anything to undo.
 | View | Audience Display ▸ Automatic, or a display | `view.audience_display.*` | always |
 | View | Slide Master / Close Master View | `view.slide_master` | editing, not in a dialog |
 | Insert | Placeholder ▸ Title, Content, Text, Picture, Date, Footer, Slide Number | `insert.placeholder_*` | in Slide Master view; a master holds one of each kind |
+| View | Ruler | `view.ruler` | in Normal View (the person's, not a driver's) |
+| View | Snap While Dragging ▸ To Objects / To Slide Edges and Centre / To Guides / To Grid | `view.snap_objects` / `view.snap_slide` / `view.snap_guides` / `view.snap_grid` | in Normal View (the person's, not a driver's) |
 | View | Grid and Guides ▸ Show Grid | `view.show_grid` | in Normal View |
 | View | Grid and Guides ▸ Show Guides | `view.show_guides` | in Normal View |
 | View | Grid and Guides ▸ Grid Spacing ▸ | `view.grid_spacing.*` | in Normal View |
@@ -1112,6 +1114,57 @@ command palette and the shortcut sheet.
   default), `move_guide` (`<index> <position>`), `remove_guide` (`<index>`)
   and `set_grid_spacing` (`<spacing>` in EMU, `0` for the default) against the
   slide's revision. Each is one undo step recorded with the driver's origin.
+
+### Snapping, smart guides and the ruler
+
+While an object, a group or a multiple selection is dragged or resized on
+the slide, it snaps into place and shows how it sits (#87, #91).
+
+- **What it snaps to.** **View > Snap While Dragging ▸** switches each
+  target on or off: **To Objects** (other objects' and groups' edges and
+  centres, and equal spacing), **To Slide Edges and Centre**, **To Guides**
+  (while guides are shown) and **To Grid** (whether or not the grid is
+  shown). All but the grid start on. On the ribbon's View tab, **Snap**
+  (in Guides) lists the same targets and **Ruler** is in Show.
+- **The rules.** Moving, the left edge, centre and right edge are tried
+  against vertical targets and the top, middle and bottom against
+  horizontal ones; resizing tries only the edges being dragged and never
+  makes the object smaller than its handles need. A line snaps when it
+  comes within 6 screen pixels of a target, at any zoom. On each axis the
+  nearest target wins; on a tie a guide beats an object, an object beats
+  the slide and the slide beats equal spacing. The grid is a fallback: when
+  nothing else is within reach, the nearer dragged edge always lands on a
+  grid line.
+- **Smart guides.** Magenta lines show every edge or centre the object
+  lines up with exactly, across the objects involved or, for the slide and
+  guides, the whole slide.
+- **Distances.** Readouts give the distance in points (whole points, or to
+  a tenth) to the nearest object on each side that overlaps it across, or
+  to the slide's edge. They follow the window's theme and keep their size
+  at every zoom.
+- **Equal spacing.** Moving among objects in the same group (or on the
+  slide itself), the object snaps to a gap already between two of them, or
+  to the middle between its two neighbours, and every equal gap is marked.
+- **Free dragging.** Hold **Alt** while dragging to place an object without
+  snapping; the distances still show. Arrow-key nudges never snap.
+- **Groups.** A selected group snaps as one box, and the objects inside a
+  group being moved are never targets.
+
+**View > Ruler** shows a ruler along the top and left of the slide area, in
+inches, or in centimetres when the grid spacing is metric, counted from the
+slide's top-left corner. It follows zoom and scrolling and shades the
+extent of the selection, live while it is dragged. Drag from the top ruler
+onto the slide to make a horizontal guide, or from the left ruler for a
+vertical one; the readout gives its position, the release adds it in one
+undo step, and Escape or a release off the slide adds none.
+
+The snap targets and the ruler are the person's view, kept in
+`$XDG_CONFIG_HOME/visideck/view.txt` (normally `~/.config/visideck/view.txt`),
+never in the deck; they never mark the file changed or enter undo, and a
+driver cannot change them. A headless run keeps them for the session unless
+`VISIDECK_VIEW_SETTINGS` names a file. None of it appears in Present,
+thumbnails or exports. The snapping maths is `deck/snap.odin`, tested
+headless in `tests/deck/snap_test.odin`.
 
 ### Appearance and the desktop theme
 

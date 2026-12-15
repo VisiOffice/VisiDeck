@@ -135,8 +135,8 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 
 @(rodata) RIBBON_VIEW := [?]Ribbon_Group {
 	{"Views", "ribbon.group.views", .Columns, {{.Slide_Sorter, .Large, 0}, {.Toggle_Notes, .Small, 0}, {.Slide_Master, .Small, 0}}},
-	{"Show", "ribbon.group.show", .Columns, {{.Show_Grid, .Small, 0}, {.Show_Guides, .Small, 0}, {.Toggle_Selection_Pane, .Small, 0}}},
-	{"Guides", "ribbon.group.guides", .Columns, {{.Add_Vertical_Guide, .Small, 0}, {.Add_Horizontal_Guide, .Small, 0}, {.Grid_Spacing, .Small, 0}}},
+	{"Show", "ribbon.group.show", .Columns, {{.Show_Grid, .Small, 0}, {.Show_Guides, .Small, 0}, {.Toggle_Selection_Pane, .Small, 0}, {.Ruler, .Small, 0}}},
+	{"Guides", "ribbon.group.guides", .Columns, {{.Add_Vertical_Guide, .Small, 0}, {.Add_Horizontal_Guide, .Small, 0}, {.Grid_Spacing, .Small, 0}, {.Snap_Menu, .Small, 0}}},
 	{"Zoom", "ribbon.group.zoom", .Columns, {{.Zoom_In, .Small, 0}, {.Zoom_Out, .Small, 0}, {.Zoom_Fit, .Small, 0}}},
 }
 
@@ -254,6 +254,7 @@ ribbon_label :: proc(w: ^Window, command: Command) -> string {
 	case .Add_Vertical_Guide:    return "Vertical Guide"
 	case .Add_Horizontal_Guide:  return "Horizontal Guide"
 	case .Grid_Spacing:          return "Grid Spacing"
+	case .Snap_Menu:             return "Snap"
 	case .Header_Footer:         return "Header & Footer"
 	case .Date_Time:             return "Date & Time"
 	case .Format_Background:     return "Background"
@@ -293,7 +294,7 @@ ribbon_submenu_items :: proc(w: ^Window, command: Command) -> []sdlhost.Menu_Ite
 
 ribbon_is_submenu :: proc(command: Command) -> bool {
 	#partial switch command {
-	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case: return true
+	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu: return true
 	}
 	return false
 }

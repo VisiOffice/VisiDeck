@@ -221,7 +221,7 @@ test_a_collapsed_group_lists_its_commands :: proc(t: ^testing.T) {
 	frame, ok := ribbon_test_frame(t, w, width)
 	if !ok { return }
 	defer dagda.frame_destroy(&frame)
-	testing.expect_value(t, w.ribbon_body.popover_count, 3)
+	testing.expect_value(t, w.ribbon_body.popover_count, 4)
 	_, listed := ribbon_test_find(frame, w.ribbon_body.ids.options[0])
 	testing.expect(t, listed)
 	testing.expect_value(t, w.ribbon_body.popover_items[0].info.id, command_id(w, .Show_Grid)^)
