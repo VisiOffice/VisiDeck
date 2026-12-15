@@ -10,7 +10,8 @@ so one crash cannot hide the rest. Each import must:
 - finish within TIME_LIMIT seconds and stay under RSS_LIMIT bytes,
 - exit cleanly: no crash, no assert, no leak or bad free (the driver
   tracks every allocation), and a deck that imported must save and load,
-- and say what expectations.txt says it must, where it says anything.
+- and say what expectations.txt says it must, where it says anything
+  (make_fixtures.py's EXPECT lists the forms).
 
 --sanitize builds the driver with -sanitize:address, when the compiler
 and platform support it, and allows ASan's slower runs and larger RSS.
@@ -93,6 +94,11 @@ def check_expectation(expect: str, fields: dict[str, str]) -> str:
         if not ok:
             return f"expected to import with notes {value}"
         return f"missing notes {','.join(sorted(missing))}" if missing else ""
+    if kind == "exact":
+        want = set(filter(None, value.split(",")))
+        if not ok:
+            return f"expected to import with notes {value or '(none)'}"
+        return "" if notes == want else f"expected exactly notes {value or '(none)'}, got {','.join(sorted(notes)) or '(none)'}"
     if kind == "limit":
         if ok:
             return f"expected to be refused at limit {value}"

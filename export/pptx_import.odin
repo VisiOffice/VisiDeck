@@ -456,19 +456,22 @@ pptx_anchor :: proc(doc: ^xml.Document, tx: xml.Element_ID) -> deck.Text_V_Align
 	return .Inherit
 }
 
-// Resolve the transform on this shape only. Its rectangle is already in EMU.
-import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (r: deck.Box_Rect, ok: bool) {
+// Resolve a shape's transform through xf, the transform of the groups
+// holding it (identity on the slide itself). Its rectangle is in EMU.
+import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY) -> (r: deck.Box_Rect, ok: bool) {
 	pr := xml_child(doc, id,"spPr") or_return
 	x := xml_child(doc, pr,"xfrm") or_return
 	off := xml_child(doc, x,"off") or_return
 	ext := xml_child(doc, x,"ext") or_return
+	v: [4]i64
 	for name, i in ([4]string{"x","y","cx","cy"}) {
 		token := xml_attr(doc, i<2 ? off : ext, name)
 		read: int
-		v, valid := strconv.parse_int(token, 10, &read)
-		if !valid || read != len(token) || i64(i32(v)) != i64(v) { return {}, false }
-		switch i { case 0:r.x = i32(v); case 1:r.y = i32(v); case 2:r.width = i32(v); case 3:r.height = i32(v) }
+		n, valid := strconv.parse_int(token, 10, &read)
+		if !valid || read != len(token) || i64(i32(n)) != i64(n) { return {}, false }
+		v[i] = i64(n)
 	}
+	r = xform_box(xf, v[0], v[1], v[2], v[3]) or_return
 	return r, deck.valid_rect(r)
 }
 
@@ -614,7 +617,7 @@ pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) 
 	return false
 }
 
-import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil) -> bool {
+import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil,xf:=XFORM_IDENTITY) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
@@ -636,6 +639,10 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 			if xml_attr(doc,xf,"flipH")=="1" { sh.line_ends~=5 }
 			if xml_attr(doc,xf,"flipV")=="1" { sh.line_ends~=10 }
 		}
+		// In a flipped group a line runs the other way.
+		flip_h,flip_v:=xform_flips(xf)
+		if flip_h { sh.line_ends~=5 }
+		if flip_v { sh.line_ends~=10 }
 		if r.width==0 { sh.rect.width=1;sh.line_ends &~= 5 }
 		if r.height==0 { sh.rect.height=1;sh.line_ends &~= 10 }
 	case: return true
@@ -679,53 +686,40 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 	title_locked, body_locked := false, false
 	seen_title, seen_body := false, false
 	// The tree's objects in back-to-front order, group shapes' members
-	// included (#85). A group whose transform moves or scales its members
-	// is left out, as before groups.
-	Tree_Item :: struct {id: xml.Element_ID, group: int}
+	// included (#85), each with the transform of the groups holding it.
+	Tree_Item :: struct {id: xml.Element_ID, group: int, xf: Xform}
 	Tree_Group :: struct {id: xml.Element_ID, parent: int, depth: int}
 	items: [dynamic]Tree_Item
 	groups: [dynamic]Tree_Group
 	Tree_Member :: struct {object: dagda.Object_Id, group: int}
 	members: [dynamic]Tree_Member // each object read inside a group shape
 	defer { delete(items); delete(groups); delete(members) }
-	identity_group :: proc(doc: ^xml.Document, id: xml.Element_ID) -> bool {
-		pr, has := xml_child(doc, id, "grpSpPr")
-		if !has { return true }
-		x, has_x := xml_child(doc, pr, "xfrm")
-		if !has_x { return true }
-		if v := xml_attr(doc, x, "rot"); v != "" && v != "0" { return false }
-		pairs := [4][3]string{{"off", "chOff", "x"}, {"off", "chOff", "y"}, {"ext", "chExt", "cx"}, {"ext", "chExt", "cy"}}
-		for pair in pairs {
-			a, has_a := xml_child(doc, x, pair[0])
-			b, has_b := xml_child(doc, x, pair[1])
-			if !has_a || !has_b { return !has_b }
-			if xml_attr(doc, a, pair[2]) != xml_attr(doc, b, pair[2]) { return false }
-		}
-		return true
-	}
-	walk :: proc(pkg: ^Pptx_Package, doc: ^xml.Document, tree: xml.Element_ID, group, depth: int, items: ^[dynamic]Tree_Item, groups: ^[dynamic]Tree_Group, report: ^Import_Report, place: string) -> bool {
+	walk :: proc(pkg: ^Pptx_Package, doc: ^xml.Document, tree: xml.Element_ID, group, depth: int, xf: Xform, items: ^[dynamic]Tree_Item, groups: ^[dynamic]Tree_Group, report: ^Import_Report, place: string) -> bool {
 		for child in doc.elements[tree].value {
 			id, ok := child.(xml.Element_ID)
 			if !ok { continue }
 			if xml_name(doc.elements[id].ident) != "grpSp" {
-				if _, e := append(items, Tree_Item{id, group}); e != nil { return false }
+				if _, e := append(items, Tree_Item{id, group, xf}); e != nil { return false }
 				continue
 			}
 			if depth >= pkg.limits.group_depth { import_report_add(report, .Group_Depth, place); continue }
-			if !identity_group(doc, id) { import_report_add(report, .Group_Left_Out, place); continue }
+			// A group's transform scales and moves its members; a rotated
+			// group's members are read upright.
+			inner, rotated := group_xform(doc, id, xf)
+			if rotated { import_report_add(report, .Rotation, place) }
 			if _, e := append(groups, Tree_Group{id, group, depth}); e != nil { return false }
-			if !walk(pkg, doc, id, len(groups) - 1, depth + 1, items, groups, report, place) { return false }
+			if !walk(pkg, doc, id, len(groups) - 1, depth + 1, inner, items, groups, report, place) { return false }
 		}
 		return true
 	}
 	for el, el_index in doc.elements {
 		if xml_name(el.ident) != "spTree" { continue }
-		if !walk(pkg, doc, xml.Element_ID(el_index), -1, 0, &items, &groups, report, place) { return false }
+		if !walk(pkg, doc, xml.Element_ID(el_index), -1, 0, XFORM_IDENTITY, &items, &groups, report, place) { return false }
 		for item in items {
 			id := item.id
 			made: dagda.Object_Id
 			defer if made != 0 && item.group >= 0 { append(&members, Tree_Member{made, item.group}) }
-			rect, placed := import_rect(doc, id)
+			rect, placed := import_rect(doc, id, item.xf)
 			kind := xml_name(doc.elements[id].ident)
 			// This path takes text, simple shapes and pictures; the
 			// rest is noted.
@@ -777,7 +771,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 			tx, has_text := xml_child(doc, id,"txBody")
 			locked := pptx_locked(doc, nonvisual, "spLocks")
 			if !has_text {
-				if !import_graphic(doc,id,rect,d,s,report,place,locked,&made) { return false }
+				if !import_graphic(doc,id,rect,d,s,report,place,locked,&made,item.xf) { return false }
 				continue
 			}
 			flag := xml_attr(doc, nonvisual,"txBox")
@@ -839,7 +833,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
 					apply_cnvpr(doc, id, s, f.info.id)
 					made = f.info.id
-				} else if !import_graphic(doc, id, rect, d, s, report, place, locked, &made) {
+				} else if !import_graphic(doc, id, rect, d, s, report, place, locked, &made, item.xf) {
 					// Some producers attach an empty text body to a graphic.
 					return false
 				}

@@ -32,6 +32,9 @@ test_every_command_icon_has_small_assets :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, command_icons[.Office_Light], Icon.None)
 	testing.expect_value(t, command_icons[.Save], Icon.None)
+	// Group and Ungroup (#85) have their own glyphs.
+	testing.expect_value(t, command_icons[.Group], Icon.Group)
+	testing.expect_value(t, command_icons[.Ungroup], Icon.Ungroup)
 }
 
 @(test)

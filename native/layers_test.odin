@@ -85,12 +85,12 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	want_text_roles := [?]string{
 		"object.cut", "object.copy", "object.paste", "object.edit_text",
 		"object.bring_to_front_menu", "object.send_to_back_menu",
-		"object.align_menu", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
+		"object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
 	}
 	want_text_labels := [?]string{
 		"Cut", "Copy", "Paste", "Edit Text",
 		"Bring to Front", "Send to Back",
-		"Align", "Fill", "Outline", "Lock", "Delete",
+		"Align", "Group", "Ungroup", "Fill", "Outline", "Lock", "Delete",
 	}
 	testing.expect_value(t, len(box_menu.items), len(want_text_roles))
 	for want_role, i in want_text_roles {
@@ -105,10 +105,12 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	testing.expect(t, !box_menu.items[4].enabled) // Bring to Front ▸ (already top)
 	testing.expect(t, box_menu.items[5].enabled)  // Send to Back ▸
 	testing.expect(t, box_menu.items[6].enabled)  // Align ▸
-	testing.expect(t, !box_menu.items[7].enabled) // Fill ▸ (text box has no fill)
-	testing.expect(t, !box_menu.items[8].enabled) // Outline ▸ (text box has no outline)
-	testing.expect(t, box_menu.items[9].enabled)  // Lock
-	testing.expect(t, box_menu.items[10].enabled) // Delete
+	testing.expect(t, !box_menu.items[7].enabled) // Group (one object selected)
+	testing.expect(t, !box_menu.items[8].enabled) // Ungroup (not a group)
+	testing.expect(t, !box_menu.items[9].enabled) // Fill ▸ (text box has no fill)
+	testing.expect(t, !box_menu.items[10].enabled) // Outline ▸ (text box has no outline)
+	testing.expect(t, box_menu.items[11].enabled)  // Lock
+	testing.expect(t, box_menu.items[12].enabled) // Delete
 
 	// Submenus bound for Bring to Front, Send to Back, Align, Fill, Outline.
 	front_sub, has_front := find_submenu_items(w, box_menu.items[4].info.id)
@@ -129,12 +131,12 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	testing.expect_value(t, align_sub[1].text, "Middle on Slide")
 	testing.expect(t, align_sub[0].enabled && align_sub[1].enabled)
 
-	fill_sub, has_fill := find_submenu_items(w, box_menu.items[7].info.id)
+	fill_sub, has_fill := find_submenu_items(w, box_menu.items[9].info.id)
 	testing.expect(t, has_fill && len(fill_sub) == OBJECT_COLOR_CHOICES)
 	testing.expect_value(t, fill_sub[OBJECT_COLOR_CHOICES - 1].text, "No Fill")
 	testing.expect(t, !fill_sub[0].enabled)
 
-	outline_sub, has_outline := find_submenu_items(w, box_menu.items[8].info.id)
+	outline_sub, has_outline := find_submenu_items(w, box_menu.items[10].info.id)
 	testing.expect(t, has_outline && len(outline_sub) == OBJECT_COLOR_CHOICES)
 	testing.expect_value(t, outline_sub[OBJECT_COLOR_CHOICES - 1].text, "No Outline")
 	testing.expect(t, !outline_sub[0].enabled)
@@ -148,16 +150,16 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 		testing.expect(t, ph_menu.items[1].enabled)  // Copy enabled
 		testing.expect(t, !ph_menu.items[2].enabled) // Paste disabled (empty)
 		testing.expect(t, ph_menu.items[3].enabled)  // Edit Text enabled
-		testing.expect(t, !ph_menu.items[7].enabled) // Fill disabled
-		testing.expect(t, !ph_menu.items[8].enabled) // Outline disabled
-		testing.expect(t, ph_menu.items[9].enabled)   // Lock enabled
-		testing.expect(t, !ph_menu.items[10].enabled) // Delete disabled on placeholder
+		testing.expect(t, !ph_menu.items[9].enabled) // Fill disabled
+		testing.expect(t, !ph_menu.items[10].enabled) // Outline disabled
+		testing.expect(t, ph_menu.items[11].enabled)   // Lock enabled
+		testing.expect(t, !ph_menu.items[12].enabled) // Delete disabled on placeholder
 	}
 
-	// 3. Rectangles take text (Edit Text, 11 items with Lock); lines do not (10 items).
+	// 3. Rectangles take text (Edit Text, 13 items with Lock, Group and Ungroup); lines do not (12 items).
 	// Fill & Outline follow shape rules.
 	rect_menu, has_rect := find_object_menu(w, rect_id)
-	testing.expect(t, has_rect && len(rect_menu.items) == 11)
+	testing.expect(t, has_rect && len(rect_menu.items) == 13)
 	rect_edit, has_rect_edit := find_menu_item(rect_menu.items, "object.edit_text")
 	testing.expect(t, has_rect_edit && rect_edit.enabled)
 	rect_fill, _ := find_menu_item(rect_menu.items, "object.fill_menu")
@@ -165,7 +167,7 @@ test_object_context_menu_layout_submenus_and_disabled_states :: proc(t: ^testing
 	testing.expect(t, rect_fill.enabled && rect_outline.enabled)
 
 	line_menu, has_line := find_object_menu(w, line_id)
-	testing.expect(t, has_line && len(line_menu.items) == 10)
+	testing.expect(t, has_line && len(line_menu.items) == 12)
 	line_fill, _ := find_menu_item(line_menu.items, "object.fill_menu")
 	line_outline, _ := find_menu_item(line_menu.items, "object.outline_menu")
 	testing.expect(t, !line_fill.enabled && line_outline.enabled)
@@ -431,13 +433,13 @@ test_object_context_menu_shortcut_controls_and_picture_preserved :: proc(t: ^tes
 		"object.cut", "object.copy", "object.paste",
 		"object.change_picture", "object.save_as_picture",
 		"object.bring_to_front_menu", "object.send_to_back_menu",
-		"object.align_menu", "object.fill_slide", "object.lock", "object.delete",
+		"object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
 	}
 	want_pic_labels := [?]string{
 		"Cut", "Copy", "Paste",
 		"Change Picture…", "Save as Picture…",
 		"Bring to Front", "Send to Back",
-		"Align", "Fill Slide", "Lock", "Delete",
+		"Align", "Group", "Ungroup", "Fill Slide", "Lock", "Delete",
 	}
 	testing.expect_value(t, len(pm.items), len(want_pic_roles))
 	for want_role, i in want_pic_roles {
@@ -450,9 +452,9 @@ test_object_context_menu_shortcut_controls_and_picture_preserved :: proc(t: ^tes
 	testing.expect_value(t, control_action(w, pm.items[2].info.id), "edit.paste")
 	testing.expect_value(t, control_action(w, pm.items[3].info.id), "picture.change")
 	testing.expect_value(t, control_action(w, pm.items[4].info.id), "picture.save_as")
-	testing.expect_value(t, control_action(w, pm.items[8].info.id), "picture.fill_slide")
-	testing.expect_value(t, control_action(w, pm.items[9].info.id), "arrange.lock")
-	testing.expect_value(t, control_action(w, pm.items[10].info.id), "selection.delete")
+	testing.expect_value(t, control_action(w, pm.items[10].info.id), "picture.fill_slide")
+	testing.expect_value(t, control_action(w, pm.items[11].info.id), "arrange.lock")
+	testing.expect_value(t, control_action(w, pm.items[12].info.id), "selection.delete")
 	// Submenus bound for Bring to Front, Send to Back, and Align (and no Fill/Outline).
 	p_front, has_pf := find_submenu_items(w, pm.items[5].info.id)
 	testing.expect(t, has_pf && len(p_front) == 2)
@@ -510,8 +512,8 @@ test_picture_context_menu_change_save_clipboard_submenus_and_undo :: proc(t: ^te
 	testing.expect(t, !pm.items[5].enabled) // Bring to Front ▸ (top layer)
 	testing.expect(t, pm.items[6].enabled)  // Send to Back ▸
 	testing.expect(t, pm.items[7].enabled)  // Align ▸
-	testing.expect(t, pm.items[8].enabled)  // Fill Slide
-	testing.expect(t, pm.items[9].enabled)  // Delete
+	testing.expect(t, pm.items[10].enabled)  // Fill Slide
+	testing.expect(t, pm.items[11].enabled)  // Lock
 
 	// Attach a chooser stub so Change Picture and Save as Picture become enabled.
 	window_set_chooser(w, proc(_: ^Window, _: string) -> bool { return true })
@@ -691,7 +693,7 @@ test_picture_context_menu_change_save_clipboard_submenus_and_undo :: proc(t: ^te
 	window_canvas(w)
 	pm, _ = find_object_menu(w, pic_id)
 	hist_before = deck.history_len(&f.doc)
-	changed, handled = menu_context_action(w, pm.items[10].info.id, .Driver) // Delete
+	changed, handled = menu_context_action(w, pm.items[12].info.id, .Driver) // Delete
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	testing.expect(t, deck.layer_index(s, pic_id) < 0)
