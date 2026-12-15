@@ -8,7 +8,8 @@ import deck "../deck"
 
 // Groups (#85). A slide advertises group_objects; each live group
 // advertises set_rect, set_object_name, set_object_hidden, ungroup,
-// bring_forward, send_backward and delete_group. object_tree and
+// bring_forward, send_backward and delete_group, and the stack edits
+// (stack.odin). object_tree and
 // find_object read a slide's tree for an agent.
 EDIT_GROUP_OBJECTS :: "group_objects"
 EDIT_UNGROUP :: "ungroup"
@@ -16,6 +17,7 @@ EDIT_DELETE_GROUP :: "delete_group"
 GROUP_EDITS :: [?]Shape_Edit{
 	{EDIT_SET_RECT, .Rect}, {EDIT_SET_OBJECT_NAME, .Text}, {EDIT_SET_OBJECT_HIDDEN, .Text},
 	{EDIT_UNGROUP, .None}, {"bring_forward", .None}, {"send_backward", .None}, {EDIT_DELETE_GROUP, .None},
+	{EDIT_SET_STACK, .Text}, {EDIT_SET_STACK_CHILD, .Text}, {EDIT_STACK_MOVE, .Text}, {EDIT_ADD_TO_GROUP, .Text},
 }
 
 is_group_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit: string) -> bool {
@@ -66,6 +68,7 @@ group_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 		_, res := deck.group_objects(d, s.id, ids[:n], actor, name, apply)
 		return res
 	}
+	if is_stack_edit(edit) { return stack_edit(d, target, edit, arg, actor, apply) }
 	s, g := deck.group_slide(d, target.id)
 	if s == nil || !deck.is_group(s, target.id) { return {err = .Unknown_Object} }
 	if g.revision != target.base_revision { return {err = .Stale_Revision, revision = g.revision} }
