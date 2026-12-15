@@ -181,8 +181,10 @@ ruler_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	if r, ok := ruler_extent(w); ok {
 		band := t.accent
 		band.a = 90
-		p := ruler_to_window(m, {sheet.x + f32(f64(r.x) * f64(sheet.width) / deck.SLIDE_WIDTH_EMU), sheet.y + f32(f64(r.y) * f64(sheet.height) / deck.SLIDE_HEIGHT_EMU)})
-		q := ruler_to_window(m, {sheet.x + f32(f64(i64(r.x) + i64(r.width)) * f64(sheet.width) / deck.SLIDE_WIDTH_EMU), sheet.y + f32(f64(i64(r.y) + i64(r.height)) * f64(sheet.height) / deck.SLIDE_HEIGHT_EMU)})
+		sw, sh_h := f64(w.doc.slide_width), f64(w.doc.slide_height)
+		if sw <= 0 || sh_h <= 0 { sw, sh_h = deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU }
+		p := ruler_to_window(m, {sheet.x + f32(f64(r.x) * f64(sheet.width) / sw), sheet.y + f32(f64(r.y) * f64(sheet.height) / sh_h)})
+		q := ruler_to_window(m, {sheet.x + f32(f64(i64(r.x) + i64(r.width)) * f64(sheet.width) / sw), sheet.y + f32(f64(i64(r.y) + i64(r.height)) * f64(sheet.height) / sh_h)})
 		ex0, ex1 := clip(p.x, q.x, top.x + RULER_PX, top.x + top.width)
 		ey0, ey1 := clip(p.y, q.y, left.y + RULER_PX, left.y + left.height)
 		if ex1 > ex0 { add(w, out, &n, ids[RULER_ID_EXTENT], ROLE_RULER_EXTENT, .Rectangle, {ex0, top.y + 2, ex1 - ex0, RULER_PX - 4}, band) }

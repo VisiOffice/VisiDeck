@@ -282,7 +282,7 @@ report_lines :: proc(t: ^testing.T) {
 }
 
 // Past each limit the first ones are kept and the rest noted; what the
-// model cannot draw is noted where it was; a 4:3 file is stretched to 16:9.
+// model cannot draw is noted where it was; a 4:3 file keeps its size (#23).
 @(test)
 limits_and_fallbacks :: proc(t: ^testing.T) {
 	d: deck.Deck
@@ -295,12 +295,11 @@ limits_and_fallbacks :: proc(t: ^testing.T) {
 	testing.expect_value(t, report.notes[.Too_Many_Layouts].count, 2)
 	testing.expect_value(t, len(d.masters[0].art), deck.MAX_ART_OBJECTS)
 	testing.expect_value(t, report.notes[.Too_Many_Art].count, 6)
-	// 4:3 stretched: the master title's 457200 EMU left edge scales by 4/3.
-	testing.expect_value(t, report.notes[.Slide_Size].count, 1)
-	testing.expect_value(t, report.slide_cx, 9_144_000)
-	testing.expect_value(t, d.masters[0].placeholders[0].rect.x, 609_600)
-	buf: [128]u8
-	testing.expect_value(t, exporter.import_report_line(&report, .Slide_Size, buf[:]), "Slides of 10.00 × 7.50 in stretched to 16:9")
+	// 4:3 kept: the master title keeps its 457200 EMU left edge.
+	testing.expect_value(t, report.notes[.Slide_Size].count, 0)
+	testing.expect_value(t, d.slide_width, deck.SLIDE_4_3_WIDTH_EMU)
+	testing.expect_value(t, d.slide_height, deck.SLIDE_4_3_HEIGHT_EMU)
+	testing.expect_value(t, d.masters[0].placeholders[0].rect.x, 457_200)
 	for kind in ([?]exporter.Import_Note_Kind{.Vertical_Text, .Rotation, .Table, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
 		testing.expectf(t, report.notes[kind].count == 1, "%v noted once, got %d", kind, report.notes[kind].count)
 		testing.expect_value(t, string(report.notes[kind].place[:report.notes[kind].place_len]), kind == .Too_Many_Masters ? "" : "on slide 1")

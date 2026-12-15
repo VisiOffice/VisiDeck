@@ -458,7 +458,7 @@ pptx_anchor :: proc(doc: ^xml.Document, tx: xml.Element_ID) -> deck.Text_V_Align
 
 // Resolve a shape's transform through xf, the transform of the groups
 // holding it (identity on the slide itself). Its rectangle is in EMU.
-import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY) -> (r: deck.Box_Rect, ok: bool) {
+import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY, d: ^deck.Deck = nil) -> (r: deck.Box_Rect, ok: bool) {
 	pr := xml_child(doc, id,"spPr") or_return
 	x := xml_child(doc, pr,"xfrm") or_return
 	off := xml_child(doc, x,"off") or_return
@@ -472,7 +472,7 @@ import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY
 		v[i] = i64(n)
 	}
 	r = xform_box(xf, v[0], v[1], v[2], v[3]) or_return
-	return r, deck.valid_rect(r)
+	return r, deck.valid_rect_for_deck(d, r)
 }
 
 shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
@@ -647,7 +647,7 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 		if r.height==0 { sh.rect.height=1;sh.line_ends &~= 10 }
 	case: return true
 	}
-	if !deck.valid_rect(sh.rect) { return true }
+	if !deck.valid_rect_for_deck(d, sh.rect) { return true }
 	if ln,ok:=xml_child(doc,props,"ln");ok {
 		outline_c := shape_paint(doc,ln)
 		sh.outline = deck.color_from_rgba(outline_c)
@@ -719,7 +719,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 			id := item.id
 			made: dagda.Object_Id
 			defer if made != 0 && item.group >= 0 { append(&members, Tree_Member{made, item.group}) }
-			rect, placed := import_rect(doc, id, item.xf)
+			rect, placed := import_rect(doc, id, item.xf, d)
 			kind := xml_name(doc.elements[id].ident)
 			// This path takes text, simple shapes and pictures; the
 			// rest is noted.
@@ -743,7 +743,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 				shape := deck.Shape{kind=.Picture, rect=rect}
 				if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
 					sides, readable := read_src_rect(doc, crop)
-					shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable)
+					shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable, d)
 				}
 				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
 				if err == .Deck_Full { import_report_add(report, .Too_Many_Objects, place); continue }
@@ -998,6 +998,15 @@ import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 	d: deck.Deck
 	if deck.init(&d, {"", ""}) != .None { return false }
 	defer deck.destroy(&d)
+	// The deck keeps the file's slide size (#23), its built-in masters
+	// adapted to it as a size change adapts them. A size VisiDeck cannot
+	// keep (outside 1–56 in) is stretched to 16:9 and noted.
+	if cx, cy, stretch := pptx_slide_size(pres); stretch {
+		report.slide_cx, report.slide_cy = cx, cy
+		import_report_add(report, .Slide_Size, "")
+	} else if cx != i64(deck.SLIDE_WIDTH_EMU) || cy != i64(deck.SLIDE_HEIGHT_EMU) {
+		if deck.set_slide_size(&d, i32(cx), i32(cy), {}).err != .None { return false }
+	}
 	if pptx_is_plain(pkg, pres, rels) {
 		if !import_pptx_plain(pkg, pres, rels, &d, report) { return false }
 	} else {
@@ -1007,6 +1016,23 @@ import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 	if e != .None { return false }
 	defer delete(data)
 	return deck.load(target, data) == .None
+}
+
+// pptx_slide_size is the file's slide size in EMU (16:9 when it gives
+// none or one that is not a number); stretch is true when VisiDeck cannot
+// keep it and the slides are stretched to 16:9 instead.
+pptx_slide_size :: proc(pres: ^xml.Document) -> (cx, cy: i64, stretch: bool) {
+	cx, cy = i64(deck.SLIDE_WIDTH_EMU), i64(deck.SLIDE_HEIGHT_EMU)
+	for el, i in pres.elements {
+		if xml_name(el.ident) != "sldSz" { continue }
+		x, ok_x := parse_i64(xml_attr(pres, xml.Element_ID(i), "cx"))
+		y, ok_y := parse_i64(xml_attr(pres, xml.Element_ID(i), "cy"))
+		if !ok_x || !ok_y || x <= 0 || y <= 0 { break }
+		cx, cy = x, y
+		stretch = x > i64(max(i32)) || y > i64(max(i32)) || !deck.valid_slide_dimensions(i32(x), i32(y))
+		break
+	}
+	return
 }
 
 // import_pptx_plain reads the slides of a file without a template of its

@@ -197,8 +197,8 @@ test_header_footer_draws_on_every_surface :: proc(t: ^testing.T) {
 	testing.expect_value(t, canvas.elements[date].text, "Board meeting")
 	testing.expect_value(t, canvas.elements[footer].kind, dagda.Element_Kind.Label)
 	slide := editor_slide_bounds(w)
-	testing.expect_value(t, canvas.elements[number].bounds, deck.slide_bounds(deck.DEFAULT_SLIDE_NUMBER_RECT, slide))
-	testing.expect_value(t, canvas.elements[footer].bounds, deck.slide_bounds(deck.DEFAULT_FOOTER_RECT, slide))
+	testing.expect_value(t, canvas.elements[number].bounds, deck.slide_bounds(deck.DEFAULT_SLIDE_NUMBER_RECT, slide, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}))
+	testing.expect_value(t, canvas.elements[footer].bounds, deck.slide_bounds(deck.DEFAULT_FOOTER_RECT, slide, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}))
 	// Right-aligned number, centred footer, in a small size.
 	for style in w.label_styles {
 		if style.id == canvas.elements[number].info.id {
@@ -271,7 +271,7 @@ test_header_footer_in_png_export :: proc(t: ^testing.T) {
 	}
 	// Pixels that differ from the background inside a slide rectangle.
 	inked :: proc(img: ^image.Image, r: deck.Box_Rect) -> int {
-		box := deck.slide_bounds(r, {0, 0, f32(img.width), f32(img.height)})
+		box := deck.slide_bounds(r, {0, 0, f32(img.width), f32(img.height)}, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 		bg := img.pixels[:4]
 		n := 0
 		for y in int(box.y) ..< int(box.y + box.height) {

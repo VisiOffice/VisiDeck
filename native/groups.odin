@@ -64,7 +64,7 @@ group_object_at :: proc(w: ^Window, group: dagda.Object_Id, p: dagda.Point) -> d
 	for i := n - 1; i >= 0; i -= 1 {
 		if !deck.layer_shown(s, leaves[i]) { continue }
 		f, ok := box_snapshot(w, leaves[i])
-		if ok && dagda.contains(deck.slide_bounds(f.rect, sheet), p) { return leaves[i] }
+		if ok && dagda.contains(deck.slide_bounds(f.rect, sheet, deck.slide_size_of(w.doc)), p) { return leaves[i] }
 	}
 	return 0
 }
@@ -198,7 +198,7 @@ group_preview_rect :: proc(w: ^Window, id: dagda.Object_Id, r: deck.Box_Rect) ->
 	m := &w.box.multi
 	if m.moving {
 		for t, i in m.targets[: m.move_count] {
-			if t.id != id && deck.group_contains(s, t.id, id) { return box_offset(r, .Border, m.dx, m.dy), true }
+			if t.id != id && deck.group_contains(s, t.id, id) { return box_offset(r, .Border, m.dx, m.dy, deck.slide_size_of(w.doc)), true }
 		}
 		return r, false
 	}

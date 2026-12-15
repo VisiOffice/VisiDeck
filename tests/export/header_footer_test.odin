@@ -145,7 +145,7 @@ test_pdf_draws_header_footer :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, deck.init(&d, {"Plain", "Deck"}), deck.Error.None) { return }
 	defer deck.destroy(&d)
 	clip :: proc(r: deck.Box_Rect) -> string {
-		page := deck.slide_bounds(r, {width = 960, height = 540})
+		page := deck.slide_bounds(r, {width = 960, height = 540}, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 		return fmt.tprintf("q %.2f %.2f %.2f %.2f re W n", page.x, 540 - page.y - page.height, page.width, page.height)
 	}
 	before, err := exporter.export_pdf_bytes(&d, {today = TODAY})

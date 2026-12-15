@@ -251,9 +251,10 @@ placeholder_prompt :: proc(kind: deck.Placeholder_Type) -> string {
 	return ""
 }
 
-master_view_sheet :: proc(area: dagda.Rect) -> dagda.Rect {
-	width := min(area.width, area.height * 16 / 9)
-	height := width * 9 / 16
+master_view_sheet :: proc(area: dagda.Rect, d: ^deck.Deck) -> dagda.Rect {
+	across, down := slide_ratio(d)
+	width := min(area.width, area.height * across / down)
+	height := width * down / across
 	return {area.x + (area.width - width) * 0.5, area.y + (area.height - height) * 0.5, width, height}
 }
 
@@ -327,7 +328,7 @@ master_view_canvas :: proc(w: ^Window) -> dagda.Canvas {
 	n += 1
 
 	area := dagda.Rect{area_x, top + w.chrome.button_h + 8, max(80, w.viewport.width - area_x - 16), max(45, bottom - top - w.chrome.button_h - 8)}
-	sheet := master_view_sheet(area)
+	sheet := master_view_sheet(area, w.doc)
 	v.sheet_rect = sheet
 	n += master_view_sheet_elements(w, sheet, w.elements[n:])
 
@@ -353,8 +354,8 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 	if len(graphics) < 2 + 2 * deck.MAX_ART_OBJECTS + deck.MAX_PLACEHOLDERS || len(labels) < 2 * deck.MAX_ART_OBJECTS { return 0 }
 	gi, li, n := 0, 0, 0
 	defer w.backdrop_text_used += li
-	emu := sheet.width / deck.SLIDE_WIDTH_EMU
-	text_scale := sheet.width / 960
+	emu := sheet_emu_scale(d, sheet)
+	text_scale := sheet_point_scale(d, sheet)
 
 	bg := deck.owner_background(d, v.owner)
 	graphics[gi] = {id = v.sheet, fill = bg.color}
@@ -362,7 +363,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 	out[n] = {info = {id = v.sheet, role = ROLE_MASTER_SHEET}, kind = .Rectangle, bounds = sheet}
 	n += 1
 	if pic, rect, ok := deck.owner_background_picture(d, v.owner); ok && w.shapes.picture_views != nil {
-		bounds := thumbnail_clip(deck.slide_bounds(deck.visible_picture_rect(rect), sheet), sheet)
+		bounds := thumbnail_clip(deck.slide_bounds(deck.visible_picture_rect(rect), sheet, deck.slide_size_of(w.doc)), sheet)
 		source := picture_view(w.shapes.picture_views, pic, rect, deck.visible_picture_rect(rect), bounds)
 		if len(source.bytes) > 0 {
 			images[gi] = source
@@ -382,7 +383,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 			id := pass == 0 ? v.inherited[i] : deck.art_object_id(&obj)
 			rect := obj.kind == .Shape ? obj.shape.rect : obj.box.field.rect
 			if pass == 1 && v.drag.moving && v.drag.id == id { rect = v.drag.preview }
-			bounds := deck.slide_bounds(rect, sheet)
+			bounds := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
 			text_owner := pass == 0 ? l : nil
 			if pass == 1 { text_owner = l }
 			if obj.kind == .Text_Box {
@@ -413,7 +414,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				shown := sh^
 				shown.rect = rect
 				full, visible := deck.picture_draw_rects(shown)
-				bounds = deck.slide_bounds(visible, sheet)
+				bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(w.doc))
 				source := picture_view(w.shapes.picture_views, pic, full, visible, bounds)
 				if len(source.bytes) == 0 { continue }
 				images[gi] = source
@@ -429,7 +430,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				px := max(f32(4), f32(deck.shape_text_points(sh)) * text_scale)
 				moved := sh^
 				moved.rect = rect
-				area := deck.slide_bounds(deck.resolve_shape_text_rect(moved, deck.resolve_body_props(d, nil, sh.text.body_props, is_shape = true)), sheet)
+				area := deck.slide_bounds(deck.resolve_shape_text_rect(moved, deck.resolve_body_props(d, nil, sh.text.body_props, is_shape = true)), sheet, deck.slide_size_of(w.doc))
 				labels[li] = {id = tid, style = {box = .None, color = rc.color, font_size = px, align = .Center, valign = .Middle, inset = 0}}
 				li += 1
 				chrome_add_slide_family(w, tid)
@@ -453,7 +454,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 		if n + 2 > len(out) { break }
 		rect := ph.rect
 		if v.drag.moving && v.drag.id == ph.id { rect = v.drag.preview }
-		bounds := deck.slide_bounds(rect, sheet)
+		bounds := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
 		graphics[gi] = {id = v.frames[i], stroke = frame_color, stroke_width = 1}
 		gi += 1
 		out[n] = {info = {id = v.frames[i], role = ROLE_MASTER_PLACEHOLDER_FRAME}, kind = .Rectangle, bounds = bounds}
@@ -476,7 +477,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 		rect, ok := master_object_rect(d, v.selected)
 		if ok {
 			if v.drag.moving && v.drag.id == v.selected { rect = v.drag.preview }
-			r := deck.slide_bounds(rect, sheet)
+			r := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
 			ids: [BOX_DECORATIONS]dagda.Object_Id
 			for color, i in w.box.decorations[:BOX_DECORATIONS] { ids[i] = color.id }
 			chrome_add_graphic(w, {id = ids[0], stroke = t_accent(w), stroke_width = 2})
@@ -558,8 +559,9 @@ master_view_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		dx, dy := ev.point.x - drag.press.x, ev.point.y - drag.press.y
 		drag.moving = drag.moving || dx * dx + dy * dy >= 9
 		if drag.moving {
-			ex := i32(f64(dx) * deck.SLIDE_WIDTH_EMU / f64(sheet.width))
-			ey := i32(f64(dy) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height))
+			slide_w, slide_h := deck.slide_dimensions(w.doc)
+			ex := i32(f64(dx) * f64(slide_w) / f64(sheet.width))
+			ey := i32(f64(dy) * f64(slide_h) / f64(sheet.height))
 			drag.preview = master_drag_rect(drag.original, drag.edge, ex, ey)
 		}
 		if ev.phase == .Move { return drag.moving }
@@ -813,7 +815,7 @@ master_view_command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Ac
 	case .Insert_Placeholder: return false, true // The host opens the submenu.
 	case .Rectangle, .Ellipse, .Line:
 		kind := command == .Rectangle ? deck.Shape_Kind.Rectangle : command == .Ellipse ? deck.Shape_Kind.Ellipse : deck.Shape_Kind.Line
-		sh := default_shape(kind, w.doc.theme)
+		sh := default_shape(kind, w.doc.theme, deck.slide_size_of(w.doc))
 		sh.fill, sh.outline = deck.color_scheme(.Accent1), deck.color_scheme(kind == .Line ? .Accent3 : .Accent2)
 		if kind == .Line { sh.fill = deck.color_transparent() }
 		id, res := deck.insert_art(w.doc, v.owner, {kind = .Shape, shape = sh}, actor)
@@ -932,9 +934,10 @@ master_view_picture_chosen :: proc(w: ^Window, path: string) {
 		file_set_message(w, "Choose a PNG or JPEG picture.")
 		return
 	}
-	width := i32(deck.SLIDE_WIDTH_EMU / 4)
+	sw, sh_h := deck.slide_dimensions(w.doc)
+	width := i32(sw / 4)
 	height := i32(i64(width) * i64(ph) / i64(pw))
-	rect := deck.Box_Rect{(deck.SLIDE_WIDTH_EMU - width) / 2, (deck.SLIDE_HEIGHT_EMU - height) / 2, width, max(1, height)}
+	rect := deck.Box_Rect{(sw - width) / 2, (sh_h - height) / 2, width, max(1, height)}
 	art := deck.Art_Object{kind = .Shape, shape = {kind = .Picture, rect = rect}}
 	id, res := deck.insert_art(w.doc, w.master_view.owner, art, w.shapes.picture_actor, bytes)
 	if res.err == .None && w.shapes.picture_actor == PERSON { w.master_view.selected = id }

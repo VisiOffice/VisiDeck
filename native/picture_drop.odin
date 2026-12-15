@@ -12,22 +12,22 @@ PICTURE_DROP_STAGGER_EMU :: i32(152_400)
 // picture_fit_rect computes an aspect-ratio-preserving EMU rectangle for a
 // valid PNG or JPEG payload. Centered inserts place it in the middle of the
 // slide; drops centre it on (drop_x, drop_y) and clamp it inside the slide.
-picture_fit_rect :: proc(bytes: []u8, centered: bool, drop_x, drop_y: i32) -> (deck.Box_Rect, bool) {
+picture_fit_rect :: proc(bytes: []u8, centered: bool, drop_x, drop_y: i32, size := [2]i32{deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}) -> (deck.Box_Rect, bool) {
 	w_px, h_px, ok := deck.picture_dimensions(bytes)
 	if !ok || w_px <= 0 || h_px <= 0 {
 		return {}, false
 	}
 	base := default_shape(.Picture).rect
 	scale := min(f64(base.width) / f64(w_px), f64(base.height) / f64(h_px))
-	rw := clamp(i32(f64(w_px) * scale), 1, deck.SLIDE_WIDTH_EMU)
-	rh := clamp(i32(f64(h_px) * scale), 1, deck.SLIDE_HEIGHT_EMU)
+	rw := clamp(i32(f64(w_px) * scale), 1, size.x)
+	rh := clamp(i32(f64(h_px) * scale), 1, size.y)
 	rx, ry: i32
 	if centered {
-		rx = (deck.SLIDE_WIDTH_EMU - rw) / 2
-		ry = (deck.SLIDE_HEIGHT_EMU - rh) / 2
+		rx = (size.x - rw) / 2
+		ry = (size.y - rh) / 2
 	} else {
-		rx = clamp(drop_x - rw / 2, 0, deck.SLIDE_WIDTH_EMU - rw)
-		ry = clamp(drop_y - rh / 2, 0, deck.SLIDE_HEIGHT_EMU - rh)
+		rx = clamp(drop_x - rw / 2, 0, size.x - rw)
+		ry = clamp(drop_y - rh / 2, 0, size.y - rh)
 	}
 	return {x = rx, y = ry, width = rw, height = rh}, true
 }
@@ -55,7 +55,7 @@ insert_picture_bytes :: proc(
 		file_set_message(w, "Choose a PNG or JPEG picture.")
 		return false, true
 	}
-	rect, dim_ok := picture_fit_rect(bytes, centered, drop_x, drop_y)
+	rect, dim_ok := picture_fit_rect(bytes, centered, drop_x, drop_y, deck.slide_size_of(w.doc))
 	if !dim_ok {
 		w.shapes.picture_too_large = false
 		file_set_message(w, "Choose a PNG or JPEG picture.")
@@ -318,8 +318,9 @@ picture_drop_target :: proc(w: ^Window, ev: sdlhost.File_Drop_Event) -> (slide: 
 	}
 	sheet := editor_slide_bounds(w)
 	if dagda.contains(sheet, ev.point) && w.selected != 0 {
-		ex := i32(f64(ev.point.x - sheet.x) * f64(deck.SLIDE_WIDTH_EMU) / f64(sheet.width))
-		ey := i32(f64(ev.point.y - sheet.y) * f64(deck.SLIDE_HEIGHT_EMU) / f64(sheet.height))
+		sw, sh_h := deck.slide_dimensions(w.doc)
+		ex := i32(f64(ev.point.x - sheet.x) * f64(sw) / f64(sheet.width))
+		ey := i32(f64(ev.point.y - sheet.y) * f64(sh_h) / f64(sheet.height))
 		return w.selected, false, ex, ey, true
 	}
 	return 0, false, 0, 0, false

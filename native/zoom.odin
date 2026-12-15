@@ -91,7 +91,7 @@ zoom_fit_scale :: proc(w: ^Window) -> f32 {
 	if slide.width <= 0 {
 		return 1.0
 	}
-	return slide.width / ZOOM_SLIDE_BASE_WIDTH
+	return slide.width / slide_points_wide(w.doc)
 }
 
 zoom_effective_scale :: proc(w: ^Window) -> f32 {
@@ -131,8 +131,9 @@ zoom_max_pan :: proc(w: ^Window) -> dagda.Point {
 		return {}
 	}
 	stage := w.chrome.stage_rect
-	sw := ZOOM_SLIDE_BASE_WIDTH * s
-	sh := ZOOM_SLIDE_BASE_HEIGHT * s
+	base_w, base_h := zoom_slide_base(w)
+	sw := base_w * s
+	sh := base_h * s
 	excess_x := max(f32(0), sw + 2 * STAGE_MARGIN - stage.width)
 	excess_y := max(f32(0), sh + 2 * STAGE_MARGIN - stage.height)
 	return {excess_x * 0.5 / s, excess_y * 0.5 / s}
@@ -297,8 +298,9 @@ zoom_scrollbar_rects :: proc(w: ^Window) {
 	if !z.has_vbar && !z.has_hbar {
 		return
 	}
-	content_w := ZOOM_SLIDE_BASE_WIDTH * s + 2 * STAGE_MARGIN
-	content_h := ZOOM_SLIDE_BASE_HEIGHT * s + 2 * STAGE_MARGIN
+	base_w, base_h := zoom_slide_base(w)
+	content_w := base_w * s + 2 * STAGE_MARGIN
+	content_h := base_h * s + 2 * STAGE_MARGIN
 	if z.has_vbar {
 		bottom_pad := z.has_hbar ? (ZOOM_SCROLLBAR_THICKNESS + ZOOM_SCROLLBAR_MARGIN * 2) : ZOOM_SCROLLBAR_MARGIN
 		track := dagda.Rect{

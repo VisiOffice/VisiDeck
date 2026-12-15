@@ -50,9 +50,10 @@ sorter_tile :: proc(w: ^Window, slot: int) -> dagda.Rect {
 	bottom := w.chrome.status_rect.y - w.chrome.button_h - 16
 	rows := (OUTLINE_PAGE_SIZE + cols - 1) / cols
 	cell_height := max(48, (bottom - top) / f32(rows))
-	width := max(48, min(cell_width - 54, (cell_height - 12) * 16 / 9))
+	across, down := slide_ratio(w.doc)
+	width := max(48, min(cell_width - 54, (cell_height - 12) * across / down))
 	return {12 + cell_width * f32(slot % cols) + 44,
-	        top + cell_height * f32(slot / cols), width, width * 9 / 16}
+	        top + cell_height * f32(slot / cols), width, width * down / across}
 }
 
 sorter_canvas :: proc(w: ^Window) -> dagda.Canvas {

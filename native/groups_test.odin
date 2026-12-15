@@ -57,7 +57,7 @@ test_group_commands_selection_and_pane :: proc(t: ^testing.T) {
 	// Double-click enters the group and selects the object under the pointer.
 	window_canvas(w)
 	sheet := editor_slide_bounds(w)
-	r := deck.slide_bounds(sb.rect, sheet)
+	r := deck.slide_bounds(sb.rect, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	inside := dagda.Point{r.x + r.width / 2, r.y + r.height / 2}
 	testing.expect(t, group_enter(w, g, inside))
 	testing.expect_value(t, w.box.selected, b)

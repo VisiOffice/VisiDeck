@@ -107,11 +107,13 @@ crop_sync :: proc(w: ^Window) {
 // crop mode, the whole image, its frame drawn over it.
 picture_shown_rects :: proc(w: ^Window, sh: deck.Shape, rect: deck.Box_Rect, editor := true) -> (full, visible: deck.Box_Rect) {
 	if c := &w.crop; editor && c.active && c.target.id == sh.id {
-		return c.image, deck.rect_overlap(c.image, deck.SLIDE_RECT)
+		sw, sh_h := deck.slide_dimensions(w.doc)
+		return c.image, deck.rect_overlap(c.image, {0, 0, sw, sh_h})
 	}
 	shown := sh
 	shown.rect = rect
-	return deck.picture_draw_rects(shown)
+	sw, sh_h := deck.slide_dimensions(w.doc)
+	return deck.picture_draw_rects(shown, sw, sh_h)
 }
 
 crop_owns :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
@@ -141,13 +143,14 @@ crop_decorations :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	for r, i in shades {
 		if r.width <= 0 || r.height <= 0 { continue }
 		id := crop_id(w, CROP_ID_SHADES + i)
-		visible := deck.rect_overlap(r, deck.SLIDE_RECT)
+		sw, sh_h := deck.slide_dimensions(w.doc)
+		visible := deck.rect_overlap(r, {0, 0, sw, sh_h})
 		if visible.width <= 0 || visible.height <= 0 { continue }
-		out[n] = {info = {id = id, role = ROLE_CROP_SHADE}, kind = .Rectangle, bounds = deck.slide_bounds(visible, sheet)}
+		out[n] = {info = {id = id, role = ROLE_CROP_SHADE}, kind = .Rectangle, bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(w.doc))}
 		chrome_add_graphic(w, {id = id, fill = {0, 0, 0, 120}})
 		n += 1
 	}
-	bounds := deck.slide_bounds(fr, sheet)
+	bounds := deck.slide_bounds(fr, sheet, deck.slide_size_of(w.doc))
 	sx, sy := chrome_device_scale(w)
 	z := zoom_canvas_scale(w)
 	fid := crop_id(w, CROP_ID_FRAME)
@@ -167,8 +170,8 @@ crop_decorations :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 crop_hit :: proc(w: ^Window, p: dagda.Point) -> sdlhost.Edge_Region {
 	c := &w.crop
 	sheet := editor_slide_bounds(w)
-	fb := deck.slide_bounds(c.frame, sheet)
-	ib := deck.slide_bounds(c.image, sheet)
+	fb := deck.slide_bounds(c.frame, sheet, deck.slide_size_of(w.doc))
+	ib := deck.slide_bounds(c.image, sheet, deck.slide_size_of(w.doc))
 	reach := editor_handle_size(w) * 1.5
 	for edge in BOX_HANDLES {
 		h := sdlhost.edge_handle_bounds(fb, reach, edge)
@@ -213,12 +216,11 @@ crop_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> (changed, handled
 	case .Move, .Release:
 		if !c.dragging { return }
 		sheet := editor_slide_bounds(w)
-		dx := i64(math.round((f64(ev.point.x) - f64(c.press.x)) * deck.SLIDE_WIDTH_EMU / f64(sheet.width)))
-		dy := i64(math.round((f64(ev.point.y) - f64(c.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height)))
+		dx, dy := sheet_to_emu(w.doc, sheet, f64(ev.point.x) - f64(c.press.x), f64(ev.point.y) - f64(c.press.y))
 		if c.edge == .Border {
 			c.image = crop_move_image(c.frame0, c.image0, dx, dy)
 		} else {
-			c.frame = box_offset(c.frame0, c.edge, dx, dy)
+			c.frame = box_offset(c.frame0, c.edge, dx, dy, deck.slide_size_of(w.doc))
 		}
 		if ev.phase == .Release { c.dragging = false }
 		return true, true

@@ -10,10 +10,10 @@ import deck "../deck"
 @(test)
 test_box_resize_limits_and_slide_intersection :: proc(t: ^testing.T) {
 	rect := deck.DEFAULT_BODY_RECT
-	left := box_offset(rect, .W, i64(rect.width), 0)
-	right := box_offset(rect, .E, -i64(rect.width), 0)
-	top := box_offset(rect, .N, 0, i64(rect.height))
-	bottom := box_offset(rect, .S, 0, -i64(rect.height))
+	left := box_offset(rect, .W, i64(rect.width), 0, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
+	right := box_offset(rect, .E, -i64(rect.width), 0, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
+	top := box_offset(rect, .N, 0, i64(rect.height), {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
+	bottom := box_offset(rect, .S, 0, -i64(rect.height), {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	testing.expect_value(t, left.width, i32(BOX_MIN_EMU))
 	testing.expect_value(t, left.x + left.width, rect.x + rect.width)
 	testing.expect_value(t, right.width, left.width)
@@ -25,12 +25,12 @@ test_box_resize_limits_and_slide_intersection :: proc(t: ^testing.T) {
 
 	// A large swipe in either direction must leave part of the box on the slide.
 	for delta in ([?]i64{-4_000_000_000, 4_000_000_000}) {
-		moved := box_offset(rect, .Border, delta, delta)
+		moved := box_offset(rect, .Border, delta, delta, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 		testing.expect(t, deck.valid_rect(moved))
 		testing.expect_value(t, moved.width, rect.width)
 		testing.expect_value(t, moved.height, rect.height)
 		for corner in BOX_HANDLES {
-			testing.expect(t, deck.valid_rect(box_offset(moved, corner, -delta, -delta)))
+			testing.expect(t, deck.valid_rect(box_offset(moved, corner, -delta, -delta, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})))
 		}
 	}
 }
@@ -74,7 +74,7 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 	testing.expect(t, sheet.y + sheet.height <= w.chrome.notes_rect.y)
 
 	// The drawn headline is the stored rect projected onto the small sheet.
-	testing.expect_value(t, box_bounds(w, f.a), deck.slide_bounds(f.a.rect, sheet))
+	testing.expect_value(t, box_bounds(w, f.a), deck.slide_bounds(f.a.rect, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}))
 
 	testing.expect(t, box_pointer(w, {phase = .Press, has_target = true, target_id = headline, region = .Border}))
 	testing.expect(t, box_pointer(w, {phase = .Move, point = {74, 37}}))
@@ -91,8 +91,8 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 picture_handles_keep_aspect_and_opposite_anchor :: proc(t: ^testing.T) {
 	for original in ([2]deck.Box_Rect{{2000000,2000000,2000000,1000000}, {2000000,2000000,1000000,2000000}}) {
 		for edge in BOX_HANDLES {
-			requested := box_offset(original, edge, 95000, -210000)
-			r := picture_drag_rect(original, requested, edge)
+			requested := box_offset(original, edge, 95000, -210000, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
+			r := picture_drag_rect(original, requested, edge, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 			testing.expect(t, deck.valid_rect(r))
 			testing.expect(t, abs(i64(r.width)*i64(original.height)-i64(r.height)*i64(original.width)) <= i64(original.width))
 			if (edge in Box_Edges{.W, .NW, .SW}) { testing.expect_value(t, r.x+r.width, original.x+original.width) }
@@ -112,7 +112,7 @@ clipped_picture_views_share_original_bytes_and_expire_after_use :: proc(t: ^test
 		pic := deck.Picture{hash=deck.picture_hash(bytes), bytes=bytes}
 		full := deck.Box_Rect{-1524000, 0, 15240000, deck.SLIDE_HEIGHT_EMU}
 		cache.frame += 1
-		bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 592, 333})
+		bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 592, 333}, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 		source := picture_view(&cache, &pic, full, deck.SLIDE_RECT, bounds)
 		if !testing.expect_value(t, len(source.bytes), 4*source.width*source.height) || len(source.bytes) == 0 { return }
 		rgb := source.bytes[4*((source.height/2)*source.width+source.width/2):]
@@ -156,7 +156,7 @@ thumbnail_worker_publishes_only_the_requested_pixels :: proc(t: ^testing.T) {
 	cache.handle.id = max(u64)
 	pic := &f.doc.pictures[0]
 	pic.validation = .Pending
-	bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 16, 9})
+	bounds := deck.slide_bounds(deck.SLIDE_RECT, {0, 0, 16, 9}, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	thumbnail_view(cache, pic, deck.SLIDE_RECT, deck.SLIDE_RECT, bounds)
 	if !testing.expect(t, cache.worker != nil) { return }
 	thread.join(cache.worker)

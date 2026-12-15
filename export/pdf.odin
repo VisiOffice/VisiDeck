@@ -30,6 +30,22 @@ MARGIN_TOP :: f32(56)
 MARGIN_BOTTOM :: f32(48)
 CONTENT_WIDTH :: PAGE_WIDTH - 2 * MARGIN_X
 
+// The page is the slide (#23): 7.5 in tall for 16:9 and 4:3 alike, as
+// wide as the deck's slides. PAGE_WIDTH and PAGE_HEIGHT are a 16:9 page's.
+pdf_page_width :: proc(d: ^deck.Deck) -> f32 {
+	w, _ := deck.slide_dimensions(d)
+	return f32(w) / PDF_EMU_PER_PT
+}
+
+pdf_page_height :: proc(d: ^deck.Deck) -> f32 {
+	_, h := deck.slide_dimensions(d)
+	return f32(h) / PDF_EMU_PER_PT
+}
+
+pdf_content_width :: proc(d: ^deck.Deck) -> f32 {
+	return pdf_page_width(d) - 2 * MARGIN_X
+}
+
 TITLE_FONT_PT :: f32(36)
 TITLE_LINE_PT :: f32(44)
 BODY_FONT_PT  :: f32(22)
@@ -436,7 +452,7 @@ layout_body_lines :: proc(fonts: []Loaded_Font, source: string, font_pt: f32, ma
 layout_body :: proc(
 	text: string,
 	opts: Options = {},
-	max_w := CONTENT_WIDTH,
+	max_w := CONTENT_WIDTH, // a 16:9 page's; pdf_content_width gives another deck's
 	font_pt := BODY_FONT_PT,
 	allocator := context.allocator,
 	field: ^deck.Field = nil, // the field text is from, for its numbered items
@@ -988,7 +1004,7 @@ emit_pdf_shapes :: proc(
 		x := f32(sh.rect.x) / PDF_EMU_PER_PT
 		w := f32(sh.rect.width) / PDF_EMU_PER_PT
 		h := f32(sh.rect.height) / PDF_EMU_PER_PT
-		top_y := PAGE_HEIGHT - f32(sh.rect.y) / PDF_EMU_PER_PT
+		top_y := pdf_page_height(d) - f32(sh.rect.y) / PDF_EMU_PER_PT
 		y := top_y - h
 		if !(w > 0 && h > 0) {
 			continue
@@ -999,20 +1015,21 @@ emit_pdf_shapes :: proc(
 			if name, ok := find_pdf_image(pdf_images, sh.image); ok {
 				// The whole image at its place, clipped to the frame of a
 				// cropped picture and to the page.
-				full, visible := deck.picture_draw_rects(sh)
+				sw, sh_h := deck.slide_dimensions(d)
+				full, visible := deck.picture_draw_rects(sh, sw, sh_h)
 				if visible.width <= 0 || visible.height <= 0 { continue }
 				strings.write_string(cb, "q ")
 				if sh.crop != {} {
 					fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f re W n ",
-						f32(visible.x) / PDF_EMU_PER_PT, PAGE_HEIGHT - f32(i64(visible.y) + i64(visible.height)) / PDF_EMU_PER_PT,
+						f32(visible.x) / PDF_EMU_PER_PT, pdf_page_height(d) - f32(i64(visible.y) + i64(visible.height)) / PDF_EMU_PER_PT,
 						f32(visible.width) / PDF_EMU_PER_PT, f32(visible.height) / PDF_EMU_PER_PT)
 				} else if visible != sh.rect {
-					fmt.sbprintf(cb, "0 0 %.2f %.2f re W n ", f32(PAGE_WIDTH), f32(PAGE_HEIGHT))
+					fmt.sbprintf(cb, "0 0 %.2f %.2f re W n ", f32(pdf_page_width(d)), f32(pdf_page_height(d)))
 				}
 				fw := f32(full.width) / PDF_EMU_PER_PT
 				fh := f32(full.height) / PDF_EMU_PER_PT
 				fx := f32(full.x) / PDF_EMU_PER_PT
-				fy := PAGE_HEIGHT - f32(full.y) / PDF_EMU_PER_PT - fh
+				fy := pdf_page_height(d) - f32(full.y) / PDF_EMU_PER_PT - fh
 				fmt.sbprintf(cb, "%.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", fw, fh, fx, fy, name)
 			}
 		case .Line:
@@ -1085,8 +1102,8 @@ emit_pdf_shape_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Buil
 	if !sh.has_text || len(sh.text.text) == 0 { return }
 	field := deck.shape_text_field(sh)
 	if field == nil { return }
-	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
-	r := deck.slide_bounds(deck.shape_text_rect(d, slide, sh, sh.rect), page)
+	page := dagda.Rect{width = pdf_page_width(d), height = pdf_page_height(d)}
+	r := deck.slide_bounds(deck.shape_text_rect(d, slide, sh, sh.rect), page, deck.slide_size_of(d))
 	if !(r.width > 0 && r.height > 0) { return }
 	size := f32(deck.shape_text_points(sh))
 	color := deck.shape_text_color(d, slide, sh)
@@ -1095,18 +1112,18 @@ emit_pdf_shape_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Buil
 	wrap_text(fonts, string(field.text), size, r.width, &lines, field)
 	block: f32
 	for line in lines { block += line_points(field, line, size) * 1.2 }
-	top := PAGE_HEIGHT - r.y
+	top := pdf_page_height(d) - r.y
 	switch deck.shape_text_body(d, slide, sh).valign {
 	case .Top, .Inherit:
 	case .Middle: top -= max(0, (r.height - block) * 0.5)
 	case .Bottom: top -= max(0, r.height - block)
 	}
-	fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
+	fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d)-r.y-r.height, r.width, r.height)
 	write_pdf_color(cb, color)
 	for line in lines {
 		height := line_points(field, line, size)
 		y := top - height * ascent
-		if y < PAGE_HEIGHT - r.y - r.height { break }
+		if y < pdf_page_height(d) - r.y - r.height { break }
 		emit_field_line(cb, fonts, active_fonts, field, line, r.x, y, size, r.width, color)
 		top -= height * 1.2
 	}
@@ -1118,7 +1135,7 @@ emit_pdf_shape_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Buil
 // rectangles and ellipses as on a slide.
 @(private = "file")
 emit_pdf_art_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builder, fonts: []Loaded_Font, active_fonts: []Active_Font, ascent: f32) {
-	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	page := dagda.Rect{width = pdf_page_width(d), height = pdf_page_height(d)}
 	art := deck.resolve_art(d, slide)
 	for objects in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
 		for &obj in objects {
@@ -1128,19 +1145,19 @@ emit_pdf_art_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builde
 			}
 			box := &obj.box
 			if len(box.field.text) == 0 { continue }
-			r := deck.slide_bounds(box.field.rect, page)
+			r := deck.slide_bounds(box.field.rect, page, deck.slide_size_of(d))
 			if !(r.width > 0 && r.height > 0) { continue }
 			rc := deck.resolve_character(d, slide, 0, {}, default_size = box.default_size)
 			size := f32(rc.size) / 100
-			fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
+			fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d)-r.y-r.height, r.width, r.height)
 			write_pdf_color(cb, rc.color)
 			lines: [dynamic]string
 			wrap_text(fonts, string(box.field.text), size, r.width, &lines, &box.field)
-			top := PAGE_HEIGHT - r.y
+			top := pdf_page_height(d) - r.y
 			for line in lines {
 				height := line_points(&box.field, line, size)
 				y := top - height * ascent
-				if y < PAGE_HEIGHT - r.y - r.height { break }
+				if y < pdf_page_height(d) - r.y - r.height { break }
 				emit_field_line(cb, fonts, active_fonts, &box.field, line, r.x, y, size, r.width, rc.color)
 				top -= height * 1.2
 			}
@@ -1176,9 +1193,9 @@ emit_pdf_header_footer :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.B
 	if !deck.slide_has_header_footer(d, slide) { return }
 	items: deck.Header_Footer_Items
 	deck.header_footer_items(d, slide, today, &items)
-	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	page := dagda.Rect{width = pdf_page_width(d), height = pdf_page_height(d)}
 	for item in items.items[:items.count] {
-		r := deck.slide_bounds(item.rect, page)
+		r := deck.slide_bounds(item.rect, page, deck.slide_size_of(d))
 		if !(r.width > 0 && r.height > 0) { continue }
 		size := f32(item.size) / 100
 		inset := f32(7.2)
@@ -1188,8 +1205,8 @@ emit_pdf_header_footer :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.B
 		case .Center: x = r.x + (r.width - width) / 2
 		case .Right:  x = r.x + r.width - inset - width
 		}
-		baseline := PAGE_HEIGHT - r.y - (r.height - size) / 2 - size * ascent
-		fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT - r.y - r.height, r.width, r.height)
+		baseline := pdf_page_height(d) - r.y - (r.height - size) / 2 - size * ascent
+		fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d) - r.y - r.height, r.width, r.height)
 		write_pdf_color(cb, item.color)
 		emit_text_line(cb, fonts, active_fonts, item.text, x, baseline, size, family = item.family_index)
 		strings.write_string(cb, "Q\n")
@@ -1214,7 +1231,7 @@ emit_slide_stream :: proc(
 	body_lines: ^[dynamic]Body_Line,
 	today: deck.Calendar_Date,
 ) {
-	page := dagda.Rect{width = PAGE_WIDTH, height = PAGE_HEIGHT}
+	page := dagda.Rect{width = pdf_page_width(d), height = pdf_page_height(d)}
 	// The master's title and body styles scale the stock sizes and set the
 	// colours; an unedited master leaves both as they were.
 	title_look, body_look := deck.slide_title_look(d, slide), deck.slide_body_look(d, slide)
@@ -1224,15 +1241,15 @@ emit_slide_stream :: proc(
 	// Measure at the stock width so resizing or moving the title does
 	// not move the independently positioned body.
 	clear(title_lines)
-	wrap_text(fonts, title.text, title_pt, CONTENT_WIDTH, title_lines,deck.title_field(slide))
+	wrap_text(fonts, title.text, title_pt, pdf_content_width(d), title_lines,deck.title_field(slide))
 	title_ascent := title_pt * primary_ascent_ratio
-	body_top := min(PAGE_HEIGHT - MARGIN_BOTTOM,
+	body_top := min(pdf_page_height(d) - MARGIN_BOTTOM,
 		MARGIN_TOP + title_ascent + f32(len(title_lines)) * title_line_pt - 18 + 24)
-	title_box := deck.project_box(title.rect, deck.DEFAULT_TITLE_RECT, page,
-		{MARGIN_X, MARGIN_TOP, CONTENT_WIDTH, max(title_line_pt, body_top - MARGIN_TOP)})
-	body_box := deck.project_box(body.rect, deck.DEFAULT_BODY_RECT, page,
-		{MARGIN_X, body_top, CONTENT_WIDTH, max(body_line_pt, PAGE_HEIGHT - body_top - MARGIN_BOTTOM)})
-	if title_box.width != CONTENT_WIDTH {
+	title_box := deck.project_box(title.rect, deck.sized_default_rect(d, deck.DEFAULT_TITLE_RECT), page,
+		{MARGIN_X, MARGIN_TOP, pdf_content_width(d), max(title_line_pt, body_top - MARGIN_TOP)}, deck.slide_size_of(d))
+	body_box := deck.project_box(body.rect, deck.sized_default_rect(d, deck.DEFAULT_BODY_RECT), page,
+		{MARGIN_X, body_top, pdf_content_width(d), max(body_line_pt, pdf_page_height(d) - body_top - MARGIN_BOTTOM)}, deck.slide_size_of(d))
+	if title_box.width != pdf_content_width(d) {
 		clear(title_lines)
 		wrap_text(fonts, title.text, title_pt, title_box.width, title_lines,deck.title_field(slide))
 	}
@@ -1242,7 +1259,7 @@ emit_slide_stream :: proc(
 	// Slide sheet background: the resolved colour, then a picture
 	// background and the master's and layout's art.
 	write_pdf_color(cb, deck.resolve_background(d, slide).color)
-	fmt.sbprintf(cb, "0 0 %.2f %.2f re f\n", PAGE_WIDTH, PAGE_HEIGHT)
+	fmt.sbprintf(cb, "0 0 %.2f %.2f re f\n", pdf_page_width(d), pdf_page_height(d))
 	backdrop: [dynamic]deck.Shape
 	backdrop.allocator = context.temp_allocator
 	deck.backdrop_shapes(d, slide, &backdrop)
@@ -1260,10 +1277,10 @@ emit_slide_stream :: proc(
 		// Title text.
 			block: f32
 			for line in title_lines^ { block += title_line_pt * line_points(deck.title_field(slide), line, title_pt) / title_pt }
-			y := PAGE_HEIGHT - title_box.y - title_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, title_box.height, block)
+			y := pdf_page_height(d) - title_box.y - title_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, title_box.height, block)
 			write_pdf_color(cb, title_look.color)
 			for line in title_lines^ {
-				if y < PAGE_HEIGHT - title_box.y - title_box.height {
+				if y < pdf_page_height(d) - title_box.y - title_box.height {
 					break
 				}
 				emit_field_line(cb, fonts, active_fonts, deck.title_field(slide), line, title_box.x, y-(line_points(deck.title_field(slide),line,title_pt)-title_pt)*primary_ascent_ratio, title_pt, title_box.width, title_look.color)
@@ -1279,10 +1296,10 @@ emit_slide_stream :: proc(
 			// Body text.
 			block: f32
 			for line in body_lines^ { block += body_line_pt * line_points(deck.body_field(slide), line.text, body_pt) / body_pt }
-			body_y := PAGE_HEIGHT - body_box.y - body_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, body_box.height, block)
+			body_y := pdf_page_height(d) - body_box.y - body_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, body_box.height, block)
 			write_pdf_color(cb, body_look.color)
 			for line in body_lines^ {
-				if body_y < PAGE_HEIGHT - body_box.y - body_box.height {
+				if body_y < pdf_page_height(d) - body_box.y - body_box.height {
 					break
 				}
 				if line.is_bullet {
@@ -1294,21 +1311,21 @@ emit_slide_stream :: proc(
 			}
 		case:
 			if t, is_text := deck.free_text(d, slide, id); is_text {
-				r := deck.slide_bounds(t.field.rect, page)
+				r := deck.slide_bounds(t.field.rect, page, deck.slide_size_of(d))
 				look := deck.Placeholder_Look{color = colors.body, scale = 1}
 				if t.placeholder != nil { look = deck.placeholder_look(d, slide, t.placeholder.kind, t.placeholder.index) }
 				size := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
-				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, PAGE_HEIGHT-r.y-r.height, r.width, r.height)
+				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d)-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, look.color)
 				lines: [dynamic]string
 				wrap_text(fonts, string(t.field.text), size, r.width, &lines,t.field)
 				block: f32
 				for line in lines { block += line_points(t.field, line, size) * 1.2 }
-				top := PAGE_HEIGHT-r.y-pdf_valign_offset(d, slide, id, r.height, block)
+				top := pdf_page_height(d)-r.y-pdf_valign_offset(d, slide, id, r.height, block)
 				for line in lines {
 					height:=line_points(t.field,line,size)
 					y:=top-height*primary_ascent_ratio
-					if y<PAGE_HEIGHT-r.y-r.height { break }
+					if y<pdf_page_height(d)-r.y-r.height { break }
 					emit_field_line(cb, fonts, active_fonts, t.field, line, r.x, y, size, r.width, look.color)
 					top -= height*1.2
 				}
@@ -1700,8 +1717,8 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	notes_lines := make([dynamic]string, 0, 32, allocator)
 	defer delete(notes_lines)
 
-	page_w := include_notes ? NOTES_PAGE_WIDTH : PAGE_WIDTH
-	page_h := include_notes ? NOTES_PAGE_HEIGHT : PAGE_HEIGHT
+	page_w := include_notes ? NOTES_PAGE_WIDTH : pdf_page_width(d)
+	page_h := include_notes ? NOTES_PAGE_HEIGHT : pdf_page_height(d)
 
 	for slide_id in order[:count] {
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
@@ -1719,8 +1736,8 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			// the upper half with a light frame, speaker notes below.
 			fmt.sbprintf(&cb, "1 1 1 rg 0 0 %.2f %.2f re f\n", NOTES_PAGE_WIDTH, NOTES_PAGE_HEIGHT)
 			preview_w := NOTES_PAGE_WIDTH - 2 * NOTES_MARGIN_X
-			preview_scale := preview_w / PAGE_WIDTH
-			preview_h := PAGE_HEIGHT * preview_scale
+			preview_scale := preview_w / pdf_page_width(d)
+			preview_h := pdf_page_height(d) * preview_scale
 			preview_x := NOTES_MARGIN_X
 			preview_y := NOTES_PAGE_HEIGHT - NOTES_MARGIN_TOP - preview_h
 

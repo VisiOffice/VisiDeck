@@ -1114,8 +1114,9 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	if s == nil {
 		return 0, false
 	}
-	sheet := target.sheet.width > 0 ? target.sheet : PRESENT_SHEET
-	scale := sheet.width / PRESENT_SHEET.width
+	sheet := target.sheet.width > 0 ? target.sheet : present_sheet_for(doc)
+	// Type keeps its size against the slide's height whatever its shape.
+	scale := sheet_wide_width(doc, sheet) / PRESENT_SHEET.width
 	clip := target.clip
 	slide_roles := Present_Slide_Roles{ROLE_PRESENT_SLIDE, ROLE_PRESENT_TITLE, ROLE_PRESENT_BODY, "present.text_box", "present.shape_text", "present.placeholder"}
 	if target.roles.sheet != "" { slide_roles.sheet = target.roles.sheet }
@@ -1125,8 +1126,8 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	if target.roles.shape_text != "" { slide_roles.shape_text = target.roles.shape_text }
 	if target.roles.placeholder != "" { slide_roles.placeholder = target.roles.placeholder }
 	colors := deck.palette(doc.theme)
-	emu_scale := sheet.width / deck.SLIDE_WIDTH_EMU
-	text_scale := sheet.width / 960
+	emu_scale := sheet_emu_scale(doc, sheet)
+	text_scale := sheet_point_scale(doc, sheet)
 	pic_scale := target.picture_scale > 0 ? target.picture_scale : f32(1)
 
 	n := 0
@@ -1173,7 +1174,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	roles := deck.SHAPE_ROLES
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	for sh, i in s.shapes {
-		bounds := deck.slide_bounds(sh.rect, sheet)
+		bounds := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(doc))
 		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
 		g := sdlhost.Graphic{
@@ -1190,7 +1191,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(doc, sh.image)
 			full, visible := deck.picture_draw_rects(sh)
-			bounds = deck.slide_bounds(visible, sheet)
+			bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(doc))
 			if clip { bounds = thumbnail_clip(bounds, sheet) }
 			target.elements[n].bounds = bounds
 			source: sdlhost.Image_Source
@@ -1228,7 +1229,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			at := target.box_style_start + box_idx
 			box_idx += 1
 			px := max(4, f32(deck.shape_text_points(&sh)) * text_scale)
-			area := deck.slide_bounds(deck.shape_text_rect(doc, s, &sh, sh.rect), sheet)
+			area := deck.slide_bounds(deck.shape_text_rect(doc, s, &sh, sh.rect), sheet, deck.slide_size_of(doc))
 			if clip { area = thumbnail_clip(area, sheet) }
 			text := string(sh.text.text)
 			bounds, valign := shape_text_bounds(target.window, area, shape_text_valign(doc, s, &sh), text, px, false)
@@ -1256,13 +1257,13 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		},
 	}
 	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale, &title_look, len(deck.title_field(s).text))
-	title_bounds := deck.project_box(deck.title_field(s).rect, deck.DEFAULT_TITLE_RECT, sheet, present_scale_rect(PRESENT_TITLE, sheet))
+	title_bounds := deck.project_box(deck.title_field(s).rect, deck.sized_default_rect(doc, deck.DEFAULT_TITLE_RECT), sheet, present_scale_rect(PRESENT_TITLE, sheet), deck.slide_size_of(doc))
 	if clip { title_bounds = thumbnail_clip(title_bounds, sheet) }
 	title_bounds, target.label_styles[0].style.valign = place_text(target.window, doc, s, deck.title_field(s).info.id, title_bounds, string(deck.title_field(s).text), target.label_styles[0].style.font_size.? or_else 0, .Middle)
 	target.elements[n] = {info = {id = target.title_id, role = slide_roles.title}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
 	n += 1
 
-	body_bounds := deck.project_box(deck.body_field(s).rect, deck.DEFAULT_BODY_RECT, sheet, present_scale_rect(PRESENT_BODY, sheet))
+	body_bounds := deck.project_box(deck.body_field(s).rect, deck.sized_default_rect(doc, deck.DEFAULT_BODY_RECT), sheet, present_scale_rect(PRESENT_BODY, sheet), deck.slide_size_of(doc))
 	// Bullets wrap as they do at full size; the label scales with the sheet.
 	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_bounds.width / scale, deck.body_field(s).format)
 	if clip { body_bounds = thumbnail_clip(body_bounds, sheet) }
@@ -1286,7 +1287,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	for t in deck.next_free_text(doc, s, &it) {
 		f := t.field
 		id := f.info.id ~ target.box_mask
-		bounds := deck.slide_bounds(f.rect, sheet)
+		bounds := deck.slide_bounds(f.rect, sheet, deck.slide_size_of(doc))
 		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		at := target.box_style_start + box_idx
 		box_idx += 1
@@ -1365,8 +1366,8 @@ build_audience_canvas :: proc(
 	if w.present.blank != .None {
 		color: dagda.Color = w.present.blank == .White ? {255,255,255,255} : {0,0,0,255}
 		target.graphics[0] = {id=target.sheet_id, fill=color}
-		target.elements[0] = {info={id=target.sheet_id, role="present.blank"}, kind=.Rectangle, bounds=PRESENT_SHEET}
-		return {size=PRESENT_CANVAS_SIZE, elements=target.elements[:1]}
+		target.elements[0] = {info={id=target.sheet_id, role="present.blank"}, kind=.Rectangle, bounds=present_sheet_for(w.doc)}
+		return {size=present_canvas_size(w.doc), elements=target.elements[:1]}
 	}
 	n := 0
 	if w.present.at_end {
@@ -1385,14 +1386,14 @@ build_audience_canvas :: proc(
 		target.elements[n] = {
 			info   = {id = target.sheet_id, role = ROLE_PRESENT_END_BG},
 			kind   = .Rectangle,
-			bounds = PRESENT_SHEET,
+			bounds = present_sheet_for(w.doc),
 		}
 		n += 1
 		target.elements[n] = {
 			info   = {id = target.title_id, role = ROLE_PRESENT_END},
 			kind   = .Label,
 			text   = END_OF_SHOW_LABEL,
-			bounds = PRESENT_END,
+			bounds = present_scale_rect(PRESENT_END, present_sheet_for(w.doc)),
 		}
 		n += 1
 	} else {
@@ -1410,32 +1411,32 @@ build_audience_canvas :: proc(
 			info   = {id = control_ids[.Previous], role = ROLE_PRESENT_PREVIOUS},
 			kind   = .Button,
 			text   = PREVIOUS_LABEL,
-			bounds = PRESENT_PREVIOUS,
+			bounds = present_shift(w.doc, PRESENT_PREVIOUS),
 		}
 		n += 1
 		target.elements[n] = {
 			info   = {id = position_id, role = ROLE_PRESENT_POSITION},
 			kind   = .Button,
 			text   = position,
-			bounds = PRESENT_POSITION,
+			bounds = present_shift(w.doc, PRESENT_POSITION),
 		}
 		n += 1
 		target.elements[n] = {
 			info   = {id = control_ids[.Next], role = ROLE_PRESENT_NEXT},
 			kind   = .Button,
 			text   = NEXT_LABEL,
-			bounds = PRESENT_NEXT,
+			bounds = present_shift(w.doc, PRESENT_NEXT),
 		}
 		n += 1
 		target.elements[n] = {
 			info   = {id = control_ids[.Exit], role = ROLE_PRESENT_EXIT},
 			kind   = .Button,
 			text   = EXIT_LABEL,
-			bounds = PRESENT_EXIT,
+			bounds = present_shift(w.doc, PRESENT_EXIT),
 		}
 		n += 1
 	}
-	return {size = PRESENT_CANVAS_SIZE, elements = target.elements[:n]}
+	return {size = present_canvas_size(w.doc), elements = target.elements[:n]}
 }
 
 // present_canvas describes the presentation inside the editor window: the

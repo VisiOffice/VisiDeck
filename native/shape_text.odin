@@ -161,9 +161,9 @@ shape_text_element :: proc(w: ^Window, s: ^deck.Slide, sh: ^deck.Shape, rect: de
 	at := THUMB_STYLES_START + 2 * OUTLINE_PAGE_SIZE + w.box_styles_used
 	w.box_styles_used += 1
 	editing := editor && sh.id == w.shape_text.editing
-	scale := sheet.width / 960
+	scale := sheet_point_scale(w.doc, sheet)
 	px := max(4, f32(deck.shape_text_points(sh)) * scale)
-	area := deck.slide_bounds(deck.shape_text_rect(w.doc, s, sh, rect), sheet)
+	area := deck.slide_bounds(deck.shape_text_rect(w.doc, s, sh, rect), sheet, deck.slide_size_of(w.doc))
 	text := string(sh.text.text)
 	bounds, valign := shape_text_bounds(w, area, shape_text_valign(w.doc, s, sh), text, px, editing)
 	if thumbnail { bounds = thumbnail_clip(bounds, sheet) }

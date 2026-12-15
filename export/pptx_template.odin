@@ -162,7 +162,7 @@ short_name :: proc(text: string) -> deck.Name_Text {
 	return name
 }
 
-@(private = "file")
+@(private)
 parse_i64 :: proc(token: string) -> (i64, bool) {
 	read: int
 	v, ok := strconv.parse_i64(token, 10, &read)
@@ -194,8 +194,9 @@ shape_xfrm :: proc(doc: ^xml.Document, id: xml.Element_ID, xf: Xform) -> (r: dec
 }
 
 @(private = "file")
-fit_slide :: proc(r: deck.Box_Rect) -> deck.Box_Rect {
-	return deck.clamp_rect_to_slide(r, deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU)
+fit_slide :: proc(t: ^Tpl, r: deck.Box_Rect) -> deck.Box_Rect {
+	sw, sh := deck.slide_dimensions(t.d)
+	return deck.clamp_rect_to_slide(r, sw, sh)
 }
 
 // The model's kind for a PowerPoint placeholder type.
@@ -642,7 +643,7 @@ emit_shape :: proc(t: ^Tpl, sink: ^Sink, sh: deck.Shape, bytes: []u8, locked: bo
 	sh := sh
 	sh.locked = locked
 	sh = deck.normalize_shape_colors(sh)
-	if !deck.valid_rect(sh.rect) { return true }
+	if !deck.valid_rect_for_deck(t.d, sh.rect) { return true }
 	if sink.art != nil {
 		if len(sink.art) >= deck.MAX_ART_OBJECTS {
 			import_report_add(t.report, .Too_Many_Art, sink.place)
@@ -678,7 +679,7 @@ emit_shape :: proc(t: ^Tpl, sink: ^Sink, sh: deck.Shape, bytes: []u8, locked: bo
 // formatting.
 @(private = "file")
 emit_box :: proc(t: ^Tpl, sink: ^Sink, rect: deck.Box_Rect, field: ^deck.Field, size: u16, props: deck.Text_Body_Props, locked: bool) -> bool {
-	r := fit_slide(rect)
+	r := fit_slide(t, rect)
 	if sink.art != nil {
 		if len(sink.art) >= deck.MAX_ART_OBJECTS {
 			import_report_add(t.report, .Too_Many_Art, sink.place)
@@ -804,7 +805,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 		data: [dynamic]u8
 		defer delete(data)
 		if !tpl_picture(t, doc, blip.blip, sink.rels, sink.part, sink.place, &data) { return true }
-		return emit_shape(t, sink, {kind = .Picture, rect = fit_slide(rect)}, data[:], locked)
+		return emit_shape(t, sink, {kind = .Picture, rect = fit_slide(t, rect)}, data[:], locked)
 	}
 	sh := deck.Shape{kind = kind, rect = rect, fill = fill, outline = outline, outline_width = outline.kind == .Transparent ? 0 : width}
 	if kind == .Line {
@@ -868,9 +869,9 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 	shape := deck.Shape{kind = .Picture, rect = rect}
 	if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
 		sides, readable := read_src_rect(doc, crop)
-		shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable)
+		shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable, t.d)
 	}
-	shape.rect = fit_slide(shape.rect)
+	shape.rect = fit_slide(t, shape.rect)
 	if shape.crop != {} && !deck.valid_picture_crop(shape.rect, shape.crop) { shape.crop = {} }
 	if pr, has := xml_child(doc, id, "spPr"); has {
 		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && len(doc.elements[fx].value) > 0 { import_report_add(t.report, .Effect, sink.place) }
@@ -964,7 +965,7 @@ tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, p
 	}
 	own, rotated, placed := shape_xfrm(doc, id, xf)
 	if rotated { import_report_add(t.report, .Rotation, sink.place) }
-	rect := placed ? fit_slide(own) : inherited
+	rect := placed ? fit_slide(t, own) : inherited
 	// A picture in a picture placeholder is a picture where the
 	// placeholder is; the empty placeholder goes.
 	if xml_name(doc.elements[id].ident) == "pic" {
@@ -1072,7 +1073,7 @@ tpl_placeholders :: proc(t: ^Tpl, doc: ^xml.Document, cc: ^Pptx_Colors, master: 
 			locked := locked_of(doc, id)
 			if master == nil {
 				// A master's own placeholder.
-				p.rect = placed ? fit_slide(own) : deck.default_placeholder_rect(kind)
+				p.rect = placed ? fit_slide(t, own) : deck.default_placeholder_rect(kind)
 				append(&master_phs, deck.Master_Placeholder{
 					id = dagda.Object_Id(tpl_id(t)), kind = p.kind, index = p.index, locked = locked,
 					rect = p.rect, body_props = body, levels = p.levels,
@@ -1080,7 +1081,7 @@ tpl_placeholders :: proc(t: ^Tpl, doc: ^xml.Document, cc: ^Pptx_Colors, master: 
 			} else {
 				inherited := deck.default_placeholder_rect(kind)
 				if mph := master_ph(master, type); mph != nil { inherited = mph.rect }
-				p.rect = placed ? fit_slide(own) : inherited
+				p.rect = placed ? fit_slide(t, own) : inherited
 				has_rect := true
 				if !placed {
 					model := deck.default_placeholder_rect(kind)
@@ -1375,17 +1376,10 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml
 		delete(t.layouts)
 	}
 	report.template = true
-	// Slide size: anything but 16:9 is stretched to it.
-	for el, i in pres.elements {
-		if xml_name(el.ident) != "sldSz" { continue }
-		cx, ok_x := parse_i64(xml_attr(pres, xml.Element_ID(i), "cx"))
-		cy, ok_y := parse_i64(xml_attr(pres, xml.Element_ID(i), "cy"))
-		if ok_x && ok_y && cx > 0 && cy > 0 && (cx != i64(deck.SLIDE_WIDTH_EMU) || cy != i64(deck.SLIDE_HEIGHT_EMU)) {
-			t.sx, t.sy = f64(deck.SLIDE_WIDTH_EMU) / f64(cx), f64(deck.SLIDE_HEIGHT_EMU) / f64(cy)
-			report.slide_cx, report.slide_cy = cx, cy
-			import_report_add(report, .Slide_Size, "")
-		}
-		break
+	// Slide size (#23): the deck already has the file's size
+	// (pptx_slide_size); one VisiDeck cannot keep is stretched to 16:9.
+	if cx, cy, stretch := pptx_slide_size(pres); stretch {
+		t.sx, t.sy = f64(deck.SLIDE_WIDTH_EMU) / f64(cx), f64(deck.SLIDE_HEIGHT_EMU) / f64(cy)
 	}
 	for el, i in pres.elements {
 		if xml_name(el.ident) != "defaultTextStyle" { continue }

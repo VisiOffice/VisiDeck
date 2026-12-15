@@ -54,7 +54,7 @@ test_crop_mode_crops_and_resets_a_picture :: proc(t: ^testing.T) {
 
 	// Drag the right edge a quarter of the way in.
 	sheet := editor_slide_bounds(w)
-	fb := deck.slide_bounds(original, sheet)
+	fb := deck.slide_bounds(original, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	east := dagda.Point{fb.x + fb.width, fb.y + fb.height * 0.5}
 	testing.expect_value(t, crop_hit(w, east), sdlhost.Edge_Region.E)
 	window_pointer(w, {phase = .Press, point = east})
@@ -79,7 +79,7 @@ test_crop_mode_crops_and_resets_a_picture :: proc(t: ^testing.T) {
 
 	// Escape leaves crop mode keeping nothing.
 	testing.expect(t, command_run(w, .Crop, .Local))
-	fb = deck.slide_bounds(sh.rect, sheet)
+	fb = deck.slide_bounds(sh.rect, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	west := dagda.Point{fb.x, fb.y + fb.height * 0.5}
 	window_pointer(w, {phase = .Press, point = west})
 	window_pointer(w, {phase = .Release, point = {west.x + fb.width * 0.2, west.y}})

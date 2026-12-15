@@ -23,7 +23,7 @@ picture_src_rect :: proc(full, visible: deck.Box_Rect) -> [4]int {
 	return {l,t,r,b}
 }
 
-expand_picture_rect :: proc(visible: deck.Box_Rect, sides: [4]int) -> (deck.Box_Rect, bool) {
+expand_picture_rect :: proc(visible: deck.Box_Rect, sides: [4]int, d: ^deck.Deck = nil) -> (deck.Box_Rect, bool) {
 	for n in sides { if n < 0 || n >= 100000 { return {}, false } }
 	axis :: proc(pos, size: i32, near, far: int) -> (i32, i32, bool) {
 		span := i64(100000-near-far)
@@ -38,7 +38,8 @@ expand_picture_rect :: proc(visible: deck.Box_Rect, sides: [4]int) -> (deck.Box_
 	full := deck.Box_Rect{x,y,w,h}
 	// A slide boundary can stand in for the OOXML crop only on that edge.
 	// Keep the previous import framing for an inset crop mask.
-	return full, ok_x && ok_y && deck.valid_rect(full) && deck.visible_picture_rect(full) == visible
+	sw, sh := deck.slide_dimensions(d)
+	return full, ok_x && ok_y && deck.valid_rect_in(full, sw, sh) && deck.visible_picture_rect(full, sw, sh) == visible
 }
 
 // picture_from_src_rect places a picture read from a .pptx frame and its
@@ -46,9 +47,9 @@ expand_picture_rect :: proc(visible: deck.Box_Rect, sides: [4]int) -> (deck.Box_
 // edges give the whole image hanging off the slide, as before crops;
 // any other crop is kept as the picture's crop. Sides that cannot be a
 // crop leave the picture uncropped in its frame.
-picture_from_src_rect :: proc(frame: deck.Box_Rect, sides: [4]int, readable: bool) -> (rect: deck.Box_Rect, crop: deck.Picture_Crop) {
+picture_from_src_rect :: proc(frame: deck.Box_Rect, sides: [4]int, readable: bool, d: ^deck.Deck = nil) -> (rect: deck.Box_Rect, crop: deck.Picture_Crop) {
 	if !readable || sides == {} { return frame, {} }
-	if full, ok := expand_picture_rect(frame, sides); ok { return full, {} }
+	if full, ok := expand_picture_rect(frame, sides, d); ok { return full, {} }
 	for n in sides { if n < int(min(i32)) || n > int(max(i32)) { return frame, {} } }
 	crop = {i32(sides[0]), i32(sides[1]), i32(sides[2]), i32(sides[3])}
 	if !deck.valid_picture_crop(frame, crop) { return frame, {} }

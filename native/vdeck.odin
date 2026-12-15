@@ -686,10 +686,11 @@ vdeck_info_json :: proc(doc: ^deck.Deck, format: Vdeck_Format, notes: []string) 
 	info: Vdeck_Info
 	info.format = VDECK_FORMAT_NAMES[format]
 	info.slide_count = count
-	// The deck draws every slide at this size; an imported file of another
-	// shape has a note saying it was stretched.
-	info.slide_size.width_emu = deck.SLIDE_WIDTH_EMU
-	info.slide_size.height_emu = deck.SLIDE_HEIGHT_EMU
+	// The deck's slide size (#23): 16:9, 4:3, or the size an imported file
+	// kept; one VisiDeck cannot keep has a note saying it was stretched.
+	sw, sh := deck.slide_dimensions(doc)
+	info.slide_size.width_emu = i64(sw)
+	info.slide_size.height_emu = i64(sh)
 	slides := make([]Vdeck_Info_Slide, count)
 	for id, i in order[:count] {
 		s := deck.slide_by_id(doc, id)
@@ -709,7 +710,8 @@ vdeck_png :: proc(o: ^Vdeck_Options, doc: ^deck.Deck) -> (data: []u8, failure: V
 	if o.slide > count {
 		return nil, vdeck_fail(VDECK_EXIT_USAGE, "--slide %d: the presentation has %d slide%s", o.slide, count, count == 1 ? "" : "s")
 	}
-	size, ok := png_size_for_width(o.width)
+	aw, ah := png_aspect(doc)
+	size, ok := png_size_for_width(o.width, aw, ah)
 	if !ok {
 		return nil, vdeck_fail(VDECK_EXIT_USAGE, "--width %d gives an image size vdeck cannot draw", o.width)
 	}
