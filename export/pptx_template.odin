@@ -760,6 +760,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 	case prst == "line" || prst == "straightConnector1": kind = .Line
 	case prst == "roundRect" || prst == "flowChartAlternateProcess": kind = .Rectangle
 	case custom || prst == "": drawable = prst == "" && !custom
+	case is_pptx_geometry(prst): kind = .Rectangle
 	case:
 		drawable = false
 		for p in RECT_PRESETS { if p == prst { drawable = true } }
@@ -801,7 +802,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 		return true
 	}
 	if blip.has_blip {
-		if kind != .Rectangle || prst == "roundRect" { import_report_add(t.report, .Picture_Fill, sink.place) }
+		if kind != .Rectangle || prst == "roundRect" || is_pptx_geometry(prst) { import_report_add(t.report, .Picture_Fill, sink.place) }
 		data: [dynamic]u8
 		defer delete(data)
 		if !tpl_picture(t, doc, blip.blip, sink.rels, sink.part, sink.place, &data) { return true }
@@ -831,6 +832,10 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 			}
 		}
 		sh.corner_radius = i32((i64(min(rect.width, rect.height)) * i64(adj) + 50000) / 100000)
+		if prst == "roundRect" { sh.geometry = .Rounded_Rectangle }
+	} else if g, known := pptx_geometry_of(prst); known && !custom {
+		sh.geometry = g
+		sh.adjust = pptx_geometry_adjust(doc, geom, g, prst)
 	}
 	if has_tx && has_words && deck.shape_takes_text(kind) {
 		field: deck.Field

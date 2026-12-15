@@ -482,11 +482,13 @@ write_slide_shapes :: proc(
 		switch sh.kind {
 		case .Rectangle:
 			strings.write_string(b, `      <p:sp><p:nvSpPr>`)
-			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Rectangle", i + 1)
+			write_cnvpr(b, sp_id, sh.name, sh.hidden, pptx_shape_name(sh), i + 1)
 			write_shape_nv(b, sh.locked)
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
 			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
-			if sh.corner_radius > 0 {
+			if deck.is_preset(sh) {
+				write_preset_geometry(b, sh)
+			} else if sh.corner_radius > 0 || sh.geometry == .Rounded_Rectangle {
 				min_dim := max(i64(1), min(i64(sh.rect.width), i64(sh.rect.height)))
 				adj := clamp(int(math.round(f64(sh.corner_radius) * 100000.0 / f64(min_dim))), 0, 50000)
 				fmt.sbprintf(b, `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val %d"/></a:avLst></a:prstGeom>`, adj)
