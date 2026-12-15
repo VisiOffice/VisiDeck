@@ -771,6 +771,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Lock:                  return 'o'
 	case .Group:                 return 'g'
 	case .Ungroup:               return 'u'
+	case .Stack_Layout:          return 'a'
 	// Help
 	case .Getting_Started:       return 'g'
 	case .Keyboard_Shortcuts:    return 'k'

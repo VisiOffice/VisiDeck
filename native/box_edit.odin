@@ -346,7 +346,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		snap_settle(w, d.preview, snap_sides(d.edge))
 		if ev.phase == .Release {
-			if ev.point != d.press {
+			if ev.point != d.press && !stack_drop(w, d^) {
 				deck.set_box_rect(w.doc, d.target, d.preview, PERSON)
 			}
 			b.drag = {}
@@ -409,6 +409,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 			if w.png_export.open { return png_export_key(w, key, mods) }
 			if w.format_bg.open { return format_background_key(w, key, mods) }
 			if w.hf.open { return header_footer_key(w, key, mods) }
+			if w.stack.open { return stack_dialog_key(w, key, mods) }
 			if w.comments.open { return comments_key(w, key, mods) }
 			return help_key(w, key, mods)
 		}

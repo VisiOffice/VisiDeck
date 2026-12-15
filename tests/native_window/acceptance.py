@@ -263,7 +263,7 @@ COMMAND_MENUS = {
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
                                                     "align_bottom", "distribute_horizontal", "distribute_vertical", "lock",
-                                                    "group", "ungroup")},
+                                                    "group", "ungroup", "stack_layout")},
     "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
@@ -7189,6 +7189,90 @@ def check_group_ribbon_icons(binary: Path, client: Path, sock: Path, capture: Pa
     print("[group icons] Group and Ungroup ribbon icons drawn in Light, Dark, two desktop palettes and high contrast passed")
 
 
+def check_stack_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Arrange > Stack Layout… (#86): the dialog makes a group a column in
+    one undo step, its children one under another with equal gaps; a child
+    dragged within the stack moves to its nearest place in it, one undo
+    step; the column survives save and reopen. Run in Light and Dark."""
+    for appearance in ("light", "dark"):
+        doc = tmp / f"stack-{appearance}.vdeck"
+        write_document(doc, [(1, 2, "Stacked")])
+        config = tmp / f"stack-{appearance}"
+        (config / "visideck").mkdir(parents=True, exist_ok=True)
+        (config / "visideck" / "appearance.txt").write_text(appearance + "\n", encoding="utf-8")
+        w = Window(binary, sock, capture, doc, config_home=config)
+        agent = Agent(client, sock)
+
+        def frames():
+            w.settle()
+            return agent.any("box.frame")
+
+        def boxes():
+            w.settle()
+            return [agent.one(role)["canvas_bounds"] for role in (HEADLINE_ROLE, BODY_ROLE, "shape.rectangle")]
+
+        def one_step(revision: int, depth: int) -> bool:
+            now = agent.status()
+            return now[0] > revision and now[1] == depth + 1
+
+        def column_ok(bs) -> bool:
+            bs = sorted(bs, key=lambda b: b["y"])
+            gaps = [b["y"] - (a["y"] + a["height"]) for a, b in zip(bs, bs[1:])]
+            return all(g > 1 for g in gaps) and abs(gaps[0] - gaps[1]) < 1.5 and abs(bs[0]["x"] - bs[1]["x"]) < 1 and abs(bs[1]["x"] - bs[2]["x"]) < 1
+
+        try:
+            click_command(w, agent, agent.one("insert.rectangle"))
+            sheet = agent.one("canvas.slide")["bounds"]
+            w.click(sheet["x"] + 4, sheet["y"] + 4)
+            w.key("ctrl+a")
+            await_state(lambda: len(frames()) == 3, "Ctrl+A selected the title, body and rectangle")
+            assert agent.one("arrange.stack_layout")["kind"] == "label", "Stack Layout needs a group"
+            w.key("ctrl+g")
+            await_state(lambda: len(agent.any("slide.group")) == 1, "grouped")
+            assert agent.one("arrange.stack_layout")["kind"] == "button"
+            click_command(w, agent, agent.one("arrange.stack_layout"))
+            await_state(lambda: len(agent.any("stack.panel")) == 1, "Stack Layout… opened its dialog")
+            w.click(*middle(agent.one("stack.direction.column")))
+            w.settle()
+            w.screenshot(f"stack-dialog-{appearance}")
+            revision, depth = agent.status()
+            w.click(*middle(agent.one("stack.apply")))
+            # The layout that follows advances the revision again, in the same step.
+            await_state(lambda: one_step(revision, depth), "Apply is one undo step")
+            await_state(lambda: not agent.any("stack.panel"), "Apply closed the dialog")
+            await_state(lambda: column_ok(boxes()), "the group is a column with equal gaps")
+            w.screenshot(f"stack-column-{appearance}")
+
+            # Double-click the rectangle to enter the group, then drag it
+            # above the topmost box: it goes first in the column.
+            rect = agent.one("shape.rectangle")
+            w.double_click(*middle(rect))
+            await_state(lambda: len(frames()) == 1 and not agent.any("slide.group"), "double-click entered the stack")
+            top = min(boxes(), key=lambda b: b["y"])
+            first = min((agent.one(r) for r in (HEADLINE_ROLE, BODY_ROLE)), key=lambda e: e["bounds"]["y"])["bounds"]
+            x, y = middle(agent.one("shape.rectangle"))
+            revision, depth = agent.status()
+            w.batch(f"down {x} {y}", f"move {x} {first['y'] - 4}", f"up {x} {first['y'] - 4}")
+            await_state(lambda: one_step(revision, depth), "a drag within the stack is one undo step")
+            await_state(lambda: column_ok(boxes()) and abs(boxes()[2]["y"] - top["y"]) < 1, "the rectangle went first in the column")
+            w.screenshot(f"stack-reordered-{appearance}")
+            w.key("ctrl+z")
+            await_state(lambda: column_ok(boxes()) and boxes()[2]["y"] > top["y"] + 1, "undo put the rectangle back")
+
+            w.key("ctrl+s")
+            w.settle()
+            assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+            saved = boxes()
+            assert w.quit() == 0
+            w = Window(binary, sock, capture, doc, config_home=config)
+            agent = Agent(client, sock)
+            assert all(same_box(a, b) for a, b in zip(boxes(), saved)), (boxes(), saved)
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[stack layout] Stack Layout… dialog, column with equal gaps, drag to reorder with undo, save and reopen in Light and Dark passed")
+
+
 def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "layout-choice"
     w = Window(binary, sock, capture, save_as_file=choice)
@@ -13912,6 +13996,7 @@ def main() -> int:
         check_groups(binary, client, sock, capture_dir, tmp)
         check_group_menus_and_pane_drag(binary, client, sock, capture_dir, tmp)
         check_group_ribbon_icons(binary, client, sock, capture_dir, tmp)
+        check_stack_layout(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)

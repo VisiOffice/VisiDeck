@@ -400,6 +400,22 @@ indented to the depth the row would land at. Each drop is one undo step; a
 locked object, or a move that would shift one in the stacking order, is
 refused with a message, and a group a drop leaves empty goes.
 
+**Arrange > Stack Layout…** (`arrange.stack_layout`, also on the ribbon's
+Group panel) opens a small dialog (driver role `stack.panel`) for the selected
+group, or for the stack holding the selected object: **Direction** None, Row
+or Column; **Align** Start, Center or End across the stack; **Gap** and
+**Padding** in points (− and + step by 4 pt); and **Fit to contents**
+Width and Height, which make the group hug its children each way. **Apply**
+sets them as one undo step and lays the stack out (Row or Column on a group
+that had no stack starts it at its current bounds plus the padding);
+**Cancel** or **Escape** changes nothing, and **None** takes the stack off,
+leaving everything where it is. A group holding a locked object is refused
+with a message. Once you have entered a stack's group, dragging one of its
+children moves it to the place in the stack nearest where it is dropped,
+reordering it in one undo step; it does not stay where it was let go.
+Resizing a child sets its size, and the stack then sizes it again along any
+axis it hugs or fills.
+
 The Insert menu adds graphics above the text boxes. Each shape has its own
 stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
 `bring_forward`, and `send_backward`. Filled shapes accept `set_fill`; outlines
