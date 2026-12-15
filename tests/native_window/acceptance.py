@@ -7030,6 +7030,157 @@ def check_groups(binary: Path, client: Path, sock: Path, capture: Path, tmp: Pat
     print("[groups] Ctrl+G, one frame, group drag, double-click enter, Escape out, Selection Pane tree, save and reopen, Ctrl+Shift+G, undo passed")
 
 
+def check_group_menus_and_pane_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Group and Ungroup on the object context menu (#85): Group on an
+    object's menu groups the selection; right-clicking the selected group's
+    frame, or Shift+F10, opens the object menu for the group, whose Ungroup
+    takes it apart. A Selection Pane drag onto a group's row moves an
+    object into the group, as one undo step."""
+    doc = tmp / "group-menus.vdeck"
+    write_document(doc, [(1, 2, "Grouped")])
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+
+    def frames():
+        w.settle()
+        return agent.any("box.frame")
+
+    def menu_items() -> list[dict]:
+        return sorted(
+            (e for e in agent.elements() if e["role"].startswith("object.") and on_screen(e)),
+            key=lambda e: (e["bounds"]["x"], e["bounds"]["y"]),
+        )
+
+    def pane_rows():
+        w.settle()
+        return sorted(agent.elements("selection_pane.row"), key=lambda el: el["bounds"]["y"])
+
+    try:
+        click_command(w, agent, agent.one("insert.rectangle"))
+        rect = agent.one("shape.rectangle")
+        # Shift-click the body too: two objects selected.
+        body = agent.one(BODY_ROLE)["bounds"]
+        w.control(f"shift+click {int(body['x'] + 24)} {int(body['y'] + 24)}")
+        await_state(lambda: len(frames()) == 2, "Shift+click added the body to the selection")
+
+        # The rectangle's menu: Group is on, Ungroup is off.
+        w.right_click(*middle(rect))
+        w.settle()
+        items = menu_items()
+        roles = [e["role"] for e in items]
+        assert roles[roles.index("object.align_menu") + 1 : roles.index("object.align_menu") + 3] == ["object.group", "object.ungroup"], roles
+        by_role = {e["role"]: e for e in items}
+        assert by_role["object.group"]["kind"] == "button" and by_role["object.ungroup"]["kind"] == "label", by_role
+        w.screenshot("group-object-menu")
+        revision, depth = agent.status()
+        w.click(*middle(by_role["object.group"]))
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Group from the menu is one undo step")
+        await_state(lambda: len(agent.any("slide.group")) == 1 and len(frames()) == 1, "the menu grouped the selection")
+        group = agent.one("slide.group")
+
+        # Right-click the group's frame: the object menu for the group.
+        g = group["bounds"]
+        w.right_click(g["x"] + g["width"] / 2, g["y"] + 1)
+        w.settle()
+        roles = [e["role"] for e in menu_items()]
+        assert roles == [
+            "object.cut", "object.copy", "object.paste",
+            "object.bring_to_front_menu", "object.send_to_back_menu",
+            "object.align_menu", "object.group", "object.ungroup", "object.lock", "object.delete",
+        ], roles
+        by_role = {e["role"]: e for e in menu_items()}
+        assert by_role["object.group"]["kind"] == "label" and by_role["object.ungroup"]["kind"] == "button", by_role
+        w.screenshot("group-frame-context-menu")
+        w.key("escape")
+        w.settle()
+        assert not menu_items()
+        # Shift+F10 opens the same menu.
+        w.key("shift+f10")
+        w.settle()
+        assert [e["role"] for e in menu_items()] == roles
+        ungroup = next(e for e in menu_items() if e["role"] == "object.ungroup")
+        revision, depth = agent.status()
+        w.click(*middle(ungroup))
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Ungroup from the menu is one undo step")
+        await_state(lambda: not agent.any("slide.group") and len(frames()) == 2, "Ungroup selected what was in the group")
+        w.key("ctrl+z")
+        await_state(lambda: agent.status() == (revision + 2, depth), "undo of Ungroup")
+
+        # The Selection Pane: Group 1 over the rectangle and body, then the
+        # title. Drag the title onto the group's row: it goes into the group.
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+        await_state(lambda: len(agent.any("selection_pane.row")) == 4, "a row for the group and each object")
+        rows = pane_rows()
+        assert [r["text"] for r in rows] == ["Group 1", "Rectangle 1", "Body", "Title"], [r["text"] for r in rows]
+        indent = rows[1]["bounds"]["x"]
+        assert rows[3]["bounds"]["x"] < indent, rows
+        tx, ty = middle(rows[3])
+        gx, gy = middle(rows[0])
+        revision, depth = agent.status()
+        w.control(f"down {tx:.2f} {ty:.2f}")
+        w.control(f"move {gx:.2f} {gy - 2:.2f}")
+        w.control(f"move {gx:.2f} {gy:.2f}")
+        w.settle()
+        w.screenshot("group-pane-drag-onto-group")
+        w.control(f"up {gx:.2f} {gy:.2f}")
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "a pane drag is one undo step")
+        rows = pane_rows()
+        assert [r["text"] for r in rows] == ["Group 1", "Title", "Rectangle 1", "Body"], [r["text"] for r in rows]
+        assert all(abs(r["bounds"]["x"] - indent) < 0.5 for r in rows[1:]), rows
+        w.screenshot("group-pane-after-drag-into-group")
+        w.key("ctrl+z")
+        await_state(lambda: [r["text"] for r in pane_rows()] == ["Group 1", "Rectangle 1", "Body", "Title"], "undo took the title back out")
+        w.key("ctrl+shift+z")
+        await_state(lambda: [r["text"] for r in pane_rows()] == ["Group 1", "Title", "Rectangle 1", "Body"], "redo put it back in")
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[group menus] Group and Ungroup on object menus, the group frame's menu, Shift+F10, Selection Pane drag into a group with undo and redo passed")
+
+
+def check_group_ribbon_icons(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """The ribbon's Group and Ungroup buttons have icons (#85), drawn in
+    the chrome's text colour in every appearance: Light, Dark, a dark and
+    a light desktop palette, and high contrast."""
+    toolbar = tmp / "ribbon-toolbar.txt"
+    toolbar.write_text("ribbon\n", encoding="utf-8")
+    state = tmp / "group-icons-omarchy"
+    looks = (
+        ("light", "light", None, {}),
+        ("dark", "dark", None, {}),
+        ("ethereal", "system", ("ethereal", ETHEREAL_THEME), {}),
+        ("flexoki-light", "system", ("flexoki-light", FLEXOKI_LIGHT_THEME), {}),
+        ("high-contrast", "dark", None, {"DAGDA_APPEARANCE_CONTRAST": "high"}),
+    )
+    for generation, (name, appearance, theme, extra) in enumerate(looks, 1):
+        config = tmp / f"group-icons-{name}"
+        (config / "visideck").mkdir(parents=True, exist_ok=True)
+        (config / "visideck" / "appearance.txt").write_text(appearance + "\n", encoding="utf-8")
+        env = {"VISIDECK_TOOLBAR_SETTINGS": str(toolbar), **extra}
+        if theme is not None:
+            write_omarchy_theme(state, theme[0], theme[1], generation)
+            env[OMARCHY_STATE_ENV] = str(state)
+        w = Window(binary, sock, capture, config_home=config, env=env)
+        agent = Agent(client, sock)
+        try:
+            w.control("resize 1600x900")
+            w.settle()
+            group, ungroup = agent.one("ribbon.arrange.group"), agent.one("ribbon.arrange.ungroup")
+            shot = w.screenshot(f"group-ribbon-icons-{name}")
+            for button in (group, ungroup):
+                b = button["bounds"]
+                # The glyph sits at the button's left; the label to its right.
+                icon = {"x": b["x"] + 2, "y": b["y"] + 1, "width": min(22, b["width"] - 4), "height": b["height"] - 2}
+                px = [p for _, _, p in shot.pixels(icon)]
+                ground = max(set(px), key=px.count)
+                ink = sum(1 for p in px if sum(abs(a - c) for a, c in zip(p, ground)) > 120)
+                assert ink >= 12, (name, button["role"], ink)
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[group icons] Group and Ungroup ribbon icons drawn in Light, Dark, two desktop palettes and high contrast passed")
+
+
 def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "layout-choice"
     w = Window(binary, sock, capture, save_as_file=choice)
@@ -9756,7 +9907,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         assert [e["role"] for e in items] == [
             "object.cut", "object.copy", "object.paste", "object.edit_text",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -9995,7 +10146,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -10400,7 +10551,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
         ]
         assert not visible_slide_items()
         w.key("escape")
@@ -13579,6 +13730,8 @@ def main() -> int:
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_object_lock(binary, client, sock, capture_dir, tmp)
         check_groups(binary, client, sock, capture_dir, tmp)
+        check_group_menus_and_pane_drag(binary, client, sock, capture_dir, tmp)
+        check_group_ribbon_icons(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)
