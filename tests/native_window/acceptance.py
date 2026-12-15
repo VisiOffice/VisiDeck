@@ -288,6 +288,8 @@ COMMAND_MENUS = {
     "view.slide_sorter": "View",
     "view.slide_master": "View",
     "view.grid_guides": "View",
+    "view.ruler": "View",
+    "view.snap": "View",
     "view.appearance": "View",
     "deck.add_slide": "Slide",
     "deck.duplicate_slide": "Slide",
@@ -311,6 +313,7 @@ COMMAND_SUBMENUS = {
     "deck.export_png": ("File", "file.export"),
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
+    **{f"view.snap_{cmd}": ("View", "view.snap") for cmd in ("objects", "slide", "guides", "grid")},
     **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
     **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
     **{f"format.text_{where}": ("Format", "format.vertical_alignment") for where in ("top", "middle", "bottom")},
@@ -2786,7 +2789,9 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, grid, appearance = open_items(agent)
+        toggle, notes_item, sel_pane_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, ruler, snap, grid, appearance = open_items(agent)
+        assert (ruler["role"], ruler["text"]) == ("view.ruler", "Ruler"), ruler
+        assert (snap["role"], snap["text"], bool(snap.get("submenu"))) == ("view.snap", "Snap While Dragging", True), snap
         assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
         assert (master["role"], master["text"]) == ("view.slide_master", "Slide Master"), master
         assert (audience["role"], audience["text"], bool(audience.get("submenu"))) == ("view.audience_display", "Audience Display", True), audience
@@ -6452,9 +6457,12 @@ def check_multi_selection(binary: Path, client: Path, sock: Path, capture: Path,
         def drag():
             b = agent.one(BODY_ROLE)["bounds"]
             x, y = b["x"] + 1, b["y"] + b["height"] / 3
+            # Alt drags freely, without snapping (#91).
+            w.control("hold alt")
             w.control(f"down {x} {y}")
             w.control(f"move {x+12} {y+8}")
             w.control(f"up {x+12} {y+8}")
+            w.control("release alt")
 
         check_step(drag, lambda: moved(12, 8))
         assert boxes() == before
@@ -11788,11 +11796,14 @@ def check_zoom_and_fit(binary: Path, client: Path, sock: Path, capture_dir: Path
             assert rb is not None and rb["width"] > 10 and rb["height"] > 10, rect_before
             sx0, sy0 = rb["x"] + rb["width"] * 0.5, rb["y"] + rb["height"] * 0.5
             cb_before = rect_before["canvas_bounds"]
+            # Alt drags freely, so the move is exactly the pointer's (#91).
+            w.control("hold alt")
             w.batch(
                 f"down {sx0:.1f} {sy0:.1f}",
                 f"move {sx0 + drag_dx:.1f} {sy0 + drag_dy:.1f}",
                 f"up {sx0 + drag_dx:.1f} {sy0 + drag_dy:.1f}",
             )
+            w.control("release alt")
             w.settle()
             rect_after = next(e for e in raw("tree")["elements"] if e["id"] == rect_id)
             cb_after = rect_after["canvas_bounds"]
@@ -12988,6 +12999,126 @@ def check_grid_and_guides(binary: Path, client: Path, sock: Path, capture_dir: P
     print("[grid and guides] grid toggle, add, drag with readout, driver add, drag-off removal, undo, slide menu, Present and reopen passed")
 
 
+def check_snap_and_ruler(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issues #87 and #91: a dragged rectangle snaps to another's edge, with
+    a magenta alignment line and distance readouts while it moves, in one
+    undo step; Alt drags freely; View > Ruler shows rulers that make a guide
+    when dragged from; the choices are remembered in view.txt."""
+    doc = tmp / "snap.vdeck"
+    write_document(doc, [(1, 2, "Snapping")])
+    settings = tmp / "snap-config" / "visideck" / "view.txt"
+    env = {"VISIDECK_VIEW_SETTINGS": str(settings)}
+    w = Window(binary, sock, capture_dir, doc, env=env)
+    agent = Agent(client, sock)
+
+    def command(role: str) -> None:
+        click_command(w, agent, agent.one(role))
+
+    def rects():
+        return sorted(agent.elements("shape.rectangle"), key=lambda el: el["id"])
+
+    try:
+        w.control("appearance scheme=light")
+        w.settle()
+        assert agent.one("view.snap_objects").get("checked") and not agent.one("view.snap_grid").get("checked")
+        command("insert.rectangle")
+        command("insert.rectangle")
+        first, second = rects()
+        assert same_box(first["bounds"], second["bounds"]), (first, second)
+
+        # With Alt held the second one goes exactly where it is dragged.
+        x, y = middle(second)
+        w.control("hold alt")
+        w.batch(f"down {x} {y}", f"move {x + 90} {y + 40}", f"move {x + 180} {y + 90}")
+        assert not agent.any("slide.snap_line"), "Alt drags freely"
+        assert len(agent.any("slide.snap_distance_label")) >= 2, "distances still show"
+        w.batch(f"up {x + 180} {y + 90}")
+        w.control("release alt")
+        w.settle()
+        first, second = rects()
+        assert abs(second["bounds"]["x"] - first["bounds"]["x"] - 180) < 1.5, (first, second)
+
+        # Brought back to 3 px right of the first one's left edge, it snaps
+        # onto it, showing the line and the distances while it moves.
+        revision, depth = agent.status()
+        x, y = middle(second)
+        w.batch(f"down {x} {y}", f"move {x - 90} {y}", f"move {x - 177} {y}")
+        lines = agent.any("slide.snap_line")
+        assert lines, "a magenta line shows the alignment"
+        labels = [el["text"] for el in agent.any("slide.snap_distance_label")]
+        assert labels and all(t.endswith(" pt") for t in labels), labels
+        image = w.screenshot("snap-align-light")
+        line = lines[0]["bounds"]
+        magenta = [p for _, _, p in image.pixels({"x": line["x"] - 1, "y": line["y"] + line["height"] / 2 - 10, "width": 3, "height": 20}) if p[0] > 180 and p[1] < 90 and p[2] > 80]
+        assert magenta, f"the alignment line is not painted ({image.path})"
+        w.batch(f"up {x - 177} {y}")
+        w.settle()
+        first, second = rects()
+        assert abs(second["canvas_bounds"]["x"] - first["canvas_bounds"]["x"]) < 0.01, (first, second)
+        assert agent.status() == (revision + 1, depth + 1), "one undo step"
+        assert not agent.any("slide.snap_line") and not agent.any("slide.snap_distance_label")
+
+        # The same in dark.
+        w.control("appearance scheme=dark")
+        w.settle()
+        x, y = middle(second)
+        w.batch(f"down {x} {y}", f"move {x + 40} {y}", f"move {x + 2} {y}")
+        assert agent.any("slide.snap_line")
+        w.screenshot("snap-align-dark")
+        w.batch(f"up {x + 2} {y}")
+        w.key("ctrl+z")
+        w.settle()
+
+        # View > Ruler shows both rulers, marking the selection.
+        command("view.ruler")
+        top, left = agent.one("ruler.top"), agent.one("ruler.left")
+        assert len(agent.any("ruler.number")) > 10 and len(agent.any("ruler.selection")) == 2
+        w.screenshot("ruler-dark")
+        w.control("appearance scheme=light")
+        w.settle()
+        w.screenshot("ruler-light")
+
+        # Dragging from the top ruler onto the slide makes a horizontal guide.
+        sheet = agent.one(SLIDE_ROLE)["bounds"]
+        revision, depth = agent.status()
+        tb = top["bounds"]
+        sx, sy = sheet["x"] + sheet["width"] * 0.3, tb["y"] + tb["height"] / 2
+        ty = sheet["y"] + sheet["height"] / 2
+        w.batch(f"down {sx} {sy}", f"move {sx} {ty - 40}", f"move {sx} {ty}")
+        readout = agent.one("ruler.new_guide_position")
+        assert readout["text"] == "3.75 in", readout
+        w.screenshot("ruler-new-guide")
+        w.batch(f"up {sx} {ty}")
+        w.settle()
+        (guide,) = agent.any("slide.guide")
+        assert guide["canvas_bounds"]["width"] > guide["canvas_bounds"]["height"]
+        assert agent.status() == (revision + 1, depth + 1)
+        # Released off the slide, a drag from the left ruler makes none.
+        lb = left["bounds"]
+        w.batch(f"down {lb['x'] + lb['width'] / 2} {ty}", f"move {lb['x'] + lb['width'] / 2 + 4} {ty}", f"up {lb['x'] + lb['width'] / 2 + 4} {ty}")
+        w.settle()
+        assert len(agent.any("slide.guide")) == 1 and agent.status() == (revision + 1, depth + 1)
+
+        # Present draws none of it.
+        click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
+        assert agent.any("present.slide")
+        assert not agent.any("ruler.top") and not agent.any("slide.snap_line")
+        w.key("escape")
+        w.settle()
+
+        # The ruler and the targets are the person's, remembered for next time.
+        command("view.snap_grid")
+        assert settings.read_text().split() == ["ruler", "snap-objects", "snap-slide", "snap-guides", "snap-grid"], settings.read_text()
+        assert w.quit() == 0
+        w = Window(binary, sock, capture_dir, doc, env=env)
+        agent = Agent(client, sock)
+        assert agent.any("ruler.top") and agent.one("view.snap_grid").get("checked")
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[snap and ruler] snap with line and distances, Alt drags freely, one undo step, dark, ruler marks the selection and makes a guide, Present, remembered choices passed")
+
+
 def check_presenter_view(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #26: Presenter View on run_multi with Dagda's simulated displays.
     The audience window opens full screen on a display other than the
@@ -13811,6 +13942,7 @@ def main() -> int:
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         check_find_and_replace(binary, client, sock, capture_dir, tmp)
         check_grid_and_guides(binary, client, sock, capture_dir, tmp)
+        check_snap_and_ruler(binary, client, sock, capture_dir, tmp)
         check_presenter_view(binary, client, sock, capture_dir, tmp)
         check_desktop_appearance(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
