@@ -105,7 +105,7 @@ zoom_slide_base :: proc(w: ^Window) -> (width, height: f32) {
 }
 
 // Design > Slide Size (#23): Widescreen (16:9) or Standard (4:3), each the
-// deck's own size and one undo step.
+// deck's own size and one undo step, or Custom Size… (slide_size_dialog.odin).
 ROLE_SLIDE_SIZE_MENU :: "design.slide_size"
 
 slide_size_command_preset :: proc(command: Command) -> deck.Slide_Size_Preset {
@@ -120,6 +120,7 @@ slide_size_command_text :: proc(command: Command) -> string {
 	#partial switch command {
 	case .Slide_Size_Menu: return "Slide Size"
 	case .Slide_Size_Standard: return "Standard (4:3)"
+	case .Slide_Size_Custom: return "Custom Size…"
 	}
 	return "Widescreen (16:9)"
 }
@@ -138,6 +139,6 @@ slide_size_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 	checks[1] = {id = command_id(w, .Slide_Size_Standard)^, checked = current == .Standard}
 	if objs := w.menus.objects; objs != nil {
 		items := w.menus.bar_items[:]
-		objs.submenus[SLIDE_SIZE_SUBMENU_INDEX] = {item_id = command_id(w, .Slide_Size_Menu)^, items = items[int(Command.Slide_Size_Wide):int(Command.Slide_Size_Standard) + 1]}
+		objs.submenus[SLIDE_SIZE_SUBMENU_INDEX] = {item_id = command_id(w, .Slide_Size_Menu)^, items = items[int(Command.Slide_Size_Wide):int(Command.Slide_Size_Custom) + 1]}
 	}
 }

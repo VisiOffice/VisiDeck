@@ -74,7 +74,7 @@ Command :: enum {
 	Crop_Menu, Size_Position,
 	Crop, Crop_Fill, Crop_Fit, Aspect_1_1, Aspect_4_3, Aspect_3_2, Aspect_16_9, Aspect_3_4, Aspect_2_3, Aspect_9_16, Reset_Picture,
 	// Design > Slide Size's submenu (#23), outside every menu bar range too.
-	Slide_Size_Wide, Slide_Size_Standard,
+	Slide_Size_Wide, Slide_Size_Standard, Slide_Size_Custom,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
@@ -115,7 +115,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Toolbar_Layout_Menu = .View, .Toolbar_Compact = .View, .Toolbar_Ribbon = .View, .Collapse_Ribbon = .View,
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
-	.Slide_Size_Menu=.Design, .Slide_Size_Wide=.Format, .Slide_Size_Standard=.Format,
+	.Slide_Size_Menu=.Design, .Slide_Size_Wide=.Format, .Slide_Size_Standard=.Format, .Slide_Size_Custom=.Format,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Review_Agent_Edits = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
@@ -178,7 +178,7 @@ COMMAND_ROLES :: [Command]string {
 	.Toolbar_Layout_Menu = ROLE_TOOLBAR_LAYOUT_MENU, .Toolbar_Compact = "view.toolbar_compact", .Toolbar_Ribbon = "view.toolbar_ribbon", .Collapse_Ribbon = ROLE_COLLAPSE_RIBBON,
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
-	.Slide_Size_Menu=ROLE_SLIDE_SIZE_MENU, .Slide_Size_Wide="design.slide_size_16_9", .Slide_Size_Standard="design.slide_size_4_3",
+	.Slide_Size_Menu=ROLE_SLIDE_SIZE_MENU, .Slide_Size_Wide="design.slide_size_16_9", .Slide_Size_Standard="design.slide_size_4_3", .Slide_Size_Custom=ROLE_SLIDE_SIZE_CUSTOM,
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Review_Agent_Edits = ROLE_REVIEW_AGENTS_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
@@ -406,7 +406,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.shapes.commands[command]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
-	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard: return &w.shapes.commands[command]
+	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom: return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
 	case .Reset: return &w.slide_layout.reset_id
@@ -574,6 +574,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_available(w, command)
+	case .Slide_Size_Custom: return slide_size_dialog_available(w)
 	case .New, .Open:
 		return w.choosing == .None && w.file.prompt == .None
 	case .Redo:
@@ -762,7 +763,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Decrease_Indent: return "Decrease Indent"
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return theme_label(command_theme(command))
-	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_text(command)
+	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom: return slide_size_command_text(command)
 	case .Layout: return "Layout"
 	case .Reset: return "Reset Slide"
 	case .Hide_Slide: return HIDE_SLIDE_LABEL
@@ -954,6 +955,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return size_dialog_open(w)
 	case .Slide_Size_Menu: return false // The host opens the submenu.
 	case .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_run(w, command, action_actor(origin))
+	case .Slide_Size_Custom: return slide_size_dialog_open(w)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Select:

@@ -4,7 +4,7 @@ import "core:strings"
 import "dagda:dagda"
 
 dialog_open :: proc(w: ^Window) -> bool {
-	return w.file.prompt != .None || w.help.dialog != .None || w.symbol.open || w.png_export.open || w.format_bg.open || w.hf.open || w.comments.open || w.stack.open || w.size_dialog.open
+	return w.file.prompt != .None || w.help.dialog != .None || w.symbol.open || w.png_export.open || w.format_bg.open || w.hf.open || w.comments.open || w.stack.open || w.size_dialog.open || w.slide_size_dialog.open
 }
 
 dialog_bounds :: proc(w: ^Window, width, height: f32) -> dagda.Rect {

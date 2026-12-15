@@ -735,6 +735,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Slide_Size_Menu:       return 'z'
 	case .Slide_Size_Wide:       return 'w'
 	case .Slide_Size_Standard:   return 's'
+	case .Slide_Size_Custom:     return 'c'
 	// Format
 	case .Bold:                  return 'b'
 	case .Italic:                return 'i'
