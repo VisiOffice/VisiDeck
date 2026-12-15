@@ -277,6 +277,7 @@ COMMAND_MENUS = {
     "view.toggle_toolbar": "View",
     "view.toggle_notes": "View",
     "view.toggle_selection_pane": "View",
+    "view.layers": "View",
     "view.comments": "View",
     "insert.comment": "Insert",
     "view.zoom_in": "View",
@@ -2791,7 +2792,7 @@ class CompactMenu(Duplicate):
         row_y = agent.elements(TITLE_ROLE)[0]["canvas_bounds"]["y"]
         w.key("alt+v")
         w.settle()
-        toggle, notes_item, sel_pane_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, ruler, snap, grid, appearance = open_items(agent)
+        toggle, notes_item, sel_pane_item, layers_item, comments_item, zoom_in, zoom_out, zoom_fit, present, first, use_presenter, audience, sorter, master, ruler, snap, grid, appearance = open_items(agent)
         assert (ruler["role"], ruler["text"]) == ("view.ruler", "Ruler"), ruler
         assert (snap["role"], snap["text"], bool(snap.get("submenu"))) == ("view.snap", "Snap While Dragging", True), snap
         assert (appearance["role"], appearance["text"], bool(appearance.get("submenu"))) == ("view.appearance", "Appearance", True), appearance
@@ -2806,6 +2807,7 @@ class CompactMenu(Duplicate):
         assert (toggle["role"], toggle["text"], toggle["kind"]) == (TOGGLE_TOOLBAR_ROLE, "Hide Toolbar", "button"), toggle
         assert (notes_item["role"], notes_item["text"], notes_item["kind"]) == (TOGGLE_NOTES_ROLE, "Notes", "button"), notes_item
         assert (sel_pane_item["role"], sel_pane_item["text"], sel_pane_item["kind"]) == ("view.toggle_selection_pane", "Selection Pane", "button"), sel_pane_item
+        assert (layers_item["role"], layers_item["text"], layers_item["kind"]) == ("view.layers", "Layers", "button"), layers_item
         assert (comments_item["role"], comments_item["text"]) == ("view.comments", "Comments…"), comments_item
         assert (present["role"], present["text"]) == (PRESENT_ROLE, "Present"), present
         w.key("enter")
@@ -8242,6 +8244,187 @@ def check_comments(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
         assert "Agreed, trimming it." in agent.one("comments.conversation")["text"]
     finally:
         w.close()
+
+
+def check_layers(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """View > Layers (#77) on a slide with master art, layout art, its own
+    background, its placeholders, a locked rectangle, an ellipse, a hidden
+    picture and a footer: one card per layer, back to front, each with its
+    label and source. Each card shows only its layer. Hovering a card
+    outlines its object; clicking one selects it; dragging the ellipse's
+    card past the picture's restacks it in one undo step, which undoes and
+    redoes; the master art card opens Slide Master view on the master and
+    the layout art card on the layout. In light and dark."""
+    tile = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+    yellow = (250, 236, 170)
+
+    def colour(shot, x, y):
+        i = shot.bpp * int(x)
+        return tuple(shot.rows[int(y)][i:i + 3])
+
+    for scheme in ("light", "dark"):
+        root = tmp / ("layers-" + scheme)
+        root.mkdir()
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc, chooser = root / "layers.vdeck", root / "choice"
+        shutil.copyfile(MASTER_ART, doc)
+        chooser.write_text(str(tile))
+        # Dark runs with reduced motion: the cards are out at once.
+        reduced = scheme == "dark"
+        w = Window(binary, sock, capture, doc, save_as_file=chooser, config_home=config,
+                   env={"DAGDA_REDUCED_MOTION": "1"} if reduced else None)
+        agent = Agent(client, sock)
+
+        def revision(oid):
+            code, reply = agent.call("edits", str(oid))
+            assert code == 0, reply
+            return reply["revision"]
+
+        def cards():
+            return [el for el in agent.any("layers.card") if on_screen(el)]
+
+        def labels():
+            return [el["text"].rsplit(" · ", 1) for el in cards()]
+
+        def card(label):
+            return next(el for el in cards() if el["text"].rsplit(" · ", 1)[0] == label)
+
+        def sheets():
+            return agent.any("layers.sheet")
+
+        def strip(label):
+            """The middle of the part of label's card no card in front covers."""
+            c = card(label)
+            i = cards().index(c)
+            sheet = sheets()[i]["bounds"]
+            nxt = sheets()[i + 1]["bounds"] if i + 1 < len(sheets()) else None
+            right = nxt["x"] if nxt else sheet["x"] + sheet["width"]
+            return sheet, (sheet["x"] + (right - sheet["x"]) / 2)
+
+        def at_rest():
+            first = [c["bounds"] for c in cards()]
+            time.sleep(0.05)
+            return first if first == [c["bounds"] for c in cards()] else None
+
+        def open_layers():
+            click_command(w, agent, agent.one("view.layers"))
+            if reduced:
+                # No animation: the first frame has the cards in place.
+                first = [c["bounds"] for c in cards()]
+                assert len(first) >= 9 and first == await_state(at_rest, "the cards at rest"), first
+            else:
+                await_state(lambda: len(cards()) >= 9 and at_rest(), "the cards fanned out")
+
+        try:
+            slide = agent.one(SLIDE_ROLE)["id"]
+            code, reply = agent.call("commit", str(slide), "set_background", str(revision(slide)), "text", "#FAECAA")
+            assert code == 0 and reply["ok"], reply
+            code, reply = agent.call("commit", str(slide), "set_header_footer", str(revision(slide)), "text", "footer=on:Layers check")
+            assert code == 0 and reply["ok"], reply
+            click_command(w, agent, agent.one("insert.rectangle"))
+            w.settle()
+            click_command(w, agent, agent.one("arrange.lock"))
+            w.settle()
+            click_command(w, agent, agent.one("insert.ellipse"))
+            w.settle()
+            click_command(w, agent, agent.one("insert.picture"))
+            w.key("escape")
+            w.settle()
+            picture = agent.one("shape.picture")["id"]
+            code, reply = agent.call("commit", str(picture), "set_object_hidden", str(revision(picture)), "text", "true")
+            assert code == 0 and reply["ok"], reply
+            w.key("escape")
+            w.settle()
+            assert not agent.any("layers.card"), "closed, the view draws nothing"
+
+            open_layers()
+            got = labels()
+            layout = next(src for lab, src in got if lab == "Layout art")
+            assert layout.startswith("Layout: "), got
+            want = [["Slide background", "Slide"], ["Master art", "Master"], ["Layout art", layout], ["Footer", "Header & Footer"]]
+            assert got[:4] == want, got
+            placeholders = [lab for lab, src in got[4:-3]]
+            assert placeholders and all(src.startswith("Placeholder") for lab, src in got[4:-3]), got
+            assert got[-3:] == [["Rectangle 1", "Slide"], ["Ellipse 1", "Slide"], ["Picture 1", "Slide"]], got
+            ys = [c["bounds"]["y"] for c in cards()]
+            assert ys == sorted(ys) and len(set(ys)) == len(ys), "back to front, each card lower than the last"
+            assert agent.any("layers.hidden") and agent.any("layers.lock"), "the hidden picture is veiled and the locked rectangle shows a padlock"
+            shot = w.screenshot(f"layers-{scheme}")
+
+            # Each card shows only its layer: the master's green band is on
+            # the master art card, not on the background's or the layout's,
+            # and the picture's card shows no band at all.
+            for label, green in (("Slide background", False), ("Master art", True), ("Layout art", False), ("Footer", False)):
+                sheet, x = strip(label)
+                got_rgb = colour(shot, x, sheet["y"] + sheet["height"] * 0.97)
+                assert close(got_rgb, ART_GREEN, 14) == green, (label, got_rgb, shot.path)
+            sheet, x = strip("Slide background")
+            assert close(colour(shot, x, sheet["y"] + sheet["height"] * 0.5), yellow, 14), colour(shot, x, sheet["y"] + sheet["height"] * 0.5)
+            front = sheets()[-1]["bounds"]
+            for fx, fy in ((0.03, 0.97), (0.5, 0.97), (0.95, 0.08)):
+                rgb = colour(shot, front["x"] + front["width"] * fx, front["y"] + front["height"] * fy)
+                assert not close(rgb, ART_GREEN, 14) and not close(rgb, ART_RED, 14) and not close(rgb, yellow, 14), (fx, fy, rgb)
+
+            # Hovering a card outlines its object.
+            w.control("hover {:.2f} {:.2f}".format(*middle(card("Ellipse 1"))))
+            w.settle()
+            footprint = await_state(lambda: agent.any("layers.footprint"), "the hovered card's outline")[0]
+            ellipse_sheet = sheets()[cards().index(card("Ellipse 1"))]["bounds"]
+            fb = footprint["bounds"]
+            assert ellipse_sheet["x"] <= fb["x"] + 4 and fb["x"] + fb["width"] <= ellipse_sheet["x"] + ellipse_sheet["width"] + 4, (fb, ellipse_sheet)
+            w.screenshot(f"layers-hover-{scheme}")
+
+            # Dragging the ellipse's card onto the picture's restacks it.
+            rev0, depth0 = agent.status()
+            a, b = middle(card("Ellipse 1")), middle(card("Picture 1"))
+            w.control(f"down {a[0]:.2f} {a[1]:.2f}")
+            w.control(f"move {(a[0] + b[0]) / 2:.2f} {(a[1] + b[1]) / 2:.2f}")
+            w.control(f"move {b[0]:.2f} {b[1] + 4:.2f}")
+            w.settle()
+            assert agent.any("layers.drop_marker"), "the drop marker shows where it goes"
+            w.control(f"up {b[0]:.2f} {b[1] + 4:.2f}")
+            w.settle()
+            await_state(lambda: agent.status() == (rev0 + 1, depth0 + 1), "the restack is one undo step")
+            await_state(lambda: [l for l, _ in labels()][-2:] == ["Picture 1", "Ellipse 1"], "the ellipse in front")
+            w.key("ctrl+z")
+            await_state(lambda: [l for l, _ in labels()][-2:] == ["Ellipse 1", "Picture 1"], "undone")
+            assert agent.status()[1] == depth0
+            w.key("ctrl+shift+z")
+            await_state(lambda: [l for l, _ in labels()][-2:] == ["Picture 1", "Ellipse 1"], "redone")
+
+            # A click on a card selects its object and returns to the slide.
+            sheet, x = strip("Ellipse 1")
+            w.click(x, sheet["y"] + sheet["height"] / 2)
+            await_state(lambda: not agent.any("layers.card"), "back on the slide")
+            ellipse = agent.one("shape.ellipse")
+            await_state(lambda: agent.any("box.frame") and same_box(agent.one("box.frame")["canvas_bounds"], agent.one("shape.ellipse")["canvas_bounds"], 3), "the ellipse selected")
+
+            # The master's card opens Slide Master view on the master, the
+            # layout's on the layout.
+            open_layers()
+            sheet, x = strip("Master art")
+            w.click(x, sheet["y"] + sheet["height"] / 2)
+            await_state(lambda: agent.any("master.row"), "Slide Master view")
+            assert any(a["kind"] == "rectangle" for a in agent.any("master.art")) and not agent.any("master.inherited_art"), "on the master"
+            click_command(w, agent, agent.one("view.slide_master"))
+            await_state(lambda: not agent.any("master.row"), "back to the slide")
+            open_layers()
+            sheet, x = strip("Layout art")
+            w.click(x, sheet["y"] + sheet["height"] / 2)
+            await_state(lambda: agent.any("master.row"), "Slide Master view")
+            assert agent.any("master.inherited_art") and any(a["kind"] == "ellipse" for a in agent.any("master.art")), "on the layout"
+            click_command(w, agent, agent.one("view.slide_master"))
+            await_state(lambda: not agent.any("master.row"), "back to the slide")
+
+            # The keyboard: F4 opens, arrows move, Escape closes.
+            w.key("f4")
+            await_state(lambda: len(cards()) >= 9, "F4 opens the cards")
+            w.key("escape")
+            await_state(lambda: not agent.any("layers.card"), "Escape closes them")
+        finally:
+            w.close()
 
 
 def check_agent_plan_review(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -14394,6 +14577,7 @@ def main() -> int:
         check_header_footer(binary, client, sock, capture_dir, tmp)
         check_comments(binary, client, sock, capture_dir, tmp)
         check_agent_plan_review(binary, client, sock, capture_dir, tmp)
+        check_layers(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_level_line(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
