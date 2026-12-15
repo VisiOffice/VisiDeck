@@ -124,12 +124,7 @@ object_kind :: proc(d: ^deck.Deck, s: ^deck.Slide, id: dagda.Object_Id, group: b
 	if deck.text_box(s, id) != nil { return "text_box" }
 	if deck.placeholder_by_id(s, id) != nil { return "placeholder" }
 	if _, sh, _ := deck.find_shape(d, id); sh != nil {
-		switch sh.kind {
-		case .Rectangle: return "rectangle"
-		case .Ellipse:   return "ellipse"
-		case .Line:      return "line"
-		case .Picture:   return "picture"
-		}
+		return deck.shape_kind_token(sh^)
 	}
 	return "object"
 }

@@ -42,6 +42,10 @@ moving a box, **Slide > Reset Slide** restores both boxes to the slide’s
 preset. Undo reverses either command in one step. Empty fields have grey
 editor hints. Pictures inserted from a file may be up to 25 MB each.
 
+**Insert > Shapes** adds a rounded rectangle, triangle, arrows, chevron, star
+or speech bubble; each holds text like a rectangle, and the yellow handle on a
+selected one reshapes it.
+
 For a captioned photo, choose Blank on an empty slide, insert a picture and
 choose **Arrange > Send to Back**. Choose **Insert > Text Box** and click to
 place the caption, or drag across the slide to size it. Click inside to type,

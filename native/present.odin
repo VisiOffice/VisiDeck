@@ -1048,6 +1048,8 @@ Present_Slide_Target :: struct {
 	window:          ^Window,
 	bullets:         ^Bullet_Layout,
 	picture_views:   ^Picture_Views,
+	// Preset shape outlines (#53); without a table they draw as rectangles.
+	paths:           ^Shape_Paths,
 	// Where the slide is drawn; zero means PRESENT_SHEET. Presenter View
 	// draws its current and next slides on smaller sheets: fonts and the
 	// default placeholder boxes scale with the sheet, and clip keeps every
@@ -1141,7 +1143,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		if target.box_style_start < len(target.label_styles) { labels = target.label_styles[target.box_style_start:] }
 		drawn, bad := backdrop_elements(doc, s, sheet, {
 			graphics = target.backdrop_graphics, images = target.backdrop_images, base = target.backdrop_base,
-			views = target.picture_views, pic_scale = pic_scale, clip = clip,
+			views = target.picture_views, pic_scale = pic_scale, clip = clip, paths = target.paths,
 			picture_role = "present.background_picture", art_role = "present.background_art",
 			labels = labels, labels_used = &art_labels, text_base = target.backdrop_text_base, text_role = "present.background_text",
 		}, target.elements[n:])
@@ -1187,7 +1189,13 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			start         = {f32(sh.line_ends & 1), f32((sh.line_ends >> 1) & 1)},
 			end           = {f32((sh.line_ends >> 2) & 1), f32((sh.line_ends >> 3) & 1)},
 		}
-		if sh.kind == .Line {
+		if deck.is_preset(sh) {
+			whole := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(doc))
+			if pb, ok := shape_path(target.paths, sh.id, sh, whole, g.stroke_width, clip ? Maybe(dagda.Rect)(sheet) : nil); ok {
+				target.elements[n].kind, target.elements[n].bounds = .Path, pb
+				g.corner_radius = 0
+			}
+		} else if sh.kind == .Line {
 			target.elements[n].bounds = line_bounds(bounds, g.stroke_width)
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(doc, sh.image)
@@ -1466,6 +1474,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		span_storage    = w.span_storage[:],
 		bullets         = &w.present.bullets,
 		picture_views   = w.shapes.picture_views,
+		paths           = &w.shape_paths,
 	}
 	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
 	if target.backdrop_base != 0 { target.backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET }
@@ -1493,6 +1502,7 @@ Show_Canvas_Target :: struct {
 	span_storage:  [][dynamic]dagda.Text_Style_Span,
 	aligns:        [][dynamic]dagda.Text_Paragraph_Align,
 	picture_views: ^Picture_Views,
+	paths:         ^Shape_Paths,
 	bullets:       ^Bullet_Layout,
 	box_mask:      dagda.Object_Id,
 	text_mask:     dagda.Object_Id,
@@ -1566,6 +1576,7 @@ show_render_slide :: proc(
 		span_storage    = t.span_storage[t.styled_used:],
 		bullets         = bullets,
 		picture_views   = t.picture_views,
+		paths           = t.paths,
 		sheet           = sheet,
 		clip            = true,
 		roles           = roles,

@@ -45,6 +45,10 @@ Shape :: struct {
 	// pass over; empty and false for every other kind.
 	alt_text: []u8,
 	decorative: bool,
+	// A preset outline for a .Rectangle (#53, shape_geometry.odin) and its
+	// adjust values. None and all zero for every other shape.
+	geometry: Shape_Geometry,
+	adjust: [MAX_SHAPE_ADJUST]i32,
 	locked: bool,
 	name: Name_Text,
 	hidden: bool,
@@ -193,7 +197,7 @@ valid_shape :: proc(s: Shape, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLI
 	if s.crop != {} && (s.kind != .Picture || !valid_picture_crop(s.rect, s.crop)) {
 		return false
 	}
-	if !valid_picture_alt(s) {
+	if !valid_picture_alt(s) || !valid_shape_geometry(s) {
 		return false
 	}
 	if !valid_color_value(s.fill, allow_inherit = allow_inherit_zero) || !valid_color_value(s.outline, allow_inherit = allow_inherit_zero) {

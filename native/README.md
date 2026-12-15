@@ -433,7 +433,32 @@ Present and PNG export hand Dagda a zero-height or zero-width box for it, which
 Dagda (v0.17 and later) draws at the line's stroke width.
 Press **Delete** or choose **Edit > Delete** to remove a selected shape.
 
-Rectangles and ellipses hold text; lines and pictures do not. Double-click a
+**Insert > Shapes ▸** (`insert.shapes`, also on the ribbon's Insert and Shape
+Format tabs) offers Rounded Rectangle, Triangle, Right, Left, Up and Down
+Arrow, Chevron, Star and Speech Bubble (`insert.rounded_rectangle`,
+`insert.triangle`, `insert.right_arrow`, `insert.left_arrow`,
+`insert.up_arrow`, `insert.down_arrow`, `insert.chevron`, `insert.star`,
+`insert.callout`). Each is a rectangle with another outline: it takes fill,
+outline, text, layer order, nudging, snapping, grouping, locking and undo as
+a rectangle does, and is drawn as its outline in the editor, thumbnails,
+Present, PNG, PDF and .pptx (as the matching preset). In the editor the
+shape's element (`shape.rectangle`) stays its box for selecting and resizing,
+with its outline (`shape.outline`, a path) right under it. While one unlocked
+preset is the only thing selected, a yellow handle (`shape.adjust_handle`)
+sets the rounded rectangle's corner, the triangle's apex, an arrow's head and
+shaft, the chevron's point, the star's inner points or the speech bubble's
+tail; dragging it previews the change and letting go is one undo step. The
+Selection Pane names them by outline ("Triangle 2"). Agents insert any shape
+with `insert_shape` on the slide (`triangle` or `star 914400,914400,1828800,1828800`:
+a name, then optionally `x,y,width,height` in EMU; the names are
+`rectangle`, `rounded_rectangle`, `ellipse`, `triangle`, `right_arrow`,
+`left_arrow`, `up_arrow`, `down_arrow`, `chevron`, `star` and `callout`) and
+change a preset's adjustment with `set_shape_adjust` (one to three
+comma-separated values in the .pptx preset's 1/100000 units); `insert_art`
+takes the same names on a master or layout. The object list an agent reads gives a preset's
+`kind` by its name.
+
+Rectangles (presets included) and ellipses hold text; lines and pictures do not. Double-click a
 rectangle or ellipse, press **Enter** or **F2** while it is selected, or choose
 **Edit Text** from its right-click menu to type in it. **Esc** ends editing and
 leaves the shape selected. While the text is not being edited, a click on it

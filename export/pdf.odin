@@ -976,6 +976,17 @@ emit_pdf_rounded_rect_path :: proc(cb: ^strings.Builder, x, y, w, h, r: f32) {
 	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c h\n", x, y + rad - c, x + rad - c, y, x + rad, y)
 }
 
+// A preset's outline (#53) as one closed polygon; y runs up the page.
+@(private = "file")
+emit_pdf_outline_path :: proc(cb: ^strings.Builder, sh: deck.Shape, x, top_y: f32) {
+	pts: [deck.MAX_OUTLINE_POINTS]deck.Shape_Point
+	n := deck.shape_outline(sh, pts[:])
+	for p, i in pts[:n] {
+		fmt.sbprintf(cb, "%.2f %.2f %s\n", x + f32(p.x) / PDF_EMU_PER_PT, top_y - f32(p.y) / PDF_EMU_PER_PT, i == 0 ? "m" : "l")
+	}
+	if n > 0 { strings.write_string(cb, "h\n") }
+}
+
 @(private = "file")
 emit_pdf_ellipse_path :: proc(cb: ^strings.Builder, x, y, w, h: f32) {
 	rx := w * 0.5
@@ -1079,7 +1090,9 @@ emit_pdf_shapes :: proc(
 			if has_stroke {
 				fmt.sbprintf(cb, "%.4f %.4f %.4f RG %.2f w\n", f32(outline.r) / 255.0, f32(outline.g) / 255.0, f32(outline.b) / 255.0, stroke_w)
 			}
-			if sh.kind == .Rectangle {
+			if deck.is_preset(sh) {
+				emit_pdf_outline_path(cb, sh, x, top_y)
+			} else if sh.kind == .Rectangle {
 				emit_pdf_rounded_rect_path(cb, x, y, w, h, f32(sh.corner_radius) / PDF_EMU_PER_PT)
 			} else {
 				emit_pdf_ellipse_path(cb, x, y, w, h)

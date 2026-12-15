@@ -172,6 +172,8 @@ PNG_Render_Context :: struct {
 	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Paragraph_Align,
 	bullets:       Bullet_Layout,
 	picture_views: Picture_Views,
+	shape_paths:   Shape_Path_Storage(deck.MAX_SLIDE_SHAPES + BACKDROP_ART_CAP),
+	paths:         Shape_Paths,
 }
 
 @(private = "file")
@@ -258,6 +260,7 @@ png_pick_bg_id :: proc(s: ^deck.Slide) -> dagda.Object_Id {
 @(private = "file")
 png_render_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	ctx := (^PNG_Render_Context)(user_data)
+	shape_paths_reset(&ctx.paths)
 	n, _ := present_slide_elements(&ctx.target)
 	return {size = present_canvas_size(ctx.target.doc), elements = ctx.elements[:n]}
 }
@@ -342,16 +345,19 @@ export_slide_png_bytes :: proc(
 		span_storage    = ctx.spans[:],
 		bullets         = &ctx.bullets,
 		picture_views   = &ctx.picture_views,
+		paths           = &ctx.paths,
 		backdrop_graphics = ctx.graphics[deck.MAX_SLIDE_SHAPES + 1:],
 		backdrop_images   = ctx.images[deck.MAX_SLIDE_SHAPES + 1:],
 		footer_texts      = &ctx.footer_texts,
 		today             = today,
 	}
+	shape_paths_bind(&ctx.paths, &ctx.shape_paths)
 	ctx.target.backdrop_base = png_pick_backdrop_base(s, bg_id, ctx.target.text_mask)
 	ctx.target.backdrop_text_base = ctx.target.backdrop_base + BACKDROP_IDS
 
 	tables := sdlhost.Render_Png_Tables{
 		graphics      = ctx.graphics[:],
+		paths         = ctx.paths.entries,
 		images        = ctx.images[:],
 		label_styles  = ctx.label_styles[:],
 		styled_texts  = ctx.styled_texts[:],

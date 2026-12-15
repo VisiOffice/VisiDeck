@@ -117,7 +117,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 @(rodata) RIBBON_INSERT := [?]Ribbon_Group {
 	{"Slides", "ribbon.group.insert_slides", .Columns, {{.Add_Slide, .Large, 0}}},
 	{"Images", "ribbon.group.images", .Columns, {{.Picture, .Large, 0}}},
-	{"Shapes", "ribbon.group.shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}}},
+	{"Shapes", "ribbon.group.shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}, {.Shapes_Menu, .Small, 0}}},
 	{"Text", "ribbon.group.text", .Columns, {{.Text_Box, .Large, 0}, {.Header_Footer, .Small, 0}, {.Date_Time, .Small, 0}, {.Slide_Number, .Small, 0}}},
 	{"Symbols", "ribbon.group.symbols", .Columns, {{.Symbol, .Small, 0}}},
 	{"Comments", "ribbon.group.comments", .Columns, {{.Insert_Comment, .Small, 0}, {.View_Comments, .Small, 0}}},
@@ -147,7 +147,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 // on the whole selection just as its menu item does.
 
 @(rodata) RIBBON_SHAPE_FORMAT := [?]Ribbon_Group {
-	{"Insert Shapes", "ribbon.group.insert_shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}, {.Text_Box, .Small, 0}}},
+	{"Insert Shapes", "ribbon.group.insert_shapes", .Columns, {{.Rectangle, .Small, 0}, {.Ellipse, .Small, 0}, {.Line, .Small, 0}, {.Shapes_Menu, .Small, 0}, {.Text_Box, .Small, 0}}},
 	{"Shape Styles", "ribbon.group.shape_styles", .Columns, {{.Shape_Fill, .Small, 0}, {.Shape_Outline, .Small, 0}}},
 	{"Text", "ribbon.group.shape_text", .Rows, {
 		{.Text_Color, .Small, 0},
@@ -297,7 +297,7 @@ ribbon_submenu_items :: proc(w: ^Window, command: Command) -> []sdlhost.Menu_Ite
 
 ribbon_is_submenu :: proc(command: Command) -> bool {
 	#partial switch command {
-	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu, .Crop_Menu, .Slide_Size_Menu: return true
+	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu, .Crop_Menu, .Slide_Size_Menu, .Shapes_Menu: return true
 	}
 	return false
 }

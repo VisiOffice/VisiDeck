@@ -172,7 +172,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		}
 		j += 1
 	}
-	ordered: [2 * deck.MAX_LAYERS]dagda.Canvas_Element
+	ordered: [3 * deck.MAX_LAYERS]dagda.Canvas_Element
 	k := 0
 	labels := w.shape_text.emitted
 	w.shape_text.emitted = 0
@@ -184,6 +184,13 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		view_id := id
 		if id == deck.title_field(s).info.id { view_id = title } else if id == deck.body_field(s).info.id { view_id = body }
 		else if view == .Thumbnail { view_id = id~mask }
+		// A preset's outline goes right under its shape (#53).
+		if view == .Editor && w.shape_paths.mask != 0 {
+			outline := id ~ w.shape_paths.mask
+			for e in out[:n] {
+				if e.info.id == outline && e.kind == .Path { ordered[k] = e; k += 1; break }
+			}
+		}
 		for e in out[:n] {
 			if e.info.id == view_id { ordered[k] = e; k += 1; break }
 		}
@@ -265,7 +272,8 @@ LIST_SUBMENU_INDEX :: 13 // Format > Bullets and Numbering
 SNAP_SUBMENU_INDEX :: 14 // View > Snap While Dragging
 CROP_SUBMENU_INDEX :: 15 // Arrange > Crop and Fit
 SLIDE_SIZE_SUBMENU_INDEX :: 16 // Design > Slide Size (slide_size.odin)
-TEXT_SUBMENU_BASE :: 17
+SHAPES_SUBMENU_INDEX :: 17 // Insert > Shapes (shapes.odin)
+TEXT_SUBMENU_BASE :: 18
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 

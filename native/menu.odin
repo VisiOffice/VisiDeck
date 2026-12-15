@@ -65,7 +65,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
-	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment,
+	Rectangle, Ellipse, Line, Shapes_Menu, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background, Slide_Size_Menu,
 	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
@@ -75,6 +75,8 @@ Command :: enum {
 	Crop, Crop_Fill, Crop_Fit, Aspect_1_1, Aspect_4_3, Aspect_3_2, Aspect_16_9, Aspect_3_4, Aspect_2_3, Aspect_9_16, Reset_Picture,
 	// Design > Slide Size's submenu (#23), outside every menu bar range too.
 	Slide_Size_Wide, Slide_Size_Standard, Slide_Size_Custom,
+	// Insert > Shapes's submenu (#53), outside every menu bar range too.
+	Rounded_Rectangle, Triangle, Right_Arrow, Left_Arrow, Up_Arrow, Down_Arrow, Chevron, Star, Callout,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
@@ -116,6 +118,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Smaller_Text = .Format, .Larger_Text = .Format, .Bold = .Format, .Italic = .Format, .Underline = .Format, .Align_Left = .Format, .Align_Center = .Format, .Align_Right = .Format, .Bullets = .Format, .Increase_Indent = .Format, .Decrease_Indent = .Format,
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Slide_Size_Menu=.Design, .Slide_Size_Wide=.Format, .Slide_Size_Standard=.Format, .Slide_Size_Custom=.Format,
+	.Shapes_Menu=.Insert, .Rounded_Rectangle=.Format, .Triangle=.Format, .Right_Arrow=.Format, .Left_Arrow=.Format, .Up_Arrow=.Format, .Down_Arrow=.Format, .Chevron=.Format, .Star=.Format, .Callout=.Format,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Review_Agent_Edits = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
@@ -179,6 +182,7 @@ COMMAND_ROLES :: [Command]string {
 	.Smaller_Text = "format.smaller_text", .Larger_Text = "format.larger_text", .Bold = "format.bold", .Italic = "format.italic", .Underline = "format.underline", .Align_Left = "format.align_left", .Align_Center = "format.align_center", .Align_Right = "format.align_right", .Bullets = "format.bullets", .Increase_Indent = "format.increase_indent", .Decrease_Indent = "format.decrease_indent",
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Slide_Size_Menu=ROLE_SLIDE_SIZE_MENU, .Slide_Size_Wide="design.slide_size_16_9", .Slide_Size_Standard="design.slide_size_4_3", .Slide_Size_Custom=ROLE_SLIDE_SIZE_CUSTOM,
+	.Shapes_Menu=ROLE_SHAPES_MENU, .Rounded_Rectangle="insert.rounded_rectangle", .Triangle="insert.triangle", .Right_Arrow="insert.right_arrow", .Left_Arrow="insert.left_arrow", .Up_Arrow="insert.up_arrow", .Down_Arrow="insert.down_arrow", .Chevron="insert.chevron", .Star="insert.star", .Callout="insert.callout",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Review_Agent_Edits = ROLE_REVIEW_AGENTS_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
@@ -407,6 +411,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
 	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom: return &w.shapes.commands[command]
+	case .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout: return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
 	case .Layout: return &w.slide_layout.open_id
 	case .Reset: return &w.slide_layout.reset_id
@@ -549,7 +554,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil
-	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture:
+	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture, .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout:
 		s := deck.slide_by_id(w.doc, w.selected)
 		return s != nil && w.file.prompt == .None && w.choosing == .None && deck.layer_count(s) < deck.MAX_LAYERS && !w.sorter.active && (command != .Picture || w.choose != nil)
 	case .Symbol:
@@ -767,6 +772,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return theme_label(command_theme(command))
 	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom: return slide_size_command_text(command)
+	case .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout: return shapes_command_text(command)
 	case .Layout: return "Layout"
 	case .Reset: return "Reset Slide"
 	case .Hide_Slide: return HIDE_SLIDE_LABEL
@@ -961,6 +967,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	case .Slide_Size_Menu: return false // The host opens the submenu.
 	case .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_run(w, command, action_actor(origin))
 	case .Slide_Size_Custom: return slide_size_dialog_open(w)
+	case .Shapes_Menu: return false // The host opens the submenu.
+	case .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout: return shape_command(w, command, action_actor(origin))
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return deck.set_theme(w.doc, command_theme(command), action_actor(origin)).changed
 	case .Select:
@@ -1347,6 +1355,7 @@ menus_sync :: proc(w: ^Window) {
 	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TOOLBAR_CHECKS_START])
 	toolbar_layout_menu_sync(w, w.menus.checks[TOOLBAR_CHECKS_START:SLIDE_SIZE_CHECKS_START])
 	slide_size_menu_sync(w, w.menus.checks[SLIDE_SIZE_CHECKS_START:REVIEW_AGENTS_CHECK])
+	shapes_menu_sync(w)
 	w.menus.checks[REVIEW_AGENTS_CHECK] = {id = w.review.agents_command, checked = w.review.store.agents == .Propose}
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]

@@ -11,7 +11,7 @@ SHAPE_EDITS :: [?]Shape_Edit{
 	{"set_fill", .Text}, {"set_outline", .Text}, {"set_outline_width", .Text},
 	{"set_corner_radius", .Text}, {"set_line_points", .Text},
 	{EDIT_SET_SIZE, .Text}, {EDIT_CROP_PICTURE, .Text}, {EDIT_SET_PICTURE_CROP, .Text},
-	{EDIT_SET_ALT_TEXT, .Text}, {EDIT_SET_DECORATIVE, .Text},
+	{EDIT_SET_ALT_TEXT, .Text}, {EDIT_SET_DECORATIVE, .Text}, {EDIT_SET_SHAPE_ADJUST, .Text},
 }
 
 // Rectangles and ellipses also take the text edits of a text box. Their text
@@ -26,7 +26,7 @@ shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
 	switch edit {
 	case "set_fill": return kind == .Rectangle || kind == .Ellipse
 	case "set_outline", "set_outline_width": return kind != .Picture
-	case "set_corner_radius": return kind == .Rectangle
+	case "set_corner_radius", EDIT_SET_SHAPE_ADJUST: return kind == .Rectangle
 	case "set_line_points": return kind == .Line
 	case EDIT_CROP_PICTURE, EDIT_SET_PICTURE_CROP, EDIT_SET_ALT_TEXT, EDIT_SET_DECORATIVE: return kind == .Picture
 	case: return true
@@ -40,6 +40,8 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 	if is_crop_edit(edit) { return crop_edit(d, target, edit, arg, actor, apply) }
 	if is_alt_edit(edit) { return alt_edit(d, target, edit, arg, actor, apply) }
 	if edit == EDIT_SET_SLIDE_SIZE { return slide_size_edit(d, target, arg, actor, apply) }
+	if edit == EDIT_INSERT_SHAPE { return insert_shape_edit(d, target, arg, actor, apply) }
+	if edit == EDIT_SET_SHAPE_ADJUST { return set_shape_adjust_edit(d, target, arg, actor, apply) }
 	switch edit {
 	case "set_default_font":
 		s:=deck.slide_by_id(d,deck.Slide_Id(target.id))

@@ -564,7 +564,9 @@ generated_object_name :: proc(name: string) -> bool {
 	case "", "Title", "Title Placeholder", "Text Placeholder", "Body Placeholder", "Content Placeholder",
 	     "Subtitle", "Subtitle Placeholder", "Picture Placeholder", "Date Placeholder", "Footer Placeholder",
 	     "Slide Number Placeholder", "Rectangle", "Rounded Rectangle", "Ellipse", "Oval", "Line",
-	     "Straight Connector", "Connector", "Picture", "Text Box", "TextBox", "Shape", "Google Shape":
+	     "Straight Connector", "Connector", "Picture", "Text Box", "TextBox", "Shape", "Google Shape",
+	     "Triangle", "Isosceles Triangle", "Right Arrow", "Left Arrow", "Up Arrow", "Down Arrow", "Chevron", "Star",
+	     "Speech Bubble":
 		return true
 	}
 	return false
@@ -631,6 +633,7 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 				if yes { sh.corner_radius=i32((i64(min(r.width,r.height))*i64(clamp(adj,0,50000))+50000)/100000) }
 			}
 		}
+		if xml_attr(doc,geom,"prst")=="roundRect" { sh.geometry=.Rounded_Rectangle }
 	case "ellipse": sh.kind=.Ellipse
 	case "line":
 		sh.kind=.Line
@@ -645,7 +648,14 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 		if flip_v { sh.line_ends~=10 }
 		if r.width==0 { sh.rect.width=1;sh.line_ends &~= 5 }
 		if r.height==0 { sh.rect.height=1;sh.line_ends &~= 10 }
-	case: return true
+	case:
+		// The presets VisiDeck draws (#53) keep their adjust values.
+		prst:=xml_attr(doc,geom,"prst")
+		g,known:=pptx_geometry_of(prst)
+		if !known { return true }
+		sh.kind=.Rectangle
+		sh.geometry=g
+		sh.adjust=pptx_geometry_adjust(doc,geom,g,prst)
 	}
 	if !deck.valid_rect_for_deck(d, sh.rect) { return true }
 	if ln,ok:=xml_child(doc,props,"ln");ok {

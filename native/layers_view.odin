@@ -528,8 +528,8 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 			if el.info.id == w.slide_id { card = 0; break }
 			doc := el.info.id == headline ? title_id : el.info.id
 			if deck.layer_index(s, doc) < 0 {
-				shape := el.info.id ~ w.shape_text.mask
-				if el.kind != .Label || deck.layer_index(s, shape) < 0 { break }
+				shape := el.info.id ~ (el.kind == .Path ? w.shape_paths.mask : w.shape_text.mask)
+				if (el.kind != .Label && el.kind != .Path) || deck.layer_index(s, shape) < 0 { break }
 				doc = shape
 			}
 			card = layers_card_of_object(w, s, doc)
