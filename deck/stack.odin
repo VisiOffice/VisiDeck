@@ -73,7 +73,6 @@ Stack_Child :: struct {
 	width, height: Stack_Size,
 }
 
-EMU_PER_POINT :: 12_700
 // Gap and padding may each be at most the slide's width.
 MAX_STACK_SPACING :: i32(SLIDE_WIDTH_EMU)
 
