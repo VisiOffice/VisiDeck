@@ -91,7 +91,7 @@ Layers_Storage :: struct {
 	sources: [LAYERS_CARD_CAP][LAYERS_TEXT_BYTES]u8,
 	tabs:    [LAYERS_CARD_CAP][2 * LAYERS_TEXT_BYTES + 8]u8,
 	names:   [LAYERS_CARD_CAP][2 * LAYERS_TEXT_BYTES + 32]u8,
-	members: [LAYERS_CARD_CAP]dagda.Object_Id,
+	members: [LAYERS_ELEMENT_COUNT]dagda.Object_Id, // the focus scope: every element of the cascade
 	scratch: [LAYERS_SCRATCH]dagda.Canvas_Element,
 	card_of: [LAYERS_SCRATCH]i16,
 	bounds:  [LAYERS_CARD_CAP]dagda.Rect, // each card's content, this frame
@@ -537,13 +537,16 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 		st.card_of[i] = i16(card)
 	}
 	// A field draws its box in the slide's colour; on a card it is clear.
-	w.field_colors[0].background = {}
-	w.field_colors[1].background = {}
+	w.field_colors[0].background = sdl.Color{}
+	w.field_colors[1].background = sdl.Color{}
 	for &z in w.shapes.zones { z = {} }
 
 	t := w.chrome.tokens
 	base := v.card
 	font := w.chrome.small_px
+	// A card is a faint sheet of the slide's own colour, so its layer reads
+	// as it does on the slide and the slide's background card stands out.
+	paper := layers_mix(backdrop_color(w.doc, s), t.surface_sunken, 0.45)
 	pad := f32(8)
 	n := 0
 	for k in 0 ..< v.count {
@@ -553,7 +556,7 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 		dx, dy := sheet.x - base.x, sheet.y - base.y
 		hot := k == v.hovered || k == v.focus
 		dragging := v.press.dragging && v.press.card == k
-		chrome_add_graphic(w, {id = ids[0], fill = t.surface_sunken, stroke = hot ? t.accent : t.border_strong, stroke_width = hot ? 2 : 1})
+		chrome_add_graphic(w, {id = ids[0], fill = paper, stroke = hot ? t.accent : t.border_strong, stroke_width = hot ? 2 : 1})
 		els[n] = {info = {id = ids[0], role = ROLE_LAYERS_SHEET}, kind = .Rectangle, bounds = sheet}
 		n += 1
 		st.has[k] = false
@@ -567,7 +570,7 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 			n += 1
 		}
 		if card.hidden {
-			veil := t.surface_sunken
+			veil := paper
 			veil.a = 190
 			chrome_add_graphic(w, {id = ids[2], fill = veil})
 			els[n] = {info = {id = ids[2], role = ROLE_LAYERS_VEIL}, kind = .Rectangle, bounds = sheet}
@@ -575,8 +578,9 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 		}
 		els[n] = {info = {id = ids[1], role = ROLE_LAYERS_HIT}, kind = .Rectangle, bounds = sheet}
 		n += 1
-		lock_w := card.locked ? font + 6 : 0
-		tab_w := min(sheet.width, chrome_measure_text(w, card.tab, font) + 2 * pad + lock_w)
+		// The text is centred, so a padlock takes room on both sides.
+		lock_w := card.locked ? font + 4 : 0
+		tab_w := min(sheet.width, chrome_measure_text(w, card.tab, font) + 2 * pad + 2 * lock_w)
 		tab := dagda.Rect{sheet.x, sheet.y - v.tab_h, tab_w, v.tab_h}
 		style := dagda.Button_Style{
 			fill = hot || dragging ? t.selection : t.surface_raised,
@@ -591,10 +595,9 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 		els[n] = {info = {id = ids[3], role = ROLE_LAYERS_CARD}, kind = .Button, text = card.tab, bounds = tab}
 		n += 1
 		chrome_add_a11y(w, {id = ids[3], role = .Button, name = card.name})
-		st.members[k] = ids[3]
 		if card.locked {
 			size := font * 0.8
-			bx := tab.x + tab.width - pad / 2 - lock_w + 3
+			bx := tab.x + tab.width - pad / 2 - size
 			by := tab.y + tab.height / 2 - size * 0.15
 			color := style.text.? or_else t.text
 			chrome_add_graphic(w, {id = ids[4], stroke = color, stroke_width = 1.5, corner_radius = size * 0.3})
@@ -620,10 +623,27 @@ layers_arrange :: proc(w: ^Window, s: ^deck.Slide, els: []dagda.Canvas_Element, 
 		n += 1
 	}
 	if v.count > 0 {
+		// A modal scope: Tab stays on the tabs, presses elsewhere on the
+		// window are inert, and focus goes back where it was on closing.
+		members := 0
+		for k in 0 ..< v.count {
+			for id in st.ids[k] {
+				if members < len(st.members) { st.members[members] = id; members += 1 }
+			}
+		}
+		for id in ([2]dagda.Object_Id{v.footprint_id, v.marker_id}) {
+			if members < len(st.members) { st.members[members] = id; members += 1 }
+		}
 		initial := st.ids[clamp(v.focus, 0, v.count - 1)][3]
-		w.chrome.scopes[LAYERS_SCOPE_INDEX] = {id = v.scope_id, role = ROLE_LAYERS_SCOPE, kind = .Modal, members = st.members[:v.count], initial = initial, has_initial = true}
+		w.chrome.scopes[LAYERS_SCOPE_INDEX] = {id = v.scope_id, role = ROLE_LAYERS_SCOPE, kind = .Modal, members = st.members[:members], initial = initial, has_initial = true}
 	}
 	return n
+}
+
+@(private = "file")
+layers_mix :: proc(a, b: dagda.Color, f: f32) -> dagda.Color {
+	mix :: proc(x, y: u8, f: f32) -> u8 { return u8(math.round(f32(x) * f + f32(y) * (1 - f))) }
+	return {mix(a.r, b.r, f), mix(a.g, b.g, f), mix(a.b, b.b, f), 255}
 }
 
 @(private = "file")
@@ -767,13 +787,7 @@ layers_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> (changed, handl
 	case .Press:
 		v.skip_activate = 0
 		k := ev.has_target ? layers_card_of_id(w, ev.target_id) : -1
-		if k < 0 || v.closing {
-			// A press beside the cards puts the slide back.
-			if !ev.has_target || !is_chrome_control(w, ev.target_id) {
-				return layers_close(w), true
-			}
-			return false, false
-		}
+		if k < 0 || v.closing { return false, false }
 		v.press = {card = k, target = ev.target_id, point = ev.point, active = true, drop = k}
 		return false, true
 	case .Move:

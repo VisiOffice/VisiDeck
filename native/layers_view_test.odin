@@ -330,7 +330,7 @@ test_layers_keyboard :: proc(t: ^testing.T) {
 	last := w.layers.count - 1
 	testing.expect_value(t, w.layers.focus, last)
 	testing.expect_value(t, w.chrome.scopes[LAYERS_SCOPE_INDEX].kind, dagda.Focus_Scope_Kind.Modal)
-	testing.expect_value(t, len(w.chrome.scopes[LAYERS_SCOPE_INDEX].members), w.layers.count)
+	testing.expect(t, len(w.chrome.scopes[LAYERS_SCOPE_INDEX].members) >= 2 * w.layers.count)
 	testing.expect(t, navigation_key(w, .Up, {}, false, .Local))
 	testing.expect_value(t, w.layers.focus, last - 1)
 	testing.expect(t, navigation_key(w, .Home, {}, false, .Local))
