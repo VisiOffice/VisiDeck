@@ -229,3 +229,27 @@ slide_size_another_authors_undo_waits :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
 	testing.expect_value(t, deck.undo(&d, PEER).err, deck.Error.None)
 }
+
+@(test)
+slide_size_taller_than_16_9_round_trips :: proc(t: ^testing.T) {
+	// A custom size taller than 16:9, as a .pptx may bring: objects below
+	// the 16:9 bottom edge save and load.
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Title", "Next"}), deck.Error.None)
+	defer deck.destroy(&d)
+	testing.expect(t, deck.set_slide_size(&d, 10_692_000, 7_560_000, PERSON).changed)
+	order, _ := deck.slide_order(&d)
+	low, err := deck.insert_shape(&d, order[0], {kind = .Rectangle, rect = {9_000_000, 7_000_000, 1_000_000, 500_000}}, PERSON)
+	testing.expect_value(t, err, deck.Error.None)
+	data := saved(&d)
+	e: deck.Deck
+	testing.expect_value(t, deck.load(&e, data), deck.Codec_Error.None)
+	defer deck.destroy(&e)
+	w, h := deck.slide_dimensions(&e)
+	testing.expect_value(t, w, 10_692_000)
+	testing.expect_value(t, h, 7_560_000)
+	_, sh, _ := deck.find_shape(&e, low)
+	testing.expect(t, sh != nil)
+	if sh != nil do testing.expect_value(t, sh.rect, deck.Box_Rect{9_000_000, 7_000_000, 1_000_000, 500_000})
+	testing.expect(t, slice.equal(saved(&e), data))
+}
