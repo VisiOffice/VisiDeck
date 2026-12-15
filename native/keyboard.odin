@@ -163,7 +163,7 @@ Keyboard :: struct {
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+OBJECT_MENU_SLOTS][24]u8,
-	contexts: [11+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [14+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
@@ -754,6 +754,19 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Text_Top:              return 'a'
 	case .Text_Middle:           return 'm'
 	case .Text_Bottom:           return 'x'
+	case .Crop_Menu:             return 'n'
+	case .Crop:                  return 'c'
+	case .Crop_Fill:             return 'l'
+	case .Crop_Fit:              return 'f'
+	case .Aspect_1_1:            return 'q'
+	case .Aspect_4_3:            return '4'
+	case .Aspect_3_2:            return '3'
+	case .Aspect_16_9:           return 'w'
+	case .Aspect_3_4:            return 'p'
+	case .Aspect_2_3:            return '2'
+	case .Aspect_9_16:           return 'a'
+	case .Reset_Picture:         return 'r'
+	case .Size_Position:         return 'z'
 	// Arrange
 	case .Front:                 return 'f'
 	case .Back:                  return 'k'

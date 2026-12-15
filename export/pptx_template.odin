@@ -867,17 +867,11 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 	if !tpl_picture(t, doc, fill, sink.rels, sink.part, sink.place, &data) { return true }
 	shape := deck.Shape{kind = .Picture, rect = rect}
 	if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
-		sides: [4]int
-		for side, i in ([4]string{"l", "t", "r", "b"}) {
-			value := xml_attr(doc, crop, side)
-			if value == "" { continue }
-			n, ok := strconv.parse_int(value)
-			if !ok { sides[i] = -1; break }
-			sides[i] = n
-		}
-		if full, ok := expand_picture_rect(rect, sides); ok { shape.rect = full }
+		sides, readable := read_src_rect(doc, crop)
+		shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable)
 	}
 	shape.rect = fit_slide(shape.rect)
+	if shape.crop != {} && !deck.valid_picture_crop(shape.rect, shape.crop) { shape.crop = {} }
 	if pr, has := xml_child(doc, id, "spPr"); has {
 		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && len(doc.elements[fx].value) > 0 { import_report_add(t.report, .Effect, sink.place) }
 	}

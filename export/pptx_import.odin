@@ -742,15 +742,8 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 				}
 				shape := deck.Shape{kind=.Picture, rect=rect}
 				if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
-					sides: [4]int
-					for side, i in ([4]string{"l","t","r","b"}) {
-						value := xml_attr(doc, crop, side)
-						if value == "" { continue }
-						n, ok := strconv.parse_int(value)
-						if !ok { sides[i] = -1; break }
-						sides[i] = n
-					}
-					if full, ok := expand_picture_rect(rect, sides); ok { shape.rect = full }
+					sides, readable := read_src_rect(doc, crop)
+					shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable)
 				}
 				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
 				if err == .Deck_Full { import_report_add(report, .Too_Many_Objects, place); continue }

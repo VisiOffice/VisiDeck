@@ -5591,6 +5591,130 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
     print("[pictures] portrait and landscape crops survive undo, save and reopen in editor, thumbnail, Present, PDF and PPTX")
 
 
+def check_crop_and_size(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Crop and Size and Position (#82), from the Picture Format tab, in
+    Light and Dark: crop mode's handles crop the picture, Enter keeps it as
+    one undo step, the editor and .pptx show the crop, Reset Picture brings
+    the whole image back, and Size and Position sets an exact width with
+    the aspect ratio locked, also one undo step."""
+    quadrants = [(197, 40, 62), (25, 156, 70), (29, 61, 190), (221, 167, 30)]
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    toolbar = tmp / "crop-ribbon.txt"
+    toolbar.write_text("ribbon\n", encoding="utf-8")
+    for scheme in ("light", "dark"):
+        root = tmp / ("crop-" + scheme)
+        root.mkdir()
+        source = root / "source.png"
+        scanlines = bytearray()
+        for y in range(90):
+            scanlines.append(0)
+            for x in range(160):
+                scanlines.extend(quadrants[int(x >= 80) + 2*int(y >= 45)])
+        source.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 160, 90, 8, 2, 0, 0, 0)) +
+                           chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc, chooser = root / "crop.vdeck", root / "choice"
+        chooser.write_text(str(source))
+        write_document(doc, [(1, 2, "")])
+        agent = Agent(client, sock)
+        w = Window(binary, sock, capture, doc, save_as_file=chooser, config_home=config,
+                   env={"VISIDECK_TOOLBAR_SETTINGS": str(toolbar)})
+
+        def press(role):
+            w.click(*middle(agent.one(role)))
+            w.settle()
+
+        def colour_at(shot, b, fx, fy):
+            row = shot.rows[int(b["y"] + fy*b["height"])]
+            i = shot.bpp * int(b["x"] + fx*b["width"])
+            return tuple(row[i:i+3])
+
+        try:
+            w.control("resize 1600x900")
+            w.settle()
+            click_command(w, agent, agent.one("slide.layout"))
+            click_command(w, agent, agent.one("layout.blank"))
+            click_command(w, agent, agent.one("insert.picture"))
+            original = agent.one("shape.picture")["bounds"]
+            press("ribbon.tab.picture_format")
+            for role in ("ribbon.picture.crop", "ribbon.picture.crop_fill", "ribbon.picture.crop_fit",
+                         "ribbon.picture.crop_menu", "ribbon.picture.reset", "ribbon.format.size_position"):
+                assert agent.any(role), role
+
+            # Crop mode: eight handles on the frame; drag the right edge in by 30%.
+            press("ribbon.picture.crop")
+            assert len(agent.elements("crop.handle")) == 8
+            frame = agent.one("crop.frame")["bounds"]
+            x, y = frame["x"] + frame["width"] - 1, frame["y"] + frame["height"]/2
+            to = x - 0.3*frame["width"]
+            w.batch(f"down {x:.2f} {y:.2f}", f"move {to:.2f} {y:.2f}", f"up {to:.2f} {y:.2f}")
+            w.settle()
+            assert len(agent.elements("crop.shade")) == 1, agent.elements("crop.shade")
+            w.screenshot(f"crop-mode-{scheme}")
+            before = agent.status()
+            w.key("enter")
+            w.settle()
+            assert not agent.any("crop.handle")
+            assert agent.status() == (before[0]+1, before[1]+1), (before, agent.status())
+            cropped = agent.one("shape.picture")["bounds"]
+            assert abs(cropped["width"] - 0.7*original["width"]) < 4, (original, cropped)
+            assert abs(cropped["x"] - original["x"]) < 2 and abs(cropped["height"] - original["height"]) < 2
+            shot = w.screenshot(f"cropped-{scheme}")
+            # The left 70% of the image: red and green above, blue and yellow below.
+            for fx, fy, want in ((0.1, 0.25, 0), (0.9, 0.25, 1), (0.1, 0.75, 2), (0.9, 0.75, 3)):
+                got = colour_at(shot, cropped, fx, fy)
+                assert close(got, quadrants[want]), (scheme, fx, fy, got)
+
+            if scheme == "light":
+                pptx = root / "crop.pptx"
+                chooser.write_text(str(pptx))
+                click_command(w, agent, agent.one("deck.export_pptx"))
+                with zipfile.ZipFile(pptx) as ppt:
+                    rect = ET.fromstring(ppt.read("ppt/slides/slide1.xml")).find(".//{*}srcRect")
+                    assert rect is not None and abs(int(rect.get("r")) - 30000) < 300 and rect.get("l") in (None, "0"), rect.attrib
+                    assert ppt.read("ppt/media/image1.png") == source.read_bytes()
+
+            # Reset Picture shows the whole image again.
+            press("ribbon.picture.reset")
+            assert same_box(agent.one("shape.picture")["bounds"], original, 2), agent.one("shape.picture")
+
+            # Size and Position: 4 inches wide, the height following.
+            press("ribbon.format.size_position")
+            assert agent.any("size.panel")
+            lock = agent.one("size.lock_aspect")
+            assert lock.get("toggle") == "on", lock
+            press("size.width")
+            w.key("ctrl+a")
+            w.text("4in")
+            w.settle()
+            assert agent.one("size.height")["text"] == '2.25"', agent.one("size.height")
+            w.screenshot(f"size-dialog-{scheme}")
+            before = agent.status()
+            press("size.apply")
+            assert not agent.any("size.panel")
+            assert agent.status() == (before[0]+1, before[1]+1), (before, agent.status())
+            sized, sheet = agent.one("shape.picture")["bounds"], agent.one(SLIDE_ROLE)["bounds"]
+            assert abs(sized["width"] / sheet["width"] - 4/(12192000/914400)) < 0.004, (sized, sheet)
+            assert abs(sized["width"] / sized["height"] - 160/90) < 0.02, sized
+
+            # The picture's context menu has Crop and Size and Position….
+            w.right_click(*middle(agent.one("shape.picture")))
+            w.settle()
+            items = {el["role"]: el for el in agent.elements() if el["role"] in ("object.crop", "object.size_position") and on_screen(el)}
+            assert set(items) == {"object.crop", "object.size_position"}, items
+            w.key("escape")
+            w.settle()
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[crop] crop mode handles, Enter, Reset Picture, .pptx source rectangle and Size and Position with a locked aspect ratio passed in Light and Dark")
+
+
 def await_state(predicate, description, timeout=6):
     deadline = time.monotonic() + timeout
     while True:
@@ -7094,7 +7218,7 @@ def check_group_menus_and_pane_drag(binary: Path, client: Path, sock: Path, capt
         assert roles == [
             "object.cut", "object.copy", "object.paste",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.size_position", "object.lock", "object.delete",
         ], roles
         by_role = {e["role"]: e for e in menu_items()}
         assert by_role["object.group"]["kind"] == "label" and by_role["object.ungroup"]["kind"] == "button", by_role
@@ -9999,7 +10123,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         assert [e["role"] for e in items] == [
             "object.cut", "object.copy", "object.paste", "object.edit_text",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.size_position", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -10238,7 +10362,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -10643,7 +10767,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
         ]
         assert not visible_slide_items()
         w.key("escape")
@@ -13987,6 +14111,7 @@ def main() -> int:
         check_level_line(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
+        check_crop_and_size(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)

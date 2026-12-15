@@ -160,10 +160,12 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
 	{"Group", "ribbon.group.shape_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
+	{"Size", "ribbon.group.shape_size", .Columns, {{.Size_Position, .Small, 0}}},
 }
 
 @(rodata) RIBBON_PICTURE_FORMAT := [?]Ribbon_Group {
-	{"Size", "ribbon.group.picture_size", .Columns, {{.Fill_Slide, .Small, 0}}},
+	{"Crop", "ribbon.group.picture_crop", .Columns, {{.Crop, .Small, 0}, {.Crop_Fill, .Small, 0}, {.Crop_Fit, .Small, 0}, {.Crop_Menu, .Small, 0}, {.Reset_Picture, .Small, 0}}},
+	{"Size", "ribbon.group.picture_size", .Columns, {{.Size_Position, .Small, 0}, {.Fill_Slide, .Small, 0}}},
 	{"Arrange", "ribbon.group.picture_arrange", .Rows, {
 		{.Front, .Icon, 0}, {.Back, .Icon, 0}, {.Forward, .Icon, 0}, {.Backward, .Icon, 0}, {.Lock, .Icon, 0},
 		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1},
@@ -294,7 +296,7 @@ ribbon_submenu_items :: proc(w: ^Window, command: Command) -> []sdlhost.Menu_Ite
 
 ribbon_is_submenu :: proc(command: Command) -> bool {
 	#partial switch command {
-	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu: return true
+	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu, .Crop_Menu: return true
 	}
 	return false
 }

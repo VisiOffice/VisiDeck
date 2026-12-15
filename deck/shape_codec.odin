@@ -287,6 +287,9 @@ shape_list_hash :: proc(shapes: []Shape) -> u64 {
 		mix(&h, text_hash(sh.unknown_ext))
 		img := sh.image
 		mix(&h, text_hash(img[:]))
+		if sh.crop != {} {
+			for n in ([4]i32{sh.crop.left, sh.crop.top, sh.crop.right, sh.crop.bottom}) { mix(&h, u64(u32(n))) }
+		}
 		if sh.has_text {
 			mix(&h, shape_text_hash(sh.text))
 		}

@@ -261,7 +261,8 @@ CHANGE_CASE_SUBMENU_INDEX :: 11 // Format > Change Case
 TEXT_VALIGN_SUBMENU_INDEX :: 12 // Format > Vertical Alignment
 LIST_SUBMENU_INDEX :: 13 // Format > Bullets and Numbering
 SNAP_SUBMENU_INDEX :: 14 // View > Snap While Dragging
-TEXT_SUBMENU_BASE :: 15
+CROP_SUBMENU_INDEX :: 15 // Arrange > Crop and Fit
+TEXT_SUBMENU_BASE :: 16
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 
@@ -330,6 +331,8 @@ Object_Menu_Action :: enum {
 	Lock,
 	Group,
 	Ungroup,
+	Crop,          // picture crop mode (#82)
+	Size_Position, // the Size and Position dialog (#82)
 }
 
 Object_Menu_Slot :: struct {
@@ -969,6 +972,11 @@ object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_A
 	case .Ungroup:
 		if window_is_group(w, id) { return !w.master_view.active }
 		return object_selected(w, id) && group_command_available(w, .Ungroup)
+	case .Crop:
+		_, sh, _ := deck.find_shape(w.doc, id)
+		return sh != nil && sh.kind == .Picture && !object_locked(w, id) && !w.master_view.active
+	case .Size_Position:
+		return !object_locked(w, id) && !w.master_view.active
 	}
 	return false
 }
@@ -1068,11 +1076,13 @@ object_menu_sync :: proc(w: ^Window) {
 		if kind == .Group {
 			// A group has no fill or outline of its own.
 		} else if kind == .Picture {
+			add_top(slot, &n, .Crop, "object.crop", "Crop", object_menu_available(w, id, .Crop))
 			add_top(slot, &n, .Fill_Slide, "object.fill_slide", "Fill Slide", object_menu_available(w, id, .Fill_Slide))
 		} else {
 			fill_id = add_top(slot, &n, .Fill_Menu, "object.fill_menu", "Fill", object_menu_available(w, id, .Fill_Menu))
 			outline_id = add_top(slot, &n, .Outline_Menu, "object.outline_menu", "Outline", object_menu_available(w, id, .Outline_Menu))
 		}
+		add_top(slot, &n, .Size_Position, "object.size_position", SIZE_DIALOG_MENU_LABEL, object_menu_available(w, id, .Size_Position))
 		add_top(slot, &n, .Lock, "object.lock", lock_label(w, []dagda.Object_Id{id}), object_menu_available(w, id, .Lock))
 		add_top(slot, &n, .Delete, "object.delete", "Delete", object_menu_available(w, id, .Delete))
 		slot.top_count = n
@@ -1172,6 +1182,13 @@ object_menu_run :: proc(w: ^Window, target: dagda.Object_Id, op: Object_Menu_Act
 	case .Fill_Slide:
 		select_frame(w, target)
 		return run_layer_command(w, target, .Fill_Slide, actor) || sel_changed
+	case .Crop:
+		select_frame(w, target)
+		return crop_command(w, .Crop, actor) || sel_changed
+	case .Size_Position:
+		// The dialog sizes the selection the right-clicked object is in.
+		if !object_selected(w, target) { select_frame(w, target) }
+		return size_dialog_open(w) || sel_changed
 	case .Fill_Choice:
 		if swatch_idx < 0 || swatch_idx >= OBJECT_COLOR_CHOICES { return false }
 		select_frame(w, target)

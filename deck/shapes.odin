@@ -38,6 +38,9 @@ Shape :: struct {
 	// or vertical segment can use the same edge for both endpoints.
 	line_ends: u8,
 	image: Image_Hash,
+	// A picture's crop (#82): which part of its image the frame (rect)
+	// shows, as insets from the image's edges. Zero for every other kind.
+	crop: Picture_Crop,
 	locked: bool,
 	name: Name_Text,
 	hidden: bool,
@@ -181,6 +184,9 @@ valid_shape :: proc(s: Shape, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLI
 		if s.line_ends != 0 { return false }
 	}
 	if (s.kind == .Picture) != (s.image != Image_Hash{}) {
+		return false
+	}
+	if s.crop != {} && (s.kind != .Picture || !valid_picture_crop(s.rect, s.crop)) {
 		return false
 	}
 	if !valid_color_value(s.fill, allow_inherit = allow_inherit_zero) || !valid_color_value(s.outline, allow_inherit = allow_inherit_zero) {

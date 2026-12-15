@@ -1490,11 +1490,32 @@ Rectangles, ellipses and lines share the same menu without Edit Text (with
 Fill and Outline enabled as applicable). Right-clicking a picture opens its
 context menu: Cut, Copy, Paste, **Change Picture…**, **Save as Picture…**,
 **Bring to Front ▸**, **Send to Back ▸**, **Align ▸**, **Group**, **Ungroup**,
-**Fill Slide**, Lock and Delete. Change Picture replaces the image in the same frame (fitting the new
+**Crop**, **Fill Slide**, **Size and Position…**, Lock and Delete (other objects have Size and
+Position… too). Change Picture replaces the image in the same frame (fitting the new
 image's proportions and resetting any off-slide crop) in one undo step, and
 Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette
 (`picture.change`, `picture.save_as`).
+
+**Crop** (Arrange > Crop and Fit, the Picture Format tab or the picture's
+context menu) shows the whole picture with the parts outside its frame
+dimmed. Drag a handle to crop a side or corner, or drag the picture to move
+it inside the frame; **Enter** or clicking away keeps the crop as one undo
+step, **Escape** leaves it as it was. The original image is always kept:
+**Crop to Fill** fills the frame with the picture at its own proportions,
+**Fit Picture** shows all of it inside the frame, **Crop to 1:1** … **9:16**
+crop to an aspect ratio, and **Reset Picture** shows the whole image again;
+each works on every selected picture in one undo step. Thumbnails, Present,
+PDF, PNG and .pptx show the same crop.
+
+**Size and Position…** (Arrange, the Picture and Shape Format tabs or the
+context menu) sets an exact width, height and position for the selected
+pictures, shapes or groups in inches (`5"`, `12.7 cm`, `40 mm`, `72 pt` and
+`96 px` are understood too). **Lock aspect ratio**, on for pictures, keeps
+the proportions when one side is typed. A field is blank when the selected
+objects differ; leaving it blank keeps each object's value. Apply (or
+**Enter**) is one undo step; Cancel or **Escape** changes nothing. Objects
+have no rotation in VisiDeck, so the dialog has none.
 
 Right-clicking inside any visible text field (a title, body, independent text
 box or speaker notes) focuses it if needed, moves the caret to the click

@@ -114,9 +114,8 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 	for &im in t.images[:BACKDROP_SLOTS] { im = {} }
 	if s == nil { return }
 	pic_scale := t.pic_scale > 0 ? t.pic_scale : 1
-	place :: proc(t: Backdrop_Target, pic: ^deck.Picture, full: deck.Box_Rect, bounds: dagda.Rect, pic_scale: f32) -> (sdlhost.Image_Source, bool) {
+	place :: proc(t: Backdrop_Target, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect, pic_scale: f32) -> (sdlhost.Image_Source, bool) {
 		if pic == nil || pic.validation == .Invalid { return {}, false }
-		visible := deck.visible_picture_rect(full)
 		was_pending := pic.validation == .Pending
 		source: sdlhost.Image_Source
 		if t.thumbnail {
@@ -131,7 +130,7 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 	if pic, rect, ok := deck.resolved_background_picture(d, s); ok && t.views != nil {
 		bounds := deck.slide_bounds(deck.visible_picture_rect(rect), sheet)
 		if t.clip { bounds = thumbnail_clip(bounds, sheet) }
-		source, bad := place(t, pic, rect, bounds, pic_scale)
+		source, bad := place(t, pic, rect, deck.visible_picture_rect(rect), bounds, pic_scale)
 		corrupt ||= bad
 		// A picture still decoding for a thumbnail leaves the colour showing.
 		if len(source.bytes) > 0 {
@@ -176,10 +175,11 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			}
 			kind := kinds[sh.kind]
 			if sh.kind == .Picture {
-				bounds = deck.slide_bounds(deck.visible_picture_rect(sh.rect), sheet)
+				full, visible := deck.picture_draw_rects(sh^)
+				bounds = deck.slide_bounds(visible, sheet)
 				if t.views == nil { continue }
 				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
-				source, bad := place(t, deck.picture_by_hash(d, sh.image), sh.rect, bounds, pic_scale)
+				source, bad := place(t, deck.picture_by_hash(d, sh.image), full, visible, bounds, pic_scale)
 				corrupt ||= bad
 				if len(source.bytes) == 0 { continue }
 				t.images[slot] = source

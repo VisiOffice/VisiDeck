@@ -574,10 +574,13 @@ write_slide_shapes :: proc(
 			strings.write_string(b, `      <p:pic><p:nvPicPr>`)
 			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Picture", i + 1)
 			fmt.sbprintf(b, `<p:cNvPicPr><a:picLocks noChangeAspect="1"%s/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, lock_attrs(sh.locked))
+			// The frame on the slide, showing the part of the whole image
+			// that its crop and the slide's edges leave.
 			visible := deck.visible_picture_rect(sh.rect)
+			full, _ := deck.picture_draw_rects(sh)
 			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/>`, rid)
-			if visible != sh.rect {
-				c := picture_src_rect(sh.rect, visible)
+			if visible != full {
+				c := picture_src_rect(full, visible)
 				fmt.sbprintf(b, `<a:srcRect l="%d" t="%d" r="%d" b="%d"/>`, c[0], c[1], c[2], c[3])
 			}
 			strings.write_string(b, `<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>`)

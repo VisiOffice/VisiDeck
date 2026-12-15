@@ -58,7 +58,7 @@ fill_slide :: proc(d: ^Deck, target: dagda.Action_Target, actor: Actor) -> Commi
 	r, fits := cover_rect(w, h, sw, sh_h)
 	if !valid || !fits { return {err=.Invalid_Position, revision=sh.revision} }
 	next := sh^
-	next.rect = r
+	next.rect, next.crop = r, {}
 	return modify_shape(d, target, next, index, actor)
 }
 
@@ -79,6 +79,7 @@ replace_picture :: proc(d: ^Deck, target: dagda.Action_Target, bytes: []u8, acto
 	if frame.width <= 0 || frame.height <= 0 { frame = sh.rect }
 	next := sh^
 	next.image = new_hash
+	next.crop = {}
 	next.rect = fit_picture_in_frame(frame, width, height)
 	if !valid_shape(next, sw, sh_h) { return {err = .Invalid_Position, revision = sh.revision} }
 	if shape_equal(next, sh^, ignore_revision = true) { return {revision = sh.revision} }

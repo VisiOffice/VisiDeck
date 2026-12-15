@@ -410,9 +410,11 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 			} else if sh.kind == .Picture {
 				pic := deck.picture_by_hash(d, sh.image)
 				if pic == nil || w.shapes.picture_views == nil { continue }
-				full := rect
-				bounds = deck.slide_bounds(deck.visible_picture_rect(full), sheet)
-				source := picture_view(w.shapes.picture_views, pic, full, deck.visible_picture_rect(full), bounds)
+				shown := sh^
+				shown.rect = rect
+				full, visible := deck.picture_draw_rects(shown)
+				bounds = deck.slide_bounds(visible, sheet)
+				source := picture_view(w.shapes.picture_views, pic, full, visible, bounds)
 				if len(source.bytes) == 0 { continue }
 				images[gi] = source
 				g.image_id = source.id

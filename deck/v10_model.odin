@@ -56,6 +56,8 @@ EXT_SUBTAG_OBJECT_NAME :: u8(0x01)
 EXT_SUBTAG_OBJECT_HIDDEN :: u8(0x02)
 // Non-critical Ext_Block sub-tag of a slide record for its groups (#85).
 EXT_SUBTAG_SLIDE_GROUPS :: u8(0x03)
+// Non-critical Ext_Block sub-tag of a picture Shape for its crop (#82).
+EXT_SUBTAG_PICTURE_CROP :: u8(0x05)
 
 DEFAULT_TEXT_INSETS :: [4]i32{91_440, 45_720, 91_440, 45_720}
 DEFAULT_DATE_RECT :: Box_Rect{727_881, 6_350_000, 2_800_000, 350_000}
@@ -743,7 +745,7 @@ shape_equal :: proc(a, b: Shape, ignore_revision := false) -> bool {
 	if a.id != b.id || (!ignore_revision && a.revision != b.revision) || a.kind != b.kind ||
 	   a.rect != b.rect || a.fill != b.fill || a.outline != b.outline ||
 	   a.outline_width != b.outline_width || a.corner_radius != b.corner_radius ||
-	   a.line_ends != b.line_ends || a.image != b.image ||
+	   a.line_ends != b.line_ends || a.image != b.image || a.crop != b.crop ||
 	   a.locked != b.locked || a.hidden != b.hidden || !name_equal(a.name, b.name) ||
 	   string(a.unknown_ext) != string(b.unknown_ext) ||
 	   a.has_text != b.has_text {
