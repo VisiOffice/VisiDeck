@@ -1,9 +1,12 @@
 package main
 
+import "core:image"
+import "core:image/png"
 import "core:testing"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
+import exporter "../export"
 
 @(private = "file")
 drop_picture :: proc(t: ^testing.T, w: ^Window) -> (id: dagda.Object_Id, ok: bool) {
@@ -184,4 +187,48 @@ test_size_dialog_sets_exact_size :: proc(t: ^testing.T) {
 window_commit_size :: proc(w: ^Window, k: int, text: string) -> (accepted, handled: bool) {
 	window_canvas(w)
 	return size_dialog_commit(w, size_id(w, SIZE_ID_FIELDS + k), text)
+}
+
+// PNG export (and Present, which it shares) draws only the cropped part:
+// the half of the image cut off on the left is not drawn beside the frame.
+// shape-tile.png is 8 by 4 and pink throughout.
+@(test)
+test_png_export_draws_a_picture_crop :: proc(t: ^testing.T) {
+	doc: deck.Deck
+	testing.expect_value(t, deck.init(&doc, {"Cropped", "Other"}), deck.Error.None)
+	defer deck.destroy(&doc)
+	slide := doc.order[0]
+	frame := deck.Box_Rect{6_000_000, 2_000_000, 2_000_000, 2_000_000}
+	id, err := deck.insert_shape(&doc, slide, {kind = .Picture, rect = frame}, PERSON, #load("../tests/fixtures/shape-tile.png", []u8))
+	testing.expect_value(t, err, deck.Error.None)
+	_, sh, _ := deck.find_shape(&doc, id)
+	// Show the right half of the image only.
+	testing.expect(t, deck.set_picture_crop(&doc, {id, sh.revision}, frame, {50_000, 0, 0, 0}, PERSON).changed)
+	data, perr := export_slide_png_bytes(&doc, slide, {1280, 720})
+	if !testing.expect_value(t, perr, exporter.Error.None) { return }
+	defer delete(data)
+	img, derr := png.load_from_bytes(data, {.alpha_add_if_missing})
+	if !testing.expect(t, derr == nil && img != nil) { return }
+	defer image.destroy(img)
+	at :: proc(img: ^image.Image, x, y: i32) -> [4]u8 {
+		px := int(i64(x) * i64(img.width) / i64(deck.SLIDE_WIDTH_EMU))
+		py := int(i64(y) * i64(img.height) / i64(deck.SLIDE_HEIGHT_EMU))
+		i := (py * img.width + px) * 4
+		return {img.pixels[i], img.pixels[i + 1], img.pixels[i + 2], img.pixels[i + 3]}
+	}
+	pink :: proc(p: [4]u8) -> bool { return abs(int(p[0]) - 226) < 8 && abs(int(p[1]) - 52) < 8 && abs(int(p[2]) - 131) < 8 }
+	inside := at(img, frame.x + frame.width / 2, frame.y + frame.height / 2)
+	testing.expectf(t, pink(inside), "frame shows the image: %v", inside)
+	// Left of the frame, where the cut-off half lies: the slide background.
+	beside := at(img, frame.x - frame.width / 2, frame.y + frame.height / 2)
+	testing.expectf(t, !pink(beside), "cut-off part not drawn: %v", beside)
+	// Uncropped, the frame holds the whole image and nothing lies beside it either.
+	_, sh, _ = deck.find_shape(&doc, id)
+	testing.expect(t, deck.set_picture_crop(&doc, {id, sh.revision}, {4_000_000, 2_000_000, 4_000_000, 2_000_000}, {}, PERSON).changed)
+	whole, _ := export_slide_png_bytes(&doc, slide, {1280, 720})
+	defer delete(whole)
+	img2, _ := png.load_from_bytes(whole, {.alpha_add_if_missing})
+	if !testing.expect(t, img2 != nil) { return }
+	defer image.destroy(img2)
+	testing.expect(t, pink(at(img2, frame.x - frame.width / 2, frame.y + frame.height / 2)))
 }

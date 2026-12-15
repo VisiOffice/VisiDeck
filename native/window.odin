@@ -299,7 +299,7 @@ Window :: struct {
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	// The last five: Header & Footer's two fields, Insert Symbol's search,
 	// and Find's two fields.
-	placeholders: [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
+	placeholders: [11+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder, // +3: Size and Position (#82)
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -353,7 +353,7 @@ Window :: struct {
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
 	tooltips: [SELECTION_PANE_ROW_TOOLTIP_BASE + SELECTION_PANE_ROWS]dagda.Tooltip,
 	notes_toggle: [RIBBON_TOGGLE_BASE + RIBBON_TOGGLES]dagda.Toggle_Button,
-	field_colors: [9+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
+	field_colors: [12+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -412,7 +412,7 @@ Window :: struct {
 	// subtitle and content placeholders. The host keeps the whole array,
 	// so unused slots repeat the body.
 	tab_targets: [1+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
-	editable:  [9+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
+	editable:  [12+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,

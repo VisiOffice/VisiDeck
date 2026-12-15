@@ -163,7 +163,7 @@ Keyboard :: struct {
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+OBJECT_MENU_SLOTS][24]u8,
-	contexts: [11+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [14+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,

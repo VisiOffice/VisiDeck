@@ -25,10 +25,12 @@ SIZE_ID_APPLY :: SIZE_ID_NOTE + 1
 SIZE_ID_CANCEL :: SIZE_ID_APPLY + 1
 SIZE_VIEW_ID_COUNT :: SIZE_ID_CANCEL + 1
 
-// The four fields take the dialog text slots counted from the end of
-// w.editable, w.placeholders and w.field_colors that Header & Footer and
-// the find bar use; neither can be in use under this modal dialog.
-SIZE_FIELD_SLOTS_FROM_END :: [4]int{HF_FIELD_SLOTS_FROM_END, HF_FIELD_SLOTS_FROM_END - 1, 2, 1}
+// The four fields take slots counted from the end of w.editable,
+// w.placeholders and w.field_colors: Header & Footer's two, which no other
+// modal dialog can be using, and two of the dialog's own after the
+// selection pane's rename and search fields (the find bar and the pane
+// can be open behind this dialog, so their slots stay theirs).
+SIZE_FIELD_SLOTS_FROM_END :: [4]int{HF_FIELD_SLOTS_FROM_END, HF_FIELD_SLOTS_FROM_END - 1, SELECTION_PANE_SEARCH_SLOT_FROM_END + 1, SELECTION_PANE_SEARCH_SLOT_FROM_END + 2}
 // The Lock aspect ratio toggle's slot in w.notes_toggle: Header & Footer's
 // first, as that dialog cannot be open with this one.
 SIZE_TOGGLE_LOCK :: HF_TOGGLE_DATE
