@@ -1177,6 +1177,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 		bounds := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(doc))
 		if clip { bounds = thumbnail_clip(bounds, sheet) }
 		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
+		if !clip { target.elements[n].text = deck.picture_alt_text(sh) } // alt text names it (#28)
 		g := sdlhost.Graphic{
 			id            = sh.id,
 			fill          = deck.resolve_color(doc, s, sh.fill),

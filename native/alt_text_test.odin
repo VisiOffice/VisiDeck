@@ -75,6 +75,9 @@ test_alt_text_dialog_describes_a_picture :: proc(t: ^testing.T) {
 	testing.expect_value(t, object_display_name(s, id, buf[:], preview = false), "Picture 1")
 	window_canvas(w)
 	testing.expect_value(t, picture_a11y_name(w, s, sh^), "A pink tile on the title slide")
+	pic_text := ""
+	for el in window_canvas(w).elements { if el.info.id == id { pic_text = el.text } }
+	testing.expect_value(t, pic_text, "A pink tile on the title slide")
 	small: [12]u8
 	testing.expect_value(t, clip_label("A pink tile\non a slide", small[:]), "A pink ti…")
 	testing.expect_value(t, clip_label("Short\ntext", small[:]), "Short text")

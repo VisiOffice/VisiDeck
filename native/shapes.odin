@@ -115,6 +115,11 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.thumbs.graphics_used += 1
 		}
 		out[i] = {info={id=id, role=role}, kind=kinds[sh.kind], bounds=bounds}
+		if !thumbnail {
+			// A picture's alt text is its element's text (#28): what
+			// drivers read and what names it for assistive technology.
+			out[i].text = deck.picture_alt_text(sh)
+		}
 		if editor && !thumbnail && !sh.hidden && (sh.name.length > 0 || deck.picture_alt_text(sh) != "") {
 			// A name given in the Selection Pane is its accessible name; a
 			// picture's alt text comes first (#28).
