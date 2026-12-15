@@ -424,6 +424,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		}
 		return present_key(data, key, mods, repeat)
 	}
+	if w.layers.open && w.file.prompt == .None { return layers_key(w, key, mods) }
 	if w.crop.active && origin == .Local && crop_key(w, key, mods, repeat) { return true }
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }

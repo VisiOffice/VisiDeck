@@ -179,7 +179,8 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 	for i in 0..<deck.layer_count(s) {
 		id := deck.layer_id(s, i)
 		// A hidden object is not drawn, so a click on its place hits what is behind.
-		if !deck.layer_shown(s, id) { continue }
+		// Layers (layers_view.odin) draws a hidden card's objects under a veil.
+		if !deck.layer_shown(s, id) && !(view == .Editor && layers_shows_hidden(w, s, id)) { continue }
 		view_id := id
 		if id == deck.title_field(s).info.id { view_id = title } else if id == deck.body_field(s).info.id { view_id = body }
 		else if view == .Thumbnail { view_id = id~mask }

@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: REVIEW_ELEMENT_COUNT + RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: LAYERS_ELEMENT_COUNT + REVIEW_ELEMENT_COUNT + RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -284,6 +284,7 @@ Window :: struct {
 	comments: Comments_Dialog,
 	crop: Crop_Mode, // picture crop mode (#82)
 	review: Review_View, // an agent's plan under review (#78)
+	layers: Layers_View, // View > Layers (#77)
 	size_dialog: Size_Dialog, // Size and Position (#82)
 	import_notice: Import_Notice,
 	find:   Find_State,
@@ -452,7 +453,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT + LAYERS_VIEW_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -612,6 +613,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += ribbon_view_ids(w, ids[n:])
 	n += ribbon_view_ids_body(w, ids[n:])
 	n += review_view_ids(w, ids[n:])
+	n += layers_view_ids(w, ids[n:])
 	return
 }
 
@@ -823,6 +825,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.selection_pane.storage = &storage.selection_pane
 	w.symbol.storage = &storage.symbol
 	w.find.storage = &storage.find
+	layers_init(w, &storage.layers)
 	w.find.current = -1
 	w.snap.targets = deck.DEFAULT_SNAP_TARGETS
 	palette_init(w)
@@ -1248,6 +1251,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		if changed, handled := review_action(w, id, sdlhost.current_action_origin()); handled {
 			return changed
 		}
+		if changed, handled := layers_action(w, id); handled {
+			return changed
+		}
 	}
 	if w.appearance.panel!=nil && id==w.appearance.ids[6] { w.appearance.panel=nil; return true }
 	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
@@ -1388,6 +1394,8 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	bar_h := toolbar_required_height(w)
 	st_h := status_bar_height(w, index + 1, count)
 	chrome_compute_layout(w, bar_h, st_h)
+	// While the slide is pulled apart it is laid out at card size.
+	layers_frame(w)
 
 	n := 0
 	n += chrome_backdrop_elements(w, w.elements[n:])
@@ -1496,22 +1504,27 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += 1
 	n += shape_elements(w, w.selected, slide_bounds, w.elements[n:], true)
 	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
-	n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
-	n += guides_elements(w, slide_bounds, w.elements[n:])
-	n += ruler_preview_elements(w, slide_bounds, w.elements[n:])
-	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
-	n += group_overlays(w, w.elements[n:], 5 * deck.MAX_LAYERS)
-	for id, i in selected_objects(w) {
-		if previewing { break }
-		if crop_owns(w, id) { n += crop_decorations(w, w.elements[n:]); continue }
-		field, _ := box_snapshot(w, id)
-		n += box_decorations(w, box_bounds(w, field), w.elements[n:], i, object_locked(w, id))
+	if w.layers.open {
+		// Pulled apart into cards (layers_view.odin), with no overlays.
+		n = slide_start + layers_arrange(w, s, w.elements[slide_start:], n - slide_start, headline)
+	} else {
+		n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
+		n += guides_elements(w, slide_bounds, w.elements[n:])
+		n += ruler_preview_elements(w, slide_bounds, w.elements[n:])
+		if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
+		n += group_overlays(w, w.elements[n:], 5 * deck.MAX_LAYERS)
+		for id, i in selected_objects(w) {
+			if previewing { break }
+			if crop_owns(w, id) { n += crop_decorations(w, w.elements[n:]); continue }
+			field, _ := box_snapshot(w, id)
+			n += box_decorations(w, box_bounds(w, field), w.elements[n:], i, object_locked(w, id))
+		}
+		if w.box.multi.marquee {
+			w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}
+			n += 1
+		}
+		n += snap_elements(w, slide_bounds, w.elements[n:])
 	}
-	if w.box.multi.marquee {
-		w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}
-		n += 1
-	}
-	n += snap_elements(w, slide_bounds, w.elements[n:])
 	review_swap_out(w)
 	slide_end := n
 	n += ruler_elements(w, w.elements[n:])
@@ -1643,6 +1656,9 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 	if w.master_view.active && !w.presenting && w.file.prompt == .None {
 		if ev.phase == .Press && ev.has_target && is_chrome_control(w, ev.target_id) { w.keyboard.canvas_active = false }
 		return master_view_pointer(w, ev)
+	}
+	if w.layers.open && !w.presenting && w.file.prompt == .None {
+		if changed, handled := layers_pointer(w, ev); handled { return changed }
 	}
 	// A press on a shape's text, while it is not being edited, is a press on
 	// the shape. A double-click on a rectangle or ellipse edits its text.

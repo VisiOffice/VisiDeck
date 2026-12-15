@@ -134,7 +134,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 }
 
 @(rodata) RIBBON_VIEW := [?]Ribbon_Group {
-	{"Views", "ribbon.group.views", .Columns, {{.Slide_Sorter, .Large, 0}, {.Toggle_Notes, .Small, 0}, {.Slide_Master, .Small, 0}}},
+	{"Views", "ribbon.group.views", .Columns, {{.Slide_Sorter, .Large, 0}, {.Toggle_Notes, .Small, 0}, {.Slide_Master, .Small, 0}, {.Layers, .Small, 0}}},
 	{"Show", "ribbon.group.show", .Columns, {{.Show_Grid, .Small, 0}, {.Show_Guides, .Small, 0}, {.Toggle_Selection_Pane, .Small, 0}, {.Ruler, .Small, 0}}},
 	{"Guides", "ribbon.group.guides", .Columns, {{.Add_Vertical_Guide, .Small, 0}, {.Add_Horizontal_Guide, .Small, 0}, {.Grid_Spacing, .Small, 0}, {.Snap_Menu, .Small, 0}}},
 	{"Zoom", "ribbon.group.zoom", .Columns, {{.Zoom_In, .Small, 0}, {.Zoom_Out, .Small, 0}, {.Zoom_Fit, .Small, 0}}},

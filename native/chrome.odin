@@ -34,14 +34,14 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 82 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + SNAP_GRAPHIC_COUNT + RULER_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
+CHROME_GRAPHICS_CAP :: LAYERS_GRAPHICS + RIBBON_GRAPHICS + 82 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + SNAP_GRAPHIC_COUNT + RULER_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
 CHROME_LABELS_CAP :: 202 + RIBBON_LABELS + SNAP_LABEL_COUNT + RULER_LABEL_CAP + 1
-CHROME_BUTTONS_CAP :: REVIEW_BUTTONS + RIBBON_BUTTONS + 74 + SELECTION_PANE_ROWS + SELECTION_PANE_ROW_CONTROLS
+CHROME_BUTTONS_CAP :: LAYERS_BUTTONS + REVIEW_BUTTONS + RIBBON_BUTTONS + 74 + SELECTION_PANE_ROWS + SELECTION_PANE_ROW_CONTROLS
 // Dagda looks each element up in the whole accessibility table on every
 // frame. Reserve a name for every pane row (including its tree state).
 // Auxiliary buttons and named shapes share the optional budget.
 CHROME_A11Y_OPTIONAL :: 48
-CHROME_A11Y_CAP :: REVIEW_A11Y + 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + SELECTION_PANE_ROWS + 2
+CHROME_A11Y_CAP :: LAYERS_A11Y + REVIEW_A11Y + 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + SELECTION_PANE_ROWS + 2
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -143,7 +143,7 @@ Chrome_State :: struct {
 	scope_ids:         [4]dagda.Object_Id,
 	scope_members:     [4][20]dagda.Object_Id,
 	dialog_members:    []dagda.Object_Id,
-	scopes:            [RIBBON_SCOPE_BASE + RIBBON_SCOPES + 1]dagda.Focus_Scope, // the last: review.odin
+	scopes:            [RIBBON_SCOPE_BASE + RIBBON_SCOPES + 2]dagda.Focus_Scope, // the last two: review.odin, layers_view.odin
 	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
@@ -957,6 +957,7 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 		changed = true
 	}
 	if review_hover(w, target) { changed = true }
+	if layers_hover(w, target) { changed = true }
 	c.hovered_id = target
 	c.hovered_thumb = next_thumb
 	if changed && w.file.handle.id != 0 {

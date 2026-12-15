@@ -10,6 +10,7 @@
   {"keys": "primary-0", "action": "view.zoom_fit"},
   {"keys": "shift-f9", "action": "view.show_grid"},
   {"keys": "alt-f9", "action": "view.show_guides"},
+  {"keys": "f4", "action": "view.layers"},
   {"keys": "primary-e", "action": "format.align_center"},
   {"keys": "primary-l", "action": "format.align_left"},
   {"keys": "primary-r", "action": "format.align_right"},
