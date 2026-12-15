@@ -36,14 +36,12 @@ STAGE_MARGIN :: f32(24)
 
 CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
 CHROME_LABELS_CAP :: 200 + RIBBON_LABELS
-CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + 2 * deck.MAX_LAYERS
+CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + SELECTION_PANE_ROWS + SELECTION_PANE_ROW_CONTROLS
 // Dagda looks each element up in the whole accessibility table on every
-// frame, so its length costs time on every keystroke. Selection Pane rows and
-// buttons and named shapes share a small budget of their own; past it they
-// keep the accessible name of their visible text. The one extra slot is the
-// Selection Pane's rename field.
+// frame. Reserve a name for every pane row (including its tree state).
+// Auxiliary buttons and named shapes share the optional budget.
 CHROME_A11Y_OPTIONAL :: 48
-CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + 1
+CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + SELECTION_PANE_ROWS + 2
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)

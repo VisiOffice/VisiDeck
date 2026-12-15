@@ -12124,6 +12124,55 @@ def check_selection_pane(binary: Path, client: Path, sock: Path, capture_dir: Pa
         w.close()
 
 
+def check_selection_pane_tree(binary: Path, capture: Path, tmp: Path) -> None:
+    """Drive real focus, disclosure, search and row lock in both appearances."""
+    row = "selection_pane.row"
+    lock = "selection_pane.lock"
+    search = "selection_pane.search"
+    for scheme in ("light", "dark"):
+        config = tmp / f"pane-tree-{scheme}"
+        settings = config / "visideck"
+        settings.mkdir(parents=True)
+        (settings / "appearance.txt").write_text(scheme + "\n")
+        script = config / "pane.json"
+        steps = [
+            {"key": "alt+i"}, {"key": "r"}, {"expect": {"role": "shape.rectangle"}},
+            {"key": "primary+a"}, {"key": "primary+g"},
+            {"key": "alt+v"}, {"key": "e"}, {"expect": {"role": row, "text": "Group 1"}},
+            {"click": {"role": row, "text": "Group 1"}}, {"key": "left"},
+            {"expect": {"role": row, "text": "Rectangle 1", "missing": True}},
+            {"key": "primary+f"}, {"text": "rEcT"},
+            {"expect": {"role": search, "text": "rEcT"}},
+            {"expect": {"role": row, "text": "Group 1"}},
+            {"expect": {"role": row, "text": "Rectangle 1"}},
+            {"expect": {"role": row, "text": "Title", "missing": True}},
+            {"expect": {"role": "find.query", "missing": True}},
+            {"snap": str(capture / f"selection-pane-search-{scheme}.png")},
+            {"key": "escape"}, {"expect": {"role": search, "text": ""}},
+            {"expect": {"role": row, "text": "Rectangle 1", "missing": True}},
+            {"key": "enter"}, {"key": "right"},
+            {"expect": {"role": row, "text": "Rectangle 1"}},
+            {"key": "right"}, {"key": "primary+shift+l"},
+            {"expect": {"role": lock, "text": "Unlock"}},
+            {"key": "enter"}, {"expect": {"role": "box.lock"}},
+            {"expect": {"role": row, "text": "Rectangle 1",
+                        "tooltip": {"text": "Rectangle 1, level 2, locked, visible"}}},
+            {"expect": {"role": row, "text": "Group 1",
+                        "tooltip": {"text": "Group 1, level 1, expanded, unlocked, visible"}}},
+            {"snap": str(capture / f"selection-pane-tree-{scheme}.png")},
+            {"click": {"role": lock, "text": "Unlock"}},
+            {"expect": {"role": "box.lock", "missing": True}},
+            {"key": "primary+z"}, {"expect": {"role": "box.lock"}},
+            {"click": {"role": "selection_pane.disclosure"}},
+            {"expect": {"role": row, "text": "Rectangle 1", "missing": True}},
+            {"key": "escape"}, {"key": "primary+f"}, {"expect": {"role": "find.query"}},
+        ]
+        script.write_text(json.dumps(steps))
+        subprocess.run([binary, "--script", script], check=True, timeout=30,
+                       env={**os.environ, "XDG_CONFIG_HOME": str(config),
+                            "XDG_STATE_HOME": str(config / "state"), OMARCHY_STATE_ENV: ""})
+
+
 def check_selection_pane_names(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #55: the Selection Pane renames objects in place (double-click,
     F2; Enter keeps, Escape cancels) and hides and shows them (each row's
@@ -13757,6 +13806,7 @@ def main() -> int:
         check_zoom_and_fit(binary, client, sock, capture_dir, tmp)
         check_selection_pane(binary, client, sock, capture_dir, tmp)
         check_selection_pane_names(binary, client, sock, capture_dir, tmp)
+        check_selection_pane_tree(binary, capture_dir, tmp)
         check_insert_symbol(binary, client, sock, capture_dir, tmp)
         check_escape_ends_text_editing(binary, client, sock, capture_dir, tmp)
         check_find_and_replace(binary, client, sock, capture_dir, tmp)

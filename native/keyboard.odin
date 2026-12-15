@@ -34,7 +34,7 @@ NAVIGATION :: [?]Navigation{
 	{"navigate.cancel", "Cancel", .Escape, {}},
 	{"selection.delete", "Delete selection", .Delete, {}},
 }
-Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Selection_Pane_Hide, Selection_Pane_Show_All, Selection_Pane_Hide_All, Selection_Pane_Rename, Selection_Pane_Rename_Keep, Selection_Pane_Rename_Cancel, Go_To_Slide, Black, White, Digit, Jump, Swap_Presenter_View }
+Extra_Action :: enum { Copy_Format, Paste_Format, Find_Next, Find_Previous, Find_Close, Find_Replace_Current, Next_Object, Previous_Object, Next_Placeholder, Edit_Text, Change_Picture, Save_As_Picture, Select_All, Select_Objects, Next_Region, Previous_Region, Selection_Pane_Up, Selection_Pane_Down, Selection_Pane_Toggle, Selection_Pane_Range, Selection_Pane_Hide, Selection_Pane_Lock, Selection_Pane_Show_All, Selection_Pane_Hide_All, Selection_Pane_Rename, Selection_Pane_Rename_Keep, Selection_Pane_Rename_Cancel, Go_To_Slide, Black, White, Digit, Jump, Swap_Presenter_View }
 EXTRA_NAMES := [Extra_Action]string{
 	.Copy_Format           = "edit.copy_format",
 	.Paste_Format          = "edit.paste_format",
@@ -57,6 +57,7 @@ EXTRA_NAMES := [Extra_Action]string{
 	.Selection_Pane_Toggle = "selection_pane.toggle_select",
 	.Selection_Pane_Range  = "selection_pane.range_select",
 	.Selection_Pane_Hide   = "selection_pane.toggle_hidden",
+	.Selection_Pane_Lock   = "selection_pane.toggle_locked",
 	.Selection_Pane_Show_All = "selection_pane.show_all",
 	.Selection_Pane_Hide_All = "selection_pane.hide_all",
 	.Selection_Pane_Rename = "selection_pane.rename",
@@ -91,6 +92,7 @@ EXTRA_LABELS := [Extra_Action]string{
 	.Selection_Pane_Toggle = "Selection Pane: Toggle Selection",
 	.Selection_Pane_Range  = "Selection Pane: Extend Selection",
 	.Selection_Pane_Hide   = "Selection Pane: Hide or Show",
+	.Selection_Pane_Lock   = "Selection Pane: Lock or Unlock Row",
 	.Selection_Pane_Show_All = "Selection Pane: Show All",
 	.Selection_Pane_Hide_All = "Selection Pane: Hide All",
 	.Selection_Pane_Rename = "Selection Pane: Rename",
@@ -161,7 +163,7 @@ Keyboard :: struct {
 	controls: []sdlhost.Action_Control,
 	used: int,
 	targets: [OUTLINE_PAGE_SIZE+OBJECT_MENU_SLOTS][24]u8,
-	contexts: [10+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
+	contexts: [11+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
 	slide_clip_claimed: bool,
@@ -326,8 +328,8 @@ keyboard_sync :: proc(w: ^Window) {
 			active = editor && selection_pane_can_reorder(w, -1)
 		} else if op == .Selection_Pane_Down {
 			active = editor && selection_pane_can_reorder(w, +1)
-		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range {
-			active = editor && selection_pane_has_focus(w) && selection_pane_active_object(w) != 0
+		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range || op == .Selection_Pane_Lock {
+			active = editor && selection_pane_rename_target(w) != 0
 		} else if op == .Selection_Pane_Hide {
 			active = editor && selection_pane_can_toggle_hidden(w)
 		} else if op == .Selection_Pane_Show_All || op == .Selection_Pane_Hide_All {
@@ -381,7 +383,13 @@ keyboard_sync :: proc(w: ^Window) {
 	ci := 0
 	doc_ctx := w.find.open ? "find_doc" : "text"
 	for id in w.editable[:len(w.editable)-3] {
-		k.contexts[ci] = {id, id != 0 && id == w.selection_pane.rename_id && w.selection_pane.renaming != 0 ? "selection_pane_rename" : doc_ctx}
+		context_name := doc_ctx
+		if id != 0 && id == w.selection_pane.search_id {
+			context_name = "selection_pane_search"
+		} else if id != 0 && id == w.selection_pane.rename_id && w.selection_pane.renaming != 0 {
+			context_name = "selection_pane_rename"
+		}
+		k.contexts[ci] = {id, context_name}
 		ci += 1
 	}
 	// While Insert Symbol is open this slot holds its search field.
@@ -505,6 +513,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 	}
 	for cmd in Command {
 		if inv.name == action_name(cmd) {
+			if cmd == .Find && inv.source == .Key && inv.origin == .Local && selection_pane_has_focus(w) {
+				if w.selection_pane.renaming != 0 { selection_pane_finish_rename(w, true) }
+				return sdlhost.request_text_focus(w.selection_pane.search_id)
+			}
 			return command_run(w, cmd, inv.origin)
 		}
 	}
@@ -559,6 +571,9 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 			return selection_pane_multi_select_key(w, false)
 		case .Selection_Pane_Range:
 			return selection_pane_multi_select_key(w, true)
+		case .Selection_Pane_Lock:
+			obj, ok := selection_pane_focused_row_object(w)
+			return ok && lock_run(w, []dagda.Object_Id{obj}, action_actor(inv.origin))
 		case .Selection_Pane_Hide:
 			return selection_pane_toggle_hidden(w, action_actor(inv.origin))
 		case .Selection_Pane_Show_All, .Selection_Pane_Hide_All:
@@ -905,7 +920,7 @@ palette_sync_info :: proc(w: ^Window) {
 		} else if op == .Selection_Pane_Up || op == .Selection_Pane_Down {
 			cat = "Arrange"
 			reason = "Open Selection Pane and select a movable object"
-		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range || op == .Selection_Pane_Rename {
+		} else if op == .Selection_Pane_Toggle || op == .Selection_Pane_Range || op == .Selection_Pane_Lock || op == .Selection_Pane_Rename {
 			cat = "Object"
 			reason = "Focus a row in the Selection Pane"
 		} else if op == .Selection_Pane_Hide {

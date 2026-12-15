@@ -24,7 +24,7 @@ import deck "../deck"
 SELECTION_PANE_LABEL :: "Selection Pane"
 SELECTION_PANE_TITLE :: "Selection"
 
-SELECTION_PANE_DEFAULT_WIDTH :: f32(240)
+SELECTION_PANE_DEFAULT_WIDTH :: f32(300)
 SELECTION_PANE_MIN_WIDTH :: f32(180)
 SELECTION_PANE_MAX_WIDTH :: f32(360)
 SELECTION_PANE_ROW_GAP :: f32(2)
@@ -58,7 +58,7 @@ ROLE_SELECT_MENU :: "edit.select"
 ROLE_SELECT_ALL :: "edit.select_all"
 ROLE_SELECT_OBJECTS :: "edit.select_objects"
 
-SELECTION_PANE_ID_COUNT :: 19
+SELECTION_PANE_ID_COUNT :: 20
 
 Editor_Region :: enum {
 	Canvas,
@@ -83,13 +83,17 @@ Selection_Pane_Storage :: struct {
 	row_objects: [SELECTION_PANE_ROWS]dagda.Object_Id,
 	row_ids:     [SELECTION_PANE_ROWS]dagda.Object_Id,
 	row_labels:  [SELECTION_PANE_ROWS][SELECTION_PANE_LABEL_BYTES]u8,
-	// Each row's Hide/Show button: its ID, accessible name and Tab exclusion.
-	eye_ids:     [SELECTION_PANE_ROWS]dagda.Object_Id,
+	// Names copied before fitting the visible labels.
 	eye_names:   [SELECTION_PANE_ROWS][SELECTION_PANE_LABEL_BYTES + 8]u8,
-	row_names:   [SELECTION_PANE_ROWS][SELECTION_PANE_LABEL_BYTES + 12]u8,
-	tab_order:   [SELECTION_PANE_ROWS]dagda.Tab_Index,
-	// Rows, their Hide/Show buttons and the rename field scroll together.
-	child_ids:   [2 * SELECTION_PANE_ROWS + 1]dagda.Object_Id,
+	row_names:   [SELECTION_PANE_ROWS][SELECTION_PANE_LABEL_BYTES + 64]u8,
+	lock_names:  [SELECTION_PANE_ROWS][SELECTION_PANE_LABEL_BYTES + 8]u8,
+	disclosure_names: [deck.MAX_SLIDE_GROUPS][SELECTION_PANE_LABEL_BYTES + 12]u8,
+	previous_selection: [deck.MAX_LAYERS]dagda.Object_Id,
+	previous_count: int,
+	collapsed:   map[dagda.Object_Id]bool, // Group IDs are unique across slides.
+	tab_order:   [SELECTION_PANE_ROW_CONTROLS]dagda.Tab_Index,
+	// Each row and all its controls scroll together.
+	child_ids:   [SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS]dagda.Object_Id,
 	// Accessible names of canvas objects. The host keeps a node's name past
 	// the frame, so it cannot borrow the deck's storage.
 	a11y_names:  [deck.MAX_LAYERS][SELECTION_PANE_LABEL_BYTES]u8,
@@ -101,6 +105,10 @@ Selection_Pane :: struct {
 	anchor:           dagda.Object_Id,
 	mask:             dagda.Object_Id, // XOR namespace for stable row button IDs
 	eye_mask:         dagda.Object_Id, // XOR namespace for the rows' Hide/Show buttons
+	lock_mask, disclosure_mask: dagda.Object_Id,
+	search_id: dagda.Object_Id,
+	query: [SELECTION_PANE_LABEL_BYTES]u8,
+	query_len: int,
 	mask_valid:       bool,            // mask was checked against the live IDs while open
 	blur_id:          dagda.Object_Id, // one-frame blur when leaving pane to canvas/rail
 	host_focused_id:  dagda.Object_Id, // tracked via window_focus_change (safe inside builders)
@@ -169,46 +177,34 @@ selection_pane_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int)
 	add(out, &n, &sp.show_all_id)
 	add(out, &n, &sp.hide_all_id)
 	add(out, &n, &sp.rename_id)
+	add(out, &n, &sp.search_id)
 	return
 }
 
 // Choose an XOR mask disjoint from every live/reserved/view ID and from every
-// thumbnail XOR ID, so each object keeps a stable Selection Pane row button ID
+// thumbnail and shape-text XOR ID, so each object keeps a stable row button ID
 // across reordering, typing, undo/redo, and collaborator edits.
 selection_pane_namespace :: proc(w: ^Window, occupied: map[dagda.Object_Id]bool) {
-	mask := w.selection_pane.mask
-	for {
-		if mask != 0 && mask != w.thumbs.mask {
+	sp := &w.selection_pane
+	masks := [?]^dagda.Object_Id{&sp.mask, &sp.eye_mask, &sp.lock_mask, &sp.disclosure_mask}
+	used := [3 + len(masks)]dagda.Object_Id{1 = w.thumbs.mask, 2 = w.shape_text.mask}
+	for slot, i in masks {
+		candidate := slot^
+		for {
 			free := true
-			cross := mask ~ w.thumbs.mask
-			for id in occupied {
-				if occupied[id ~ mask] || occupied[id ~ cross] {
-					free = false
-					break
+			for other in used[:3+i] {
+				cross := other ~ candidate
+				for id in occupied {
+					if occupied[id ~ cross] { free = false; break }
 				}
+				if !free { break }
 			}
 			if free { break }
+			candidate += 0x517c_c1b7_2722_0a95
 		}
-		mask += 0x517c_c1b7_2722_0a95
+		slot^ = candidate
+		used[3+i] = candidate
 	}
-	w.selection_pane.mask = mask
-	// The Hide/Show buttons' mask must miss every live ID, every row button
-	// ID and every thumbnail ID.
-	eye := w.selection_pane.eye_mask
-	for {
-		if eye != 0 && eye != mask && eye != w.thumbs.mask {
-			free := true
-			for id in occupied {
-				if occupied[id ~ eye] || occupied[id ~ eye ~ mask] || occupied[id ~ eye ~ w.thumbs.mask] {
-					free = false
-					break
-				}
-			}
-			if free { break }
-		}
-		eye += 0x2545_f491_4f6c_dd1d
-	}
-	w.selection_pane.eye_mask = eye
 }
 
 // Extract a short, single-line preview of the first few words of a text box.
@@ -401,10 +397,12 @@ selection_pane_is_control_id :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		return false
 	}
 	sp := &w.selection_pane
-	if id == sp.up_btn_id || id == sp.down_btn_id || id == sp.close_btn_id || id == sp.show_all_id || id == sp.hide_all_id {
+	if id == sp.search_id || id == sp.rename_id || id == sp.up_btn_id || id == sp.down_btn_id || id == sp.close_btn_id || id == sp.show_all_id || id == sp.hide_all_id {
 		return true
 	}
-	if _, is_eye := selection_pane_object_of_eye(w, id); is_eye { return true }
+	for mask in ([3]dagda.Object_Id{sp.eye_mask, sp.lock_mask, sp.disclosure_mask}) {
+		if _, ok := selection_pane_control_object(w, id, mask); ok { return true }
+	}
 	_, is_row := selection_pane_object_of_row(w, id)
 	return is_row
 }
@@ -509,7 +507,6 @@ selection_pane_reorder_step :: proc(w: ^Window, step: int, actor: deck.Actor) ->
 	if len(s.groups) > 0 {
 		// Within its group, past whole groups.
 		res = deck.group_restack(w.doc, s.id, obj, step < 0 ? .Forward : .Backward, actor)
-		if res.changed { to_row = selection_pane_row_index(vis[:selection_pane_visible_objects(s, vis[:])], obj) }
 	} else {
 		to_layer := deck.layer_index(s, vis[to_row])
 		_, rev := deck.object_revision(w.doc, obj)
@@ -522,7 +519,8 @@ selection_pane_reorder_step :: proc(w: ^Window, step: int, actor: deck.Actor) ->
 	if actor == PERSON && !object_selected(w, obj) {
 		selection_pane_select_object(w, obj, {})
 	}
-	selection_pane_scroll_to_row(w, to_row)
+	visible_count := selection_pane_project(w, s, vis[:])
+	selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:visible_count], obj))
 	return true
 }
 
@@ -554,7 +552,7 @@ selection_pane_click_mods :: proc(w: ^Window) -> sdlhost.Key_Mods {
 // (toggle in multi-selection), and Shift-click (contiguous range from anchor).
 selection_pane_select_object :: proc(w: ^Window, obj: dagda.Object_Id, mods: sdlhost.Key_Mods) -> bool {
 	s := deck.slide_by_id(w.doc, w.selected)
-	if s == nil || obj == 0 || (!window_is_group(w, obj) && (!pane_object_ok(s, obj))) {
+	if s == nil || obj == 0 || !pane_object_ok(s, obj) {
 		return false
 	}
 	sp := &w.selection_pane
@@ -582,7 +580,7 @@ selection_pane_select_object :: proc(w: ^Window, obj: dagda.Object_Id, mods: sdl
 
 	if shift {
 		vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-		n := selection_pane_visible_objects(s, vis[:])
+		n := selection_pane_project(w, s, vis[:])
 		target_idx := selection_pane_row_index(vis[:n], obj)
 		if target_idx < 0 { return false }
 		anchor := sp.anchor
@@ -599,7 +597,11 @@ selection_pane_select_object :: proc(w: ^Window, obj: dagda.Object_Id, mods: sdl
 		m.count = 0
 		m.moving = false
 		w.box.drag = {}
+		// A selected group already represents all its descendants on the canvas.
+		selected_group: dagda.Object_Id
 		for i in lo ..= hi {
+			if deck.group_contains(s, selected_group, vis[i]) { continue }
+			selected_group = deck.is_group(s, vis[i]) ? vis[i] : 0
 			m.ids[m.count] = vis[i]
 			m.count += 1
 		}
@@ -610,32 +612,19 @@ selection_pane_select_object :: proc(w: ^Window, obj: dagda.Object_Id, mods: sdl
 	}
 
 	if ctrl {
+		// When a parent and a child overlap, the newly clicked row wins.
 		existing := selected_objects(w)
-		found_at := -1
-		for id, i in existing {
-			if id == obj {
-				found_at = i
-				break
-			}
-		}
-		m.moving = false
-		w.box.drag = {}
-		if found_at >= 0 {
-			for i := found_at; i + 1 < m.count; i += 1 {
-				m.ids[i] = m.ids[i + 1]
-			}
-			m.count -= 1
-			w.box.selected = m.count > 0 ? m.ids[0] : 0
-		} else if m.count < len(m.ids) {
-			if w.box.selected == 0 {
-				m.ids[0] = obj
-				m.count = 1
-				w.box.selected = obj
-			} else {
-				m.ids[m.count] = obj
+		if !object_selected(w, obj) && len(s.groups) > 0 {
+			m.count = 0
+			for id in existing {
+				if deck.group_contains(s, obj, id) || deck.group_contains(s, id, obj) { continue }
+				m.ids[m.count] = id
 				m.count += 1
 			}
+			w.box.selected = m.count > 0 ? m.ids[0] : 0
 		}
+		toggle_object_selection(w, obj)
+		w.keyboard.canvas_active = false
 		sp.anchor = obj
 		sp.cursor = obj
 		return true
@@ -678,7 +667,7 @@ selection_pane_tree_drop :: proc(w: ^Window, s: ^deck.Slide, dragged: dagda.Obje
 	if gap < 0 { return -1, 0, {} }
 	sp := &w.selection_pane
 	vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-	n := selection_pane_visible_objects(s, vis[:])
+	n := selection_pane_project(w, s, vis[:])
 	off, _ := sdlhost.scroll_offset_of(sp.scroll_id)
 	vp := sp.list_rect
 	at := (p.y - vp.y + off.y) / sp.row_step
@@ -703,7 +692,7 @@ selection_pane_tree_drop :: proc(w: ^Window, s: ^deck.Slide, dragged: dagda.Obje
 // puts dragged: the group it goes into (0 for the slide) and its place
 // among that group's other children, back to front. ok is false when the
 // drop would not move it.
-selection_pane_tree_target :: proc(s: ^deck.Slide, dragged: dagda.Object_Id, gap: int, into: dagda.Object_Id) -> (parent: dagda.Object_Id, place: int, ok: bool) {
+selection_pane_tree_target :: proc(w: ^Window, s: ^deck.Slide, dragged: dagda.Object_Id, gap: int, into: dagda.Object_Id) -> (parent: dagda.Object_Id, place: int, ok: bool) {
 	kids: [deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS]dagda.Object_Id
 	others :: proc(kids: []dagda.Object_Id, dragged: dagda.Object_Id) -> (n: int) {
 		for k in kids { if k != dragged { n += 1 } }
@@ -713,7 +702,7 @@ selection_pane_tree_target :: proc(s: ^deck.Slide, dragged: dagda.Object_Id, gap
 		return into, others(kids[:deck.group_children(s, into, kids[:])], dragged), true
 	}
 	vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-	n := selection_pane_visible_objects(s, vis[:])
+	n := selection_pane_project(w, s, vis[:])
 	if gap < 0 || gap > n { return 0, 0, false }
 	if gap == n { return 0, 0, true }
 	ref := vis[gap]
@@ -790,18 +779,19 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			s := deck.slide_by_id(w.doc, w.selected)
 			if s == nil { return true }
 			vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-			n := selection_pane_visible_objects(s, vis[:])
+			n := selection_pane_project(w, s, vis[:])
 			if len(s.groups) > 0 {
 				// On a slide with groups the row moves in the tree (#85).
-				parent, place, ok := selection_pane_tree_target(s, drag.object, drag.gap, drag.into)
+				parent, place, ok := selection_pane_tree_target(w, s, drag.object, drag.gap, drag.into)
 				if !ok { return true }
 				res := deck.group_move(w.doc, s.id, drag.object, parent, place, PERSON)
 				if res.err == .Object_Locked {
 					file_set_message(w, "A locked object would change places in the stacking order. Unlock it to move this object.")
 				}
 				if res.changed {
+					if parent != 0 { delete_key(&sp.storage.collapsed, parent) }
 					selection_pane_select_object(w, drag.object, {})
-					selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:selection_pane_visible_objects(s, vis[:])], drag.object))
+					selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:selection_pane_project(w, s, vis[:])], drag.object))
 				}
 				return true
 			}
@@ -851,7 +841,13 @@ selection_pane_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.A
 	if id == sp.show_all_id || id == sp.hide_all_id {
 		return selection_pane_set_all(w, id == sp.hide_all_id, action_actor(origin)), true
 	}
-	if obj, ok := selection_pane_object_of_eye(w, id); ok {
+	if obj, ok := selection_pane_control_object(w, id, sp.lock_mask); ok {
+		return lock_run(w, []dagda.Object_Id{obj}, action_actor(origin)), true
+	}
+	if obj, ok := selection_pane_control_object(w, id, sp.disclosure_mask); ok {
+		return selection_pane_disclose(w, obj), true
+	}
+	if obj, ok := selection_pane_control_object(w, id, sp.eye_mask); ok {
 		s := deck.slide_by_id(w.doc, w.selected)
 		ids := [1]dagda.Object_Id{obj}
 		sp.cursor = obj
@@ -881,19 +877,37 @@ selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods)
 		return false
 	}
 	vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-	n := selection_pane_visible_objects(s, vis[:])
+	n := selection_pane_project(w, s, vis[:])
 
 	if key == .Escape && mods == {} && sp.renaming != 0 {
 		return selection_pane_finish_rename(w, false) || true
 	}
+	if key == .Escape && mods == {} && sp.query_len > 0 {
+		sp.query_len = 0
+		if focused, ok := selection_pane_focused_row_object(w); ok {
+			// Clearing a search can fold the focused hit back into its group.
+			target := focused
+			for parent := deck.group_of(s, focused); parent != 0; parent = deck.group_of(s, parent) {
+				if sp.storage.collapsed[parent] { target = parent }
+			}
+			if target != focused { _ = sdlhost.request_focus(target ~ sp.mask) }
+		}
+		return true
+	}
 	if key == .Escape && mods == {} {
+		if sp.host_focused_id == sp.search_id { _ = sdlhost.blur_text_focus() }
 		selection_pane_blur_host_focus(w)
 		w.keyboard.canvas_active = true
 		return true
 	}
-	if n == 0 {
+	if sp.host_focused_id == sp.search_id {
+		if mods == {} && key == .Enter {
+			if n > 0 { _ = sdlhost.request_focus(vis[0] ~ sp.mask) }
+			return true
+		}
 		return false
 	}
+	if n == 0 { return false }
 
 	cur_obj := selection_pane_active_object(w)
 	cur_idx := selection_pane_row_index(vis[:n], cur_obj)
@@ -902,6 +916,9 @@ selection_pane_key :: proc(w: ^Window, key: sdlhost.Key, mods: sdlhost.Key_Mods)
 		cur_obj = vis[0]
 	}
 
+	if focused, ok := selection_pane_focused_row_object(w); ok && mods == {} && (key == .Left || key == .Right) {
+		return selection_pane_tree_arrow(w, s, focused, key, vis[:n])
+	}
 	if mods == {.Shift} && (key == .Up || key == .Down) {
 		next_idx := clamp(cur_idx + (key == .Up ? -1 : 1), 0, n - 1)
 		if sp.anchor == 0 || selection_pane_row_index(vis[:n], sp.anchor) < 0 {
@@ -1009,7 +1026,7 @@ cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
 		w.box.ending_edit = 0
 		s := deck.slide_by_id(w.doc, w.selected)
 		vis: [SELECTION_PANE_ROWS]dagda.Object_Id
-		n := selection_pane_visible_objects(s, vis[:])
+		n := selection_pane_project(w, s, vis[:])
 		target := n > 0 ? sp.list_scope_id : sp.close_btn_id
 		if target != 0 {
 			_ = sdlhost.request_focus(target)
@@ -1075,6 +1092,7 @@ select_menu_sync :: proc(w: ^Window) {
 // rows in layer order (front first), vertical focus scope, and drag marker.
 selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	sp := &w.selection_pane
+	for &tip in w.tooltips[SELECTION_PANE_ROW_TOOLTIP_BASE:][:sp.row_count] { tip = {} }
 	sp.row_count = 0
 	sp.list_rect = {}
 	if sp.storage != nil {
@@ -1182,7 +1200,12 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	w.tooltips[tip_base + 1] = {id = sp.down_btn_id, text = "Move Down"}
 	w.tooltips[tip_base + 2] = {id = sp.close_btn_id, text = "Close Selection Pane"}
 
-	// Show All / Hide All, under the header.
+	search_h := chrome_field_h(w)
+	selection_pane_search_field(w, &out[n], {pane.x + pad, pane.y + header_h, pane.width - 2 * pad, search_h})
+	n += 1
+	header_h += search_h + 2
+
+	// Show All / Hide All, under the search field.
 	bar_y := pane.y + header_h + 2
 	all_w := min(max(f32(48), math.ceil(chrome_measure_text(w, "Show All", px)) + 20), max(f32(40), (pane.width - 2 * pad - btn_gap) / 2))
 	for all, i in ([2]struct{id: dagda.Object_Id, role, label: string, hidden: bool}{
@@ -1220,7 +1243,8 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	sp.list_rect = list_rect
 
 	st_rows := sp.storage
-	count := selection_pane_visible_objects(s, st_rows.row_objects[:])
+	reveal := selection_pane_follow_selection(w, s)
+	count := selection_pane_project(w, s, st_rows.row_objects[:])
 	sp.row_count = count
 
 	// Keep cursor and anchor valid across slide changes, deletions, and undo.
@@ -1240,7 +1264,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		out[n] = {
 			info   = {id = sp.empty_id, role = ROLE_SELECTION_PANE_EMPTY},
 			kind   = .Label,
-			text   = "No objects",
+			text   = sp.query_len > 0 ? "No matching objects" : "No objects",
 			bounds = {list_rect.x + pad, list_rect.y + pad, max(16, list_rect.width - 2 * pad), btn_h},
 		}
 		chrome_add_label_style(w, sp.empty_id, chrome_disabled_label_style(w, px, .Left))
@@ -1251,12 +1275,16 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	row_h := max(f32(26), math.ceil(chrome_line(w, px).height) + 8)
 	row_step := row_h + SELECTION_PANE_ROW_GAP
 	sp.row_step = row_step
+	if reveal != 0 { selection_pane_scroll_to_row(w, selection_pane_row_index(st_rows.row_objects[:count], reveal)) }
 	content_h := f32(count) * row_step
 	needs_vbar := content_h > list_rect.height
 	eye_w := max(f32(40), math.ceil(chrome_measure_text(w, SELECTION_PANE_SHOW_LABEL, px)) + 14)
 	full_w := max(f32(32), list_rect.width - 2 * pad - (needs_vbar ? 14 : 0))
-	row_w := max(f32(24), full_w - eye_w - 2)
-	text_max_w := max(f32(16), row_w - 20)
+	lock_w := min(math.ceil(chrome_measure_text(w, UNLOCK_LABEL, px)) + 12, full_w * 0.3)
+	eye_w = min(eye_w, full_w * 0.25)
+	row_w := full_w - eye_w - lock_w - 4
+	disclosure_w := len(s.groups) > 0 ? min(row_h, row_w * 0.22) : 0
+	group_count := 0
 	children := 0
 
 	editing_box := w.box.selected == 0 ? active_box(w) : 0
@@ -1267,16 +1295,41 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 		row_id := obj_id ~ sp.mask
 		st_rows.row_ids[i] = row_id
 		// A group's objects sit indented under it.
-		indent := len(s.groups) > 0 ? min(f32(deck.group_depth(s, obj_id)) * SELECTION_PANE_INDENT, row_w / 2) : 0
+		depth := deck.group_depth(s, obj_id)
+		indent := min(f32(depth) * SELECTION_PANE_INDENT, row_w / 2)
 
+		text_x := pad + indent + disclosure_w
+		name_w := row_w - indent - disclosure_w
 		raw_name := object_display_name(s, obj_id, st_rows.row_labels[i][:])
 		hidden := deck.object_hidden(s, obj_id)
 		// Accessible names first: fitting may shorten the label in place.
 		eye_label := hidden ? SELECTION_PANE_SHOW_LABEL : SELECTION_PANE_HIDE_LABEL
 		eye_name := fmt.bprintf(st_rows.eye_names[i][:], "%s %s", eye_label, raw_name)
-		row_a11y := hidden ? fmt.bprintf(st_rows.row_names[i][:], "%s (hidden)", raw_name) : ""
 		fit_buf: [SELECTION_PANE_LABEL_BYTES]u8
-		shown_name := selection_pane_fit_text(w, raw_name, px, text_max_w, fit_buf[:])
+		ids := []dagda.Object_Id{obj_id}
+		lock_text := lock_label(w, ids)
+		lock_name := fmt.bprintf(st_rows.lock_names[i][:], "%s %s", lock_text, raw_name)
+		group := deck.is_group(s, obj_id)
+		closed := group && sp.query_len == 0 && st_rows.collapsed[obj_id]
+		expansion := group ? (closed ? ", collapsed" : ", expanded") : ""
+		row_name := fmt.bprintf(st_rows.row_names[i][:], "%s, level %d%s, %s, %s", raw_name, depth + 1, expansion,
+			lock_text == UNLOCK_LABEL ? "locked" : "unlocked", hidden ? "hidden" : "visible")
+		y := f32(i) * row_step
+		selection_pane_row_button(w, &out[n], obj_id ~ sp.lock_mask, ROLE_SELECTION_PANE_LOCK, lock_text, lock_name, {pad + row_w + 2, y, lock_w, row_h}, px, lock_text == UNLOCK_LABEL)
+		st_rows.child_ids[children] = obj_id ~ sp.lock_mask
+		children += 1
+		n += 1
+		if group {
+			verb := closed ? "Expand" : "Collapse"
+			name := fmt.bprintf(st_rows.disclosure_names[group_count][:], "%s %s", verb, raw_name)
+			group_count += 1
+			selection_pane_row_button(w, &out[n], obj_id ~ sp.disclosure_mask, ROLE_SELECTION_PANE_DISCLOSURE, closed ? "►" : "▼", name, {pad + indent, y, disclosure_w, row_h}, px, false)
+			out[n].disabled = sp.query_len != 0
+			st_rows.child_ids[children] = obj_id ~ sp.disclosure_mask
+			children += 1
+			n += 1
+		}
+		shown_name := selection_pane_fit_text(w, raw_name, px, max(1, name_w - 20), fit_buf[:])
 		if shown_name != raw_name {
 			copied := copy(st_rows.row_labels[i][:], shown_name)
 			shown_name = string(st_rows.row_labels[i][:copied])
@@ -1289,20 +1342,8 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 
 		// The Hide/Show button sits at the row's right edge, out of Tab order.
 		eye_id := obj_id ~ sp.eye_mask
-		st_rows.eye_ids[i] = eye_id
-		out[n] = {
-			info   = {id = eye_id, role = ROLE_SELECTION_PANE_VISIBILITY},
-			kind   = .Button,
-			text   = eye_label,
-			bounds = {pad + row_w + 2, f32(i) * row_step, eye_w, row_h},
-		}
-		eye_style := chrome_ghost_button_style(w, false, px)
-		eye_style.corner_radius = 4
-		if hidden { eye_style.text = t.accent }
-		chrome_add_button_style(w, eye_id, eye_style)
-		_ = chrome_add_optional_a11y(w, {id = eye_id, role = .Button, name = eye_name})
-		st_rows.tab_order[sp.tab_used] = {id = eye_id, index = -1}
-		sp.tab_used += 1
+		selection_pane_row_button(w, &out[n], eye_id, ROLE_SELECTION_PANE_VISIBILITY, eye_label, eye_name,
+			{pad + row_w + lock_w + 4, y, eye_w, row_h}, px, hidden)
 		st_rows.child_ids[children] = eye_id
 		children += 1
 		n += 1
@@ -1313,7 +1354,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 				info   = {id = sp.rename_id, role = ROLE_SELECTION_PANE_RENAME},
 				kind   = .Label,
 				text   = string(sp.rename_buf[:sp.rename_len]),
-				bounds = {pad + indent, f32(i) * row_step, row_w - indent, row_h},
+				bounds = {text_x, f32(i) * row_step, name_w, row_h},
 			}
 			chrome_add_label_style(w, sp.rename_id, {box = .None, color = t.text, font_size = px, align = .Left, valign = .Middle, inset = 10})
 			w.field_colors[len(w.field_colors) - SELECTION_PANE_RENAME_SLOT_FROM_END] = {
@@ -1341,7 +1382,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			info   = {id = row_id, role = ROLE_SELECTION_PANE_ROW},
 			kind   = blurring ? .Label : .Button,
 			text   = shown_name,
-			bounds = {pad + indent, f32(i) * row_step, row_w - indent, row_h},
+			bounds = {text_x, f32(i) * row_step, name_w, row_h},
 		}
 		// A hidden object's row is dimmed and says so to assistive technology.
 		dim := hidden && !is_selected
@@ -1370,9 +1411,8 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 			}
 			chrome_add_button_style(w, row_id, st)
 		}
-		if hidden {
-			_ = chrome_add_optional_a11y(w, {id = row_id, role = .Button, name = row_a11y})
-		}
+		chrome_add_a11y(w, {id = row_id, role = .Button, name = row_name})
+		w.tooltips[SELECTION_PANE_ROW_TOOLTIP_BASE + i] = {id = row_id, text = row_name}
 		st_rows.child_ids[children] = row_id
 		children += 1
 		n += 1
@@ -1420,11 +1460,11 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 
 // --- Names and visibility (#55) ---
 
-// selection_pane_object_of_eye maps a row's Hide/Show button back to its object.
-selection_pane_object_of_eye :: proc(w: ^Window, eye_id: dagda.Object_Id) -> (dagda.Object_Id, bool) {
+// Decode a per-row control ID in its own view namespace.
+selection_pane_control_object :: proc(w: ^Window, id, mask: dagda.Object_Id) -> (dagda.Object_Id, bool) {
 	sp := &w.selection_pane
-	if eye_id == 0 || sp.eye_mask == 0 || !sp.open { return 0, false }
-	obj := eye_id ~ sp.eye_mask
+	if id == 0 || mask == 0 || !sp.open { return 0, false }
+	obj := id ~ mask
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil || !pane_object_ok(s, obj) { return 0, false }
 	return obj, true
@@ -1582,11 +1622,12 @@ object_a11y_name :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, fallba
 	return name != "" ? string(buf[:copy(buf, name)]) : object_display_name(s, id, buf, preview = false)
 }
 
-// selection_pane_sync_rename puts the rename field in the window's editable
-// table while a row is being renamed; the builder gives it its colours.
-selection_pane_sync_rename :: proc(w: ^Window) {
+// Register the pane’s editable fields when the editor is showing them.
+selection_pane_sync_fields :: proc(w: ^Window) {
 	sp := &w.selection_pane
-	if sp.renaming == 0 || sp.rename_id == 0 || !sp.open || w.presenting || w.sorter.active || w.master_view.active { return }
+	if !sp.open || w.presenting || w.sorter.active || w.master_view.active || dialog_open(w) { return }
+	w.editable[len(w.editable) - SELECTION_PANE_SEARCH_SLOT_FROM_END] = sp.search_id
+	if sp.renaming == 0 || sp.rename_id == 0 { return }
 	w.editable[len(w.editable) - SELECTION_PANE_RENAME_SLOT_FROM_END] = sp.rename_id
 }
 

@@ -231,6 +231,21 @@ until it has checked and written its recovery copy.
   clicking Move Up/Down, or pressing Alt+Up/Down reorders the object in one undo
   step. The pane follows slide changes, undo/redo, and collaborator edits, and
   its open/closed state persists for the window session only.
+- Search objects by typing part of a name in the field at the top of the pane.
+  Search ignores case and shows each match with its parent groups. **Ctrl+F**
+  focuses the field while the pane has focus. **Enter** moves focus to the first
+  result. **Escape** clears the filter and restores the previous tree.
+- Click a group's triangle to collapse or expand it. With a row focused,
+  **Left** collapses an expanded group or moves to its parent. **Right**
+  expands a collapsed group or moves to its first visible child. The window
+  remembers collapsed groups on each slide until the document closes.
+- **Lock** or **Unlock** beside a row changes just that object or all the
+  objects in that group in one undo step. **Ctrl+Shift+L** does the same
+  for the focused row. A group shows **Unlock** once every member is locked.
+  Shift selects a range of displayed rows. A selected group represents its
+  descendants once on the canvas. Each row’s accessible name and driver-tree
+  tooltip include its full name, level, lock and visibility state. Group rows
+  also announce whether they are expanded or collapsed.
 - Each Selection Pane row shows the object's name: the one it was given, else
   a default such as "Rectangle 3" or "Text Box 1: first words". Double-click a
   row, or press **F2** on the focused row, to rename it in place: the name is

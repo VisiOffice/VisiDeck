@@ -420,7 +420,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
 	if ribbon_popover_open(w) && key == .Escape { ribbon_close_popover(w); return true }
 	if w.placement.active && key == .Escape { w.placement.active, w.placement.down = false, false; return true }
-	if w.find.open && key == .Escape && mods == {} { return find_close(w) }
+	if w.find.open && key == .Escape && mods == {} && !selection_pane_has_focus(w) { return find_close(w) }
 	if w.painter.mode != .Off && key == .Escape && mods == {} { painter_cancel(w); return true }
 	if w.file.prompt == .None && !w.sorter.active && chrome_split_key(w, key, mods) { return true }
 	if w.master_view.active { return w.file.prompt == .None && master_view_key(w, key, mods) }
