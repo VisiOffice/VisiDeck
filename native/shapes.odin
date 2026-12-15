@@ -129,16 +129,16 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			out[i].bounds = line_bounds(bounds, g.stroke_width)
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
-			visible := deck.visible_picture_rect(rect)
+			full, visible := picture_shown_rects(w, sh, rect, editor && !thumbnail)
 			bounds = deck.slide_bounds(visible, sheet)
 			out[i].bounds = bounds
 			source: sdlhost.Image_Source
 			was_pending := pic.validation == .Pending
 			if pic.validation != .Invalid {
 				if thumbnail && (slide != w.selected || w.sorter.active) {
-					source = thumbnail_view(w.shapes.picture_views, pic, rect, visible, bounds)
+					source = thumbnail_view(w.shapes.picture_views, pic, full, visible, bounds)
 				} else {
-					source = picture_view(w.shapes.picture_views, pic, rect, visible, bounds)
+					source = picture_view(w.shapes.picture_views, pic, full, visible, bounds)
 				}
 			}
 			if was_pending && pic.validation == .Invalid { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }

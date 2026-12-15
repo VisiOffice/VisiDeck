@@ -225,7 +225,7 @@ test_group_and_ungroup_in_the_object_context_menu :: proc(t: ^testing.T) {
 	testing.expect(t, has_group && has_ungroup)
 	testing.expect(t, !group_item.enabled && !ungroup_item.enabled)
 	r, rn := roles(w, a)
-	testing.expect_value(t, rn, 13)
+	testing.expect_value(t, rn, 14)
 	testing.expect_value(t, r[6], "object.align_menu")
 	testing.expect_value(t, r[7], "object.group")
 	testing.expect_value(t, r[8], "object.ungroup")
@@ -248,12 +248,13 @@ test_group_and_ungroup_in_the_object_context_menu :: proc(t: ^testing.T) {
 	if !testing.expect(t, slot != nil) { return }
 	testing.expect_value(t, slot.kind, Object_Menu_Kind.Group)
 	r, rn = roles(w, g)
-	testing.expect_value(t, rn, 10)
+	testing.expect_value(t, rn, 11)
 	testing.expect_value(t, r[0], "object.cut")
 	testing.expect_value(t, r[5], "object.align_menu")
 	testing.expect_value(t, r[6], "object.group")
 	testing.expect_value(t, r[7], "object.ungroup")
-	testing.expect_value(t, r[9], "object.delete")
+	testing.expect_value(t, r[8], "object.size_position")
+	testing.expect_value(t, r[10], "object.delete")
 	row := false
 	for menu in w.menus.rows { if menu.target_id == g && len(menu.items) == rn { row = true } }
 	testing.expect(t, row)

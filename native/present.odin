@@ -1189,7 +1189,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			target.elements[n].bounds = line_bounds(bounds, g.stroke_width)
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(doc, sh.image)
-			visible := deck.visible_picture_rect(sh.rect)
+			full, visible := deck.picture_draw_rects(sh)
 			bounds = deck.slide_bounds(visible, sheet)
 			if clip { bounds = thumbnail_clip(bounds, sheet) }
 			target.elements[n].bounds = bounds
@@ -1202,7 +1202,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 					width  = bounds.width * pic_scale,
 					height = bounds.height * pic_scale,
 				}
-				source = picture_view(target.picture_views, pic, sh.rect, visible, sample_bounds)
+				source = picture_view(target.picture_views, pic, full, visible, sample_bounds)
 			}
 			if was_pending && pic.validation == .Invalid {
 				corrupt_picture = true

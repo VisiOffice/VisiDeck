@@ -143,6 +143,7 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 			b.multi.moving = false
 		}
 	}
+	crop_sync(w)
 }
 
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
@@ -185,6 +186,7 @@ box_pointer_shape :: proc(data: rawptr, event: sdlhost.Hover_Event) -> sdlhost.P
 	if ev.has_target {
 		if shape := shape_text_hit(w, ev.target_id); shape != 0 { ev.target_id, ev.region = shape, .Interior }
 	}
+	if shape, ok := crop_pointer_shape(w, ev.point); ok { return shape }
 	if shape, ok := guide_pointer_shape(w, ev.target_id); ok { return shape }
 	if ev.has_target {
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }
@@ -401,6 +403,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		if w.symbol.open {
 			return symbol_key(w, key, mods, origin)
 		}
+		if w.size_dialog.open && w.file.prompt == .None { return size_dialog_key(w, key, mods) }
 		if key != .Escape || mods != {} || w.choosing != .None { return false }
 		switch w.file.prompt {
 		case .Guard:    return file_guard_choice(w, .Cancel)
@@ -420,6 +423,7 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		}
 		return present_key(data, key, mods, repeat)
 	}
+	if w.crop.active && origin == .Local && crop_key(w, key, mods, repeat) { return true }
 	if w.appearance.panel != nil && key == .Escape { w.appearance.panel = nil; return true }
 	if w.chrome.layout_menu_open && key == .Escape { w.chrome.layout_menu_open = false; return true }
 	if ribbon_popover_open(w) && key == .Escape { ribbon_close_popover(w); return true }

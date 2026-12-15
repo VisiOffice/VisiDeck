@@ -15,7 +15,8 @@ import deck "../deck"
 // same EMU intersection, including during a live drag.
 Picture_View_Key :: struct {
 	hash: deck.Image_Hash,
-	rect: deck.Box_Rect,
+	rect: deck.Box_Rect, // where the whole image lies
+	visible: deck.Box_Rect, // the part of it shown (a crop, the slide)
 	width, height: int,
 }
 Decoded_Picture :: struct { img: ^image.Image, frame: u64 }
@@ -110,12 +111,13 @@ decode_thumbnail :: proc(bytes: []u8, key: Picture_View_Key, cancelled: ^bool = 
 	defer image.destroy(img)
 	if err != nil || img == nil || img.channels != 4 || (img.depth != 8 && img.depth != 16) { return {}, false }
 	if cancelled != nil && sync.atomic_load(cancelled) { return {}, true }
-	return sample_picture(img, key.rect, deck.visible_picture_rect(key.rect), key.width, key.height), true
+	return sample_picture(img, key.rect, key.visible, key.width, key.height), true
 }
 
 thumbnail_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect) -> sdlhost.Image_Source {
-	rect := visible == full ? deck.SLIDE_RECT : full
-	key := Picture_View_Key{pic.hash, rect, max(1, int(math.ceil(bounds.width))), max(1, int(math.ceil(bounds.height)))}
+	rect, shown := full, visible
+	if visible == full { rect, shown = deck.SLIDE_RECT, deck.SLIDE_RECT }
+	key := Picture_View_Key{pic.hash, rect, shown, max(1, int(math.ceil(bounds.width))), max(1, int(math.ceil(bounds.height)))}
 	if view, ok := v.views[key]; ok {
 		view.frame = v.frame
 		v.views[key] = view
@@ -145,7 +147,7 @@ picture_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.
 	}
 	w := max(1, int(math.ceil(bounds.width)))
 	h := max(1, int(math.ceil(bounds.height)))
-	key := Picture_View_Key{pic.hash, full, w, h}
+	key := Picture_View_Key{pic.hash, full, visible, w, h}
 	if decoded.img == nil {
 		img, err := image.load_from_bytes(pic.bytes, {.alpha_add_if_missing})
 		if err != nil || img == nil || img.channels != 4 || (img.depth != 8 && img.depth != 16) {
