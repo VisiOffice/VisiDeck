@@ -434,13 +434,13 @@ test_object_context_menu_shortcut_controls_and_picture_preserved :: proc(t: ^tes
 		"object.cut", "object.copy", "object.paste",
 		"object.change_picture", "object.save_as_picture",
 		"object.bring_to_front_menu", "object.send_to_back_menu",
-		"object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
+		"object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.alt_text", "object.lock", "object.delete",
 	}
 	want_pic_labels := [?]string{
 		"Cut", "Copy", "Paste",
 		"Change Picture…", "Save as Picture…",
 		"Bring to Front", "Send to Back",
-		"Align", "Group", "Ungroup", "Crop", "Fill Slide", "Size and Position…", "Lock", "Delete",
+		"Align", "Group", "Ungroup", "Crop", "Fill Slide", "Size and Position…", "Alt Text…", "Lock", "Delete",
 	}
 	testing.expect_value(t, len(pm.items), len(want_pic_roles))
 	for want_role, i in want_pic_roles {
@@ -454,8 +454,8 @@ test_object_context_menu_shortcut_controls_and_picture_preserved :: proc(t: ^tes
 	testing.expect_value(t, control_action(w, pm.items[3].info.id), "picture.change")
 	testing.expect_value(t, control_action(w, pm.items[4].info.id), "picture.save_as")
 	testing.expect_value(t, control_action(w, pm.items[11].info.id), "picture.fill_slide")
-	testing.expect_value(t, control_action(w, pm.items[13].info.id), "arrange.lock")
-	testing.expect_value(t, control_action(w, pm.items[14].info.id), "selection.delete")
+	testing.expect_value(t, control_action(w, pm.items[14].info.id), "arrange.lock")
+	testing.expect_value(t, control_action(w, pm.items[15].info.id), "selection.delete")
 	// Submenus bound for Bring to Front, Send to Back, and Align (and no Fill/Outline).
 	p_front, has_pf := find_submenu_items(w, pm.items[5].info.id)
 	testing.expect(t, has_pf && len(p_front) == 2)
@@ -694,7 +694,7 @@ test_picture_context_menu_change_save_clipboard_submenus_and_undo :: proc(t: ^te
 	window_canvas(w)
 	pm, _ = find_object_menu(w, pic_id)
 	hist_before = deck.history_len(&f.doc)
-	changed, handled = menu_context_action(w, pm.items[14].info.id, .Driver) // Delete
+	changed, handled = menu_context_action(w, pm.items[15].info.id, .Driver) // Delete
 	testing.expect(t, changed && handled)
 	testing.expect_value(t, deck.history_len(&f.doc), hist_before + 1)
 	testing.expect(t, deck.layer_index(s, pic_id) < 0)

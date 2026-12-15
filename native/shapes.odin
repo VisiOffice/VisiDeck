@@ -115,9 +115,15 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.thumbs.graphics_used += 1
 		}
 		out[i] = {info={id=id, role=role}, kind=kinds[sh.kind], bounds=bounds}
-		if editor && !thumbnail && !sh.hidden && sh.name.length > 0 {
-			// A name given in the Selection Pane is its accessible name.
-			_ = chrome_add_optional_a11y(w, {id = id, role = .Auto, name = object_a11y_name(w, s, sh.id, "")})
+		if !thumbnail {
+			// A picture's alt text is its element's text (#28): what
+			// drivers read and what names it for assistive technology.
+			out[i].text = deck.picture_alt_text(sh)
+		}
+		if editor && !thumbnail && !sh.hidden && (sh.name.length > 0 || deck.picture_alt_text(sh) != "") {
+			// A name given in the Selection Pane is its accessible name; a
+			// picture's alt text comes first (#28).
+			_ = chrome_add_optional_a11y(w, {id = id, role = .Auto, name = picture_a11y_name(w, s, sh)})
 		}
 		g := sdlhost.Graphic{id=id, fill = deck.resolve_color(w.doc, s, sh.fill), stroke = deck.resolve_color(w.doc, s, sh.outline), stroke_width = f32(sh.outline_width)*scale,
 			corner_radius = f32(sh.corner_radius)*scale, start = {f32(sh.line_ends&1), f32((sh.line_ends>>1)&1)},

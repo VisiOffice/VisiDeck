@@ -779,6 +779,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Aspect_9_16:           return 'a'
 	case .Reset_Picture:         return 'r'
 	case .Size_Position:         return 'z'
+	case .Alt_Text:              return 'x'
 	// Arrange
 	case .Front:                 return 'f'
 	case .Back:                  return 'k'

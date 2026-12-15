@@ -517,6 +517,7 @@ file_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		n += stack_dialog_elements(w, w.file.combined[n:])
 		n += size_dialog_elements(w, w.file.combined[n:])
 		n += slide_size_dialog_elements(w, w.file.combined[n:])
+		n += alt_text_elements(w, w.file.combined[n:])
 		n += comments_elements(w, w.file.combined[n:])
 	}
 	zoom_append_chrome_ids(w, w.file.combined[len(base.elements):n])
@@ -551,6 +552,9 @@ file_handle :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Action
 			return changed
 		}
 		if changed, handled := slide_size_dialog_action(w, id); handled {
+			return changed
+		}
+		if changed, handled := alt_text_action(w, id); handled {
 			return changed
 		}
 		if changed, handled := comments_action(w, id); handled {

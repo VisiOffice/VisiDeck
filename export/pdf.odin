@@ -1018,6 +1018,7 @@ emit_pdf_shapes :: proc(
 				sw, sh_h := deck.slide_dimensions(d)
 				full, visible := deck.picture_draw_rects(sh, sw, sh_h)
 				if visible.width <= 0 || visible.height <= 0 { continue }
+				pdf_picture_alt_begin(cb, sh)
 				strings.write_string(cb, "q ")
 				if sh.crop != {} {
 					fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f re W n ",
@@ -1031,6 +1032,7 @@ emit_pdf_shapes :: proc(
 				fx := f32(full.x) / PDF_EMU_PER_PT
 				fy := pdf_page_height(d) - f32(full.y) / PDF_EMU_PER_PT - fh
 				fmt.sbprintf(cb, "%.2f 0 0 %.2f %.2f %.2f cm %s Do Q\n", fw, fh, fx, fy, name)
+				pdf_picture_alt_end(cb, sh)
 			}
 		case .Line:
 			stroke_w := f32(sh.outline_width) / PDF_EMU_PER_PT

@@ -287,6 +287,7 @@ Window :: struct {
 	layers: Layers_View, // View > Layers (#77)
 	size_dialog: Size_Dialog, // Size and Position (#82)
 	slide_size_dialog: Slide_Size_Dialog, // Design > Slide Size > Custom Size…
+	alt_text: Alt_Text_Dialog, // a picture's Alt Text… (#28)
 	import_notice: Import_Notice,
 	find:   Find_State,
 	guides: Guides_View,
@@ -456,7 +457,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SLIDE_SIZE_DIALOG_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT + LAYERS_VIEW_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SLIDE_SIZE_DIALOG_VIEW_ID_COUNT + ALT_TEXT_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT + LAYERS_VIEW_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -573,6 +574,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &id
 		n += 1
 	}
+	for &id in w.alt_text.view_ids {
+		ids[n] = &id
+		n += 1
+	}
 	for &id in w.find.storage.view_ids {
 		ids[n] = &id
 		n += 1
@@ -601,7 +606,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -799,6 +804,7 @@ window_sync :: proc(w: ^Window) {
 	header_footer_sync(w)
 	size_dialog_sync(w)
 	slide_size_dialog_sync(w)
+	alt_text_sync(w)
 	comments_sync(w)
 	selection_pane_sync_fields(w)
 	if w.painter.clear_ending_next {
@@ -1570,6 +1576,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 		return accepted
 	}
 	if accepted, handled := slide_size_dialog_commit(w, field, new_text); handled {
+		return accepted
+	}
+	if accepted, handled := alt_text_commit(w, field, new_text); handled {
 		return accepted
 	}
 	if accepted, handled := comments_commit(w, field, new_text); handled {

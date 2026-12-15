@@ -745,6 +745,9 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 					sides, readable := read_src_rect(doc, crop)
 					shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable, d)
 				}
+				alt_buf: [deck.MAX_ALT_TEXT_BYTES]u8
+				alt, decorative := picture_alt_from_cnvpr(doc, id, alt_buf[:])
+				shape.alt_text, shape.decorative = transmute([]u8)alt, decorative
 				pic_id, err := deck.insert_shape(d, s.id, shape, {}, data[:])
 				if err == .Deck_Full { import_report_add(report, .Too_Many_Objects, place); continue }
 				if err == .Invalid_Position || err == .Picture_Too_Large { continue }

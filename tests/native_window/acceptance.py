@@ -5719,6 +5719,133 @@ def check_crop_and_size(binary: Path, client: Path, sock: Path, capture: Path, t
     print("[crop] crop mode handles, Enter, Reset Picture, .pptx source rectangle and Size and Position with a locked aspect ratio passed in Light and Dark")
 
 
+def check_alt_text(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Alt text for pictures (#28), in Light and Dark: the Picture Format
+    tab's Alt Text button opens the dialog, typing and OK is one undo step,
+    the picture's element (and so its accessible name) and Selection Pane
+    row carry the description, a driver reads it and sets it through the
+    edit bridge, Mark as decorative clears it, and it survives .pptx export
+    and save and reopen."""
+    toolbar = tmp / "alt-ribbon.txt"
+    toolbar.write_text("ribbon\n", encoding="utf-8")
+    source = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+    for scheme in ("light", "dark"):
+        root = tmp / ("alt-" + scheme)
+        root.mkdir()
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc, chooser = root / "alt.vdeck", root / "choice"
+        chooser.write_text(str(source))
+        write_document(doc, [(1, 2, "")])
+        agent = Agent(client, sock)
+        env = {"VISIDECK_TOOLBAR_SETTINGS": str(toolbar)}
+        w = Window(binary, sock, capture, doc, save_as_file=chooser, config_home=config, env=env)
+
+        def press(role):
+            w.click(*middle(agent.one(role)))
+            w.settle()
+
+        try:
+            w.control("resize 1600x900")
+            w.settle()
+            click_command(w, agent, agent.one("slide.layout"))
+            click_command(w, agent, agent.one("layout.blank"))
+            click_command(w, agent, agent.one("insert.picture"))
+            assert agent.one("shape.picture").get("text", "") == ""
+            press("ribbon.tab.picture_format")
+            assert agent.any("ribbon.picture.alt_text")
+
+            # Type a description and press OK: one undo step.
+            press("ribbon.picture.alt_text")
+            assert agent.any("alt_text.panel")
+            assert agent.one("alt_text.decorative").get("toggle") == "off"
+            press("alt_text.description")
+            w.text("Quarterly sales, rising")
+            w.settle()
+            assert agent.one("alt_text.description")["text"] == "Quarterly sales, rising"
+            w.screenshot(f"alt-text-dialog-{scheme}")
+            before = agent.status()
+            press("alt_text.ok")
+            assert not agent.any("alt_text.panel")
+            assert agent.status() == (before[0]+1, before[1]+1), (before, agent.status())
+            pic = agent.one("shape.picture")
+            assert pic["text"] == "Quarterly sales, rising", pic
+
+            # The Selection Pane shows its first words.
+            click_command(w, agent, agent.one("view.toggle_selection_pane"))
+            await_state(lambda: any(r["text"].startswith("Picture 1: Quarterly sales") for r in agent.any("selection_pane.row")),
+                        "the picture's row shows its alt text")
+            w.screenshot(f"alt-text-pane-{scheme}")
+            click_command(w, agent, agent.one("view.toggle_selection_pane"))
+
+            # Undo takes it away, redo puts it back.
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one("shape.picture").get("text", "") == ""
+            w.key("ctrl+shift+z")
+            w.settle()
+            assert agent.one("shape.picture")["text"] == "Quarterly sales, rising"
+
+            # A driver sees the edits and sets the description in one step.
+            code, info = agent.call("edits", str(pic["id"]))
+            assert code == 0, info
+            names = [e["name"] for e in info["edits"]]
+            assert "set_alt_text" in names and "set_decorative" in names, names
+            before = agent.status()
+            code, reply = agent.call("commit", str(pic["id"]), "set_alt_text", str(info["revision"]), "text", "Sales chart: Q1 to Q4 & beyond")
+            assert code == 0, reply
+            w.settle()
+            assert agent.one("shape.picture")["text"] == "Sales chart: Q1 to Q4 & beyond"
+            assert agent.status() == (before[0]+1, before[1]+1), (before, agent.status())
+
+            if scheme == "light":
+                pptx = root / "alt.pptx"
+                chooser.write_text(str(pptx))
+                click_command(w, agent, agent.one("deck.export_pptx"))
+                with zipfile.ZipFile(pptx) as ppt:
+                    c_nv = ET.fromstring(ppt.read("ppt/slides/slide1.xml")).find(".//{*}pic/{*}nvPicPr/{*}cNvPr")
+                    assert c_nv is not None and c_nv.get("descr") == "Sales chart: Q1 to Q4 & beyond", c_nv.attrib
+
+            # The picture's context menu opens the dialog; Mark as decorative clears the description.
+            w.right_click(*middle(agent.one("shape.picture")))
+            w.settle()
+            item = next(el for el in agent.elements("object.alt_text") if on_screen(el))
+            assert item["text"] == "Alt Text…", item
+            w.click(*middle(item))
+            w.settle()
+            assert agent.one("alt_text.description")["text"] == "Sales chart: Q1 to Q4 & beyond"
+            press("alt_text.decorative")
+            assert agent.one("alt_text.decorative").get("toggle") == "on"
+            w.screenshot(f"alt-text-decorative-{scheme}")
+            press("alt_text.ok")
+            assert not agent.any("alt_text.panel")
+            assert agent.one("shape.picture").get("text", "") == ""
+            w.key("ctrl+z")
+            w.settle()
+
+            # Escape changes nothing.
+            w.right_click(*middle(agent.one("shape.picture")))
+            w.settle()
+            w.click(*middle(next(el for el in agent.elements("object.alt_text") if on_screen(el))))
+            w.settle()
+            before = agent.status()
+            w.key("escape")
+            w.settle()
+            assert not agent.any("alt_text.panel") and agent.status() == before
+
+            # Saved and opened again, the description is there.
+            click_command(w, agent, agent.one(SAVE_ROLE))
+            assert w.quit() == 0
+            w = Window(binary, sock, capture, doc, config_home=config, env=env)
+            w.settle()
+            assert agent.one("shape.picture")["text"] == "Sales chart: Q1 to Q4 & beyond"
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[alt text] Alt Text dialog, OK and undo, Selection Pane name, driver edits, decorative, .pptx descr and save and reopen passed in Light and Dark")
+
+
 def await_state(predicate, description, timeout=6):
     deadline = time.monotonic() + timeout
     while True:
@@ -10973,7 +11100,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.alt_text", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -11378,7 +11505,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.alt_text", "object.lock", "object.delete",
         ]
         assert not visible_slide_items()
         w.key("escape")
@@ -14894,6 +15021,7 @@ def main() -> int:
         check_shape_text(binary, client, sock, capture_dir, tmp)
         check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_crop_and_size(binary, client, sock, capture_dir, tmp)
+        check_alt_text(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)

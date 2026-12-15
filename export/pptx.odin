@@ -572,7 +572,7 @@ write_slide_shapes :: proc(
 				continue
 			}
 			strings.write_string(b, `      <p:pic><p:nvPicPr>`)
-			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Picture", i + 1)
+			write_picture_cnvpr(b, sp_id, sh, i + 1)
 			fmt.sbprintf(b, `<p:cNvPicPr><a:picLocks noChangeAspect="1"%s/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, lock_attrs(sh.locked))
 			// The frame on the slide, showing the part of the whole image
 			// that its crop and the slide's edges leave.

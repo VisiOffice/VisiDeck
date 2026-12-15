@@ -242,6 +242,7 @@ aux_perform :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
 		if changed, handled := stack_dialog_action(w, c.id); handled { return changed }
 		if changed, handled := size_dialog_action(w, c.id); handled { return changed }
 		if changed, handled := slide_size_dialog_action(w, c.id); handled { return changed }
+		if changed, handled := alt_text_action(w, c.id); handled { return changed }
 		if changed, handled := comments_action(w, c.id); handled { return changed }
 		if changed, handled := file_action(w,c.id); handled { return changed }
 		return window_action(w,c.id,.Activate)

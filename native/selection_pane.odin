@@ -324,6 +324,15 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8, prev
 				.Line      = "Line",
 				.Picture   = "Picture",
 			}
+			// A picture's alt text shows after its name, as a text box's
+			// first words do (#28).
+			if sh.kind == .Picture && preview {
+				preview_buf: [24]u8
+				if alt := object_text_preview(deck.picture_alt_text(sh), preview_buf[:]); alt != "" {
+					return fmt.bprintf(buf, "Picture %d: %s", shape_ord[sh.kind], alt)
+				}
+				if sh.decorative { return fmt.bprintf(buf, "Picture %d (decorative)", shape_ord[sh.kind]) }
+			}
 			return fmt.bprintf(buf, "%s %d", kind_names[sh.kind], shape_ord[sh.kind])
 		}
 	}

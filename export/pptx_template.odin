@@ -876,6 +876,9 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 	if pr, has := xml_child(doc, id, "spPr"); has {
 		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && len(doc.elements[fx].value) > 0 { import_report_add(t.report, .Effect, sink.place) }
 	}
+	alt_buf: [deck.MAX_ALT_TEXT_BYTES]u8
+	alt, decorative := picture_alt_from_cnvpr(doc, id, alt_buf[:])
+	shape.alt_text, shape.decorative = transmute([]u8)alt, decorative
 	return emit_shape(t, sink, shape, data[:], locked_of(doc, id))
 }
 

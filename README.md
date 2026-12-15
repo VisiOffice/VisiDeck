@@ -249,6 +249,19 @@ any field optional), and pictures advertise `crop_picture` (`fill`, `fit`,
 (`left,top,right,bottom` insets; the image stays put and the frame moves);
 `edit_bridge.picture_crop` reads a picture's frame, image and crop as JSON.
 
+A picture can carry alt text, or be marked decorative, for screen readers
+(#28). `deck.set_picture_alt` sets either as one undo step; it saves in a
+`PICTURE_ALT` sub-tag only when used, so other decks save as before. .pptx
+export writes the description as the picture's `descr` and the decorative
+mark as its decorative extension, and import reads both back; the PDF puts
+the description on the picture's marked content as `/Alt` and marks a
+decorative picture as an artifact (the PDF has no structure tree, so this is
+not a fully tagged PDF). Agents use the bridge: pictures advertise
+`set_alt_text` (the description, empty to remove it) and `set_decorative`
+(`true` or `false`), and `edit_bridge.picture_alt` reads
+`{"alt_text":…,"decorative":…}`. On the desktop a picture's element text is
+its alt text, so a driver's `inspect` shows it.
+
 Design > Slide Size switches a deck between 16:9 and 4:3 (#23) as one undo
 step; objects, masters and guides adapt as native/README.md's "Slide size"
 describes. Agents use `set_slide_size`, offered on every slide, with `16:9`,
