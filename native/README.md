@@ -253,6 +253,9 @@ until it has checked and written its recovery copy.
   selected, **Enter** keeps the new one (as does clicking elsewhere), and
   **Escape** cancels. An empty name, or the default left as it was, stores
   nothing. A stored name is also the object's accessible name on the canvas.
+  An unnamed picture with alt text shows its first words ("Picture 1: Sales
+  chart…"), and a decorative one "Picture 1 (decorative)"; on the canvas a
+  picture's alt text is its accessible name, ahead of any stored name.
 - Each row has a **Hide**/**Show** button, and the pane has **Show All** and
   **Hide All** for the slide. **Ctrl+Shift+H** (`selection_pane.toggle_hidden`)
   hides or shows the focused row, or else the selected objects. A hidden object
@@ -1399,8 +1402,8 @@ choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
   placeholder, is drawn at the chrome's control text size, the size of the
   labels and buttons around it (`chrome_fields.odin`, #99): the Comments
   dialog's field, the Selection Pane's search and rename boxes, the find
-  bar, the symbol search, and the Header & Footer and Size and Position
-  fields. It follows the desktop's type size and the system text scale as
+  bar, the symbol search, and the Header & Footer, Size and Position and
+  Alt Text fields. It follows the desktop's type size and the system text scale as
   the rest of the chrome does; slide text keeps its own sizes.
 - **Unavailable commands** are drawn in the theme's text faded halfway to the
   pane, then lifted back to 4.5:1 if it needs it (`text_disabled`), so they
@@ -1660,7 +1663,7 @@ Rectangles, ellipses and lines share the same menu without Edit Text (with
 Fill and Outline enabled as applicable). Right-clicking a picture opens its
 context menu: Cut, Copy, Paste, **Change Picture…**, **Save as Picture…**,
 **Bring to Front ▸**, **Send to Back ▸**, **Align ▸**, **Group**, **Ungroup**,
-**Crop**, **Fill Slide**, **Size and Position…**, Lock and Delete (other objects have Size and
+**Crop**, **Fill Slide**, **Size and Position…**, **Alt Text…**, Lock and Delete (other objects have Size and
 Position… too). Change Picture replaces the image in the same frame (fitting the new
 image's proportions and resetting any off-slide crop) in one undo step, and
 Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
@@ -1686,6 +1689,19 @@ the proportions when one side is typed. A field is blank when the selected
 objects differ; leaving it blank keeps each object's value. Apply (or
 **Enter**) is one undo step; Cancel or **Escape** changes nothing. Objects
 have no rotation in VisiDeck, so the dialog has none.
+
+**Alt Text…** (Arrange, the Picture Format tab's Accessibility group or the
+picture's context menu; #28) describes the selected picture for people who
+cannot see it. Type a description (driver role `alt_text.description`), or
+press **Mark as decorative** (`alt_text.decorative`, a toggle) for a picture
+that adds nothing, such as a border; a decorative picture has no
+description. **OK** (`alt_text.ok`) or **Enter** in the field saves both as
+one undo step; **Cancel** or **Escape** changes nothing. The field is one
+line: line breaks in an imported description show as spaces and are kept
+unless the description is edited. The description is the picture's element
+text in the editor and Present, which drivers read and screen readers
+announce, and travels into .pptx (`descr`) and PDF exports. Alt text can be
+set on a locked picture; Slide Master view does not offer the dialog.
 
 Right-clicking inside any visible text field (a title, body, independent text
 box or speaker notes) focuses it if needed, moves the caret to the click
