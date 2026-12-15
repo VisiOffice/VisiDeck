@@ -67,8 +67,11 @@ Command :: enum {
 	Rectangle, Ellipse, Line, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background,
 	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
-	Crop_Menu, Crop, Crop_Fill, Crop_Fit, Aspect_1_1, Aspect_4_3, Aspect_3_2, Aspect_16_9, Aspect_3_4, Aspect_2_3, Aspect_9_16, Reset_Picture, Size_Position,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
+	// Arrange's last items (#82); Crop and Fit's submenu follows them, outside
+	// every menu bar range.
+	Crop_Menu, Size_Position,
+	Crop, Crop_Fill, Crop_Fit, Aspect_1_1, Aspect_4_3, Aspect_3_2, Aspect_16_9, Aspect_3_4, Aspect_2_3, Aspect_9_16, Reset_Picture,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
@@ -100,7 +103,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
-	.Crop_Menu=.Format, .Crop=.Format, .Aspect_1_1=.Format, .Aspect_4_3=.Format, .Aspect_3_2=.Format, .Aspect_16_9=.Format, .Aspect_3_4=.Format, .Aspect_2_3=.Format, .Aspect_9_16=.Format, .Crop_Fill=.Format, .Crop_Fit=.Format, .Reset_Picture=.Format, .Size_Position=.Format,
+	.Crop_Menu=.Arrange, .Crop=.Format, .Aspect_1_1=.Format, .Aspect_4_3=.Format, .Aspect_3_2=.Format, .Aspect_16_9=.Format, .Aspect_3_4=.Format, .Aspect_2_3=.Format, .Aspect_9_16=.Format, .Crop_Fill=.Format, .Crop_Fit=.Format, .Reset_Picture=.Format, .Size_Position=.Arrange,
 	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
@@ -223,7 +226,7 @@ ROLE_LIST_MENU :: "format.bullets_numbering"
 ROLE_CROP_MENU :: "picture.crop_menu"
 ROLE_SIZE_MENU :: "format.size_position"
 
-FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.List_Menu) - int(Command.Align_Left) + 1 + int(Command.Shape_Outline) - int(Command.Smaller_Text) + 1 + 1 + 2
+FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.List_Menu) - int(Command.Align_Left) + 1 + int(Command.Shape_Outline) - int(Command.Smaller_Text) + 1 + 1
 
 // format_menu_sync lists Format's items, gives Change Case, Bullets and
 // Numbering, and Vertical Alignment their submenus, and checks Highlight
@@ -235,9 +238,6 @@ format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 	n += copy(w.menus.format_items[n:], items[int(Command.Smaller_Text):int(Command.Shape_Outline) + 1])
 	w.menus.format_items[n] = items[int(Command.Text_Valign)]
 	n += 1
-	// Picture crop and object size (#82).
-	w.menus.format_items[n] = items[int(Command.Crop_Menu)]
-	w.menus.format_items[n + 1] = items[int(Command.Size_Position)]
 	checks[0] = {id = command_id(w, .Highlight)^, checked = highlight_button_state(w) == .On}
 	numbered := false
 	if lf, lo, hi := list_selection(w); lf != nil {

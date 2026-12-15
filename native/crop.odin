@@ -5,7 +5,7 @@ import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
 
-// Picture crop (#82). Format > Crop (also on the Picture Format tab and a
+// Picture crop (#82). Arrange > Crop and Fit > Crop (also on the Picture Format tab and a
 // picture's context menu) puts the selected picture in crop mode: the
 // whole image shows, dimmed outside the frame, and the frame has crop
 // handles. Dragging a handle moves that edge of the frame over the image;

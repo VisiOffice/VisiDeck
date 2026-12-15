@@ -1497,7 +1497,7 @@ Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette
 (`picture.change`, `picture.save_as`).
 
-**Crop** (Format > Crop and Fit, the Picture Format tab or the picture's
+**Crop** (Arrange > Crop and Fit, the Picture Format tab or the picture's
 context menu) shows the whole picture with the parts outside its frame
 dimmed. Drag a handle to crop a side or corner, or drag the picture to move
 it inside the frame; **Enter** or clicking away keeps the crop as one undo
@@ -1508,7 +1508,7 @@ crop to an aspect ratio, and **Reset Picture** shows the whole image again;
 each works on every selected picture in one undo step. Thumbnails, Present,
 PDF, PNG and .pptx show the same crop.
 
-**Size and Position…** (Format, the Picture and Shape Format tabs or the
+**Size and Position…** (Arrange, the Picture and Shape Format tabs or the
 context menu) sets an exact width, height and position for the selected
 pictures, shapes or groups in inches (`5"`, `12.7 cm`, `40 mm`, `72 pt` and
 `96 px` are understood too). **Lock aspect ratio**, on for pictures, keeps

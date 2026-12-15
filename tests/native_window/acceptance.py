@@ -7218,7 +7218,7 @@ def check_group_menus_and_pane_drag(binary: Path, client: Path, sock: Path, capt
         assert roles == [
             "object.cut", "object.copy", "object.paste",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.size_position", "object.lock", "object.delete",
         ], roles
         by_role = {e["role"]: e for e in menu_items()}
         assert by_role["object.group"]["kind"] == "label" and by_role["object.ungroup"]["kind"] == "button", by_role
@@ -10123,7 +10123,7 @@ def check_text_box_context_menu(binary: Path, client: Path, sock: Path, capture:
         assert [e["role"] for e in items] == [
             "object.cut", "object.copy", "object.paste", "object.edit_text",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.fill_menu", "object.outline_menu", "object.size_position", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -10362,7 +10362,7 @@ def check_picture_context_menu(binary: Path, client: Path, sock: Path, capture: 
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
         ], [e["role"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["object.cut"]["kind"] == "button"
@@ -10767,7 +10767,7 @@ def check_slide_context_menu(binary: Path, client: Path, sock: Path, capture_dir
             "object.cut", "object.copy", "object.paste",
             "object.change_picture", "object.save_as_picture",
             "object.bring_to_front_menu", "object.send_to_back_menu",
-            "object.align_menu", "object.group", "object.ungroup", "object.fill_slide", "object.lock", "object.delete",
+            "object.align_menu", "object.group", "object.ungroup", "object.crop", "object.fill_slide", "object.size_position", "object.lock", "object.delete",
         ]
         assert not visible_slide_items()
         w.key("escape")
