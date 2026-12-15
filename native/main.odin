@@ -136,6 +136,8 @@ run :: proc() -> int {
 	defer strings.builder_destroy(&window.list_text)
 	defer list_pending_clear(&window)
 	defer present_destroy(&window)
+	// Stacks (#86) size hugging text with the PDF layout's fonts.
+	_ = exporter.install_stack_measure()
 	window_set_pdf_exporter(&window, export_pdf_document)
 	window_set_pptx_exporter(&window, export_pptx_document)
 	window_set_png_exporter(&window, export_slide_png_file)

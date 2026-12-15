@@ -268,7 +268,7 @@ converge. Every child's laid-out rectangle is saved as its own, so PDF, PNG,
 the browser build, `.pptx` export (an ordinary group shape; the stack settings
 are not exported) and readers without stacks show each object where it is.
 Hugging text is measured with the PDF layout's fonts once a host calls
-`export.install_stack_measure` (the desktop and `vdeck` do), and otherwise
+`export.install_stack_measure` (the desktop does), and otherwise
 estimated. Each group advertises `set_stack`, `set_stack_child`,
 `stack_move` and `add_to_group` to agents; `edit_bridge.stack_settings` reads
 a stack (see `edit_bridge/stack.odin`).
