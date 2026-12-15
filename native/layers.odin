@@ -230,8 +230,10 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 
 OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
-OBJECT_TOP_CAP :: 13
-OBJECT_CONTROLS_MAX :: 14
+OBJECT_TOP_CAP :: 15
+OBJECT_CONTROLS_MAX :: 16
+// A menu slot for each object, then one for each group (#85).
+OBJECT_MENU_SLOTS :: deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS
 SLIDE_MENU_ITEMS :: 11
 TEXT_SUBMENU_COUNT :: 3 // Font, Size, Text Color
 TEXT_TOP_CAP :: 14
@@ -245,7 +247,7 @@ SLIDE_MENU_ROW :: 2*OUTLINE_PAGE_SIZE
 TEXT_MENU_ROW_START :: SLIDE_MENU_ROW + 1
 TEXT_MENU_ROW_CAP :: deck.MAX_LAYERS + 1
 OBJECT_MENU_ROW_START :: TEXT_MENU_ROW_START + TEXT_MENU_ROW_CAP
-OBJECT_MENU_ROW_CAP :: 4 * deck.MAX_LAYERS
+OBJECT_MENU_ROW_CAP :: 4 * deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS
 SELECT_SUBMENU_INDEX :: 2
 EXPORT_SUBMENU_INDEX :: 3
 GRID_SUBMENU_INDEX :: 4        // View > Grid and Guides
@@ -298,6 +300,7 @@ Object_Menu_Kind :: enum {
 	Text,    // title, body, independent text box
 	Shape,   // rectangle, ellipse, line
 	Picture, // picture
+	Group,   // a group of objects (#85)
 }
 
 Object_Menu_Action :: enum {
@@ -324,6 +327,8 @@ Object_Menu_Action :: enum {
 	Delete,
 	Fill_Slide,
 	Lock,
+	Group,
+	Ungroup,
 }
 
 Object_Menu_Slot :: struct {
@@ -348,8 +353,8 @@ Object_Menus :: struct {
 	// item to that same items slice, TEXT_SUBMENU_BASE.. hold the text menu's
 	// Font/Size/Text Color submenus, ROW_SUBMENU_BASE.. the per-row
 	// rail/sorter Layout submenus, and OBJECT_SUBMENU_BASE.. packed per-object submenus.
-	submenus:          [OBJECT_SUBMENU_BASE+deck.MAX_LAYERS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
-	slots:             [deck.MAX_LAYERS]Object_Menu_Slot,
+	submenus:          [OBJECT_SUBMENU_BASE+OBJECT_MENU_SLOTS*OBJECT_SUBMENU_COUNT]sdlhost.Submenu,
+	slots:             [OBJECT_MENU_SLOTS]Object_Menu_Slot,
 	slide_items:       [SLIDE_MENU_ITEMS]sdlhost.Menu_Item,
 	text_target:       dagda.Object_Id,
 	text_field_id:     dagda.Object_Id,
@@ -847,7 +852,7 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 	sel := selected_objects(w)
 	if len(sel) == 1 {
 		id := sel[0]
-		if deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) {
+		if deck.layer_index(s, id) >= 0 && deck.layer_visible(s, id) || window_is_group(w, id) {
 			target := object_menu_target_id(w, id)
 			if target != 0 {
 				return target, true
@@ -865,6 +870,7 @@ window_context_menu_target :: proc(data: rawptr, focused_id: dagda.Object_Id, ha
 }
 
 object_menu_kind :: proc(w: ^Window, id: dagda.Object_Id) -> Object_Menu_Kind {
+	if window_is_group(w, id) { return .Group }
 	if _, sh, _ := deck.find_shape(w.doc, id); sh != nil {
 		return sh.kind == .Picture ? .Picture : .Shape
 	}
@@ -936,7 +942,7 @@ save_picture_object :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_Action) -> bool {
 	if w.file.prompt != .None || w.sorter.active || w.presenting { return false }
 	s := deck.slide_by_id(w.doc, w.selected)
-	if s == nil || deck.layer_index(s, id) < 0 { return false }
+	if s == nil || deck.layer_index(s, id) < 0 && !window_is_group(w, id) { return false }
 	switch op {
 	case .None:            return false
 	case .Cut, .Delete:    return layer_command_available(w, id, .Shape_Delete)
@@ -955,6 +961,13 @@ object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_A
 	case .Outline_Menu, .Outline_Choice: return appearance_available_for(w, id, .Outline)
 	case .Fill_Slide:                    return layer_command_available(w, id, .Fill_Slide)
 	case .Lock:                          return lock_available_for(w, []dagda.Object_Id{id})
+	// Group puts the selection together, so it needs the object to be in
+	// it; Ungroup takes a right-clicked group apart, or the selected groups
+	// when the object is selected with them.
+	case .Group:                         return object_selected(w, id) && group_command_available(w, .Group)
+	case .Ungroup:
+		if window_is_group(w, id) { return !w.master_view.active }
+		return object_selected(w, id) && group_command_available(w, .Ungroup)
 	}
 	return false
 }
@@ -994,7 +1007,7 @@ object_menu_sync :: proc(w: ^Window) {
 	// Release slots whose owner is no longer a visible layer on this slide,
 	// keeping every surviving object in its existing slot so item IDs stay stable.
 	for &slot in objs.slots {
-		if slot.owner_id != 0 && (deck.layer_index(s, slot.owner_id) < 0 || !deck.layer_visible(s, slot.owner_id)) {
+		if slot.owner_id != 0 && (deck.layer_index(s, slot.owner_id) < 0 || !deck.layer_visible(s, slot.owner_id)) && !window_is_group(w, slot.owner_id) {
 			slot.owner_id = 0
 			slot.top_count = 0
 		}
@@ -1003,9 +1016,16 @@ object_menu_sync :: proc(w: ^Window) {
 	_, outline_names, _ := appearance_swatch_palette(w.doc.theme, .Outline)
 	can_paste_obj := w.file.prompt == .None && object_clipboard_has_data(w) && deck.layer_count(s) < deck.MAX_LAYERS
 	row_idx, block := 0, 0
-	for layer in 0..<deck.layer_count(s) {
-		id := deck.layer_id(s, layer)
-		if !deck.layer_visible(s, id) { continue }
+	for layer in 0..<deck.layer_count(s) + len(s.groups) {
+		// Each object, then each group.
+		id: dagda.Object_Id
+		if layer < deck.layer_count(s) {
+			id = deck.layer_id(s, layer)
+			if !deck.layer_visible(s, id) { continue }
+		} else {
+			id = s.groups[layer - deck.layer_count(s)].id
+			if !window_is_group(w, id) { continue }
+		}
 		si := -1
 		for &slot, i in objs.slots {
 			if slot.owner_id == id { si = i; break }
@@ -1041,8 +1061,12 @@ object_menu_sync :: proc(w: ^Window) {
 		front_id := add_top(slot, &n, .Front_Menu, "object.bring_to_front_menu", "Bring to Front", object_menu_available(w, id, .Front_Menu))
 		back_id := add_top(slot, &n, .Back_Menu, "object.send_to_back_menu", "Send to Back", object_menu_available(w, id, .Back_Menu))
 		align_id := add_top(slot, &n, .Align_Menu, "object.align_menu", "Align", object_menu_available(w, id, .Align_Menu))
+		add_top(slot, &n, .Group, "object.group", GROUP_LABEL, object_menu_available(w, id, .Group))
+		add_top(slot, &n, .Ungroup, "object.ungroup", UNGROUP_LABEL, object_menu_available(w, id, .Ungroup))
 		fill_id, outline_id: dagda.Object_Id
-		if kind == .Picture {
+		if kind == .Group {
+			// A group has no fill or outline of its own.
+		} else if kind == .Picture {
 			add_top(slot, &n, .Fill_Slide, "object.fill_slide", "Fill Slide", object_menu_available(w, id, .Fill_Slide))
 		} else {
 			fill_id = add_top(slot, &n, .Fill_Menu, "object.fill_menu", "Fill", object_menu_available(w, id, .Fill_Menu))
@@ -1086,7 +1110,7 @@ object_menu_sync :: proc(w: ^Window) {
 		objs.submenus[base + 0] = {item_id = front_id, items = slot.front_sub[:]}
 		objs.submenus[base + 1] = {item_id = back_id, items = slot.back_sub[:]}
 		objs.submenus[base + 2] = {item_id = align_id, items = slot.align_sub[:]}
-		if kind != .Picture {
+		if kind != .Picture && kind != .Group {
 			fill_ok := object_menu_available(w, id, .Fill_Choice)
 			for i in 0..<OBJECT_COLOR_CHOICES {
 				object_menu_set_item(&slot.fill_sub[i], "object.fill", fill_names[i], fill_ok)
@@ -1167,6 +1191,15 @@ object_menu_run :: proc(w: ^Window, target: dagda.Object_Id, op: Object_Menu_Act
 	case .Lock:
 		select_frame(w, target)
 		return lock_run(w, []dagda.Object_Id{target}, actor) || sel_changed
+	case .Group:
+		// The right-clicked object is in the selection: group the selection.
+		return group_command(w, .Group, actor)
+	case .Ungroup:
+		if !object_selected(w, target) {
+			select_frame(w, target)
+			select_in_tree(w, target)
+		}
+		return group_command(w, .Ungroup, actor) || sel_changed
 	}
 	return false
 }
@@ -1195,7 +1228,7 @@ object_menu_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Acti
 				return object_menu_run(w, slot.owner_id, i == 0 ? .Center_On_Slide : .Middle_On_Slide, -1, origin), true
 			}
 		}
-		if slot.kind == .Picture { continue }
+		if slot.kind == .Picture || slot.kind == .Group { continue }
 		for item, i in slot.fill_sub {
 			if item.info.id == id {
 				return object_menu_run(w, slot.owner_id, .Fill_Choice, i, origin), true

@@ -352,7 +352,13 @@ object that has either. Present, thumbnails, PDF and PNG never show the lock.
 objects or groups into a new group named "Group N"; **Arrange > Ungroup**
 (**Ctrl+Shift+G**, `arrange.ungroup`) takes the selected groups apart and
 selects what was in them. Both are one undo step and are also on the ribbon's
-Group panel. Grouping objects that are not next to each other in the stacking
+Group panel, with icons of their own, and on every object's right-click menu:
+**Group** there is on when the object is one of two or more selected, and
+groups the selection (Ctrl+G); **Ungroup** is on for a group, or for an object
+selected with groups. Right-clicking a selected group's frame (or Shift+F10
+with the group selected) opens the object menu for the group: Cut, Copy,
+Paste, Bring to Front ▸, Send to Back ▸, Align ▸, Group, Ungroup, Lock and
+Delete, each acting on the whole group. Grouping objects that are not next to each other in the stacking
 order brings them together at the frontmost one; a locked object that would
 have to move refuses the group. A click on an object in a group selects the
 group: one frame and handles around all of it (driver role `slide.group`, its
@@ -1392,15 +1398,15 @@ Right-clicking a text box, title or body's border (or pressing Shift+F10 or
 Menu while border-selected with no text caret) opens its object context menu:
 Cut, Copy, Paste, Edit Text (**F2**), **Bring to Front ▸** (Bring to Front,
 Bring Forward), **Send to Back ▸** (Send to Back, Send Backward), **Align ▸**
-(Center on Slide, Middle on Slide), **Fill ▸** and **Outline ▸** (same palette
+(Center on Slide, Middle on Slide), **Group** and **Ungroup**, **Fill ▸** and **Outline ▸** (same palette
 choices as Format > Shape Fill and Shape Outline), and Delete. Commands that do
 not apply to the object (such as Cut, Delete, Fill and Outline on placeholders,
 or Paste when the object clipboard is empty) stay visible in disabled form.
 Rectangles, ellipses and lines share the same menu without Edit Text (with
 Fill and Outline enabled as applicable). Right-clicking a picture opens its
 context menu: Cut, Copy, Paste, **Change Picture…**, **Save as Picture…**,
-**Bring to Front ▸**, **Send to Back ▸**, **Align ▸**, **Fill Slide**, and
-Delete. Change Picture replaces the image in the same frame (fitting the new
+**Bring to Front ▸**, **Send to Back ▸**, **Align ▸**, **Group**, **Ungroup**,
+**Fill Slide**, Lock and Delete. Change Picture replaces the image in the same frame (fitting the new
 image's proportions and resetting any off-slide crop) in one undo step, and
 Save as Picture writes the stored PNG or JPEG bytes verbatim with the matching
 file extension. Both commands are also available from the command palette

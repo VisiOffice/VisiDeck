@@ -160,7 +160,7 @@ Keyboard :: struct {
 	actions: [len(Command)+len(NAVIGATION)+len(Extra_Action)+MAX_LAYOUT_CHOICES+len(Aux)]dagda.Named_Action,
 	controls: []sdlhost.Action_Control,
 	used: int,
-	targets: [OUTLINE_PAGE_SIZE+deck.MAX_LAYERS][24]u8,
+	targets: [OUTLINE_PAGE_SIZE+OBJECT_MENU_SLOTS][24]u8,
 	contexts: [10+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS+OUTLINE_PAGE_SIZE]sdlhost.Key_Context,
 	canvas_active:      bool,
 	tab_claimed:        bool,
