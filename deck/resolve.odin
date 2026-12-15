@@ -688,6 +688,14 @@ resolve_shape_text_rect :: proc(sh: Shape, body_props: Resolved_Body_Props) -> B
 			width  = iw,
 			height = ih,
 		}
+	} else if is_preset(sh) {
+		x0, y0, x1, y1 := preset_text_box(sh)
+		base = {
+			x      = sh.rect.x + i32(math.round(x0)),
+			y      = sh.rect.y + i32(math.round(y0)),
+			width  = max(i32(1), i32(math.round(x1 - x0))),
+			height = max(i32(1), i32(math.round(y1 - y0))),
+		}
 	}
 	left, top, right, bottom := body_props.insets[0], body_props.insets[1], body_props.insets[2], body_props.insets[3]
 	w := max(i32(1), base.width - left - right)

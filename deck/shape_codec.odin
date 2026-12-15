@@ -293,6 +293,10 @@ shape_list_hash :: proc(shapes: []Shape) -> u64 {
 		if len(sh.alt_text) > 0 || sh.decorative {
 			mix(&h, text_hash(sh.alt_text) ~ u64(sh.decorative ? 1 : 0))
 		}
+		if sh.geometry != .None {
+			mix(&h, u64(sh.geometry))
+			for n in sh.adjust { mix(&h, u64(u32(n))) }
+		}
 		if sh.has_text {
 			mix(&h, shape_text_hash(sh.text))
 		}
