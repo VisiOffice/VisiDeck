@@ -99,3 +99,93 @@ test_group_commands_selection_and_pane :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.undo(&f.doc, PERSON).err, deck.Error.None)
 	testing.expect(t, deck.is_group(s, g))
 }
+
+// Dragging Selection Pane rows on a slide with groups (#85): onto a group
+// row moves the object into the group, between a group's children joins
+// it, below its last child leaves it; each drop is one undo step, a locked
+// object does not move, and Alt+Up/Down still restack within the group.
+@(test)
+test_selection_pane_drag_into_and_out_of_groups :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	s := deck.slide_by_id(&f.doc, w.selected)
+	r1, _ := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+	e1, _ := deck.insert_shape(&f.doc, s.id, default_shape(.Ellipse), PERSON)
+	r2, _ := deck.insert_shape(&f.doc, s.id, default_shape(.Rectangle), PERSON)
+	g, res := deck.group_objects(&f.doc, s.id, []dagda.Object_Id{r1, e1}, PERSON)
+	testing.expect_value(t, res.err, deck.Error.None)
+	testing.expect(t, command_run(w, .Toggle_Selection_Pane, .Local))
+	window_canvas(w)
+
+	rows :: proc(w: ^Window, s: ^deck.Slide) -> (out: [8]dagda.Object_Id) {
+		_ = selection_pane_visible_objects(s, out[:])
+		return
+	}
+	// Front to back: r2, the group, e1, r1, body, title.
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{r2, g, e1, r1, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+
+	drag :: proc(t: ^testing.T, w: ^Window, obj: dagda.Object_Id, from_row: int, to: f32) {
+		window_canvas(w)
+		vp := w.selection_pane.list_rect
+		step := w.selection_pane.row_step
+		row := obj ~ w.selection_pane.mask
+		press := dagda.Point{vp.x + 40, vp.y + f32(from_row) * step + 10}
+		drop := dagda.Point{vp.x + 40, vp.y + to * step}
+		testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row, point = press}))
+		testing.expect(t, selection_pane_pointer(w, {phase = .Move, has_target = true, target_id = row, point = drop}))
+		testing.expect(t, w.selection_pane.drag.moving)
+		testing.expect(t, selection_pane_pointer(w, {phase = .Release, has_target = true, target_id = row, point = drop}))
+		window_canvas(w)
+	}
+
+	// Onto the group's row: into the group, in front of its objects.
+	before := deck.history_len(&f.doc)
+	window_canvas(w)
+	vp := w.selection_pane.list_rect
+	step := w.selection_pane.row_step
+	row := r2 ~ w.selection_pane.mask
+	testing.expect(t, selection_pane_pointer(w, {phase = .Press, has_target = true, target_id = row, point = {vp.x + 40, vp.y + 10}}))
+	testing.expect(t, selection_pane_pointer(w, {phase = .Move, has_target = true, target_id = row, point = {vp.x + 40, vp.y + 1.5 * step}}))
+	testing.expect_value(t, w.selection_pane.drag.into, g)
+	testing.expect(t, selection_pane_pointer(w, {phase = .Release, has_target = true, target_id = row, point = {vp.x + 40, vp.y + 1.5 * step}}))
+	window_canvas(w)
+	testing.expect_value(t, deck.history_len(&f.doc), before + 1)
+	testing.expect_value(t, deck.group_of(s, r2), g)
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{g, r2, e1, r1, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+	testing.expect_value(t, w.box.selected, r2)
+
+	// Between the group's children: still in the group, between e1 and r1.
+	drag(t, w, r2, 1, 3)
+	testing.expect_value(t, deck.group_of(s, r2), g)
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{g, e1, r2, r1, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+
+	// Below the group's last child: out of the group, behind it.
+	drag(t, w, r2, 2, 4)
+	testing.expect_value(t, deck.group_of(s, r2), dagda.Object_Id(0))
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{g, e1, r1, r2, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+	testing.expect_value(t, deck.history_len(&f.doc), before + 3)
+
+	// Each drop is one undo step.
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, deck.group_of(s, r2), g)
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{g, e1, r2, r1, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+	testing.expect(t, redo_for_author(w, PERSON))
+	testing.expect_value(t, deck.group_of(s, r2), dagda.Object_Id(0))
+
+	// A locked object does not move.
+	testing.expect(t, deck.set_locked(&f.doc, s.id, []dagda.Object_Id{e1}, true, PERSON).changed)
+	revision := f.doc.revision
+	drag(t, w, e1, 1, 4)
+	testing.expect_value(t, f.doc.revision, revision)
+	testing.expect_value(t, deck.group_of(s, e1), g)
+	testing.expect(t, deck.set_locked(&f.doc, s.id, []dagda.Object_Id{e1}, false, PERSON).changed)
+
+	// Alt+Down still moves a row within its group.
+	select_frame(w, e1)
+	select_in_tree(w, e1)
+	window_canvas(w)
+	testing.expect(t, keyboard_action(w, {name = "selection_pane.move_down", source = .Key, origin = .Local}))
+	testing.expect_value(t, rows(w, s), [8]dagda.Object_Id{g, r1, e1, r2, deck.body_field(s).info.id, deck.title_field(s).info.id, 0, 0})
+}

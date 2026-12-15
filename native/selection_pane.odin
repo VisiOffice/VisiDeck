@@ -74,6 +74,7 @@ Selection_Pane_Drag :: struct {
 	press:    dagda.Point,
 	moving:   bool,
 	gap:      int, // insertion index in display order (0..row_count), -1 outside
+	into:     dagda.Object_Id, // on a slide with groups: the group row it would drop into
 	marker:   dagda.Rect,
 	mods:     sdlhost.Key_Mods,
 }
@@ -666,6 +667,67 @@ selection_pane_drop :: proc(w: ^Window, p: dagda.Point) -> (gap: int, marker: da
 	return gap, {vp.x + pad, marker_y, max(16, vp.width - 2 * pad), 2}
 }
 
+// On a slide with groups a drop lands in the tree (#85). Over the middle of
+// a group row it goes into that group, in front of its children; between
+// two rows it goes in front of the row below, in that row's group, so a
+// drop between a group's children joins the group and one below a group's
+// last child leaves it; below the last row it goes to the back of the
+// slide. The marker is indented to the depth it would land at.
+selection_pane_tree_drop :: proc(w: ^Window, s: ^deck.Slide, dragged: dagda.Object_Id, p: dagda.Point) -> (gap: int, into: dagda.Object_Id, marker: dagda.Rect) {
+	gap, marker = selection_pane_drop(w, p)
+	if gap < 0 { return -1, 0, {} }
+	sp := &w.selection_pane
+	vis: [SELECTION_PANE_ROWS]dagda.Object_Id
+	n := selection_pane_visible_objects(s, vis[:])
+	off, _ := sdlhost.scroll_offset_of(sp.scroll_id)
+	vp := sp.list_rect
+	at := (p.y - vp.y + off.y) / sp.row_step
+	row := int(math.floor(at))
+	frac := at - f32(row)
+	pad := SELECTION_PANE_PAD
+	if row >= 0 && row < n && frac >= 0.25 && frac <= 0.75 {
+		target := vis[row]
+		if deck.is_group(s, target) && target != dragged && !deck.group_contains(s, dragged, target) {
+			y := vp.y + f32(row) * sp.row_step - off.y
+			return gap, target, {vp.x + pad, y, max(16, vp.width - 2 * pad), sp.row_step - SELECTION_PANE_ROW_GAP}
+		}
+	}
+	depth := gap < n ? deck.group_depth(s, vis[gap]) : 0
+	indent := min(f32(depth) * SELECTION_PANE_INDENT, marker.width / 2)
+	marker.x += indent
+	marker.width -= indent
+	return gap, 0, marker
+}
+
+// selection_pane_tree_target is where a drop at gap (or into a group row)
+// puts dragged: the group it goes into (0 for the slide) and its place
+// among that group's other children, back to front. ok is false when the
+// drop would not move it.
+selection_pane_tree_target :: proc(s: ^deck.Slide, dragged: dagda.Object_Id, gap: int, into: dagda.Object_Id) -> (parent: dagda.Object_Id, place: int, ok: bool) {
+	kids: [deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS]dagda.Object_Id
+	others :: proc(kids: []dagda.Object_Id, dragged: dagda.Object_Id) -> (n: int) {
+		for k in kids { if k != dragged { n += 1 } }
+		return
+	}
+	if into != 0 {
+		return into, others(kids[:deck.group_children(s, into, kids[:])], dragged), true
+	}
+	vis: [SELECTION_PANE_ROWS]dagda.Object_Id
+	n := selection_pane_visible_objects(s, vis[:])
+	if gap < 0 || gap > n { return 0, 0, false }
+	if gap == n { return 0, 0, true }
+	ref := vis[gap]
+	if ref == dragged || deck.group_contains(s, dragged, ref) { return 0, 0, false }
+	parent = deck.group_of(s, ref)
+	kn := deck.group_children(s, parent, kids[:])
+	for k in kids[:kn] {
+		if k == dragged { continue }
+		place += 1
+		if k == ref { return parent, place, true }
+	}
+	return 0, 0, false
+}
+
 selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 	sp := &w.selection_pane
 	d := &sp.drag
@@ -708,10 +770,15 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		dx, dy := ev.point.x - d.press.x, ev.point.y - d.press.y
 		d.moving = d.moving || dx * dx + dy * dy >= 16
 		if d.moving {
-			d.gap, d.marker = selection_pane_drop(w, ev.point)
+			if s := deck.slide_by_id(w.doc, w.selected); s != nil && len(s.groups) > 0 {
+				d.gap, d.into, d.marker = selection_pane_tree_drop(w, s, d.object, ev.point)
+			} else {
+				d.gap, d.marker = selection_pane_drop(w, ev.point)
+				d.into = 0
+			}
 		}
 		if ev.phase == .Move {
-			return d.moving != prev.moving || d.gap != prev.gap || d.marker != prev.marker
+			return d.moving != prev.moving || d.gap != prev.gap || d.into != prev.into || d.marker != prev.marker
 		}
 		drag := d^
 		d^ = {}
@@ -724,6 +791,20 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			if s == nil { return true }
 			vis: [SELECTION_PANE_ROWS]dagda.Object_Id
 			n := selection_pane_visible_objects(s, vis[:])
+			if len(s.groups) > 0 {
+				// On a slide with groups the row moves in the tree (#85).
+				parent, place, ok := selection_pane_tree_target(s, drag.object, drag.gap, drag.into)
+				if !ok { return true }
+				res := deck.group_move(w.doc, s.id, drag.object, parent, place, PERSON)
+				if res.err == .Object_Locked {
+					file_set_message(w, "A locked object would change places in the stacking order. Unlock it to move this object.")
+				}
+				if res.changed {
+					selection_pane_select_object(w, drag.object, {})
+					selection_pane_scroll_to_row(w, selection_pane_row_index(vis[:selection_pane_visible_objects(s, vis[:])], drag.object))
+				}
+				return true
+			}
 			from_row := selection_pane_row_index(vis[:n], drag.object)
 			if from_row < 0 || drag.gap == from_row || drag.gap == from_row + 1 {
 				return true
@@ -732,9 +813,6 @@ selection_pane_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			if to_row < 0 || to_row >= n {
 				return true
 			}
-			// On a slide with groups rows move with Alt+Up and Alt+Down,
-			// within their group.
-			if len(s.groups) > 0 { return true }
 			to_layer := deck.layer_index(s, vis[to_row])
 			_, rev := deck.object_revision(w.doc, drag.object)
 			if deck.change_layer(w.doc, {id = drag.object, base_revision = rev}, to_layer, PERSON).changed {
@@ -1285,6 +1363,11 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 				st.fill = t.control_pressed
 				st.border = t.border_strong
 			}
+			// The group row a drag would drop into.
+			if sp.drag.moving && sp.drag.into == obj_id {
+				st.fill = t.control_pressed
+				st.border = t.accent
+			}
 			chrome_add_button_style(w, row_id, st)
 		}
 		if hidden {
@@ -1323,7 +1406,7 @@ selection_pane_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: 
 	}
 
 	// Drag-reorder insertion bar (drawn in canvas coordinates over the list).
-	if sp.drag.moving && sp.drag.gap >= 0 {
+	if sp.drag.moving && sp.drag.gap >= 0 && sp.drag.into == 0 {
 		chrome_add_graphic(w, {id = sp.insertion_id, fill = t.accent})
 		out[n] = {
 			info   = {id = sp.insertion_id, role = ROLE_SELECTION_PANE_INSERTION},

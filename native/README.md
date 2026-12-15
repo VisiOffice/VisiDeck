@@ -369,7 +369,15 @@ moved, resized, restacked or deleted. Comments stay on the objects they were
 made on. The Selection Pane lists each group above its objects, indented by
 depth: click a group row to select the group, rename it with a double-click
 or **F2**, hide it with its Hide button, and move a row among its siblings with
-**Alt+Up**/**Alt+Down** (dragging rows is off on a slide with groups).
+**Alt+Up**/**Alt+Down**. Dragging a row moves the object or group in the tree:
+dropped on the middle of a group's row (outlined in the accent colour) it goes
+into that group, in front of its objects; dropped between two rows it goes in
+front of the row below, in that row's group, so a drop between a group's
+children joins the group and one below its last child leaves it; dropped below
+the last row it goes to the back of the slide. The insertion marker is
+indented to the depth the row would land at. Each drop is one undo step; a
+locked object, or a move that would shift one in the stacking order, is
+refused with a message, and a group a drop leaves empty goes.
 
 The Insert menu adds graphics above the text boxes. Each shape has its own
 stable object ID and revision. The driver advertises `set_rect`, `delete_shape`,
