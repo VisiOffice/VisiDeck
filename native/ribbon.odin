@@ -172,6 +172,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
 	{"Group", "ribbon.group.picture_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
+	{"Accessibility", "ribbon.group.picture_accessibility", .Columns, {{.Alt_Text, .Small, 0}}},
 }
 
 @(rodata) RIBBON_TEXT := [?]Ribbon_Group {

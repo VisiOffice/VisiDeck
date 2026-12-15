@@ -232,7 +232,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 
 OBJECT_SUBMENU_COUNT :: 5 // Bring to Front, Send to Back, Align, Fill, Outline
 OBJECT_COLOR_CHOICES :: 9
-OBJECT_TOP_CAP :: 15
+OBJECT_TOP_CAP :: 16
 OBJECT_CONTROLS_MAX :: 16
 // A menu slot for each object, then one for each group (#85).
 OBJECT_MENU_SLOTS :: deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS
@@ -336,6 +336,7 @@ Object_Menu_Action :: enum {
 	Ungroup,
 	Crop,          // picture crop mode (#82)
 	Size_Position, // the Size and Position dialog (#82)
+	Alt_Text,      // a picture's Alt Text dialog (#28)
 }
 
 Object_Menu_Slot :: struct {
@@ -980,6 +981,9 @@ object_menu_available :: proc(w: ^Window, id: dagda.Object_Id, op: Object_Menu_A
 		return sh != nil && sh.kind == .Picture && !object_locked(w, id) && !w.master_view.active
 	case .Size_Position:
 		return !object_locked(w, id) && !w.master_view.active
+	case .Alt_Text:
+		_, sh, _ := deck.find_shape(w.doc, id)
+		return sh != nil && sh.kind == .Picture && !w.master_view.active
 	}
 	return false
 }
@@ -1086,6 +1090,9 @@ object_menu_sync :: proc(w: ^Window) {
 			outline_id = add_top(slot, &n, .Outline_Menu, "object.outline_menu", "Outline", object_menu_available(w, id, .Outline_Menu))
 		}
 		add_top(slot, &n, .Size_Position, "object.size_position", SIZE_DIALOG_MENU_LABEL, object_menu_available(w, id, .Size_Position))
+		if kind == .Picture {
+			add_top(slot, &n, .Alt_Text, "object.alt_text", ALT_TEXT_MENU_LABEL, object_menu_available(w, id, .Alt_Text))
+		}
 		add_top(slot, &n, .Lock, "object.lock", lock_label(w, []dagda.Object_Id{id}), object_menu_available(w, id, .Lock))
 		add_top(slot, &n, .Delete, "object.delete", "Delete", object_menu_available(w, id, .Delete))
 		slot.top_count = n
@@ -1192,6 +1199,9 @@ object_menu_run :: proc(w: ^Window, target: dagda.Object_Id, op: Object_Menu_Act
 		// The dialog sizes the selection the right-clicked object is in.
 		if !object_selected(w, target) { select_frame(w, target) }
 		return size_dialog_open(w) || sel_changed
+	case .Alt_Text:
+		select_frame(w, target)
+		return alt_text_open(w) || sel_changed
 	case .Fill_Choice:
 		if swatch_idx < 0 || swatch_idx >= OBJECT_COLOR_CHOICES { return false }
 		select_frame(w, target)

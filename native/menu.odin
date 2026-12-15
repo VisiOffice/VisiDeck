@@ -71,7 +71,7 @@ Command :: enum {
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
 	// Arrange's last items (#82); Crop and Fit's submenu follows them, outside
 	// every menu bar range.
-	Crop_Menu, Size_Position,
+	Crop_Menu, Size_Position, Alt_Text,
 	Crop, Crop_Fill, Crop_Fit, Aspect_1_1, Aspect_4_3, Aspect_3_2, Aspect_16_9, Aspect_3_4, Aspect_2_3, Aspect_9_16, Reset_Picture,
 	// Design > Slide Size's submenu (#23), outside every menu bar range too.
 	Slide_Size_Wide, Slide_Size_Standard, Slide_Size_Custom,
@@ -106,7 +106,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
-	.Crop_Menu=.Arrange, .Crop=.Format, .Aspect_1_1=.Format, .Aspect_4_3=.Format, .Aspect_3_2=.Format, .Aspect_16_9=.Format, .Aspect_3_4=.Format, .Aspect_2_3=.Format, .Aspect_9_16=.Format, .Crop_Fill=.Format, .Crop_Fit=.Format, .Reset_Picture=.Format, .Size_Position=.Arrange,
+	.Crop_Menu=.Arrange, .Crop=.Format, .Aspect_1_1=.Format, .Aspect_4_3=.Format, .Aspect_3_2=.Format, .Aspect_16_9=.Format, .Aspect_3_4=.Format, .Aspect_2_3=.Format, .Aspect_9_16=.Format, .Crop_Fill=.Format, .Crop_Fit=.Format, .Reset_Picture=.Format, .Size_Position=.Arrange, .Alt_Text=.Arrange,
 	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
@@ -167,7 +167,7 @@ COMMAND_ROLES :: [Command]string {
 	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Text_Valign=ROLE_TEXT_VALIGN_MENU, .Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
 	.Crop_Menu=ROLE_CROP_MENU, .Crop="picture.crop", .Aspect_1_1="picture.crop_1_1", .Aspect_4_3="picture.crop_4_3", .Aspect_3_2="picture.crop_3_2", .Aspect_16_9="picture.crop_16_9", .Aspect_3_4="picture.crop_3_4", .Aspect_2_3="picture.crop_2_3", .Aspect_9_16="picture.crop_9_16",
-	.Crop_Fill="picture.crop_fill", .Crop_Fit="picture.crop_fit", .Reset_Picture="picture.reset", .Size_Position=ROLE_SIZE_MENU,
+	.Crop_Fill="picture.crop_fill", .Crop_Fit="picture.crop_fit", .Reset_Picture="picture.reset", .Size_Position=ROLE_SIZE_MENU, .Alt_Text=ROLE_ALT_TEXT_MENU,
 	.Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering", .List_Menu=ROLE_LIST_MENU,
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
@@ -402,7 +402,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Increase_Indent, .Decrease_Indent: return &w.format.ids[7+int(command)-int(Command.Increase_Indent)]
 	case .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu:
 		return &w.shapes.commands[command]
-	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position:
+	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text:
 		return &w.shapes.commands[command]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
@@ -567,6 +567,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return crop_command_available(w, command)
 	case .Size_Position:
 		return size_dialog_available(w)
+	case .Alt_Text:
+		return alt_text_available(w)
 	case .Layout: return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Format_Background: return format_background_available(w) && !w.sorter.active
 	case .Header_Footer, .Date_Time, .Slide_Number: return header_footer_available(w)
@@ -741,6 +743,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Stack_Layout: return STACK_LAYOUT_LABEL
 	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position:
 		return crop_command_label(command)
+	case .Alt_Text: return ALT_TEXT_MENU_LABEL
 	case .Center_On_Slide: return w.box.multi.count > 1 ? "Align Center" : "Center on Slide"
 	case .Middle_On_Slide: return w.box.multi.count > 1 ? "Align Middle" : "Middle on Slide"
 	case .Bold: return "Bold"
@@ -953,6 +956,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return crop_command(w, command, action_actor(origin))
 	case .Size_Position:
 		return size_dialog_open(w)
+	case .Alt_Text:
+		return alt_text_open(w)
 	case .Slide_Size_Menu: return false // The host opens the submenu.
 	case .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_run(w, command, action_actor(origin))
 	case .Slide_Size_Custom: return slide_size_dialog_open(w)
