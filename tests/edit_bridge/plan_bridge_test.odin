@@ -379,3 +379,29 @@ test_plan_batch_undo_conflict_is_atomic :: proc(t: ^testing.T) {
 test_plan_review_scenario :: proc(t: ^testing.T) {
 	testing.expect_value(t, plan_scenario.run(), plan_scenario.Outcome.Passed)
 }
+
+// Accepting two chips one by one and rejecting the rest is one undo step,
+// as accepting both at once is; anything in between starts a new step.
+@(test)
+test_plan_accepts_one_by_one_share_a_step :: proc(t: ^testing.T) {
+	f: Plan_Fixture
+	plan_fixture(t, &f)
+	defer plan_fixture_destroy(&f)
+	d := &f.d
+	original := slice.clone(saved(d), context.temp_allocator)
+	id, _ := bridge.plan_propose_json(&f.r, d, issue_plan(&f), AGENT)
+	testing.expect_value(t, bridge.plan_accept(&f.r, d, id, []int{2}, PERSON).err, bridge.Review_Error.None)
+	testing.expect_value(t, bridge.plan_accept(&f.r, d, id, []int{3}, PERSON).err, bridge.Review_Error.None)
+	testing.expect_value(t, bridge.plan_reject(&f.r, id, nil, PERSON), bridge.Review_Error.None)
+	testing.expect_value(t, deck.undo_steps(d), 1)
+	testing.expect_value(t, deck.undo(d, PERSON).err, deck.Error.None)
+	testing.expect(t, slice.equal(saved(d), original))
+
+	// The person's own edit between two accepts keeps them apart.
+	id, _ = bridge.plan_propose_json(&f.r, d, issue_plan(&f), AGENT)
+	testing.expect_value(t, bridge.plan_accept(&f.r, d, id, []int{2}, PERSON).err, bridge.Review_Error.None)
+	_, err := deck.insert_text_box(d, f.slide, {100, 100, 1_000_000, 500_000}, PERSON)
+	testing.expect_value(t, err, deck.Error.None)
+	testing.expect_value(t, bridge.plan_accept(&f.r, d, id, []int{3}, PERSON).err, bridge.Review_Error.None)
+	testing.expect_value(t, deck.undo_steps(d), 3)
+}

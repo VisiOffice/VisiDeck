@@ -43,14 +43,23 @@ batch_mark :: proc(d: ^Deck) -> Batch_Mark {
 // batch_seal gives every entry of author's added to history since mark a
 // new batch ID and returns it, or 0 when there were none. One entry still
 // gets an ID, so the change is known as one acceptance.
-batch_seal :: proc(d: ^Deck, mark: Batch_Mark, author: Author_Id) -> u64 {
+//
+// With join, the entries join that batch instead, when it is the last
+// thing in the history before mark: nothing has happened since, so the two
+// are still one step (accepting a plan's changes one by one).
+batch_seal :: proc(d: ^Deck, mark: Batch_Mark, author: Author_Id, join: u64 = 0) -> u64 {
 	if mark.history < 0 || mark.history >= len(d.history) { return 0 }
-	d.batch_cursor += 1
-	id := d.batch_cursor
+	id: u64
+	if join != 0 && mark.history > 0 && d.history[mark.history - 1].batch == join && d.history[mark.history - 1].actor.author == author {
+		id = join
+	} else {
+		d.batch_cursor += 1
+		id = d.batch_cursor
+	}
 	for &change in d.history[mark.history:] {
 		if change.actor.author == author { change.batch = id }
 	}
-	if d.fonts.count > mark.fonts {
+	if d.fonts.count > mark.fonts && batch_fonts(d, id) == nil {
 		d.batch_fonts.allocator = d.allocator
 		append(&d.batch_fonts, Batch_Fonts{batch = id, before = mark.fonts})
 	}

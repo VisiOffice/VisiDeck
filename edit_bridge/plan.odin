@@ -109,6 +109,7 @@ Plan :: struct {
 	proposer: deck.Actor,
 	changes:  [dynamic]Proposed_Change,
 	loose:    bool,   // collects an agent's direct edits in Propose mode
+	batch:    u64,    // the undo step its accepted changes share
 }
 
 // Review holds the session's plans. revision changes whenever a plan or a
@@ -635,7 +636,9 @@ reviewer_actor :: proc(reviewer: deck.Actor) -> deck.Actor {
 }
 
 // accept applies the chosen changes of a plan (all its pending ones when
-// changes is nil) as one undo step of reviewer's. A chosen change that is
+// changes is nil) as one undo step of reviewer's. Accepting more of the same
+// plan straight after joins that step, so accepting two chips one by one
+// and rejecting the rest leaves one undo step, as Accept with both would. A chosen change that is
 // stale or already decided refuses the whole accept, changing nothing; with
 // nil, stale changes are left for the person to reject. If an edit fails
 // while applying, everything applied is taken back, the change is marked
@@ -697,7 +700,9 @@ plan_accept :: proc(r: ^Review, d: ^deck.Deck, plan: Plan_Id, changes: []int, re
 			}
 		}
 	}
-	out.batch = deck.batch_seal(d, mark, actor.author)
+	// Changes accepted one after another, with nothing between, stay one step.
+	out.batch = deck.batch_seal(d, mark, actor.author, p.batch)
+	p.batch = out.batch
 	out.applied = len(chosen)
 	for ci in chosen { p.changes[ci].state = .Accepted }
 	for s in before {
