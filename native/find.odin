@@ -668,6 +668,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 		bounds = {x, row1_fy, input_w, fh},
 	}
 	chrome_add_a11y(w, {id = qid, role = .Text_Field, name = "Find"})
+	chrome_field_label(w, qid)
 	n += 1
 	x += input_w + gap
 
@@ -771,6 +772,7 @@ find_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 			bounds = {rx, row2_fy, r_input_w, fh},
 		}
 		chrome_add_a11y(w, {id = rid, role = .Text_Field, name = "Replace with"})
+		chrome_field_label(w, rid)
 		n += 1
 		rx += r_input_w + gap
 

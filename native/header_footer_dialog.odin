@@ -286,7 +286,7 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 		id := hf_id(w, slot)
 		dialog_element(out, n, id, role, .Label, text, bounds)
 		chrome_add_a11y(w, {id = id, role = .Text_Field, name = name})
-		chrome_add_label_style(w, id, {box = .Box, color = t.text, font_size = w.chrome.control_px, align = .Left, valign = .Middle})
+		chrome_field_label(w, id)
 		ph_col := chrome_muted_text(w)
 		w.placeholders[len(w.placeholders) - from_end] = {id = id, text = hint, color = {ph_col.r, ph_col.g, ph_col.b, ph_col.a}}
 		w.field_colors[len(w.field_colors) - from_end] = {

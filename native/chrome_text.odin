@@ -127,16 +127,15 @@ chrome_grid :: proc(v: f32) -> f32 {
 	return math.ceil(v / CHROME_GRID) * CHROME_GRID
 }
 
-// Dagda paints single-line editable fields at 24 logical pixels (the host's
-// text_edit_layout constant) with the em box centred in the field, so a tall
-// face's descenders reach (h - 24)/2 + line.height below the top. This is
-// the smallest whole-grid height that keeps the whole line inside the box's
-// 1 px interior clip.
-CHROME_EDIT_FIELD_PX :: f32(24)
-
+// Dagda paints a single-line editable field's text at its field size (the
+// chrome's control text, chrome_fields.odin) with the em box centred in the
+// field, so a tall face's descenders reach (h - px)/2 + line.height below
+// the top. A field is as tall as a button, or the smallest whole-grid height
+// that keeps the whole line inside the box's 1 px interior clip.
 chrome_field_h :: proc(w: ^Window) -> f32 {
-	line := chrome_line(w, CHROME_EDIT_FIELD_PX)
-	need := chrome_grid(2 * (line.height - CHROME_EDIT_FIELD_PX * 0.5 + 1))
+	px := chrome_field_px(w)
+	line := chrome_line(w, px)
+	need := chrome_grid(2 * (line.height - px * 0.5 + 1))
 	return max(w.chrome.button_h, need)
 }
 

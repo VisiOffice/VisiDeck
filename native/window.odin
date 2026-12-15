@@ -356,6 +356,8 @@ Window :: struct {
 	tooltips: [SELECTION_PANE_ROW_TOOLTIP_BASE + SELECTION_PANE_ROWS]dagda.Tooltip,
 	notes_toggle: [RIBBON_TOGGLE_BASE + RIBBON_TOGGLES]dagda.Toggle_Button,
 	field_colors: [12+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
+	// The chrome fields' text size, borrowed by sdlhost.App.field_styles (chrome_fields.odin).
+	field_styles: [CHROME_FIELD_SLOTS]dagda.Field_Style,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -1340,6 +1342,7 @@ page_elements :: proc(w: ^Window, start, end, count: int, out: []dagda.Canvas_El
 window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	defer keyboard_sync(w)
+	defer chrome_field_styles_sync(w)
 	if vp, ok := sdlhost.current_viewport(); ok && vp.width > 0 && vp.height > 0 {
 		w.viewport = vp
 	} else if w.viewport.width <= 0 || w.viewport.height <= 0 {
@@ -1856,6 +1859,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,
 		field_editing_colors  = w.field_colors[:],
+		field_styles          = w.field_styles[:],
 		tooltips              = w.tooltips[:],
 		toggle_buttons        = w.notes_toggle[:],
 		on_text_selection     = editor_text_selection,

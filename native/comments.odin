@@ -352,7 +352,7 @@ comments_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	iid := cm_id(w, CM_ID_INPUT)
 	dialog_element(out, &n, iid, ROLE_COMMENTS_INPUT, .Label, string(c.input[:c.input_len]), {x, y, width, fh})
 	chrome_add_a11y(w, {id = iid, role = .Text_Field, name = "Comment"})
-	chrome_add_label_style(w, iid, {box = .Box, color = t.text, font_size = w.chrome.control_px, align = .Left, valign = .Middle})
+	chrome_field_label(w, iid)
 	slot := HF_FIELD_SLOTS_FROM_END
 	ph_col := chrome_muted_text(w)
 	w.placeholders[len(w.placeholders) - slot] = {id = iid, text = "Type a comment or reply", color = {ph_col.r, ph_col.g, ph_col.b, ph_col.a}}

@@ -14195,6 +14195,107 @@ def top_pixel(path: Path, x: int, y: int) -> tuple[int, int, int]:
     return tuple(prev[x * bpp : x * bpp + 3])
 
 
+def ink_rows(img: "Image", bounds: dict, inset: int = 3, apart: int = 72) -> int:
+    """Rows inside bounds that carry ink: any pixel well apart from the
+    colour most of the box is painted (the field's or button's own)."""
+    pixels = list(img.pixels(bounds, inset=inset))
+    counts: dict = {}
+    for _, _, p in pixels:
+        counts[p] = counts.get(p, 0) + 1
+    bg = max(counts, key=counts.get)
+    rows = {y for _, y, p in pixels if max(abs(a - b) for a, b in zip(p, bg)) > apart}
+    return (max(rows) - min(rows) + 1) if rows else 0
+
+
+def check_chrome_field_text(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #99: text typed into chrome text fields is the chrome's control
+    text size, not Dagda's 24-point field default. In the Comments dialog's
+    field and the Selection Pane's search box, "Hello All" typed (no
+    descenders) stands as tall as the "Close" and "Show All" labels beside
+    it (no descenders either), within two pixels, in Light and Dark, at a
+    1.5 system text scale and in Omarchy's own type size, and so does the
+    search box behind a modal dialog, where it is not editable. Header &
+    Footer's and Size and Position's fields are shown for the record."""
+    state = tmp / "fields-omarchy"
+    write_omarchy_theme(state, "ethereal", ETHEREAL_THEME, 1)
+    (state / "theme" / "shell.toml").write_text("[font]\nbase-size = 14\n", encoding="utf-8")
+    # The larger text scale gets a window with room for its taller dialog.
+    runs = (
+        ("light", {"DAGDA_APPEARANCE_SCHEME": "light"}, None),
+        ("dark", {"DAGDA_APPEARANCE_SCHEME": "dark"}, None),
+        ("scale-1.5", {"DAGDA_APPEARANCE_SCHEME": "light", "DAGDA_APPEARANCE_TEXT_SCALE": "1.5"}, "1600x1000"),
+        ("omarchy-14", {OMARCHY_STATE_ENV: str(state)}, None),
+    )
+    typed = "Hello All"
+
+    def same_height(name, field_h, label_h, shot):
+        assert label_h > 0 and field_h > 0, (name, field_h, label_h, shot.path)
+        assert abs(field_h - label_h) <= 2, f"{name}: typed text {field_h} px tall beside {label_h} px chrome text ({shot.path})"
+
+    for name, env, size in runs:
+        doc = tmp / f"fields-{name}.vdeck"
+        shutil.copyfile(FOUR_SLIDES, doc)
+        w = Window(binary, sock, capture_dir, doc, env=env, size=size)
+        agent = Agent(client, sock)
+        try:
+            # The Comments dialog's field, typed into and left.
+            click_command(w, agent, agent.one("view.comments"))
+            assert agent.any("comments.panel")
+            w.click(*middle(agent.one("comments.input")))
+            w.settle()
+            w.text(typed)
+            w.key("tab")
+            w.settle()
+            field = agent.one("comments.input")
+            assert field["text"] == typed, field
+            shot = w.screenshot(f"chrome-field-comments-{name}")
+            same_height(f"{name} comments", ink_rows(shot, field["bounds"]), ink_rows(shot, agent.one("comments.close")["bounds"]), shot)
+            w.key("escape")
+            w.settle()
+            assert not agent.any("comments.panel")
+
+            # The Selection Pane's search box.
+            click_command(w, agent, agent.one("view.toggle_selection_pane"))
+            await_state(lambda: agent.any("selection_pane.search"), "selection pane opened")
+            w.click(*middle(agent.one("selection_pane.search")))
+            w.settle()
+            w.text(typed)
+            w.key("tab")
+            w.settle()
+            search = agent.one("selection_pane.search")
+            assert search["text"] == typed, search
+            shot = w.screenshot(f"chrome-field-pane-search-{name}")
+            same_height(f"{name} pane search", ink_rows(shot, search["bounds"]), ink_rows(shot, agent.one("selection_pane.show_all")["bounds"]), shot)
+
+            if name in ("light", "dark"):
+                # Header & Footer's footer field.
+                click_command(w, agent, agent.one("insert.header_footer"))
+                w.click(*middle(agent.one("header_footer.footer")))
+                w.settle()
+                w.click(*middle(agent.one("header_footer.footer_text")))
+                w.settle()
+                w.text(typed)
+                w.settle()
+                w.screenshot(f"chrome-field-header-footer-{name}")
+                w.key("escape")
+                w.settle()
+                # Size and Position, for a new rectangle.
+                click_command(w, agent, agent.one("insert.rectangle"))
+                w.right_click(*middle(agent.one("shape.rectangle")))
+                w.settle()
+                w.click(*middle(next(el for el in agent.elements("object.size_position") if on_screen(el))))
+                w.settle()
+                assert agent.any("size.panel")
+                shot = w.screenshot(f"chrome-field-size-{name}")
+                # Behind the dialog the pane's search is a plain label, at the same size.
+                # The backdrop dims it, so fainter ink counts.
+                same_height(f"{name} pane search under a dialog", ink_rows(shot, agent.one("selection_pane.search")["bounds"], apart=24), ink_rows(shot, agent.one("selection_pane.show_all")["bounds"], apart=24), shot)
+                w.key("escape")
+                w.settle()
+        finally:
+            w.close()
+
+
 def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #65: on Omarchy the chrome and the host's menus take the
     current theme's colours, restyle within a second of a theme switch,
@@ -14626,6 +14727,7 @@ def main() -> int:
         check_snap_and_ruler(binary, client, sock, capture_dir, tmp)
         check_presenter_view(binary, client, sock, capture_dir, tmp)
         check_desktop_appearance(binary, client, sock, capture_dir, tmp)
+        check_chrome_field_text(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
