@@ -234,6 +234,7 @@ window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool 
 	w := (^Window)(data)
 	rebuild := false
 	if review_focus_change(w, change) { rebuild = true }
+	if layers_focus_change(w, change) { rebuild = true }
 	if change.entered {
 		w.keyboard.canvas_active = false
 		if !change.is_scope {
@@ -518,6 +519,10 @@ keyboard_action :: proc(data: rawptr, inv: sdlhost.Action_Invocation) -> bool {
 				if w.selection_pane.renaming != 0 { selection_pane_finish_rename(w, true) }
 				return sdlhost.request_text_focus(w.selection_pane.search_id)
 			}
+			// Its key opens Layers as a peek while it is held.
+			if cmd == .Layers && inv.source == .Key && inv.origin == .Local && command_available(w, cmd) {
+				return layers_key_command(w, inv.repeat)
+			}
 			return command_run(w, cmd, inv.origin)
 		}
 	}
@@ -669,6 +674,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Zoom_Out:              return 'o'
 	case .Zoom_Fit:              return 'i'
 	case .Toggle_Selection_Pane: return 'e'
+	case .Layers:                return 'y'
 	case .View_Comments:         return 'c'
 	case .Present:               return 'p'
 	case .Present_First:         return 'f'
@@ -858,6 +864,8 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return w.sorter.active ? "Available in Normal View" : ""
 	case .Toggle_Selection_Pane:
 		return "Exit Slide Sorter first"
+	case .Layers:
+		return w.master_view.active ? "Close Slide Master view first" : "Exit Slide Sorter first"
 	case .Add_Slide, .Duplicate:
 		return "Deck is full (200 slides)"
 	case .Move_Up:

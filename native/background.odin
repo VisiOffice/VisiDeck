@@ -59,6 +59,9 @@ Backdrop_Target :: struct {
 	labels_used: ^int,
 	text_base:   dagda.Object_Id,
 	text_role:   string,
+	// When set, receives how many elements the picture background and the
+	// master's art took, so the layout's art starts there (layers_view.odin).
+	master_end:  ^int,
 }
 
 // backdrop_color is the sheet's fill: the resolved solid background, or
@@ -148,7 +151,9 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 	if t.labels_used != nil { t.labels_used^ = 0 }
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	scale := sheet_emu_scale(d, sheet)
-	for objects in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
+	if t.master_end != nil { t.master_end^ = n }
+	for objects, which in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
+		if which == 1 && t.master_end != nil { t.master_end^ = n }
 		for &obj in objects {
 			if slot >= BACKDROP_SLOTS || n >= len(out) { return }
 			if obj.kind == .Text_Box {

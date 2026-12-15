@@ -44,6 +44,7 @@ Command :: enum {
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Toggle_Selection_Pane,
+	Layers,
 	View_Comments,
 	Zoom_In,
 	Zoom_Out,
@@ -131,6 +132,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Toggle_Toolbar        = .View,
 	.Toggle_Notes          = .View,
 	.Toggle_Selection_Pane = .View,
+	.Layers                = .View,
 	.View_Comments         = .View,
 	.Zoom_In               = .View,
 	.Zoom_Out              = .View,
@@ -193,6 +195,7 @@ COMMAND_ROLES :: [Command]string {
 	.Toggle_Toolbar        = ROLE_TOGGLE_TOOLBAR,
 	.Toggle_Notes          = ROLE_TOGGLE_NOTES,
 	.Toggle_Selection_Pane = ROLE_TOGGLE_SELECTION_PANE,
+	.Layers                = ROLE_VIEW_LAYERS,
 	.View_Comments         = ROLE_VIEW_COMMENTS,
 	.Zoom_In               = ROLE_ZOOM_IN,
 	.Zoom_Out              = ROLE_ZOOM_OUT,
@@ -336,13 +339,13 @@ THUMBNAIL_COMMAND_ROLES :: [Slide_Command]string {
 
 FILE_COMMAND_COUNT :: int(Command.Export) + 1
 VIEW_MENU_COUNT :: int(Command.Grid_Guides) - int(Command.Toggle_Toolbar) + 3
-// Check marks: themes, three View toggles, View > Use Presenter View and
+// Check marks: themes, four View toggles, View > Use Presenter View and
 // the Audience Display list, the Layout submenu, Slide > Hide Slide and the slide context menu's Hide Slide,
 // Grid and Guides, Format > Text at Top / in Middle / at Bottom, View >
 // Appearance and Toolbar Layout, the text
 // context menu, then each visible row's and thumbnail's Layout submenu and
 // Hide Slide.
-PRESENTER_VIEW_CHECK :: len(deck.Theme) + 3
+PRESENTER_VIEW_CHECK :: len(deck.Theme) + 4
 AUDIENCE_CHECKS_START :: PRESENTER_VIEW_CHECK + 1
 HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICES
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
@@ -443,6 +446,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.toggle_notes_id
 	case .Toggle_Selection_Pane:
 		return &w.selection_pane.toggle_id
+	case .Layers:
+		return &w.layers.command_id
 	case .Zoom_In:
 		return &w.zoom.zoom_in_id
 	case .Zoom_Out:
@@ -589,6 +594,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Find, .Replace:
 		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && deck.slide_count(w.doc) > 0
 	case .Toggle_Notes, .Toggle_Selection_Pane: return !w.sorter.active
+	case .Layers: return w.layers.open || layers_available(w)
 	case .Zoom_In: return !w.sorter.active && zoom_can_in(w)
 	case .Zoom_Out: return !w.sorter.active && zoom_can_out(w)
 	case .Zoom_Fit: return !w.sorter.active
@@ -804,6 +810,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 		return NOTES_LABEL
 	case .Toggle_Selection_Pane:
 		return SELECTION_PANE_LABEL
+	case .Layers:
+		return LAYERS_LABEL
 	case .Zoom_In:
 		return ZOOM_IN_LABEL
 	case .Zoom_Out:
@@ -851,6 +859,9 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 	if w.master_view.active {
 		if changed, handled := master_view_command_run(w, command, origin); handled { return changed }
 	}
+	// Any other command puts the slide back together first; undo and redo
+	// leave it apart to show what they did.
+	if w.layers.open && command != .Layers && command != .Undo && command != .Redo { layers_close(w, instant = true) }
 	switch command {
 	case .Slide_Master: return master_view_toggle(w)
 	case .Insert_Placeholder: return false // The host opens the submenu.
@@ -1002,6 +1013,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		}
 		w.notes_shown = !w.notes_shown
 		return true
+	case .Layers:
+		// Like the Selection Pane, the view belongs to the person's session.
+		if origin == .Driver { return false }
+		return layers_toggle(w)
 	case .Toggle_Selection_Pane:
 		// Showing or hiding the selection pane belongs to the person's session.
 		if origin == .Driver {
@@ -1303,6 +1318,7 @@ menus_sync :: proc(w: ^Window) {
 	w.menus.checks[len(deck.Theme)] = {id=w.toggle_notes_id, checked=w.notes_shown}
 	w.menus.checks[len(deck.Theme)+1] = {id=w.painter.menu_id, checked=w.painter.mode != .Off}
 	w.menus.checks[len(deck.Theme)+2] = {id=w.selection_pane.toggle_id, checked=w.selection_pane.open}
+	w.menus.checks[len(deck.Theme)+3] = {id=w.layers.command_id, checked=w.layers.open && !w.layers.closing}
 	w.menus.checks[PRESENTER_VIEW_CHECK] = {id=w.use_presenter_view_id, checked=present_use_presenter_view(w)}
 	present_display_menu_sync(w, w.menus.checks[AUDIENCE_CHECKS_START:AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS])
 	layout_menu_sync(w, w.menus.checks[AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS:HIDE_CHECK])

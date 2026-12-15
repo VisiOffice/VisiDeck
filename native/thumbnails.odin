@@ -24,6 +24,7 @@ Canvas_Storage :: struct {
 	selection_pane: Selection_Pane_Storage,
 	symbol:         Symbol_Storage,
 	find:           Find_Storage,
+	layers:         Layers_Storage,
 	dialog_members: [SYMBOL_DIALOG_ELEMENTS]dagda.Object_Id,
 	picture_views:  Picture_Views,
 	box_spans:     [LAYER_STYLES][dynamic]dagda.Text_Style_Span,

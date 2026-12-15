@@ -104,7 +104,7 @@ zoom_effective_scale :: proc(w: ^Window) -> f32 {
 // zoom_canvas_scale returns the factor applied to the fitted editor slide
 // sheet (1.0 in Fit, Present, or Slide Sorter; >0 otherwise).
 zoom_canvas_scale :: proc(w: ^Window) -> f32 {
-	if !w.zoom.manual || w.presenting || w.sorter.active {
+	if !w.zoom.manual || w.presenting || w.sorter.active || w.layers.open {
 		return 1.0
 	}
 	fit := zoom_fit_scale(w)
@@ -452,7 +452,7 @@ zoom_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 zoom_sync_canvas_zoom :: proc(w: ^Window, elements: []dagda.Canvas_Element, slide_start, slide_end: int) {
 	z := &w.zoom
 	z.chrome_used = 0
-	if !z.manual || w.presenting || w.sorter.active {
+	if !z.manual || w.presenting || w.sorter.active || w.layers.open {
 		z.canvas_zoom = {}
 		return
 	}
