@@ -189,6 +189,22 @@ scales it until it covers the slide. Moving the picture changes which part is
 visible. Undo restores its previous position and size. The original image stays
 in the deck.
 
+Crop is non-destructive (#82): a picture keeps its whole image and a crop is
+stored as insets (`deck.Picture_Crop`, in 1/100000 of the image, the units of a
+.pptx source rectangle), so it can be changed or reset at any time and scales
+with the frame. `deck.set_picture_crop` sets a frame and crop,
+`deck.crop_pictures` applies Crop to Fill, Fit Picture, a crop to an aspect
+ratio or Reset Picture to the selected pictures, and `deck.size_objects` sets
+exact widths, heights and positions of pictures, shapes and groups (with an
+optional locked aspect ratio); each is one undo step. Every renderer and the
+.pptx exporter draw and write the crop, and .pptx import reads `a:srcRect`
+back as a crop. Agents use the bridge: every shape and group advertises
+`set_size` (`{"width":…,"height":…,"x":…,"y":…,"lock_aspect":true}` in EMU,
+any field optional), and pictures advertise `crop_picture` (`fill`, `fit`,
+`reset` or a ratio such as `16:9`) and `set_picture_crop`
+(`left,top,right,bottom` insets; the image stays put and the frame moves);
+`edit_bridge.picture_crop` reads a picture's frame, image and crop as JSON.
+
 Saves write format version 10 (see [docs/format-v10.md](docs/format-v10.md)), a sectioned container (`SLSZ`, `FONT`, `MSTR`, `HDRF`, `SLDS`, `gude`, `ASET`) with slide masters, layouts, per-slide placeholders, backgrounds, headers/footers, guides, object locks, shape text, and a trailing CRC-32. Pictures reference PNG or JPEG bytes by SHA-256 and each referenced image is stored once in `ASET`. Rectangles use signed 32-bit English Metric Units (EMU) measured from the top left of a 12,192,000 × 6,858,000 (16:9) slide by default. The file starts with `VISIDECK`, a version and a slide count, and ends with a CRC-32. Integers are little-endian.
 
 Opening any v1–v9 document migrates it to a synthesized master for its theme and the four built-in layouts with zero visual movement, preserving IDs, order, text, formatting, geometry, shapes, pictures, and layers. Earlier desktop readers (v1–v9) report `Unsupported_Version` for v10 files.
