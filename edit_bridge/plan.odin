@@ -935,6 +935,11 @@ edit_label :: proc(d: ^deck.Deck, e: Proposed_Edit, buf: []u8) -> Edit_Label {
 		return {phrase = fmt.bprintf(buf, "Crop picture to %s", clip_text(text, 12))}
 	case EDIT_SET_PICTURE_CROP:
 		return {phrase = "Crop picture"}
+	case EDIT_SET_ALT_TEXT:
+		if text == "" { return {phrase = "Remove alt text"} }
+		return {phrase = fmt.bprintf(buf, "Alt text “%s”", clip_text(text, 24))}
+	case EDIT_SET_DECORATIVE:
+		return {phrase = text == "true" || text == "1" ? "Mark picture decorative" : "Unmark picture decorative"}
 	case EDIT_SET_OBJECT_NAME:
 		return {phrase = fmt.bprintf(buf, "Rename %s “%s”", low, clip_text(text, 24))}
 	case EDIT_SET_OBJECT_HIDDEN:
