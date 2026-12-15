@@ -1344,6 +1344,13 @@ choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
   styled chrome button's face and text under a transparent Dagda button,
   which keeps its role, name, hit area, focus ring and a dropdown's chevron.
   A colour picker's text sits above its value bar.
+- **Text fields are control text.** Text typed into a chrome field, and its
+  placeholder, is drawn at the chrome's control text size, the size of the
+  labels and buttons around it (`chrome_fields.odin`, #99): the Comments
+  dialog's field, the Selection Pane's search and rename boxes, the find
+  bar, the symbol search, and the Header & Footer and Size and Position
+  fields. It follows the desktop's type size and the system text scale as
+  the rest of the chrome does; slide text keeps its own sizes.
 - **Unavailable commands** are drawn in the theme's text faded halfway to the
   pane, then lifted back to 4.5:1 if it needs it (`text_disabled`), so they
   read as off rather than in the theme's `muted` colour, which some themes make
