@@ -315,7 +315,7 @@ COMMAND_SUBMENUS = {
     "deck.export_png": ("File", "file.export"),
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
-    **{f"design.slide_size_{size}": ("Design", "design.slide_size") for size in ("16_9", "4_3")},
+    **{f"design.slide_size_{size}": ("Design", "design.slide_size") for size in ("16_9", "4_3", "custom")},
     **{f"view.snap_{cmd}": ("View", "view.snap") for cmd in ("objects", "slide", "guides", "grid")},
     **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
     **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
@@ -7860,6 +7860,149 @@ def check_slide_size(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         w.close()
 
 
+def check_custom_slide_size(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Design > Slide Size > Custom Size…: the dialog opens on the deck's
+    size in the locale's unit, takes 16:10 in centimetres and in inches,
+    refuses a size outside the engine's limits with a message, applies as
+    one undo step, and Present and PNG export follow the new shape; light
+    and dark."""
+    doc = tmp / "custom-size.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "custom-size-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice, env={"LC_ALL": "", "LC_MEASUREMENT": "en_GB.UTF-8"})
+    agent = Agent(client, sock)
+
+    def press(role):
+        w.click(*middle(agent.one(role)))
+        w.settle()
+
+    def ratio(el: dict) -> float:
+        b = el["bounds"]
+        return b["width"] / b["height"]
+
+    def on(role) -> bool:
+        return agent.one(role).get("toggle") == "on"
+
+    def checked() -> list[str]:
+        return [r for r in ("design.slide_size_16_9", "design.slide_size_4_3") if agent.one(r).get("checked")]
+
+    def enter(role, text):
+        press(role)
+        w.key("ctrl+a")
+        w.text(text)
+        w.settle()
+
+    def open_dialog():
+        click_command(w, agent, agent.one("design.slide_size_custom"))
+        assert agent.any("slide_size.panel")
+
+    try:
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        w.control("appearance scheme=light")
+        w.settle()
+        assert agent.one("design.slide_size_custom")["text"] == "Custom Size…"
+        _, depth = agent.status()
+        # On the Slide Size submenu, after the two presets.
+        open_menu(w, agent, "Design")
+        px, py = middle(agent.one("design.slide_size"))
+        w.control(f"hover {px:.2f} {py:.2f}")
+        w.settle()
+        assert on_screen(agent.one("design.slide_size_custom"))
+        assert agent.one("design.slide_size_custom")["bounds"]["y"] > agent.one("design.slide_size_4_3")["bounds"]["y"]
+        w.screenshot("custom-size-menu-light")
+        w.key("escape")
+        w.key("escape")
+        w.settle()
+
+        # It opens on the deck's size, in centimetres for en_GB.
+        open_dialog()
+        assert agent.one("slide_size.width")["text"] == "33.867", agent.one("slide_size.width")
+        assert agent.one("slide_size.height")["text"] == "19.05", agent.one("slide_size.height")
+        assert on("slide_size.cm") and not on("slide_size.inches")
+        assert on("slide_size.preset_16_9") and on("slide_size.landscape")
+        assert agent.one("slide_size.note")["text"] == "Current size: 33.867 × 19.05 cm (16:9)", agent.one("slide_size.note")
+        w.screenshot("custom-size-dialog-light")
+
+        # Out of range: refused with a message, nothing changes.
+        enter("slide_size.width", "200")
+        press("slide_size.ok")
+        assert agent.any("slide_size.panel")
+        assert agent.one("slide_size.note")["text"] == "Width and height must each be between 2.54 and 142.24 cm.", agent.one("slide_size.note")
+        assert agent.status()[1] == depth
+        w.screenshot("custom-size-invalid-light")
+
+        # 16:10 in centimetres; Portrait and back to Landscape swap it.
+        enter("slide_size.width", "25.4")
+        enter("slide_size.height", "15.875")
+        assert on("slide_size.preset_16_10"), agent.one("slide_size.preset_16_10")
+        press("slide_size.portrait")
+        assert agent.one("slide_size.width")["text"] == "15.875" and on("slide_size.portrait")
+        press("slide_size.landscape")
+        assert agent.one("slide_size.width")["text"] == "25.4" and on("slide_size.landscape")
+        press("slide_size.ok")
+        assert not agent.any("slide_size.panel")
+        assert agent.status()[1] == depth + 1, "the size change is one undo step"
+        assert abs(ratio(agent.one(SLIDE_ROLE)) - 1.6) < 0.01, agent.one(SLIDE_ROLE)
+        assert checked() == [], checked()
+        w.screenshot("custom-size-16x10-light")
+
+        w.key("f5")
+        w.settle()
+        sheet = agent.one("present.slide")
+        assert abs(ratio(sheet) - 1.6) < 0.01, sheet
+        w.screenshot("custom-size-16x10-present")
+        w.key("escape")
+        w.settle()
+
+        png = export_current_png(w, agent, choice, tmp / "custom-size.png")
+        assert (png.width, png.height) == (1920, 1200), (png.width, png.height)
+
+        # Dark: it opens on the custom size; Inches shows it in inches.
+        w.control("appearance scheme=dark")
+        w.settle()
+        open_dialog()
+        assert agent.one("slide_size.width")["text"] == "25.4"
+        assert agent.one("slide_size.note")["text"] == "Current size: 25.4 × 15.875 cm"
+        press("slide_size.inches")
+        assert agent.one("slide_size.width")["text"] == "10" and agent.one("slide_size.height")["text"] == "6.25"
+        assert on("slide_size.inches") and on("slide_size.preset_16_10")
+        w.screenshot("custom-size-dialog-dark")
+        w.key("escape")
+        w.settle()
+        assert not agent.any("slide_size.panel") and agent.status()[1] == depth + 1
+
+        # Undo back to 16:9; then 16:10 typed in inches, from the keyboard:
+        # the width field has focus, Tab reaches the height.
+        w.key("ctrl+z")
+        w.settle()
+        assert abs(ratio(agent.one(SLIDE_ROLE)) - 16 / 9) < 0.01
+        assert agent.status()[1] == depth
+        open_dialog()
+        assert on("slide_size.inches"), "the unit chosen last is kept"
+        assert agent.one("slide_size.width")["text"] == "13.333"
+        enter("slide_size.width", "10")
+        w.key("tab")
+        w.key("ctrl+a")
+        w.text("6.25")
+        w.settle()
+        assert agent.one("slide_size.height")["text"] == "6.25", agent.one("slide_size.height")
+        w.screenshot("custom-size-inches-dark")
+        # Tab past Inches, Centimetres, Landscape and Portrait to OK.
+        w.key("tab", 5)
+        w.key("enter")
+        w.settle()
+        assert not agent.any("slide_size.panel")
+        assert agent.status()[1] == depth + 1
+        assert abs(ratio(agent.one(SLIDE_ROLE)) - 1.6) < 0.01
+        w.screenshot("custom-size-16x10-dark")
+        w.control("appearance scheme=light")
+        w.settle()
+    finally:
+        w.close()
+    print("[custom slide size] Custom Size… took 16:10 in cm and in inches, refused 200 cm, applied as one undo step, and Present and PNG followed, in Light and Dark")
+
+
 def check_background_graphics(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     """On a deck whose master draws a band and whose layout draws a disc,
     every surface shows them; a click on the art still reaches the slide's
@@ -14740,6 +14883,7 @@ def main() -> int:
         check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_slide_backgrounds(binary, client, sock, capture_dir, tmp)
         check_slide_size(binary, client, sock, capture_dir, tmp)
+        check_custom_slide_size(binary, client, sock, capture_dir, tmp)
         check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_header_footer(binary, client, sock, capture_dir, tmp)
         check_comments(binary, client, sock, capture_dir, tmp)
