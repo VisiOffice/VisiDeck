@@ -51,12 +51,16 @@ Slide_Group :: struct {
 	parent:   dagda.Object_Id, // 0: the group lies on the slide itself
 	revision: dagda.Revision,
 	name:     Name_Text,
+	stack:    Stack_Layout, // #86: how it lays out its children (stack.odin)
+	frame:    Box_Rect,     // a stack's outer rectangle, padding included
+	size:     Stack_Child,  // how it sizes as a child of a stack
 }
 
 // Group_Link puts one object (not a group) in its innermost group.
 Group_Link :: struct {
 	object: dagda.Object_Id,
 	group:  dagda.Object_Id,
+	size:   Stack_Child, // how the object sizes when its group is a stack
 }
 
 // Group_Tree is the payload of a .Tree history item: a slide's groups and
@@ -275,8 +279,12 @@ object_rect :: proc(d: ^Deck, s: ^Slide, id: dagda.Object_Id) -> (Box_Rect, bool
 }
 
 // group_bounds is the smallest rectangle holding every object in a group,
-// hidden ones included.
+// hidden ones included. A stack's bounds are its frame (#86), which holds
+// its padding as well.
 group_bounds :: proc(d: ^Deck, s: ^Slide, group: dagda.Object_Id) -> (Box_Rect, bool) {
+	if g := group_by_id(s, group); g != nil && g.stack.direction != .None && g.frame.width > 0 && g.frame.height > 0 && is_group(s, group) {
+		return g.frame, true
+	}
 	leaves: [MAX_LAYERS]dagda.Object_Id
 	n := group_leaves(s, group, leaves[:])
 	x0, y0, x1, y1 := max(i64), max(i64), min(i64), min(i64)
@@ -395,10 +403,12 @@ tree_hash :: proc(s: ^Slide, with_layers: bool) -> u64 {
 		h = (h ~ u64(g.id)) * 1099511628211
 		h = (h ~ u64(g.parent)) * 1099511628211
 		h = (h ~ text_hash(g.name.bytes[:g.name.length])) * 1099511628211
+		h = (h ~ stack_hash(g.stack, g.frame, g.size)) * 1099511628211
 	}
 	for link in s.group_links {
 		h = (h ~ u64(link.object)) * 1099511628211
 		h = (h ~ u64(link.group)) * 1099511628211
+		h = (h ~ u64(transmute(u16)link.size)) * 1099511628211
 	}
 	if with_layers {
 		h = (h ~ 0x5a) * 1099511628211
@@ -438,7 +448,6 @@ tree_set_parent :: proc(t: ^Group_Tree, id, parent: dagda.Object_Id) {
 
 // commit_tree records one edit replacing a slide's tree with t, which it
 // takes over.
-@(private = "file")
 commit_tree :: proc(d: ^Deck, s: ^Slide, t: Group_Tree, actor: Actor) -> Commit_Result {
 	g := Object_Group{slide = s.id}
 	g.items.allocator = d.allocator
@@ -475,7 +484,7 @@ swap_tree :: proc(d: ^Deck, s: ^Slide, item: ^Object_Edit) {
 		changed := true
 		for old in t.groups {
 			if old.id != g.id { continue }
-			changed = old.parent != g.parent || !name_equal(old.name, g.name)
+			changed = old.parent != g.parent || !name_equal(old.name, g.name) || old.stack != g.stack || old.size != g.size
 			if !changed {
 				for link in s.group_links {
 					if link.group != g.id { continue }
@@ -689,10 +698,7 @@ set_group_rect :: proc(d: ^Deck, target: dagda.Action_Target, rect: Box_Rect, ac
 	check := check_group_rect(d, target, rect)
 	if check.err != .None { return check }
 	s, g := group_slide(d, target.id)
-	targets: [MAX_LAYERS]dagda.Action_Target
-	rects: [MAX_LAYERS]Box_Rect
-	n, _ := group_member_rects(d, s, g.id, rect, targets[:], rects[:])
-	res := group_geometry(d, s.id, targets[:n], rects[:n], actor)
+	res := group_geometry(d, s.id, []dagda.Action_Target{target}, []Box_Rect{rect}, actor)
 	if res.err == .None { res.revision = g.revision }
 	return res
 }
@@ -924,11 +930,11 @@ copy_slide_groups :: proc(d: ^Deck, src: ^Slide, groups: ^[dynamic]Slide_Group, 
 	for link in src.group_links {
 		object := map_object(old, new, link.object)
 		group := map_object(group_ids[:gn], fresh[:gn], link.group)
-		if object != 0 && group != 0 && len(links) < cap(links) { append(links, Group_Link{object = object, group = group}) }
+		if object != 0 && group != 0 && len(links) < cap(links) { append(links, Group_Link{object = object, group = group, size = link.size}) }
 	}
 	for &g in src.groups {
 		id := map_object(group_ids[:gn], fresh[:gn], g.id)
 		if id == 0 || len(groups) >= cap(groups) { continue }
-		append(groups, Slide_Group{id = id, parent = map_object(group_ids[:gn], fresh[:gn], g.parent), revision = revision, name = g.name})
+		append(groups, Slide_Group{id = id, parent = map_object(group_ids[:gn], fresh[:gn], g.parent), revision = revision, name = g.name, stack = g.stack, frame = g.frame, size = g.size})
 	}
 }

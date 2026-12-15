@@ -74,6 +74,14 @@ group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets_in: []dagda.Action_Tar
 		if item.rect == item.expected_rect { continue }
 		if _, e := append(&g.items, item); e != nil { free_group(d, g); return {err = .Alloc_Failed} }
 	}
+	// A stack moved or resized takes its frame along (#86).
+	if s := slide_by_id(d, slide); s != nil && len(s.groups) > 0 {
+		frames, needed, err := stack_frame_item(d, s, targets_in, rects_in)
+		if err != .None { free_group(d, g); return {err = err} }
+		if needed {
+			if _, e := append(&g.items, frames); e != nil { free_group_tree(frames.tree); free_group(d, g); return {err = .Alloc_Failed} }
+		}
+	}
 	return commit_group(d, g, actor)
 }
 
