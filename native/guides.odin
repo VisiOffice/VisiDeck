@@ -91,6 +91,7 @@ guides_shown :: proc(w: ^Window) -> bool {
 guides_reset :: proc(w: ^Window) {
 	w.guides.drag = {}
 	w.guides.guides_hidden = false
+	snap_reset(w)
 }
 
 guides_command_available :: proc(w: ^Window, command: Command) -> bool {

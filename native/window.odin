@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -284,6 +284,7 @@ Window :: struct {
 	import_notice: Import_Notice,
 	find:   Find_State,
 	guides: Guides_View,
+	snap:   Snap_View,
 	desktop: Desktop_State,
 	// Every family entry the host borrows: format.families, then chrome.families.
 	text_families: []sdlhost.Text_Family_Entry,
@@ -447,7 +448,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -557,6 +558,10 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		n += 1
 	}
 	for &id in w.guides.ids {
+		ids[n] = &id
+		n += 1
+	}
+	for &id in w.snap.ids {
 		ids[n] = &id
 		n += 1
 	}
@@ -801,6 +806,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.symbol.storage = &storage.symbol
 	w.find.storage = &storage.find
 	w.find.current = -1
+	w.snap.targets = deck.DEFAULT_SNAP_TARGETS
 	palette_init(w)
 	w.span_storage = &storage.box_spans
 	w.shape_text.aligns = &storage.shape_aligns
@@ -1462,6 +1468,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n = first_layer + finish_layers(w, s, slide_bounds, w.elements[first_layer:], n - first_layer, headline, body.object.id, .Editor)
 	n += chrome_placeholder_overlays(w, s, headline, title_bounds, body_bounds, w.elements[n:])
 	n += guides_elements(w, slide_bounds, w.elements[n:])
+	n += ruler_preview_elements(w, slide_bounds, w.elements[n:])
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	n += group_overlays(w, w.elements[n:], 5 * deck.MAX_LAYERS)
 	for id, i in selected_objects(w) {
@@ -1472,7 +1479,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}
 		n += 1
 	}
+	n += snap_elements(w, slide_bounds, w.elements[n:])
 	slide_end := n
+	n += ruler_elements(w, w.elements[n:])
 	n += notes_pane_elements(w, w.elements[n:])
 	n += selection_pane_elements(w, w.elements[n:])
 	n += zoom_scrollbar_elements(w, w.elements[n:])
@@ -1643,6 +1652,9 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 		}
 	}
 	if !w.presenting && w.file.prompt == .None {
+		if ruler_changed, ruler_handled := ruler_pointer(w, ev); ruler_handled {
+			return ruler_changed
+		}
 		if guide_changed, guide_handled := guides_pointer(w, ev); guide_handled {
 			return guide_changed
 		}

@@ -332,23 +332,25 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 			return false
 		}
 		if m.moving {
-			group_pointer_move(w, ev.point)
-			if ev.phase == .Release { group_finish_move(w); b.drag = {} }
+			group_pointer_move(w, ev.point, ev.modifiers)
+			if ev.phase == .Release { group_finish_move(w); b.drag = {}; snap_end(w) }
 			return true
 		}
 		d := &b.drag
 		sheet := editor_slide_bounds(w)
 		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(sheet.width)))
 		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height)))
-		d.preview = box_offset(d.original, d.edge, dx, dy)
+		d.preview = snap_box_drag(w, d, dx, dy, ev.modifiers)
 		if _, sh, _ := deck.find_shape(w.doc, d.target.id); sh != nil && sh.kind == .Picture {
 			d.preview = picture_drag_rect(d.original, d.preview, d.edge)
 		}
+		snap_settle(w, d.preview, snap_sides(d.edge))
 		if ev.phase == .Release {
 			if ev.point != d.press {
 				deck.set_box_rect(w.doc, d.target, d.preview, PERSON)
 			}
 			b.drag = {}
+			snap_end(w)
 		}
 		return true
 	case .Cancel:
@@ -357,6 +359,7 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		b.drag = {}
 		m.moving = false
+		snap_end(w)
 		return true
 	}
 	return false

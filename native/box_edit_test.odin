@@ -65,6 +65,8 @@ test_box_drag_scales_to_the_sheet_with_notes :: proc(t: ^testing.T) {
 	defer deck.destroy(&f.doc)
 	w := &f.window
 	w.notes_shown = true
+	// Snapping off: the box follows the pointer exactly (snap_test.odin).
+	w.snap.targets = {}
 	_ = window_canvas(w)
 	headline := headline_id(w, f.a.object.id)
 	sheet := editor_slide_bounds(w)

@@ -154,6 +154,10 @@ run :: proc() -> int {
 	// person chose, so its results do not depend on their settings, unless
 	// VISIDECK_TOOLBAR_SETTINGS names a file to use instead.
 	toolbar_layout_init(&window, toolbar_settings_for_run(toolbar_settings, sdlhost.run_is_headless(opts)))
+	view_settings := view_settings_file()
+	defer delete(view_settings)
+	// Snap targets and the ruler, likewise kept out of headless runs.
+	snap_init(&window, view_settings_for_run(view_settings, sdlhost.run_is_headless(opts)))
 	defer desktop_destroy(&window)
 	defer chrome_face_destroy(&window)
 	app := window_app(&window)

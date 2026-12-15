@@ -2,6 +2,7 @@ package main
 
 import "core:math"
 import "dagda:dagda"
+import "dagda:dagda/sdlhost"
 import deck "../deck"
 
 Object_Selection :: struct {
@@ -142,11 +143,13 @@ group_finish_move :: proc(w: ^Window) -> bool {
 	return deck.group_geometry(w.doc, w.selected, m.targets[: m.move_count], rects[: m.move_count], PERSON).changed
 }
 
-group_pointer_move :: proc(w: ^Window, at: dagda.Point) {
+group_pointer_move :: proc(w: ^Window, at: dagda.Point, mods: sdlhost.Key_Mods = {}) {
 	sheet := editor_slide_bounds(w)
 	p := w.box.drag.press
-	group_delta(w, i64(math.round(f64(at.x - p.x) * deck.SLIDE_WIDTH_EMU / f64(sheet.width))),
-	            i64(math.round(f64(at.y - p.y) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height))))
+	dx, dy := snap_group_move(w, i64(math.round(f64(at.x - p.x) * deck.SLIDE_WIDTH_EMU / f64(sheet.width))),
+	                          i64(math.round(f64(at.y - p.y) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height))), mods)
+	group_delta(w, dx, dy)
+	snap_group_settle(w)
 }
 
 // Use EMU throughout. The two outside objects anchor distribution, including
