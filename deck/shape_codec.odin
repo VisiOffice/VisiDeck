@@ -290,6 +290,9 @@ shape_list_hash :: proc(shapes: []Shape) -> u64 {
 		if sh.crop != {} {
 			for n in ([4]i32{sh.crop.left, sh.crop.top, sh.crop.right, sh.crop.bottom}) { mix(&h, u64(u32(n))) }
 		}
+		if len(sh.alt_text) > 0 || sh.decorative {
+			mix(&h, text_hash(sh.alt_text) ~ u64(sh.decorative ? 1 : 0))
+		}
 		if sh.has_text {
 			mix(&h, shape_text_hash(sh.text))
 		}

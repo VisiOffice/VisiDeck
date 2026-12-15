@@ -723,12 +723,14 @@ free_shape :: proc(sh: Shape, alloc: mem.Allocator) {
 		free_shape_text(sh.text, alloc)
 	}
 	delete(sh.unknown_ext, alloc)
+	delete(sh.alt_text, alloc)
 }
 
 clone_shape :: proc(sh: Shape, alloc: mem.Allocator) -> (out: Shape, err: Error) {
 	out = sh
 	out.text = {}
 	out.unknown_ext = nil
+	out.alt_text = nil
 	if sh.has_text {
 		out.text = clone_shape_text(sh.text, alloc) or_return
 	}
@@ -738,6 +740,13 @@ clone_shape :: proc(sh: Shape, alloc: mem.Allocator) -> (out: Shape, err: Error)
 		return {}, eerr
 	}
 	out.unknown_ext = ext
+	out.alt_text = nil
+	alt, alerr := clone_bytes(sh.alt_text, alloc)
+	if alerr != .None {
+		free_shape(out, alloc)
+		return {}, alerr
+	}
+	out.alt_text = alt
 	return out, .None
 }
 
@@ -746,6 +755,7 @@ shape_equal :: proc(a, b: Shape, ignore_revision := false) -> bool {
 	   a.rect != b.rect || a.fill != b.fill || a.outline != b.outline ||
 	   a.outline_width != b.outline_width || a.corner_radius != b.corner_radius ||
 	   a.line_ends != b.line_ends || a.image != b.image || a.crop != b.crop ||
+	   a.decorative != b.decorative || string(a.alt_text) != string(b.alt_text) ||
 	   a.locked != b.locked || a.hidden != b.hidden || !name_equal(a.name, b.name) ||
 	   string(a.unknown_ext) != string(b.unknown_ext) ||
 	   a.has_text != b.has_text {

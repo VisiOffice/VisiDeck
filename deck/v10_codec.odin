@@ -247,8 +247,11 @@ write_ext_raw :: proc(dst: []u8, at: int, unknown_ext: []u8) -> int {
 }
 
 @(private = "file")
-ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}) -> (size: u64, has_ext: bool) {
+ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil) -> (size: u64, has_ext: bool) {
 	payload := u64(len(unknown_ext))
+	if alt != nil {
+		payload += picture_alt_ext_size(alt)
+	}
 	if crop != {} {
 		payload += 3 + 16
 	}
@@ -265,8 +268,8 @@ ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, 
 }
 
 @(private = "file")
-write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}) -> int {
-	sz, has := ext_object_size(name, hidden, unknown_ext, crop)
+write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil) -> int {
+	sz, has := ext_object_size(name, hidden, unknown_ext, crop, alt)
 	if !has { return at }
 	n := name
 	p := put_u32(dst, at, u32(sz - 4))
@@ -288,6 +291,9 @@ write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unkn
 		p = put_i32(dst, p, crop.top)
 		p = put_i32(dst, p, crop.right)
 		p = put_i32(dst, p, crop.bottom)
+	}
+	if alt != nil {
+		p = write_picture_alt_ext(dst, p, alt)
 	}
 	if len(unknown_ext) > 0 {
 		p += copy(dst[p:], unknown_ext)
@@ -372,7 +378,7 @@ v10_shape_size :: proc(sh: ^Shape) -> (u64, Codec_Error) {
 		n += 2 + v10_body_props_size(sh.text.body_props) + 4 + u64(len(sh.text.text))
 		n += v10_formatting_size(sh.text.format)
 	}
-	ext_sz, _ := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop)
+	ext_sz, _ := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh)
 	n += ext_sz
 	return n, .None
 }
@@ -818,7 +824,7 @@ write_header_footer :: proc(dst: []u8, at: int, hf: Header_Footer) -> int {
 
 @(private = "file")
 write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
-	_, has_ext := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop)
+	_, has_ext := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh)
 	has_text_fmt := sh.has_text && v10_formatting_has_data(sh.text.format)
 	flags: u8 = 0
 	if sh.locked { flags |= SHAPE_FLAG_LOCKED }
@@ -849,7 +855,7 @@ write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
 		}
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, sh.name, sh.hidden, sh.unknown_ext, sh.crop)
+		p = write_ext_object(dst, p, sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh)
 	}
 	return p
 }
@@ -1514,6 +1520,7 @@ read_ext_block :: proc(
 	groups: ^[]u8 = nil, // a slide's: receives its SLIDE_GROUPS payload
 	stacks: ^[]u8 = nil, // a slide's: receives its SLIDE_STACKS payload
 	crop: ^Picture_Crop = nil, // a picture shape's: receives its PICTURE_CROP
+	alt: ^Picture_Alt_Read = nil, // a picture shape's: receives its PICTURE_ALT
 ) -> (name: Name_Text, hidden: bool, unknown_ext: []u8, err: Codec_Error) {
 	byte_len := r_u32(r) or_return
 	if byte_len == 0 { return {}, false, nil, .Corrupt }
@@ -1559,6 +1566,8 @@ read_ext_block :: proc(
 			c.bottom = r_i32(&cr) or_return
 			if c == {} { return {}, false, nil, .Corrupt }
 			crop^ = c
+		} else if alt != nil && sub_tag == EXT_SUBTAG_PICTURE_ALT {
+			if e := read_picture_alt_payload(alt, payload); e != .None { return {}, false, nil, e }
 		} else if sub_tag & 0x80 != 0 {
 			return {}, false, nil, .Unsupported_Version
 		} else {
@@ -1575,7 +1584,7 @@ read_ext_block :: proc(
 			sub_tag, _ := r_u8(&er2)
 			sub_len, _ := r_u16(&er2)
 			_, _ = r_bytes(&er2, u64(sub_len))
-			known := allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN) || groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS || stacks != nil && sub_tag == EXT_SUBTAG_SLIDE_STACKS || crop != nil && sub_tag == EXT_SUBTAG_PICTURE_CROP
+			known := allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN) || groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS || stacks != nil && sub_tag == EXT_SUBTAG_SLIDE_STACKS || crop != nil && sub_tag == EXT_SUBTAG_PICTURE_CROP || alt != nil && sub_tag == EXT_SUBTAG_PICTURE_ALT
 			if !known {
 				p += copy(buf[p:], block[entry_start:er2.pos])
 			}
@@ -1683,9 +1692,17 @@ read_v10_shape :: proc(
 
 	if flags & SHAPE_FLAG_EXT != 0 {
 		crop: Picture_Crop
-		sh.name, sh.hidden, sh.unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, crop = kind == .Picture ? &crop : nil) or_return
+		alt: Picture_Alt_Read
+		is_picture := kind == .Picture
+		sh.name, sh.hidden, sh.unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, crop = is_picture ? &crop : nil, alt = is_picture ? &alt : nil) or_return
 		if crop != {} && !valid_picture_crop(sh.rect, crop) { return {}, .Corrupt }
 		sh.crop = crop
+		sh.decorative = alt.decorative
+		if materialize && len(alt.text) > 0 {
+			text, cerr := clone_bytes(alt.text, alloc)
+			if cerr != .None { free_shape(sh, alloc); return {}, .Alloc_Failed }
+			sh.alt_text = text
+		}
 	}
 	return sh, .None
 }
