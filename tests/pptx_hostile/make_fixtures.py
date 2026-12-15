@@ -408,7 +408,7 @@ def build() -> dict[str, bytes]:
         + pic(44, "rIdImg", nv_extra='<a:videoFile r:link="rIdV"/>')
         + pic(45, "rIdImg", nv_extra='<a:audioFile r:link="rIdA"/>')
         + group(rect(46) + rect(47))
-        # A group that scales its members: kept on the template path, left out on the plain one.
+        # A group that scales its members: kept as a group on both paths.
         + group(rect(48), 51).replace('<a:chExt cx="914400"', '<a:chExt cx="457200"')
         + '<p:contentPart r:id="rIdInk"/>'
     )
@@ -421,11 +421,33 @@ def build() -> dict[str, bytes]:
     f["rich-content-plain"] = zip_bytes(plain({"slide1.xml": slide(title("Rich") + content)},
                                               slide_rels={"slide1.xml": media_rels},
                                               more={"ppt/media/image2.png": TINY_PNG}))
+
+    # --- Groups whose child transform moves or scales their members ---
+    def xgroup(inner: str, i: int, off=(0, 0), ext=(914400, 914400), ch_off=(0, 0), ch_ext=(914400, 914400), attrs="") -> str:
+        return (
+            f'<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{i}" name="G{i}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+            f'<p:grpSpPr><a:xfrm{attrs}><a:off x="{off[0]}" y="{off[1]}"/><a:ext cx="{ext[0]}" cy="{ext[1]}"/>'
+            f'<a:chOff x="{ch_off[0]}" y="{ch_off[1]}"/><a:chExt cx="{ch_ext[0]}" cy="{ch_ext[1]}"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>'
+        )
+
+    def plain_slide(tree: str) -> bytes:
+        return zip_bytes(plain({"slide1.xml": slide(title("Groups") + tree)}))
+
+    f["group-scaled-plain"] = plain_slide(xgroup(rect(60) + rect(61, x="914400"), 70, ext=(914400, 457200), ch_ext=(1828800, 914400)))
+    f["group-offset-plain"] = plain_slide(xgroup(rect(62, x="5000000", y="3000000"), 71, off=(1000000, 500000), ch_off=(5000000, 3000000)))
+    f["group-nested-plain"] = plain_slide(xgroup(
+        rect(63) + xgroup(rect(64, x="100", y="100", cx="200", cy="200"), 73, off=(914400, 0), ext=(914400, 914400), ch_off=(100, 100), ch_ext=(200, 200)),
+        72, ext=(1828800, 1828800), ch_ext=(1828800, 914400)))
+    f["group-flipped-plain"] = plain_slide(xgroup(rect(65) + rect(66, x="457200", cx="457200"), 74, attrs=' flipH="1"'))
+    f["group-rotated-plain"] = plain_slide(xgroup(rect(67) + rect(68, x="457200"), 75, attrs=' rot="5400000"'))
+    # A group scaled by infinity: its members do not fit and are left out.
+    f["group-inf-scale-plain"] = plain_slide(xgroup(rect(69), 76, ext=(2147483647, 2147483647), ch_ext=(1, 1)))
     return f
 
 
 # What the importer must say about some fixtures: "ok" (imports), "fail"
-# (refused), "notes=A,B" (imports, with at least these notes) or
+# (refused), "notes=A,B" (imports, with at least these notes), "exact=A,B"
+# (imports, with these notes and no others; "exact=" for none) or
 # "limit=Name" (refused at that limit). Unlisted fixtures may do either,
 # so long as they finish cleanly.
 EXPECT = {
@@ -453,7 +475,9 @@ EXPECT = {
     "plain-slide-id-100000-times": "notes=Too_Many_Slides",
     "bomb-picture-reused-plain": "notes=Picture_Budget",
     "rich-content-template": "notes=Table,Chart,Diagram,OLE_Object,Media,Graphic_Frame",
-    "rich-content-plain": "notes=Table,Chart,Diagram,OLE_Object,Media,Group_Left_Out,Graphic_Frame",
+    "rich-content-plain": "notes=Table,Chart,Diagram,OLE_Object,Media,Graphic_Frame",
+    "group-scaled-plain": "exact=", "group-offset-plain": "exact=", "group-nested-plain": "exact=",
+    "group-flipped-plain": "exact=", "group-rotated-plain": "exact=Rotation", "group-inf-scale-plain": "ok",
     "plain-rel-escapes": "notes=Picture_Missing",
     "picture-png-bad-idat": "notes=Picture_Format", "picture-png-bad-idat-plain": "notes=Picture_Format",
     "picture-png-huge-header": "notes=Picture_Format",

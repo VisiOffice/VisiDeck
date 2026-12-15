@@ -2,7 +2,6 @@ package export
 
 import "core:encoding/xml"
 import "core:fmt"
-import "core:math"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
@@ -72,10 +71,6 @@ Tpl :: struct {
 	layouts:  [dynamic]Tpl_Layout,
 	defaults: deck.Text_Style_List, // presentation defaultTextStyle
 }
-
-// Child coordinates to slide EMU: x' = ox + x * sx.
-@(private = "file")
-Xform :: struct { ox, oy, sx, sy: f64 }
 
 // --- Deciding which path a file takes ---
 
@@ -183,17 +178,9 @@ tpl_xfrm :: proc(doc: ^xml.Document, x: xml.Element_ID, xf: Xform) -> (r: deck.B
 	py := parse_i64(xml_attr(doc, off, "y")) or_return
 	cx := parse_i64(xml_attr(doc, ext, "cx")) or_return
 	cy := parse_i64(xml_attr(doc, ext, "cy")) or_return
-	if cx < 0 || cy < 0 { return {}, false, false }
 	if rot, has := strconv.parse_int(xml_attr(doc, x, "rot")); has && rot % 21_600_000 != 0 { rotated = true }
-	fx := xf.ox + f64(px) * xf.sx
-	fy := xf.oy + f64(py) * xf.sy
-	fw := f64(cx) * xf.sx
-	fh := f64(cy) * xf.sy
-	lim :: f64(max(i32) / 2)
-	// Written so NaN, from a group scale of inf * 0, fails too.
-	if !(abs(fx) <= lim && abs(fy) <= lim && fw >= 0 && fw <= lim && fh >= 0 && fh <= lim) { return {}, rotated, false }
-	r = {i32(math.round(fx)), i32(math.round(fy)), i32(math.round(fw)), i32(math.round(fh))}
-	return r, rotated, true
+	r, ok = xform_box(xf, px, py, cx, cy)
+	return r, rotated, ok
 }
 
 // spPr's (or grpSpPr's) transform.
@@ -827,6 +814,11 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 			if attr_true(xml_attr(doc, xf_el, "flipH")) { sh.line_ends ~= 5 }
 			if attr_true(xml_attr(doc, xf_el, "flipV")) { sh.line_ends ~= 10 }
 		}
+		// In a flipped group a line runs the other way.
+		if flip_h, flip_v := xform_flips(xf); flip_h || flip_v {
+			if flip_h { sh.line_ends ~= 5 }
+			if flip_v { sh.line_ends ~= 10 }
+		}
 		if rect.width == 0 { sh.rect.width = 1; sh.line_ends &~= 5 }
 		if rect.height == 0 { sh.rect.height = 1; sh.line_ends &~= 10 }
 	} else if prst == "roundRect" || prst == "flowChartAlternateProcess" {
@@ -944,38 +936,8 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 		case "grpSp":
 			// Art on a master or layout has no groups: its group is taken apart.
 			if sink.slide == nil { import_report_add(t.report, .Group, sink.place) }
-			pr, has := xml_child(doc, id, "grpSpPr")
-			inner := xf
-			if has {
-				if x, has_x := xml_child(doc, pr, "xfrm"); has_x {
-					off, _ := xml_child(doc, x, "off")
-					ext, _ := xml_child(doc, x, "ext")
-					ch_off, has_choff := xml_child(doc, x, "chOff")
-					ch_ext, has_chext := xml_child(doc, x, "chExt")
-					ox, _ := parse_i64(xml_attr(doc, off, "x"))
-					oy, _ := parse_i64(xml_attr(doc, off, "y"))
-					cx, _ := parse_i64(xml_attr(doc, ext, "cx"))
-					cy, _ := parse_i64(xml_attr(doc, ext, "cy"))
-					cox, coy, ccx, ccy := ox, oy, cx, cy
-					if has_choff {
-						cox, _ = parse_i64(xml_attr(doc, ch_off, "x"))
-						coy, _ = parse_i64(xml_attr(doc, ch_off, "y"))
-					}
-					if has_chext {
-						ccx, _ = parse_i64(xml_attr(doc, ch_ext, "cx"))
-						ccy, _ = parse_i64(xml_attr(doc, ch_ext, "cy"))
-					}
-					kx := ccx > 0 ? f64(cx) / f64(ccx) : 1
-					ky := ccy > 0 ? f64(cy) / f64(ccy) : 1
-					inner = {
-						ox = xf.ox + xf.sx * (f64(ox) - f64(cox) * kx),
-						oy = xf.oy + xf.sy * (f64(oy) - f64(coy) * ky),
-						sx = xf.sx * kx,
-						sy = xf.sy * ky,
-					}
-					if rot, rot_ok := strconv.parse_int(xml_attr(doc, x, "rot")); rot_ok && rot % 21_600_000 != 0 { import_report_add(t.report, .Rotation, sink.place) }
-				}
-			}
+			inner, rotated := group_xform(doc, id, xf)
+			if rotated { import_report_add(t.report, .Rotation, sink.place) }
 			if !tpl_tree(t, doc, id, inner, sink, depth + 1) { return false }
 		case "graphicFrame":
 			import_report_add(t.report, frame_note(doc, id), sink.place)
