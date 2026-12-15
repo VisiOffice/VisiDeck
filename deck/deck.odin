@@ -295,6 +295,7 @@ Change :: struct {
 	master: Master_Change,
 	comment: Comment_Change,
 	reflows: [dynamic]Object_Group, // stack layouts the change brought about (stack.odin)
+	batch:           u64, // non-zero: one undo step with the author's other entries of this batch (batch.odin)
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -328,6 +329,7 @@ Redo_Entry :: struct {
 	guide: Guide_Change,
 	master: Master_Change,
 	comment: Comment_Change,
+	batch:             u64, // as Change.batch
 	kind:              Change_Kind,
 	geometry:          bool,
 	rect, expected_rect: Box_Rect,
@@ -355,6 +357,7 @@ text_hash :: proc(text: []u8) -> u64 {
 
 // Change_Info describes one history entry without exposing its text.
 Change_Info :: struct {
+	batch:           u64, // non-zero for a change undone with others as one step (batch.odin)
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -456,6 +459,8 @@ Deck :: struct {
 	deleted:      [dynamic]Deleted_Slide,
 	redo:         [dynamic]Redo_Entry,
 	observers:    [MAX_OBSERVERS]Observer_Slot,
+	batch_cursor: u64, // the last batch ID handed out (batch.odin)
+	batch_fonts:  [dynamic]Batch_Fonts, // families batches added (batch.odin)
 }
 
 // An owned copy of proposed text for one title. It shares no storage
@@ -631,6 +636,7 @@ destroy :: proc(deck: ^Deck) {
 		delete(entry.text, deck.allocator)
 	}
 	delete(deck.redo)
+	free_batch_fonts(deck)
 	deck^ = {}
 }
 
@@ -1741,7 +1747,7 @@ undo_change :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	return {object = change.object, revision = title.revision}
 }
 
-// redo reapplies the most recent change actor.author undid, and puts
+// redo_step reapplies the most recent change actor.author undid, and puts
 // it back in the undo history so it can be undone again. It is per
 // author, like undo: another author's undone changes are never
 // reapplied by it. It is refused with Redo_Conflict, changing nothing
@@ -1751,7 +1757,7 @@ undo_change :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 // reports Nothing_To_Redo.
 //
 // actor.origin records who asked for the redo in the emitted event.
-redo :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
+redo_step :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	index := -1
 	#reverse for entry, i in deck.redo {
 		if entry.actor.author == actor.author {
@@ -1879,6 +1885,7 @@ history_at :: proc(deck: ^Deck, index: int) -> (Change_Info, bool) {
 	}
 	change := deck.history[index]
 	return {
+			batch = change.batch,
 			kind = change.kind,
 			actor = change.actor,
 			object = change.object,

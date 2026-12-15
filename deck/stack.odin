@@ -656,10 +656,10 @@ free_reflows :: proc(d: ^Deck, reflows: [dynamic]Object_Group) {
 	delete(reflows)
 }
 
-// undo is undo_change with the stack layouts the change brought about put
+// undo_step is undo_change with the stack layouts the change brought about put
 // back first. When something since has moved those children, they are
 // left for the layout that follows the undo.
-undo :: proc(d: ^Deck, actor: Actor) -> Undo_Result {
+undo_step :: proc(d: ^Deck, actor: Actor) -> Undo_Result {
 	index := -1
 	#reverse for change, i in d.history {
 		if change.actor.author == actor.author { index = i; break }
