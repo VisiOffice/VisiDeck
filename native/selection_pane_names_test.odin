@@ -131,7 +131,7 @@ test_selection_pane_hide_show_skips_canvas_present_and_export :: proc(t: ^testin
 	row, listed := canvas_element(canvas, rect ~ w.selection_pane.mask)
 	testing.expect(t, listed)
 	testing.expect_value(t, row.text, "Rectangle 1")
-	testing.expect_value(t, a11y_name_of(w, rect ~ w.selection_pane.mask), "Rectangle 1 (hidden)")
+	testing.expect_value(t, a11y_name_of(w, rect ~ w.selection_pane.mask), "Rectangle 1, level 1, unlocked, hidden")
 	eye, _ = canvas_element(canvas, rect ~ w.selection_pane.eye_mask)
 	testing.expect_value(t, eye.text, SELECTION_PANE_SHOW_LABEL)
 

@@ -247,6 +247,7 @@ file_do_new :: proc(w: ^Window) {
 	painter_reset(w)
 	symbol_close(w)
 	find_reset(w)
+	selection_pane_reset_tree(w)
 	import_notice_reset(w)
 	guides_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
@@ -303,6 +304,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	painter_reset(w)
 	symbol_close(w)
 	find_reset(w)
+	selection_pane_reset_tree(w)
 	guides_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.box.selected, w.box.drag = 0, {}

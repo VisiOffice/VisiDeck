@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: RIBBON_ELEMENTS + 2 * deck.MAX_LAYERS + 4 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -295,7 +295,7 @@ Window :: struct {
 	span_storage: ^[LAYER_STYLES][dynamic]dagda.Text_Style_Span,
 	// The last five: Header & Footer's two fields, Insert Symbol's search,
 	// and Find's two fields.
-	placeholders: [7+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
+	placeholders: [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Text_Placeholder,
 	box: Box_Edit,
 	recovery: ^Recovery,
 	doc:        ^deck.Deck,
@@ -347,9 +347,9 @@ Window :: struct {
 	ids_revision: dagda.Revision,
 	// The toolbar's buttons, in TOOLBAR_COMMANDS order.
 	toolbar_ids: [len(TOOLBAR_COMMANDS)]dagda.Object_Id,
-	tooltips: [RIBBON_TOOLTIP_BASE + RIBBON_TOOLTIPS]dagda.Tooltip,
+	tooltips: [SELECTION_PANE_ROW_TOOLTIP_BASE + SELECTION_PANE_ROWS]dagda.Tooltip,
 	notes_toggle: [RIBBON_TOGGLE_BASE + RIBBON_TOGGLES]dagda.Toggle_Button,
-	field_colors: [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
+	field_colors: [9+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]sdlhost.Field_Editing_Colors,
 	// What the host borrows for its menu bar and the rows' menus.
 	menus:      Menus,
 	// Whether the toolbar is put away.
@@ -408,7 +408,7 @@ Window :: struct {
 	// subtitle and content placeholders. The host keeps the whole array,
 	// so unused slots repeat the body.
 	tab_targets: [1+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
-	editable:  [8+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
+	editable:  [9+deck.MAX_SLIDE_SHAPES+deck.MAX_PLACEHOLDERS]dagda.Object_Id,
 	// The host borrows this fixed buffer across frames. Unused entries
 	// have the invalid object ID zero.
 	advertised: [WINDOW_MAX_EDITS]dagda.Advertised_Edit,
@@ -767,7 +767,7 @@ window_sync :: proc(w: ^Window) {
 	}
 	header_footer_sync(w)
 	comments_sync(w)
-	selection_pane_sync_rename(w)
+	selection_pane_sync_fields(w)
 	if w.painter.clear_ending_next {
 		w.painter.clear_ending_next = false
 		w.box.ending_edit = 0
@@ -1504,6 +1504,9 @@ window_commit :: proc(user_data: rawptr, field: dagda.Object_Id, new_text: strin
 	}
 	if w.find.open && field == find_id(w, FIND_ID_QUERY) {
 		return find_set_query(w, new_text)
+	}
+	if w.selection_pane.open && field == w.selection_pane.search_id {
+		return selection_pane_query(w, new_text)
 	}
 	if w.selection_pane.renaming != 0 && field == w.selection_pane.rename_id {
 		return selection_pane_rename_draft(w, new_text)
