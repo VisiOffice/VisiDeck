@@ -1827,3 +1827,58 @@ export_pdf_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Erro
 export_pdf_notes_file :: proc(d: ^deck.Deck, path: string, opts: Options = {}) -> Error {
 	return export_pdf_file_internal(d, path, opts, true)
 }
+
+// --- Stack text measure (#86) ---
+
+@(private = "file")
+stack_fonts: [dynamic]Loaded_Font
+
+// install_stack_measure loads the PDF layout's fonts once and has the deck
+// measure hugging text in stacks with them (deck.stack_text_measure), so
+// a stack sizes its text as the PDF and PNG exports lay it out. It reports
+// false, leaving the deck's estimate in place, when no font is found.
+install_stack_measure :: proc(opts: Options = {}) -> bool {
+	if deck.stack_text_measure == stack_measure { return true }
+	fonts, err := resolve_fonts(opts, context.allocator)
+	if err != .None || len(fonts) == 0 {
+		delete(fonts)
+		return false
+	}
+	stack_fonts = fonts
+	deck.stack_text_measure = stack_measure
+	return true
+}
+
+// uninstall_stack_measure puts the deck's estimate back and frees the
+// fonts install_stack_measure loaded.
+uninstall_stack_measure :: proc() {
+	if deck.stack_text_measure == stack_measure { deck.stack_text_measure = nil }
+	for lf in stack_fonts {
+		delete(lf.bytes)
+		delete(lf.path)
+	}
+	delete(stack_fonts)
+	stack_fonts = nil
+}
+
+// stack_measure is deck.Stack_Text_Measure on the PDF layout: wrap_text's
+// lines, each as tall as its largest run, and the widest paragraph.
+stack_measure :: proc(field: ^deck.Field, points: f32, wrap_pt: f32) -> (lines_pt: f32, longest_pt: f32) {
+	text := string(field.text)
+	lines := make([dynamic]string, 0, 8, context.temp_allocator)
+	wrap_text(stack_fonts[:], text, points, wrap_pt, &lines, field)
+	for line in lines { lines_pt += line_points(field, line, points) }
+	if len(lines) == 0 { lines_pt = points }
+	start := 0
+	for i := 0; i <= len(text); i += 1 {
+		if i < len(text) && text[i] != '\n' { continue }
+		width: f32
+		for r, at in text[start:i] {
+			style := pdf_character_at(field, text, start + at)
+			width += measure_rune_pt(stack_fonts[:], r, style.size == 0 ? points : f32(style.size) / 100, style.family)
+		}
+		longest_pt = max(longest_pt, width)
+		start = i + 1
+	}
+	return
+}
