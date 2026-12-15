@@ -10,6 +10,7 @@ import add_slide_scenario "../add_slide_scenario"
 import body_scenario "../body_scenario"
 import six_slide_scenario "../six_slide_scenario"
 import duplicate_slide_scenario "../duplicate_slide_scenario"
+import plan_scenario "../plan_scenario"
 
 // codec_scenario returns 0 when every check passed, otherwise the
 // scenario.Outcome that failed.
@@ -64,4 +65,12 @@ six_slide_acceptance :: proc "c" () -> i32 {
 duplicate_slide_acceptance :: proc "c" () -> i32 {
 	context = runtime.default_context()
 	return i32(duplicate_slide_scenario.run())
+}
+
+// plan_review_acceptance returns 0 when every check passed, otherwise the
+// plan_scenario.Outcome that failed.
+@(export)
+plan_review_acceptance :: proc "c" () -> i32 {
+	context = runtime.default_context()
+	return i32(plan_scenario.run())
 }
