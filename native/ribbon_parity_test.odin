@@ -57,6 +57,7 @@ RIBBON_MENU_ONLY := [?]Ribbon_Menu_Only {
 	{.Export_PNG, "File menu"},
 	{.Shape_Delete, "Delete key and the object's context menu"},
 	{.Duplicate_Box, "Edit menu and the object's context menu"},
+	{.Review_Agent_Edits, "a session setting for agents, not an editing tool"},
 	{.Toggle_Toolbar, "hides the toolbar or ribbon itself"},
 	{.Grid_Guides, "a submenu heading; its items are on the View tab"},
 	{.Appearance_Menu, "a submenu heading"},

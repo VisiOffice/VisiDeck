@@ -260,7 +260,7 @@ COMMAND_MENUS = {
     "design.slide_size": "Design",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
                                                                     "header_footer", "date_time", "slide_number", "placeholder")},
-    "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
+    "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit", "edit.review_agents": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
                                                     "align_bottom", "distribute_horizontal", "distribute_vertical", "lock",
@@ -2780,7 +2780,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset", "slide.hide"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace", "edit.review_agents"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -14195,6 +14195,173 @@ def top_pixel(path: Path, x: int, y: int) -> tuple[int, int, int]:
     return tuple(prev[x * bpp : x * bpp + 3])
 
 
+def ink_rows(img: "Image", bounds: dict, inset: int = 3, apart: int = 72) -> int:
+    """Rows inside bounds that carry ink: any pixel well apart from the
+    colour most of the box is painted (the field's or button's own)."""
+    pixels = list(img.pixels(bounds, inset=inset))
+    counts: dict = {}
+    for _, _, p in pixels:
+        counts[p] = counts.get(p, 0) + 1
+    bg = max(counts, key=counts.get)
+    rows = {y for _, y, p in pixels if max(abs(a - b) for a, b in zip(p, bg)) > apart}
+    return (max(rows) - min(rows) + 1) if rows else 0
+
+
+def check_chrome_field_text(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """Issue #99: text typed into chrome text fields is the chrome's control
+    text size, not Dagda's 24-point field default. In the Comments dialog's
+    field and the Selection Pane's search box, "Hello All" typed (no
+    descenders) stands as tall as the "Close" and "Show All" labels beside
+    it (no descenders either), within two pixels, in Light and Dark, at a
+    1.5 system text scale and in Omarchy's own type size, and so does the
+    search box behind a modal dialog, where it is not editable. Header &
+    Footer's and Size and Position's fields are shown for the record."""
+    state = tmp / "fields-omarchy"
+    write_omarchy_theme(state, "ethereal", ETHEREAL_THEME, 1)
+    (state / "theme" / "shell.toml").write_text("[font]\nbase-size = 14\n", encoding="utf-8")
+    # The larger text scale gets a window with room for its taller dialog.
+    runs = (
+        ("light", {"DAGDA_APPEARANCE_SCHEME": "light"}, None),
+        ("dark", {"DAGDA_APPEARANCE_SCHEME": "dark"}, None),
+        ("scale-1.5", {"DAGDA_APPEARANCE_SCHEME": "light", "DAGDA_APPEARANCE_TEXT_SCALE": "1.5"}, "1600x1000"),
+        ("omarchy-14", {OMARCHY_STATE_ENV: str(state)}, None),
+    )
+    typed = "Hello All"
+
+    def same_height(name, field_h, label_h, shot):
+        assert label_h > 0 and field_h > 0, (name, field_h, label_h, shot.path)
+        assert abs(field_h - label_h) <= 2, f"{name}: typed text {field_h} px tall beside {label_h} px chrome text ({shot.path})"
+
+    for name, env, size in runs:
+        doc = tmp / f"fields-{name}.vdeck"
+        shutil.copyfile(FOUR_SLIDES, doc)
+        w = Window(binary, sock, capture_dir, doc, env=env, size=size)
+        agent = Agent(client, sock)
+        try:
+            # The Comments dialog's field, typed into and left.
+            click_command(w, agent, agent.one("view.comments"))
+            assert agent.any("comments.panel")
+            w.click(*middle(agent.one("comments.input")))
+            w.settle()
+            w.text(typed)
+            w.key("tab")
+            w.settle()
+            field = agent.one("comments.input")
+            assert field["text"] == typed, field
+            shot = w.screenshot(f"chrome-field-comments-{name}")
+            same_height(f"{name} comments", ink_rows(shot, field["bounds"]), ink_rows(shot, agent.one("comments.close")["bounds"]), shot)
+            w.key("escape")
+            w.settle()
+            assert not agent.any("comments.panel")
+
+            # The Selection Pane's search box.
+            click_command(w, agent, agent.one("view.toggle_selection_pane"))
+            await_state(lambda: agent.any("selection_pane.search"), "selection pane opened")
+            w.click(*middle(agent.one("selection_pane.search")))
+            w.settle()
+            w.text(typed)
+            w.key("tab")
+            w.settle()
+            search = agent.one("selection_pane.search")
+            assert search["text"] == typed, search
+            shot = w.screenshot(f"chrome-field-pane-search-{name}")
+            same_height(f"{name} pane search", ink_rows(shot, search["bounds"]), ink_rows(shot, agent.one("selection_pane.show_all")["bounds"]), shot)
+
+            if name in ("light", "dark"):
+                # Header & Footer's footer field.
+                click_command(w, agent, agent.one("insert.header_footer"))
+                w.click(*middle(agent.one("header_footer.footer")))
+                w.settle()
+                w.click(*middle(agent.one("header_footer.footer_text")))
+                w.settle()
+                w.text(typed)
+                w.settle()
+                w.screenshot(f"chrome-field-header-footer-{name}")
+                w.key("escape")
+                w.settle()
+                # Size and Position, for a new rectangle.
+                click_command(w, agent, agent.one("insert.rectangle"))
+                w.right_click(*middle(agent.one("shape.rectangle")))
+                w.settle()
+                w.click(*middle(next(el for el in agent.elements("object.size_position") if on_screen(el))))
+                w.settle()
+                assert agent.any("size.panel")
+                shot = w.screenshot(f"chrome-field-size-{name}")
+                # Behind the dialog the pane's search is a plain label, at the same size.
+                # The backdrop dims it, so fainter ink counts.
+                same_height(f"{name} pane search under a dialog", ink_rows(shot, agent.one("selection_pane.search")["bounds"], apart=24), ink_rows(shot, agent.one("selection_pane.show_all")["bounds"], apart=24), shot)
+                w.key("escape")
+                w.settle()
+        finally:
+            w.close()
+
+
+def check_review_agent_edits(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Edit > Review Agent Edits (#78's settings.review.agents): unchecked,
+    an agent's direct edit lands; the driver, an agent, cannot check it;
+    the person checks it, and the agent's next direct edit shows as a chip
+    beside the title and leaves the deck alone; unchecked again, the
+    agent's edit lands. In light and dark."""
+    for scheme in ("light", "dark"):
+        root = tmp / ("review-agents-" + scheme)
+        root.mkdir()
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc = root / "review.vdeck"
+        write_document(doc, [(1, 2, "Quarterly plan"), (3, 4, "Backup")])
+        w = Window(binary, sock, capture, doc, config_home=config)
+        agent = Agent(client, sock)
+        title = 2
+
+        def toggle():
+            return agent.one("edit.review_agents")
+
+        def agent_edit(text):
+            code, reply = agent.call("edits", str(title))
+            assert code == 0, reply
+            code, reply = agent.call("commit", str(title), "replace_text", str(reply["revision"]), "text", text)
+            assert code == 0 and reply["ok"], reply
+            w.settle()
+
+        try:
+            item = toggle()
+            assert item["text"] == "Review Agent Edits" and not item.get("checked"), item
+            agent_edit("Edited directly")
+            assert agent.one(HEADLINE_ROLE)["text"] == "Edited directly"
+            assert not agent.any("review.chip")
+
+            # The driver is an agent: it cannot turn review on.
+            agent.call("invoke", str(item["id"]), "activate")
+            w.settle()
+            assert not toggle().get("checked"), "an agent turned on review of its own edits"
+
+            # The person checks it from the Edit menu.
+            click_command(w, agent, toggle())
+            assert toggle().get("checked"), toggle()
+            before = agent.status()
+            agent_edit("Proposed instead")
+            assert agent.status() == before, "the agent's edit changed the deck"
+            assert agent.one(HEADLINE_ROLE)["text"] == "Edited directly"
+            chips = await_state(lambda: agent.any("review.chip") or None, "a chip for the agent's edit")
+            assert [c["text"] for c in chips] == ["Title → “Proposed instead”"], chips
+            w.screenshot(f"review-agent-edits-chip-{scheme}")
+            w.key("alt+e")
+            w.settle()
+            assert on_screen(toggle()) and toggle().get("checked"), toggle()
+            w.screenshot(f"review-agent-edits-menu-{scheme}")
+            w.key("escape")
+            w.settle()
+
+            # Unchecked, the agent edits directly again.
+            click_command(w, agent, toggle())
+            assert not toggle().get("checked")
+            agent_edit("Direct again")
+            assert agent.one(HEADLINE_ROLE)["text"] == "Direct again"
+        finally:
+            w.close()
+
+
 def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #65: on Omarchy the chrome and the host's menus take the
     current theme's colours, restyle within a second of a theme switch,
@@ -14626,6 +14793,8 @@ def main() -> int:
         check_snap_and_ruler(binary, client, sock, capture_dir, tmp)
         check_presenter_view(binary, client, sock, capture_dir, tmp)
         check_desktop_appearance(binary, client, sock, capture_dir, tmp)
+        check_chrome_field_text(binary, client, sock, capture_dir, tmp)
+        check_review_agent_edits(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:

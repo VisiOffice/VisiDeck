@@ -120,6 +120,7 @@ selection_pane_search_field :: proc(w: ^Window, el: ^dagda.Canvas_Element, bound
 	id := sp.search_id
 	el^ = {info = {id = id, role = ROLE_SELECTION_PANE_SEARCH}, kind = .Label, bounds = bounds, text = string(sp.query[:sp.query_len])}
 	chrome_add_a11y(w, {id = id, role = .Text_Field, name = "Search objects"})
+	chrome_field_label(w, id)
 	ph := chrome_muted_text(w)
 	w.placeholders[len(w.placeholders) - SELECTION_PANE_RENAME_SLOT_FROM_END] = {id = id, text = "Search objects…", color = {ph.r, ph.g, ph.b, ph.a}}
 	border := sp.host_focused_id == id ? t.accent : t.border

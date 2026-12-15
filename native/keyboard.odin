@@ -667,6 +667,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Select:                return 's'
 	case .Find:                  return 'f'
 	case .Replace:               return 'e'
+	case .Review_Agent_Edits:    return 'a'
 	// View
 	case .Toggle_Toolbar:        return 't'
 	case .Toggle_Notes:          return 'n'

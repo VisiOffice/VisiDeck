@@ -732,6 +732,7 @@ symbol_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int) {
 	search_id := symbol_id(w, SYMBOL_ID_SEARCH)
 	dialog_element(out, &n, search_id, ROLE_SYMBOL_SEARCH, .Label, symbol_query(w), {x, y, cw, search_h})
 	chrome_add_a11y(w, {id = search_id, role = .Text_Field, name = "Search symbols by name"})
+	chrome_field_label(w, search_id)
 	y += search_h + 8
 
 	// 3. Category filter buttons (auto-wrapping flow rows, nested Toolbar scope).

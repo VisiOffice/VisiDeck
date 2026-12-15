@@ -367,13 +367,15 @@ test_chrome_dialogs_and_fields_never_overflow_their_rows :: proc(t: ^testing.T) 
 		w.desktop.palette = k.omarchy ? Maybe(Desktop_Palette)(p) : nil
 		chrome_test_face(w, k.face, k.body, k.small)
 
-		// Single-line editable chrome fields hold Dagda's 24 px line inside
-		// the 1 px interior clip.
+		// Single-line editable chrome fields hold their control-size line
+		// inside the 1 px interior clip.
 		fh := chrome_field_h(w)
-		line24 := chrome_line(w, CHROME_EDIT_FIELD_PX)
-		edit_top := (fh - CHROME_EDIT_FIELD_PX) * 0.5
-		testing.expectf(t, edit_top >= 1 && edit_top + line24.height <= fh - 1 + 0.01,
-			"%v px: editable field height %v clips 24 px line (%v..%v)", k.body, fh, edit_top, edit_top + line24.height)
+		fpx := chrome_field_px(w)
+		testing.expect_value(t, fpx, w.chrome.control_px)
+		fline := chrome_line(w, fpx)
+		edit_top := (fh - fpx) * 0.5
+		testing.expectf(t, edit_top >= 1 && edit_top + fline.height <= fh - 1 + 0.01,
+			"%v px: editable field height %v clips its %v px line (%v..%v)", k.body, fh, fpx, edit_top, edit_top + fline.height)
 
 		// Header and Footer dialog: every button, label and field stays inside
 		// the panel and its own row.

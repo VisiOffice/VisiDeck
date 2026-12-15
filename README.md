@@ -219,8 +219,8 @@ otherwise the whole plan is refused with the edit's own result.
   edits to the slide leave them fitting.
 - `Review.agents` is the session's review setting: `.Edit` (the default)
   lets agents edit directly as before; `.Propose`, which only a person may
-  set, turns an agent's direct edits into a plan for review. The desktop has
-  no control for it yet.
+  set, turns an agent's direct edits into a plan for review. On the desktop
+  it is **Edit > Review Agent Edits**.
 
 ## Saving and loading
 

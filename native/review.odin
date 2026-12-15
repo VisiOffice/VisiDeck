@@ -37,7 +37,7 @@ REVIEW_CHIPS :: 12
 REVIEW_LABEL_BYTES :: 112
 REVIEW_NAME_BYTES :: 160
 REVIEW_ID_FIXED :: 7
-REVIEW_VIEW_ID_COUNT :: REVIEW_ID_FIXED + 3 * REVIEW_CHIPS
+REVIEW_VIEW_ID_COUNT :: REVIEW_ID_FIXED + 3 * REVIEW_CHIPS + 1 // + Edit > Review Agent Edits
 REVIEW_ELEMENT_COUNT :: REVIEW_ID_FIXED - 1 + 3 * REVIEW_CHIPS
 REVIEW_BUTTONS :: 2 + 3 * REVIEW_CHIPS
 REVIEW_A11Y :: 3 + 3 * REVIEW_CHIPS
@@ -73,6 +73,7 @@ Review_View :: struct {
 	// Reject All and the focus scope; then each slot's label, Accept and Reject.
 	bar_id, border_id, header_id, more_id, accept_all_id, reject_all_id, scope_id: dagda.Object_Id,
 	chip_ids, accept_ids, reject_ids: [REVIEW_CHIPS]dagda.Object_Id,
+	agents_command: dagda.Object_Id, // Edit > Review Agent Edits (review_agents.odin)
 	slots:      [REVIEW_CHIPS]Review_Slot,
 	slot_count: int,
 	hidden:     int, // undecided changes beyond REVIEW_CHIPS
@@ -118,6 +119,8 @@ review_view_ids :: proc(w: ^Window, out: []^dagda.Object_Id) -> (n: int) {
 		out[n], out[n + 1], out[n + 2] = &r.chip_ids[i], &r.accept_ids[i], &r.reject_ids[i]
 		n += 3
 	}
+	out[n] = &r.agents_command
+	n += 1
 	return
 }
 

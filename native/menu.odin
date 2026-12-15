@@ -40,7 +40,7 @@ Command :: enum {
 	Export_PNG,
 	Undo,
 	Redo, Cut, Copy, Paste, Paste_Plain, Format_Painter,
-	Shape_Delete, Duplicate_Box, Select, Find, Replace,
+	Shape_Delete, Duplicate_Box, Select, Find, Replace, Review_Agent_Edits,
 	Toggle_Toolbar,
 	Toggle_Notes,
 	Toggle_Selection_Pane,
@@ -117,7 +117,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Slide_Size_Menu=.Design, .Slide_Size_Wide=.Format, .Slide_Size_Standard=.Format,
 	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert,
-	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
+	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Review_Agent_Edits = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
 	.Save           = .File,
@@ -180,7 +180,7 @@ COMMAND_ROLES :: [Command]string {
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Slide_Size_Menu=ROLE_SLIDE_SIZE_MENU, .Slide_Size_Wide="design.slide_size_16_9", .Slide_Size_Standard="design.slide_size_4_3",
 	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT,
-	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
+	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Review_Agent_Edits = ROLE_REVIEW_AGENTS_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
 	.Open           = ROLE_OPEN,
@@ -355,7 +355,8 @@ FORMAT_CHECKS_START :: VALIGN_CHECKS_START + 3 // Highlight, Numbering
 APPEARANCE_CHECKS_START :: FORMAT_CHECKS_START + 2
 TOOLBAR_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
 SLIDE_SIZE_CHECKS_START :: TOOLBAR_CHECKS_START + len(TOOLBAR_LAYOUT_COMMANDS)
-TEXT_CHECKS_START :: SLIDE_SIZE_CHECKS_START + 2 // Design > Slide Size
+REVIEW_AGENTS_CHECK :: SLIDE_SIZE_CHECKS_START + 2 // Design > Slide Size; then Edit > Review Agent Edits
+TEXT_CHECKS_START :: REVIEW_AGENTS_CHECK + 1
 ROW_CHECK_BASE :: TEXT_CHECKS_START + TEXT_MENU_CHECKS_CAP
 ROW_HIDE_CHECK_BASE :: ROW_CHECK_BASE + 2*OUTLINE_PAGE_SIZE*MAX_LAYOUT_CHOICES
 
@@ -440,6 +441,8 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.find.storage.view_ids[FIND_ID_MENU_FIND]
 	case .Replace:
 		return &w.find.storage.view_ids[FIND_ID_MENU_REPLACE]
+	case .Review_Agent_Edits:
+		return &w.review.agents_command
 	case .Toggle_Toolbar:
 		return &w.toggle_toolbar_id
 	case .Toggle_Notes:
@@ -593,6 +596,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Find, .Replace:
 		return !w.sorter.active && w.file.prompt == .None && w.choosing == .None && deck.slide_count(w.doc) > 0
+	case .Review_Agent_Edits: return review_agents_available(w)
 	case .Toggle_Notes, .Toggle_Selection_Pane: return !w.sorter.active
 	case .Layers: return w.layers.open || layers_available(w)
 	case .Zoom_In: return !w.sorter.active && zoom_can_in(w)
@@ -778,6 +782,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Select: return "Select"
 	case .Find: return "Find…"
 	case .Replace: return "Replace…"
+	case .Review_Agent_Edits: return REVIEW_AGENTS_LABEL
 	case .Front: return "Bring to Front"
 	case .Fill_Slide: return "Fill Slide"
 	case .Back: return "Send to Back"
@@ -957,6 +962,8 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return find_open(w, false, origin)
 	case .Replace:
 		return find_open(w, true, origin)
+	case .Review_Agent_Edits:
+		return review_agents_toggle(w, origin)
 	case .Layout:
 		return false // The host opens the submenu.
 	case .Reset:
@@ -1332,7 +1339,8 @@ menus_sync :: proc(w: ^Window) {
 	format_menu_sync(w, w.menus.checks[FORMAT_CHECKS_START:APPEARANCE_CHECKS_START])
 	desktop_menu_sync(w, w.menus.checks[APPEARANCE_CHECKS_START:TOOLBAR_CHECKS_START])
 	toolbar_layout_menu_sync(w, w.menus.checks[TOOLBAR_CHECKS_START:SLIDE_SIZE_CHECKS_START])
-	slide_size_menu_sync(w, w.menus.checks[SLIDE_SIZE_CHECKS_START:TEXT_CHECKS_START])
+	slide_size_menu_sync(w, w.menus.checks[SLIDE_SIZE_CHECKS_START:REVIEW_AGENTS_CHECK])
+	w.menus.checks[REVIEW_AGENTS_CHECK] = {id = w.review.agents_command, checked = w.review.store.agents == .Propose}
 	for &chk in w.menus.checks[ROW_CHECK_BASE:] { chk = {} }
 	file := &w.menus.bar[int(Menu.File)]
 	n := copy(w.menus.file_items[:], w.menus.bar_items[:FILE_COMMAND_COUNT])

@@ -517,6 +517,7 @@ anything to undo.
 | Edit | Format Painter | `edit.format_painter` | a text field or non-picture slide object is selected, or Format Painter is active |
 | Edit | Find… | `edit.find` | in Normal View |
 | Edit | Replace… | `edit.replace` | in Normal View |
+| Edit | Review Agent Edits (check mark) | `edit.review_agents` | not presenting and no prompt open; a person only |
 | Edit | Redo | `deck.redo` | the desktop author has an undone change |
 | View | Hide Toolbar / Show Toolbar | `view.toggle_toolbar` | always |
 | View | Toolbar Layout ▸ Compact / Ribbon | `view.toolbar_compact` / `view.toolbar_ribbon` | always (the person's, not a driver's) |
@@ -1112,6 +1113,16 @@ rejects. Each button's accessible name says the change ("Accept change:
 Title → Inter Bold"). A driver's `invoke` of Accept or Reject acts as the
 agent and is refused; keys and clicks are the person's.
 
+**Edit > Review Agent Edits** (`edit.review_agents`, a check mark) is the
+session's `Review.agents`. Unchecked, the default, agents edit the deck
+directly. Checked, an agent's direct edit (any advertised edit but
+`propose_plan`) does not change the deck: it becomes a chip, as
+a plan's change does, for the person to accept or reject. Only a person can
+change it: a driver's `invoke` of the item is an agent's and is refused. It
+lasts for the window's session, across opening another document, starts
+unchecked at each launch, and is not saved in the file. It sits in Edit
+because it decides how edits reach the deck; there is no Review menu.
+
 ### Layers
 
 **View > Layers** (`view.layers`, also on the ribbon's View tab, and **F4**)
@@ -1344,6 +1355,13 @@ choice is remembered in `$XDG_CONFIG_HOME/visideck/appearance.txt` (normally
   styled chrome button's face and text under a transparent Dagda button,
   which keeps its role, name, hit area, focus ring and a dropdown's chevron.
   A colour picker's text sits above its value bar.
+- **Text fields are control text.** Text typed into a chrome field, and its
+  placeholder, is drawn at the chrome's control text size, the size of the
+  labels and buttons around it (`chrome_fields.odin`, #99): the Comments
+  dialog's field, the Selection Pane's search and rename boxes, the find
+  bar, the symbol search, and the Header & Footer and Size and Position
+  fields. It follows the desktop's type size and the system text scale as
+  the rest of the chrome does; slide text keeps its own sizes.
 - **Unavailable commands** are drawn in the theme's text faded halfway to the
   pane, then lifted back to 4.5:1 if it needs it (`text_disabled`), so they
   read as off rather than in the theme's `muted` colour, which some themes make

@@ -286,7 +286,7 @@ size_dialog_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int
 		id := size_id(w, SIZE_ID_FIELDS + k)
 		dialog_element(out, &n, id, roles[k], .Label, string(d.bufs[k][:d.lens[k]]), {x + label_w, row, width - label_w, fh})
 		chrome_add_a11y(w, {id = id, role = .Text_Field, name = names[k]})
-		chrome_add_label_style(w, id, {box = .Box, color = t.text, font_size = w.chrome.control_px, align = .Left, valign = .Middle})
+		chrome_field_label(w, id)
 		ph := chrome_muted_text(w)
 		from_end := slots[k]
 		w.placeholders[len(w.placeholders) - from_end] = {id = id, text = hints[k], color = {ph.r, ph.g, ph.b, ph.a}}
