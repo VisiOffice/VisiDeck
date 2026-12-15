@@ -160,7 +160,8 @@ until it has checked and written its recovery copy.
   close with `request_close`.
 - **File > Export > Current Slide as PNG…** (also in the command palette as
   `deck.export_png`) opens a size dialog offering 1920×1080 by default, as well
-  as 1280×720 and 3840×2160 (keeping the deck’s 16:9 aspect ratio), and then
+  as 1280×720 and 3840×2160 (the same widths at the deck’s own shape, such as
+  1920×1440 for a 4:3 deck), and then
   asks for a destination file through the same save dialog flow as PDF and
   PowerPoint export. The slide is rendered offscreen via `sdlhost.render_png`
   through Present’s slide-drawing path (theme, fonts, formatted text, bullets,
@@ -687,7 +688,8 @@ What VisiDeck cannot draw becomes the closest thing it can: a gradient its
 first colour, a pattern its foreground colour, a picture-filled shape a
 rectangular picture, a group on a master or layout its objects (a group
 on a slide stays a group), a rotated object upright, a
-numbered list bullets, and a slide of another size stretched to 16:9.
+numbered list bullets, and a slide size outside 1 to 56 inches stretched to
+16:9. Any other size, 4:3 included, is kept (see Slide size).
 Shadows and other effects, 3-D, dashes and arrowheads are left off, and
 tables, charts, custom shapes and pictures that are not PNG or JPEG are
 left out. A small panel at the top of the slide (`import.notice`) says
@@ -718,8 +720,8 @@ A deck on the built-in master, in any theme, still exports the single
 generic master and layout it always has, at the same size and speed.
 
 Some things are not written: a picture placeholder's picture, gradients,
-effects and other PowerPoint features VisiDeck has no model for, and the
-slide size, which is always 16:9. Text boxes and shapes on masters and
+effects and other PowerPoint features VisiDeck has no model for. The
+slide size is the deck's (`type="screen4x3"` for 4:3). Text boxes and shapes on masters and
 layouts are written with their look in full rather than inherited, and a
 master named exactly "VisiDeck Theme" with one layout and no art opens
 again on the built-in master.
@@ -1119,6 +1121,53 @@ agent and is refused; keys and clicks are the person's.
 - **Replace and Replace All.** **Replace** (or **Enter** in the Replace field) replaces the current match and advances to the next. **Replace All** replaces every match across the whole deck in one undo step (`Ctrl+Z`) and reports how many were replaced. Replaced text inherits the character style of the first replaced character while preserving surrounding formatting and paragraph alignments.
 - **Closing and focus restoration.** **Escape** or **×** closes the bar, clears highlights, and returns to the slide, field, selection, and scroll position left before opening Find.
 - **Drivers.** `edit.find`, `edit.replace`, `edit.find_next`, and `edit.find_previous` are available through the command palette, shortcut sheet, and driver `perform`. Drivers can also run deck-wide replacements directly via the advertised `replace_all` edit on a slide ID (`{"find":"…","replace":"…","match_case":false,"whole_word":false}`), recorded with agent origin as one undo step.
+
+### Slide size
+
+**Design > Slide Size** offers **Widescreen (16:9)** and **Standard (4:3)**
+(`design.slide_size`, `design.slide_size_16_9`, `design.slide_size_4_3`;
+also on the ribbon's Design tab). The checked one is the deck's size. A
+deck of another size, such as one opened from a 16:10 file, checks
+neither. Choosing one changes the deck's size and adapts what is on it,
+as one undo step on the deck's ordinary history; Undo puts every object,
+master and guide back exactly. Agents use `set_slide_size` (see the
+README).
+
+The editor, the rail, the Slide Sorter, Slide Master view, Presenter View,
+the audience window, PDF pages, PNG images and exported files all take the
+deck's shape. A 4:3 slide is as tall as a 16:9 one (7.5 in) and narrower,
+so type keeps its size against the slide's height: 24 pt text is the same
+fraction of the slide's height on either.
+
+How things adapt when the size changes (`deck/slide_size.odin`). The rule
+is close to "Ensure Fit" in other presentation apps: everything stays on
+the slide and nothing grows past it, and text stays readable.
+
+- **Text containers** (title, body and other placeholders with a place of
+  their own, text boxes, and every placeholder on masters and layouts)
+  scale each edge to the new width and height. Font sizes stay the same,
+  so text keeps its size and rewraps in the narrower box; going back to
+  16:9 gives the same rectangles again.
+- **Shapes, pictures and lines** keep their proportions. Each is scaled by
+  the smaller of the two scales about its centre, and its centre moves
+  with the slide. A circle stays a circle and a photo is not squashed.
+  Crops are kept as they are (they are fractions of the image).
+- **Groups and stacks** move and scale as one piece the way shapes do, so
+  their arrangement is unchanged; a stack's frame, gap and padding scale
+  with it.
+- **Placeholders a slide inherits** follow their layout, which adapted.
+- **Guides** stay at the same fraction of the slide; the grid keeps its
+  spacing. Backgrounds fill the new slide.
+- **Locked objects** adapt too: the lock stops edits on the slide, not the
+  slide's own size.
+
+Why one rule rather than a choice of "Maximize" and "Ensure Fit": going
+from 16:9 to 4:3 the slide gets narrower and keeps its height, so
+Maximize would push content off the sides. Ensure Fit is what people
+want there, and with text containers scaled per axis nothing is
+shrunk that does not have to be. Going back from 4:3 to 16:9 text
+containers return to where they were; shapes and pictures, which were
+made smaller to fit, stay smaller (Undo restores them).
 
 ### Grid and guides
 

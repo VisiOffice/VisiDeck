@@ -128,9 +128,10 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 	}
 
 	if pic, rect, ok := deck.resolved_background_picture(d, s); ok && t.views != nil {
-		bounds := deck.slide_bounds(deck.visible_picture_rect(rect), sheet)
+		sw, sh_h := deck.slide_dimensions(d)
+		bounds := deck.slide_bounds(deck.visible_picture_rect(rect, sw, sh_h), sheet, deck.slide_size_of(d))
 		if t.clip { bounds = thumbnail_clip(bounds, sheet) }
-		source, bad := place(t, pic, rect, deck.visible_picture_rect(rect), bounds, pic_scale)
+		source, bad := place(t, pic, rect, deck.visible_picture_rect(rect, sw, sh_h), bounds, pic_scale)
 		corrupt ||= bad
 		// A picture still decoding for a thumbnail leaves the colour showing.
 		if len(source.bytes) > 0 {
@@ -146,7 +147,7 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 	text_at := 0
 	if t.labels_used != nil { t.labels_used^ = 0 }
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
-	scale := sheet.width / deck.SLIDE_WIDTH_EMU
+	scale := sheet_emu_scale(d, sheet)
 	for objects in ([2][]deck.Art_Object{art.master_art, art.layout_art}) {
 		for &obj in objects {
 			if slot >= BACKDROP_SLOTS || n >= len(out) { return }
@@ -155,15 +156,15 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 				box := &obj.box
 				if len(box.field.text) == 0 { continue }
 				rc := deck.resolve_character(d, s, 0, deck.character_at(box.field.format, 0), default_size = box.default_size)
-				px := max(f32(4), f32(rc.size) / 100 * sheet.width / 960)
-				bounds := deck.slide_bounds(box.field.rect, sheet)
+				px := max(f32(4), f32(rc.size) / 100 * sheet_point_scale(d, sheet))
+				bounds := deck.slide_bounds(box.field.rect, sheet, deck.slide_size_of(d))
 				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
 				n += backdrop_text(t, &text_at, string(box.field.text), bounds, {box = .None, color = rc.color, font_size = px, align = .Left, valign = .Top}, out[n:])
 				continue
 			}
 			sh := &obj.shape
 			id := t.base + dagda.Object_Id(slot)
-			bounds := deck.slide_bounds(sh.rect, sheet)
+			bounds := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(d))
 			g := sdlhost.Graphic{
 				id            = id,
 				fill          = deck.resolve_color(d, s, sh.fill),
@@ -175,8 +176,9 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			}
 			kind := kinds[sh.kind]
 			if sh.kind == .Picture {
-				full, visible := deck.picture_draw_rects(sh^)
-				bounds = deck.slide_bounds(visible, sheet)
+				size := deck.slide_size_of(d)
+				full, visible := deck.picture_draw_rects(sh^, size.x, size.y)
+				bounds = deck.slide_bounds(visible, sheet, size)
 				if t.views == nil { continue }
 				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
 				source, bad := place(t, deck.picture_by_hash(d, sh.image), full, visible, bounds, pic_scale)
@@ -193,8 +195,8 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			n += 1
 			slot += 1
 			if deck.shape_takes_text(sh.kind) && sh.has_text && len(sh.text.text) > 0 && n < len(out) {
-				px := max(f32(4), f32(deck.shape_text_points(sh)) * sheet.width / 960)
-				area := deck.slide_bounds(deck.shape_text_rect(d, s, sh, sh.rect), sheet)
+				px := max(f32(4), f32(deck.shape_text_points(sh)) * sheet_point_scale(d, sheet))
+				area := deck.slide_bounds(deck.shape_text_rect(d, s, sh, sh.rect), sheet, deck.slide_size_of(d))
 				if t.clip { area = thumbnail_clip(area, sheet) }
 				valign: dagda.Label_V_Align = deck.shape_text_body(d, s, sh).valign == .Top ? .Top : .Middle
 				n += backdrop_text(t, &text_at, string(sh.text.text), area, {box = .None, color = deck.shape_text_color(d, s, sh), font_size = px, align = .Center, valign = valign, inset = 0}, out[n:])

@@ -327,7 +327,8 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 
 	// The preview: a small slide with the three places, filled when on.
 	pw := f32(128)
-	preview := dagda.Rect{x + width - pw, preview_y, pw, pw * 9 / 16}
+	across, down := slide_ratio(w.doc)
+	preview := dagda.Rect{x + width - pw, preview_y, pw, pw * down / across}
 	pid := hf_id(w, HF_ID_PREVIEW)
 	dialog_element(out, &n, pid, ROLE_HF_PREVIEW, .Rectangle, "", preview)
 	chrome_add_graphic(w, {id = pid, fill = t.surface, stroke = t.border_strong, stroke_width = 1, corner_radius = 2})
@@ -339,7 +340,7 @@ header_footer_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: i
 	preview_roles := HF_PREVIEW_ROLES
 	for i in 0 ..< 3 {
 		id := hf_id(w, HF_ID_PREVIEW_DATE + i)
-		dialog_element(out, &n, id, preview_roles[i], .Rectangle, "", deck.slide_bounds(rects[i], preview))
+		dialog_element(out, &n, id, preview_roles[i], .Rectangle, "", deck.slide_bounds(rects[i], preview, deck.slide_size_of(w.doc)))
 		chrome_add_graphic(w, on[i] ? {id = id, fill = t.accent, corner_radius = 1} : {id = id, fill = {}, stroke = t.border, stroke_width = 1, corner_radius = 1})
 	}
 

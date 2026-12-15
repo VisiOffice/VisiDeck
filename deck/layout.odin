@@ -127,9 +127,11 @@ edit_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, act
 
 // The editor is the reference layout. Keep the calculation in f64 until
 // converting to canvas units so the origin and scale each round only once.
-slide_bounds :: proc(rect: Box_Rect, sheet: dagda.Rect) -> dagda.Rect {
-	sx := f64(sheet.width) / SLIDE_WIDTH_EMU
-	sy := f64(sheet.height) / SLIDE_HEIGHT_EMU
+// size is the slide's width and height in EMU (slide_size_of), which the
+// sheet shows whole.
+slide_bounds :: proc(rect: Box_Rect, sheet: dagda.Rect, size: [2]i32) -> dagda.Rect {
+	sx := f64(sheet.width) / f64(size.x)
+	sy := f64(sheet.height) / f64(size.y)
 	return {
 		x = f32(f64(sheet.x) + f64(rect.x) * sx),
 		y = f32(f64(sheet.y) + f64(rect.y) * sy),
@@ -141,10 +143,10 @@ slide_bounds :: proc(rect: Box_Rect, sheet: dagda.Rect) -> dagda.Rect {
 // Map the document box into a view. Each view retains its original text
 // insets and line lengths at the default layout. Displacements scale with
 // the sheet, and sizes scale in proportion to the stored box.
-project_box :: proc(rect, initial: Box_Rect, sheet, initial_bounds: dagda.Rect) -> dagda.Rect {
+project_box :: proc(rect, initial: Box_Rect, sheet, initial_bounds: dagda.Rect, size: [2]i32) -> dagda.Rect {
 	return {
-		x = initial_bounds.x + f32(i64(rect.x) - i64(initial.x)) * sheet.width / SLIDE_WIDTH_EMU,
-		y = initial_bounds.y + f32(i64(rect.y) - i64(initial.y)) * sheet.height / SLIDE_HEIGHT_EMU,
+		x = initial_bounds.x + f32(i64(rect.x) - i64(initial.x)) * sheet.width / f32(size.x),
+		y = initial_bounds.y + f32(i64(rect.y) - i64(initial.y)) * sheet.height / f32(size.y),
 		width = initial_bounds.width * (f32(rect.width) / f32(initial.width)),
 		height = initial_bounds.height * (f32(rect.height) / f32(initial.height)),
 	}

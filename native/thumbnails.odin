@@ -98,15 +98,16 @@ thumbnail_bounds :: proc(w: ^Window, slot, page_count, total_count: int) -> dagd
 	page_h := total_count > OUTLINE_PAGE_SIZE ? (w.chrome.button_h + 12) : 0
 	avail_h := max(f32(36), rail.height - 2 * pad - page_h)
 	full_w := max(f32(48), rail.width - 2 * pad - num_w - 8)
-	full_h := full_w * 9.0 / 16.0
+	across, down := slide_ratio(w.doc)
+	full_h := full_w * down / across
 	gap := THUMB_GAP
 	card_w, card_h := full_w, full_h
 	n := max(1, page_count)
 	if f32(n) * card_h + f32(n - 1) * gap > avail_h {
 		gap = n > 8 ? 6 : 8
 		max_h := max(f32(20), (avail_h - f32(n - 1) * gap) / f32(n))
-		card_w = min(full_w, max_h * 16.0 / 9.0)
-		card_h = card_w * 9.0 / 16.0
+		card_w = min(full_w, max_h * across / down)
+		card_h = card_w * down / across
 	}
 	x := rail.x + pad + num_w + 8
 	y := rail.y + pad + f32(slot) * (card_h + gap)
@@ -192,10 +193,10 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 	looks := [2]deck.Placeholder_Look{deck.slide_title_look(w.doc, s), deck.slide_body_look(w.doc, s)}
 	for field, i in ([2]^deck.Field{deck.title_field(s), deck.body_field(s)}) {
 		id := field.info.id ~ mask
-		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet.width / 960, length = len(field.text), look = &looks[i])
+		set_styled(w, 3 + 2 * slot + i, id, field.format, sheet_point_scale(w.doc, sheet), length = len(field.text), look = &looks[i])
 		rect := field.rect
 		rect = preview_rect(w, field.info.id, rect)
-		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet), sheet)
+		bounds := thumbnail_clip(deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc)), sheet)
 		role := i == 0 ? "thumbnail.title" : "thumbnail.body"
 		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(field.text), bounds = bounds}
 		w.label_styles[THUMB_STYLES_START + 2 * slot + i] = {

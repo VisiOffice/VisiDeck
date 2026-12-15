@@ -17,9 +17,10 @@ Shape_View :: struct {
 	picture_actor: deck.Actor,
 }
 
-default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light) -> deck.Shape {
+// size is the slide's; the shape lands in the middle across it.
+default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light, size := [2]i32{deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}) -> deck.Shape {
 	colors := deck.palette(theme)
-	return {kind = kind, rect = {4_572_000, 2_286_000, 3_048_000, 1_714_500},
+	return {kind = kind, rect = {(size.x - 3_048_000) / 2, 2_286_000, 3_048_000, 1_714_500},
 	        fill = deck.color_from_rgba(colors.accent), outline = deck.color_from_rgba(kind == .Line ? colors.line : colors.outline), outline_width = 28_575,
 	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = kind == .Line ? 12 : 0}
 }
@@ -59,9 +60,9 @@ shape_save_picture_chosen :: proc(w: ^Window, path: string) {
 
 shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	#partial switch command {
-	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle, w.doc.theme), actor)
-	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse, w.doc.theme), actor)
-	case .Line: return shape_insert(w, w.selected, default_shape(.Line, w.doc.theme), actor)
+	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle, w.doc.theme, deck.slide_size_of(w.doc)), actor)
+	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse, w.doc.theme, deck.slide_size_of(w.doc)), actor)
+	case .Line: return shape_insert(w, w.selected, default_shape(.Line, w.doc.theme, deck.slide_size_of(w.doc)), actor)
 	case .Picture:
 		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
 		return window_choose_file(w, .Picture)
@@ -96,14 +97,14 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 	}
 	roles := deck.SHAPE_ROLES
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
-	scale := sheet.width / deck.SLIDE_WIDTH_EMU
+	scale := sheet_emu_scale(w.doc, sheet)
 	for sh, i in s.shapes {
 		rect := sh.rect
 		if editor || thumbnail {
 			rect = preview_rect(w, sh.id, rect)
 		}
 		id, role := sh.id, roles[sh.kind]
-		bounds := deck.slide_bounds(rect, sheet)
+		bounds := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
 		at := i
 		if thumbnail {
 			id = id ~ w.thumbs.mask
@@ -130,7 +131,7 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
 			full, visible := picture_shown_rects(w, sh, rect, editor && !thumbnail)
-			bounds = deck.slide_bounds(visible, sheet)
+			bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(w.doc))
 			out[i].bounds = bounds
 			source: sdlhost.Image_Source
 			was_pending := pic.validation == .Pending

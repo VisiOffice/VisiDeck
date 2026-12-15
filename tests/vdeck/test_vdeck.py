@@ -106,7 +106,8 @@ def test_info_json():
     check("info has exactly the agreed keys",
           list(doc) == ["format", "slide_count", "slide_size", "slides", "notes", "partial"], list(doc))
     check("info format", doc["format"] == "pptx")
-    check("info slide size in EMU", doc["slide_size"] == {"width_emu": 12192000, "height_emu": 6858000}, doc["slide_size"])
+    check("info slide size in EMU (a 4:3 file keeps its size)", doc["slide_size"] == {"width_emu": 9144000, "height_emu": 6858000}, doc["slide_size"])
+    check("info of a 16:9 file", info(DAYLIGHT)["slide_size"] == {"width_emu": 12192000, "height_emu": 6858000})
     check("info slides counted from 1", [s["index"] for s in doc["slides"]] == list(range(1, doc["slide_count"] + 1)))
     check("info slide keys", all(list(s) == ["index", "title", "hidden"] for s in doc["slides"]))
     check("info lists import notes", len(doc["notes"]) > 3 and all(isinstance(n, str) and n for n in doc["notes"]), doc["notes"])
@@ -179,6 +180,36 @@ def test_stdin_and_notes():
     got = res.stderr.decode().splitlines()
     check("convert with omissions exits 0", ok(res))
     check("convert lists the same notes on stderr as 'note: ' lines", got == [f"note: {n}" for n in notes], got)
+
+
+def with_slide_size(src, dst, cx, cy):
+    """Copy a .pptx, giving it another slide size."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "ppt/presentation.xml":
+                data = re.sub(rb'<p:sldSz\b[^>]*/>', f'<p:sldSz cx="{cx}" cy="{cy}"/>'.encode(), data, count=1)
+            zout.writestr(item, data)
+
+
+def test_slide_size():
+    """A deck's slide size reaches every output (#23)."""
+    res = run("convert", LIMITS, "--to", "pptx")
+    with zipfile.ZipFile(io.BytesIO(res.stdout)) as z:
+        pres = z.read("ppt/presentation.xml")
+    check("4:3 pptx -> pptx keeps sldSz", ok(res) and b'<p:sldSz cx="9144000" cy="6858000" type="screen4x3"/>' in pres, pres[:400])
+    res = run("convert", LIMITS, "--to", "pdf")
+    check("4:3 pdf page is 720 x 540", ok(res) and b"/MediaBox [0 0 720.00 540.00]" in res.stdout)
+    res = run("convert", LIMITS, "--to", "png", "--width", 640)
+    check("4:3 png is 640 x 480", ok(res) and png_size(res.stdout) == (640, 480))
+    with_slide_size(DAYLIGHT, SCRATCH / "wide.pptx", 9144000, 5715000)
+    doc = info(SCRATCH / "wide.pptx")
+    check("16:10 pptx keeps its size", doc["slide_size"] == {"width_emu": 9144000, "height_emu": 5715000}, doc["slide_size"])
+    check("16:10 pptx has no size note", not any("stretched to 16:9" in n for n in doc["notes"]), doc["notes"])
+    with_slide_size(DAYLIGHT, SCRATCH / "tiny.pptx", 457200, 457200)
+    doc = info(SCRATCH / "tiny.pptx")
+    check("out-of-range size is stretched to 16:9", doc["slide_size"] == {"width_emu": 12192000, "height_emu": 6858000}, doc["slide_size"])
+    check("out-of-range size has a note", any("stretched to 16:9" in n for n in doc["notes"]), doc["notes"])
 
 
 def test_failures():
@@ -347,7 +378,7 @@ def main():
     VDECK = str(Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory() as scratch:
         SCRATCH = Path(scratch)
-        for test in (test_help_and_version, test_info_json, test_round_trips, test_png,
+        for test in (test_help_and_version, test_info_json, test_slide_size, test_round_trips, test_png,
                      test_stdin_and_notes, test_failures, test_import_limits, test_no_font, test_broken_pptx):
             test()
     if failures:

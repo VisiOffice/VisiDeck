@@ -37,6 +37,7 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 	if is_background_edit(edit) { return background_edit(d, target, edit, arg, actor, apply) }
 	if is_header_footer_edit(edit) { return header_footer_edit(d, target, edit, arg, actor, apply) }
 	if is_crop_edit(edit) { return crop_edit(d, target, edit, arg, actor, apply) }
+	if edit == EDIT_SET_SLIDE_SIZE { return slide_size_edit(d, target, arg, actor, apply) }
 	switch edit {
 	case "set_default_font":
 		s:=deck.slide_by_id(d,deck.Slide_Id(target.id))

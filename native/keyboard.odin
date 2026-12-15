@@ -725,6 +725,9 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Sand:                  return 'a'
 	case .Default_Font:          return 'f'
 	case .Format_Background:     return 'b'
+	case .Slide_Size_Menu:       return 'z'
+	case .Slide_Size_Wide:       return 'w'
+	case .Slide_Size_Standard:   return 's'
 	// Format
 	case .Bold:                  return 'b'
 	case .Italic:                return 'i'

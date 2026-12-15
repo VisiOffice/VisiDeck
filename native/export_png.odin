@@ -81,6 +81,16 @@ png_export_id :: proc(w: ^Window, slot: int) -> dagda.Object_Id {
 	return w.png_export.view_ids[slot]
 }
 
+// png_aspect is the slide's shape as png_size_for_width takes it (#23).
+png_aspect :: proc(d: ^deck.Deck) -> (w, h: int) {
+	sw, sh := deck.slide_dimensions(d)
+	return int(sw), int(sh)
+}
+
+// The preset labels of a deck that is not 16:9, valid until the next frame.
+@(private = "file")
+png_label_bufs: [PNG_Size_Preset][32]u8
+
 // Compute the aspect-preserving pixel size for a requested width.
 png_size_for_width :: proc(
 	width: int,
@@ -249,7 +259,7 @@ png_pick_bg_id :: proc(s: ^deck.Slide) -> dagda.Object_Id {
 png_render_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	ctx := (^PNG_Render_Context)(user_data)
 	n, _ := present_slide_elements(&ctx.target)
-	return {size = PRESENT_CANVAS_SIZE, elements = ctx.elements[:n]}
+	return {size = present_canvas_size(ctx.target.doc), elements = ctx.elements[:n]}
 }
 
 // Render slide_id offscreen at size (aspect-preserving) through
@@ -270,7 +280,8 @@ export_slide_png_bytes :: proc(
 	if s == nil {
 		return nil, .Empty_Deck
 	}
-	resolved, size_ok := png_fit_size(size)
+	aw, ah := png_aspect(doc)
+	resolved, size_ok := png_fit_size(size, aw, ah)
 	if !size_ok {
 		return nil, .Write_Failed
 	}
@@ -320,7 +331,7 @@ export_slide_png_bytes :: proc(
 		body_id         = deck.body_field(s).info.id,
 		box_mask        = 0,
 		align_storage   = ctx.aligns[:],
-		picture_scale   = f32(resolved.width) / PRESENT_CANVAS_SIZE.width,
+		picture_scale   = f32(resolved.width) / present_canvas_size(doc).width,
 		box_style_start = 2,
 		elements        = ctx.elements[:],
 		graphics        = ctx.graphics[:],
@@ -460,7 +471,13 @@ png_export_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int)
 	dialog_label(w, out[n - 1], w.chrome.control_px * 1.25)
 
 	hint_id := png_export_id(w, PNG_EXPORT_ID_HINT)
-	dialog_element(out, &n, hint_id, ROLE_EXPORT_PNG_HINT, .Label, "Image size (16:9):", {x, y + 36, width, 24})
+	hint := "Image size:"
+	switch deck.slide_size_preset(w.doc) {
+	case .Wide: hint = "Image size (16:9):"
+	case .Standard: hint = "Image size (4:3):"
+	case .Custom:
+	}
+	dialog_element(out, &n, hint_id, ROLE_EXPORT_PNG_HINT, .Label, hint, {x, y + 36, width, 24})
 	dialog_label(w, out[n - 1], w.chrome.small_px, muted = true)
 
 	// Three aspect-ratio-preserving size options (1920x1080 selected by default).
@@ -472,6 +489,11 @@ png_export_elements :: proc(w: ^Window, out: []dagda.Canvas_Element) -> (n: int)
 		.HD_720   = "1280×720",
 		.HD_1080  = "1920×1080",
 		.UHD_2160 = "3840×2160",
+	}
+	if deck.slide_size_preset(w.doc) != .Wide {
+		// The same widths at the deck's shape (#23).
+		aw, ah := png_aspect(w.doc)
+		for p in PNG_Size_Preset { labels[p] = png_preset_label(p, png_label_bufs[p][:], aw, ah) }
 	}
 	roles := PNG_PRESET_ROLES
 	for preset in PNG_Size_Preset {

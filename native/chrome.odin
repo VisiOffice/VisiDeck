@@ -463,9 +463,12 @@ chrome_disabled_label_style :: proc(w: ^Window, font_px: f32 = 0, align := dagda
 	}
 }
 
-// Compute the largest 16:9 slide rectangle centred inside stage with at least
-// STAGE_MARGIN (24 px) on every side.
-chrome_fit_slide :: proc(stage: dagda.Rect) -> dagda.Rect {
+// Compute the largest slide rectangle of the deck's shape (16:9 unless the
+// deck says otherwise) centred inside stage with at least STAGE_MARGIN
+// (24 px) on every side.
+chrome_fit_slide :: proc(stage: dagda.Rect, d: ^deck.Deck = nil) -> dagda.Rect {
+	across, down := f32(16), f32(9)
+	if d != nil { across, down = slide_ratio(d) }
 	margin := STAGE_MARGIN
 	if stage.width < 2 * margin + 16 {
 		margin = max(4, (stage.width - 16) * 0.5)
@@ -476,10 +479,10 @@ chrome_fit_slide :: proc(stage: dagda.Rect) -> dagda.Rect {
 	avail_w := max(16, stage.width - 2 * margin)
 	avail_h := max(9, stage.height - 2 * margin)
 	w := avail_w
-	h := w * 9.0 / 16.0
+	h := w * down / across
 	if h > avail_h {
 		h = avail_h
-		w = h * 16.0 / 9.0
+		w = h * across / down
 	}
 	return {
 		x      = math.floor(stage.x + (stage.width - w) * 0.5),
@@ -590,7 +593,7 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	c.selection_pane_div_rect = c.selection_pane_shown ? region_els[8].bounds : dagda.Rect{}
 	c.selection_pane_rect = c.selection_pane_shown ? region_els[9].bounds : dagda.Rect{}
 	c.status_rect = region_els[7].bounds
-	c.slide_rect = chrome_fit_slide(c.stage_rect)
+	c.slide_rect = chrome_fit_slide(c.stage_rect, w.doc)
 }
 
 // Emit background surfaces and draggable split-pane dividers for the rail and notes pane.

@@ -257,6 +257,7 @@ COMMAND_MENUS = {
     **{f"edit.{cmd}": "Edit" for cmd in ("cut", "copy", "paste", "paste_plain", "find", "replace")},
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     "design.format_background": "Design",
+    "design.slide_size": "Design",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
                                                                     "header_footer", "date_time", "slide_number", "placeholder")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
@@ -313,6 +314,7 @@ COMMAND_SUBMENUS = {
     "deck.export_png": ("File", "file.export"),
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
+    **{f"design.slide_size_{size}": ("Design", "design.slide_size") for size in ("16_9", "4_3")},
     **{f"view.snap_{cmd}": ("View", "view.snap") for cmd in ("objects", "slide", "guides", "grid")},
     **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
     **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
@@ -7746,6 +7748,116 @@ def check_slide_backgrounds(binary: Path, client: Path, sock: Path, capture: Pat
         w.close()
 
 
+def check_slide_size(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Design > Slide Size (#23): Standard (4:3) makes the editor, the rail,
+    the Slide Sorter, Present and PNG export 4:3 in one undo step, survives
+    save and reopen, and looks right in light and dark; Undo goes back to
+    16:9; an agent changes it through set_slide_size."""
+    doc = tmp / "slide-size.vdeck"
+    shutil.copyfile(FOUR_SLIDES, doc)
+    choice = tmp / "slide-size-choice"
+    w = Window(binary, sock, capture, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+
+    def command(role):
+        click_command(w, agent, agent.one(role))
+
+    def ratio(el: dict) -> float:
+        b = el["bounds"]
+        return b["width"] / b["height"]
+
+    def shaped(want: float) -> None:
+        assert abs(ratio(agent.one(SLIDE_ROLE)) - want) < 0.01, agent.one(SLIDE_ROLE)
+        for thumb in agent.elements("thumbnail.background"):
+            assert abs(ratio(thumb) - want) < 0.03, thumb
+
+    def checked() -> list[str]:
+        return [r for r in ("design.slide_size_16_9", "design.slide_size_4_3") if agent.one(r).get("checked")]
+
+    try:
+        w.click(*middle(agent.elements(TITLE_ROLE)[0]))
+        w.settle()
+        shaped(16 / 9)
+        assert checked() == ["design.slide_size_16_9"], checked()
+        assert agent.one("design.slide_size")["text"] == "Slide Size"
+        _, depth = agent.status()
+        w.control("appearance scheme=light")
+        w.settle()
+        # The submenu, open, with Widescreen checked.
+        open_menu(w, agent, "Design")
+        px, py = middle(agent.one("design.slide_size"))
+        w.control(f"hover {px:.2f} {py:.2f}")
+        w.settle()
+        assert on_screen(agent.one("design.slide_size_4_3"))
+        w.screenshot("slide-size-menu-light")
+        w.click(*middle(agent.one("design.slide_size_4_3")))
+        w.settle()
+        assert checked() == ["design.slide_size_4_3"], checked()
+        assert agent.status()[1] == depth + 1, "the size change is one undo step"
+        shaped(4 / 3)
+        w.screenshot("slide-size-4x3-light")
+
+        w.key("f5")
+        w.settle()
+        sheet = agent.one("present.slide")
+        assert abs(ratio(sheet) - 4 / 3) < 0.01, sheet
+        w.screenshot("slide-size-4x3-present")
+        w.key("escape")
+        w.settle()
+
+        command("view.slide_sorter")
+        tiles = agent.elements("thumbnail.background")
+        assert tiles and all(abs(ratio(t) - 4 / 3) < 0.03 for t in tiles), tiles
+        w.screenshot("slide-size-4x3-sorter")
+        command("view.slide_sorter")
+        w.settle()
+
+        png = export_current_png(w, agent, choice, tmp / "slide-size.png")
+        assert (png.width, png.height) == (1920, 1440), (png.width, png.height)
+
+        w.control("appearance scheme=dark")
+        w.settle()
+        shaped(4 / 3)
+        w.screenshot("slide-size-4x3-dark")
+        w.control("appearance scheme=light")
+        w.settle()
+
+        # Undo goes back to 16:9 in one step; Redo to 4:3 again.
+        w.key("ctrl+z")
+        w.settle()
+        assert agent.status()[1] == depth
+        shaped(16 / 9)
+        assert checked() == ["design.slide_size_16_9"], checked()
+        w.key("ctrl+shift+z")
+        w.settle()
+        shaped(4 / 3)
+
+        # Saved and opened again, the deck is still 4:3.
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+    finally:
+        w.close()
+
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    try:
+        w.settle()
+        shaped(4 / 3)
+        assert checked() == ["design.slide_size_4_3"], checked()
+        # An agent puts it back to 16:9.
+        slide_id = agent.one(SLIDE_ROLE)["id"]
+        code, edits = agent.call("edits", str(slide_id))
+        assert code == 0 and {"name": "set_slide_size", "argument": "text"} in edits["edits"], edits
+        code, reply = agent.call("commit", str(slide_id), "set_slide_size", str(edits["revision"]), "text", "16:9")
+        assert code == 0, reply
+        w.settle()
+        shaped(16 / 9)
+        assert checked() == ["design.slide_size_16_9"], checked()
+    finally:
+        w.close()
+
+
 def check_background_graphics(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     """On a deck whose master draws a band and whose layout draws a disc,
     every surface shows them; a click on the art still reaches the slide's
@@ -14277,6 +14389,7 @@ def main() -> int:
         check_placeholder_layouts(binary, client, sock, capture_dir, tmp)
         check_hide_slides(binary, client, sock, capture_dir, tmp)
         check_slide_backgrounds(binary, client, sock, capture_dir, tmp)
+        check_slide_size(binary, client, sock, capture_dir, tmp)
         check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_header_footer(binary, client, sock, capture_dir, tmp)
         check_comments(binary, client, sock, capture_dir, tmp)

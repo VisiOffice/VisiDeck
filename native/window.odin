@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [MAX_LAYOUT_CHOICES]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 16 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 17 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,
@@ -593,7 +593,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -1104,7 +1104,8 @@ window_export_png_chosen :: proc(w: ^Window, path: string, chosen: bool) -> Expo
 	} else if len(path) > len(w.path_buf) {
 		err = .Path_Too_Long
 	} else {
-		size := png_preset_size(w.png_export.preset)
+		aw, ah := png_aspect(w.doc)
+		size := png_preset_size(w.png_export.preset, aw, ah)
 		err = export_error_from_pdf(w.export_png(w.doc, w.selected, path, size))
 	}
 	w.export_kind = .PNG
@@ -1408,11 +1409,13 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
 	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
-	slide_text_px := max(f32(12), 24.0 * slide_bounds.width / 824.89)
+	// Text sizes follow a 16:9 sheet as tall as this one (#23).
+	wide := sheet_wide_width(w.doc, slide_bounds)
+	slide_text_px := max(f32(12), 24.0 * wide / 824.89)
 	title_look, body_look := deck.slide_title_look(w.doc, s), deck.slide_body_look(w.doc, s)
-	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px * title_look.scale, len(deck.title_field(s).text), &title_look)
-	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px * body_look.scale, len(deck.body_field(s).text), &body_look)
-	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
+	set_styled(w, 0, headline, deck.title_field(s).format, wide / 960, slide_text_px * title_look.scale, len(deck.title_field(s).text), &title_look)
+	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, wide / 960, slide_text_px * body_look.scale, len(deck.body_field(s).text), &body_look)
+	set_styled(w, 2, s.notes.info.id, s.notes.format, wide / 960)
 	if !previewing { box_sync(w, title, body, headline) }
 	slide_start := n
 	n += chrome_slide_border_element(w, slide_bounds, w.elements[n:])
@@ -1467,7 +1470,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 	}
 	if bits, explicit := w.format.typing.?; explicit && w.format.selection.active {
-		style := canvas_character(bits, slide_bounds.width / 960, &w.doc.fonts)
+		style := canvas_character(bits, wide / 960, &w.doc.fonts)
 		if family, chosen := w.appearance.pending_family.?; chosen { style.font_family = content_family(family) }
 		// Preedit inherits surrounding runs. An explicit off must override that inheritance.
 		style.bold = bits.bits & deck.BOLD != 0

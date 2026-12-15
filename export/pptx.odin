@@ -576,8 +576,9 @@ write_slide_shapes :: proc(
 			fmt.sbprintf(b, `<p:cNvPicPr><a:picLocks noChangeAspect="1"%s/></p:cNvPicPr><p:nvPr/></p:nvPicPr>`, lock_attrs(sh.locked))
 			// The frame on the slide, showing the part of the whole image
 			// that its crop and the slide's edges leave.
-			visible := deck.visible_picture_rect(sh.rect)
-			full, _ := deck.picture_draw_rects(sh)
+			sw, sh_h := deck.slide_dimensions(p.d)
+			visible := deck.visible_picture_rect(sh.rect, sw, sh_h)
+			full, _ := deck.picture_draw_rects(sh, sw, sh_h)
 			fmt.sbprintf(b, `<p:blipFill><a:blip r:embed="rId%d"/>`, rid)
 			if visible != full {
 				c := picture_src_rect(full, visible)
@@ -710,7 +711,7 @@ PPTX_FIRST_MASTER_ID :: 2147483648
 // build_presentation_xml lists the masters (rId1 on, IDs master_ids),
 // the slides after them and then the notes master.
 @(private)
-build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int, master_ids: []int = {PPTX_FIRST_MASTER_ID}) {
+build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int, master_ids: []int = {PPTX_FIRST_MASTER_ID}, size := [2]i32{deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}) {
 	masters := len(master_ids)
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
@@ -726,7 +727,16 @@ build_presentation_xml :: proc(b: ^strings.Builder, slide_count: int, master_ids
 		fmt.sbprintf(b, `    <p:sldId id="%d" r:id="rId%d"/>` + "\n", 256 + i, masters + 1 + i)
 	}
 	strings.write_string(b, `  </p:sldIdLst>` + "\n")
-	fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d" type="screen16x9"/>` + "\n", PPTX_SLIDE_CX, PPTX_SLIDE_CY)
+	// The deck's slide size (#23): 16:9 and 4:3 by their names, any other
+	// size as it is.
+	switch size {
+	case {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}:
+		fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d" type="screen16x9"/>` + "\n", PPTX_SLIDE_CX, PPTX_SLIDE_CY)
+	case {deck.SLIDE_4_3_WIDTH_EMU, deck.SLIDE_4_3_HEIGHT_EMU}:
+		fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d" type="screen4x3"/>` + "\n", size.x, size.y)
+	case:
+		fmt.sbprintf(b, `  <p:sldSz cx="%d" cy="%d"/>` + "\n", size.x, size.y)
+	}
 	fmt.sbprintf(b, `  <p:notesSz cx="%d" cy="%d"/>` + "\n", PPTX_NOTES_CX, PPTX_NOTES_CY)
 	strings.write_string(b, `</p:presentation>` + "\n")
 }

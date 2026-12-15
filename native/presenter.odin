@@ -754,7 +754,7 @@ build_presenter_canvas :: proc(w: ^Window, t: ^Presenter_Canvas_Target) -> dagda
 	nav_h := f32(36)
 	nav_y := body_bottom - nav_h
 	cur_area := dagda.Rect{pad, body_top + 28, left_w, max(f32(100), nav_y - (body_top + 28) - 14)}
-	cur_sheet := fit_aspect_rect(cur_area)
+	cur_sheet := fit_slide_ratio(w.doc, cur_area)
 
 	presenter_add_gfx(t, {id = ids[PRES_ID_CURRENT_BORDER], fill = dagda.Color{}, stroke = PRES_BORDER, stroke_width = 1.5, corner_radius = 2})
 	el.elements[el.elem_used] = {
@@ -780,7 +780,7 @@ build_presenter_canvas :: proc(w: ^Window, t: ^Presenter_Canvas_Target) -> dagda
 		}
 		el.elem_used += 1
 		presenter_add_label_style(t, ids[PRES_ID_CURRENT_TITLE], {
-			box = .None, color = PRESENT_END_COLOR, font_size = max(f32(14), 22 * cur_sheet.width / PRESENT_SHEET.width), align = .Center, valign = .Middle,
+			box = .None, color = PRESENT_END_COLOR, font_size = max(f32(14), 22 * sheet_wide_width(w.doc, cur_sheet) / PRESENT_SHEET.width), align = .Center, valign = .Middle,
 		})
 	} else {
 		show_render_slide(
@@ -840,7 +840,7 @@ build_presenter_canvas :: proc(w: ^Window, t: ^Presenter_Canvas_Target) -> dagda
 	})
 
 	next_area := dagda.Rect{right_x, body_top + 28, right_w, max(f32(80), next_section_h - 32)}
-	next_sheet := fit_aspect_rect(next_area)
+	next_sheet := fit_slide_ratio(w.doc, next_area)
 	presenter_add_gfx(t, {id = ids[PRES_ID_NEXT_BORDER], fill = dagda.Color{}, stroke = PRES_BORDER, stroke_width = 1, corner_radius = 2})
 	el.elements[el.elem_used] = {
 		info   = {id = ids[PRES_ID_NEXT_BORDER]},

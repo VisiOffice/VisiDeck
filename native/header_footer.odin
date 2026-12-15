@@ -85,11 +85,11 @@ footer_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: Foo
 	if today.year == 0 { today = exporter.local_today() }
 	items: deck.Header_Footer_Items
 	deck.header_footer_items(d, s, today, &items)
-	scale := sheet.width / 960
+	scale := sheet_point_scale(d, sheet)
 	for item, i in items.items[:items.count] {
 		if n >= len(out) { break }
 		id := t.base + dagda.Object_Id(i)
-		bounds := deck.slide_bounds(item.rect, sheet)
+		bounds := deck.slide_bounds(item.rect, sheet, deck.slide_size_of(d))
 		if t.clip { bounds = thumbnail_clip(bounds, sheet) }
 		role := item.kind == .Date ? t.roles.date : item.kind == .Footer ? t.roles.footer : t.roles.number
 		// The footer's text is the deck's; the date's and number's are

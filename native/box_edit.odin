@@ -62,18 +62,19 @@ box_axis :: proc(position, size: i32, delta, limit: i64, low, high: bool) -> (i3
 	return i32(start), i32(length)
 }
 
-box_offset :: proc(rect: deck.Box_Rect, edge: sdlhost.Edge_Region, dx, dy: i64) -> deck.Box_Rect {
+// size is the slide's (deck.slide_size_of): the box keeps a part on it.
+box_offset :: proc(rect: deck.Box_Rect, edge: sdlhost.Edge_Region, dx, dy: i64, size: [2]i32) -> deck.Box_Rect {
 	r := rect
-	r.x, r.width = box_axis(r.x, r.width, dx, deck.SLIDE_WIDTH_EMU,
+	r.x, r.width = box_axis(r.x, r.width, dx, i64(size.x),
 		edge in Box_Edges{.Border, .NW, .W, .SW}, edge in Box_Edges{.Border, .NE, .E, .SE})
-	r.y, r.height = box_axis(r.y, r.height, dy, deck.SLIDE_HEIGHT_EMU,
+	r.y, r.height = box_axis(r.y, r.height, dy, i64(size.y),
 		edge in Box_Edges{.Border, .NW, .N, .NE}, edge in Box_Edges{.Border, .SW, .S, .SE})
 	return r
 }
 
 // Hold the opposite corner fixed. Side handles expand around the center
 // on the perpendicular axis, just as a uniformly scaled photo does.
-picture_drag_rect :: proc(original, requested: deck.Box_Rect, edge: sdlhost.Edge_Region) -> deck.Box_Rect {
+picture_drag_rect :: proc(original, requested: deck.Box_Rect, edge: sdlhost.Edge_Region, size: [2]i32) -> deck.Box_Rect {
 	if edge == .Border { return requested }
 	r := deck.picture_size(original, requested, i32(BOX_MIN_EMU))
 	dw := i64(original.width)-i64(r.width)
@@ -83,8 +84,8 @@ picture_drag_rect :: proc(original, requested: deck.Box_Rect, edge: sdlhost.Edge
 	if (edge in Box_Edges{.N, .S}) { x += dw/2 }
 	if (edge in Box_Edges{.N, .NE, .NW}) { y += dh }
 	if (edge in Box_Edges{.W, .E}) { y += dh/2 }
-	r.x = i32(clamp(x, 1-i64(r.width), deck.SLIDE_WIDTH_EMU-1))
-	r.y = i32(clamp(y, 1-i64(r.height), deck.SLIDE_HEIGHT_EMU-1))
+	r.x = i32(clamp(x, 1-i64(r.width), i64(size.x)-1))
+	r.y = i32(clamp(y, 1-i64(r.height), i64(size.y)-1))
 	return r
 }
 
@@ -149,9 +150,10 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
 	r := preview_rect(w, field.object.id, field.rect)
 	if _, sh, _ := deck.find_shape(w.doc, field.object.id); sh != nil && sh.kind == .Picture {
-		r = deck.visible_picture_rect(r)
+		sw, sh_h := deck.slide_dimensions(w.doc)
+		r = deck.visible_picture_rect(r, sw, sh_h)
 	}
-	return deck.slide_bounds(r, editor_slide_bounds(w))
+	return deck.slide_bounds(r, editor_slide_bounds(w), deck.slide_size_of(w.doc))
 }
 
 box_decorations :: proc(w: ^Window, r: dagda.Rect, out: []dagda.Canvas_Element, index := 0, locked := false) -> int {
@@ -340,11 +342,10 @@ box_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		}
 		d := &b.drag
 		sheet := editor_slide_bounds(w)
-		dx := i64(math.round((f64(ev.point.x) - f64(d.press.x)) * deck.SLIDE_WIDTH_EMU / f64(sheet.width)))
-		dy := i64(math.round((f64(ev.point.y) - f64(d.press.y)) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height)))
+		dx, dy := sheet_to_emu(w.doc, sheet, f64(ev.point.x) - f64(d.press.x), f64(ev.point.y) - f64(d.press.y))
 		d.preview = snap_box_drag(w, d, dx, dy, ev.modifiers)
 		if _, sh, _ := deck.find_shape(w.doc, d.target.id); sh != nil && sh.kind == .Picture {
-			d.preview = picture_drag_rect(d.original, d.preview, d.edge)
+			d.preview = picture_drag_rect(d.original, d.preview, d.edge, deck.slide_size_of(w.doc))
 		}
 		snap_settle(w, d.preview, snap_sides(d.edge))
 		if ev.phase == .Release {
@@ -508,5 +509,5 @@ navigation_key :: proc(data: rawptr, key: sdlhost.Key, mods: sdlhost.Key_Mods, r
 		return group_finish_move(w)
 	}
 	if object_locked(w, field.object.id) { return false }
-	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy), action_actor(origin)).changed
+	return deck.set_box_rect(w.doc, deck.target_of(field), box_offset(field.rect, .Border, dx, dy, deck.slide_size_of(w.doc)), action_actor(origin)).changed
 }

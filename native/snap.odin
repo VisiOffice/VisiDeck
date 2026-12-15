@@ -251,7 +251,8 @@ snap_threshold :: proc(w: ^Window) -> i32 {
 	sheet := editor_slide_bounds(w)
 	px := f64(sheet.width) * f64(zoom_canvas_scale(w))
 	if px <= 0 { return 0 }
-	return i32(math.round(f64(deck.SNAP_DISTANCE_PX) * f64(deck.SLIDE_WIDTH_EMU) / px))
+	slide_w, _ := deck.slide_dimensions(w.doc)
+	return i32(math.round(f64(deck.SNAP_DISTANCE_PX) * f64(slide_w) / px))
 }
 
 @(private = "file")
@@ -270,8 +271,9 @@ snap_is_moving :: proc(s: ^deck.Slide, moving: []dagda.Object_Id, id: dagda.Obje
 snap_scene :: proc(w: ^Window, moving: []dagda.Object_Id, mods: sdlhost.Key_Mods) -> ^deck.Snap_Scene {
 	v := &w.snap
 	sc := &v.scene
+	slide_w, slide_h := deck.slide_dimensions(w.doc)
 	sc^ = {
-		width = deck.SLIDE_WIDTH_EMU, height = deck.SLIDE_HEIGHT_EMU,
+		width = slide_w, height = slide_h,
 		targets = snap_bypassed(mods) ? {} : v.targets,
 		threshold = snap_threshold(w), min_size = i32(BOX_MIN_EMU),
 	}
@@ -293,16 +295,13 @@ snap_scene :: proc(w: ^Window, moving: []dagda.Object_Id, mods: sdlhost.Key_Mods
 		n := 0
 		for g in w.doc.guides {
 			if n >= len(v.guides) { break }
-			// Guides are placed in the deck's slide size; objects in the editor's.
-			extent := f64(deck.guide_extent(w.doc, g.orientation))
-			full := f64(g.orientation == .Vertical ? deck.SLIDE_WIDTH_EMU : deck.SLIDE_HEIGHT_EMU)
-			v.guides[n] = {g.orientation, i32(math.round(f64(g.position) * full / max(extent, 1)))}
+			// Guides and objects share the deck's slide size.
+			v.guides[n] = {g.orientation, g.position}
 			n += 1
 		}
 		sc.guides = v.guides[:n]
 	}
-	slide_w := f64(deck.guide_extent(w.doc, .Vertical))
-	sc.grid = i32(math.round(f64(deck.grid_spacing_of(w.doc)) * deck.SLIDE_WIDTH_EMU / max(slide_w, 1)))
+	sc.grid = deck.grid_spacing_of(w.doc)
 	return sc
 }
 
@@ -335,14 +334,14 @@ snap_settle :: proc(w: ^Window, rect: deck.Box_Rect, sides: deck.Snap_Sides) {
 // snap_box_drag is where one dragged object goes when the pointer has
 // moved dx, dy EMU from the press.
 snap_box_drag :: proc(w: ^Window, drag: ^Box_Drag, dx, dy: i64, mods: sdlhost.Key_Mods) -> deck.Box_Rect {
-	rect := box_offset(drag.original, drag.edge, dx, dy)
+	rect := box_offset(drag.original, drag.edge, dx, dy, deck.slide_size_of(w.doc))
 	ids := [1]dagda.Object_Id{drag.target.id}
 	sc := snap_scene(w, ids[:], mods)
 	sides := snap_sides(drag.edge)
 	res := deck.snap_rect(sc, rect, sides)
 	w.snap.drag.result = res
 	// Again through box_offset, so the snap keeps its limits.
-	return box_offset(drag.original, drag.edge, dx + i64(res.offset[.X]), dy + i64(res.offset[.Y]))
+	return box_offset(drag.original, drag.edge, dx + i64(res.offset[.X]), dy + i64(res.offset[.Y]), deck.slide_size_of(w.doc))
 }
 
 // snap_union is the box around rects.
@@ -364,7 +363,7 @@ snap_group_move :: proc(w: ^Window, dx, dy: i64, mods: sdlhost.Key_Mods) -> (i64
 	for t, i in m.targets[:m.move_count] { ids[i] = t.id }
 	sc := snap_scene(w, ids[:m.move_count], mods)
 	box := snap_union(m.original[:m.move_count])
-	res := deck.snap_rect(sc, box_offset(box, .Border, dx, dy), deck.SNAP_MOVE)
+	res := deck.snap_rect(sc, box_offset(box, .Border, dx, dy, deck.slide_size_of(w.doc)), deck.SNAP_MOVE)
 	w.snap.drag.result = res
 	return dx + i64(res.offset[.X]), dy + i64(res.offset[.Y])
 }
@@ -373,7 +372,7 @@ snap_group_move :: proc(w: ^Window, dx, dy: i64, mods: sdlhost.Key_Mods) -> (i64
 snap_group_settle :: proc(w: ^Window) {
 	m := &w.box.multi
 	rects: [deck.MAX_LAYERS]deck.Box_Rect
-	for r, i in m.original[:m.move_count] { rects[i] = box_offset(r, .Border, m.dx, m.dy) }
+	for r, i in m.original[:m.move_count] { rects[i] = box_offset(r, .Border, m.dx, m.dy, deck.slide_size_of(w.doc)) }
 	snap_settle(w, snap_union(rects[:m.move_count]), deck.SNAP_MOVE)
 }
 
@@ -401,8 +400,9 @@ snap_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.Canvas_Element
 	sx, sy := chrome_device_scale(w)
 	px := 1 / max(z * (sx + sy) * 0.5, 1e-3) // one device pixel
 	thick := max(px, 1 / z)
-	kx := f64(sheet.width) / deck.SLIDE_WIDTH_EMU
-	ky := f64(sheet.height) / deck.SLIDE_HEIGHT_EMU
+	slide_w, slide_h := deck.slide_dimensions(w.doc)
+	kx := f64(sheet.width) / f64(slide_w)
+	ky := f64(sheet.height) / f64(slide_h)
 	X :: proc(sheet: dagda.Rect, k: f64, v: i32) -> f32 { return sheet.x + f32(f64(v) * k) }
 	Y :: proc(sheet: dagda.Rect, k: f64, v: i32) -> f32 { return sheet.y + f32(f64(v) * k) }
 	ids := &w.snap.ids

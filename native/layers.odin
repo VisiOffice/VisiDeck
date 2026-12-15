@@ -25,7 +25,8 @@ place_pointer :: proc(w: ^Window, ev: sdlhost.Pointer_Event) -> bool {
 		y0 := clamp(p.press.y-sheet.y, 0, sheet.height-1)
 		x1 := clamp(ev.point.x-sheet.x, 0, sheet.width)
 		y1 := clamp(ev.point.y-sheet.y, 0, sheet.height)
-		sx, sy := f32(deck.SLIDE_WIDTH_EMU)/sheet.width, f32(deck.SLIDE_HEIGHT_EMU)/sheet.height
+		slide_w, slide_h := deck.slide_dimensions(w.doc)
+		sx, sy := f32(slide_w)/sheet.width, f32(slide_h)/sheet.height
 		rect := deck.Box_Rect{i32(min(x0, x1)*sx), i32(min(y0, y1)*sy), max(i32(BOX_MIN_EMU), i32(abs(x1-x0)*sx)), max(i32(BOX_MIN_EMU), i32(abs(y1-y0)*sy))}
 		if abs(x1-x0)<3 && abs(y1-y0)<3 { rect.width, rect.height = 3_810_000, 762_000 }
 		id, err := deck.insert_text_box(w.doc, w.selected, rect, PERSON)
@@ -119,7 +120,7 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 		i = -1
 	case .Duplicate_Box:
 		b := deck.text_box(s, id)
-		copy, err := deck.insert_text_box(w.doc, s.id, box_offset(b.field.rect, .Border, 95250, 95250), actor, b)
+		copy, err := deck.insert_text_box(w.doc, s.id, box_offset(b.field.rect, .Border, 95250, 95250, deck.slide_size_of(w.doc)), actor, b)
 		if err == .None { select_frame(w, copy) }
 		return err == .None
 	}
@@ -138,7 +139,7 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		f := t.field
 		id := f.info.id~mask
 		rect := preview_rect(w, f.info.id, f.rect)
-		bounds := deck.slide_bounds(rect, sheet)
+		bounds := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
 		role := t.box != nil ? deck.ROLE_TEXT_BOX : deck.ROLE_PLACEHOLDER
 		if view == .Thumbnail { bounds = thumbnail_clip(bounds, sheet); role = t.box != nil ? "thumbnail.text_box" : "thumbnail.placeholder" }
 		out[n] = {info = {id = id, role = role}, kind = .Label, text = string(f.text), bounds = bounds}
@@ -150,15 +151,15 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		// A placeholder's default size is already the size its master and
 		// layout give it.
 		box_pt := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
-		w.label_styles[at] = {id = id, style = {box = .None, color = look.color, font_size = max(4, box_pt*sheet.width/960), valign = .Top, align = .Left}}
+		w.label_styles[at] = {id = id, style = {box = .None, color = look.color, font_size = max(4, box_pt*sheet_point_scale(w.doc, sheet)), valign = .Top, align = .Left}}
 		if view == .Thumbnail {
 			// The editor's own fields are editable and lay out from the
 			// top; a thumbnail is a label and can sit where the text does.
-			out[n-1].bounds, w.label_styles[at].style.valign = place_text(w, w.doc, s, f.info.id, out[n-1].bounds, string(f.text), max(4, box_pt*sheet.width/960), .Top)
+			out[n-1].bounds, w.label_styles[at].style.valign = place_text(w, w.doc, s, f.info.id, out[n-1].bounds, string(f.text), max(4, box_pt*sheet_point_scale(w.doc, sheet)), .Top)
 		}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
-		set_styled(w, at, id, f.format, sheet.width / 960, default_size, len(f.text), &look)
+		set_styled(w, at, id, f.format, sheet_point_scale(w.doc, sheet), default_size, len(f.text), &look)
 		if view == .Editor {
 			w.placeholders[2+j] = {id = id, text = "Click to add text"}
 			if w.painter.mode == .Off {
@@ -262,7 +263,8 @@ TEXT_VALIGN_SUBMENU_INDEX :: 12 // Format > Vertical Alignment
 LIST_SUBMENU_INDEX :: 13 // Format > Bullets and Numbering
 SNAP_SUBMENU_INDEX :: 14 // View > Snap While Dragging
 CROP_SUBMENU_INDEX :: 15 // Arrange > Crop and Fit
-TEXT_SUBMENU_BASE :: 16
+SLIDE_SIZE_SUBMENU_INDEX :: 16 // Design > Slide Size (slide_size.odin)
+TEXT_SUBMENU_BASE :: 17
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 

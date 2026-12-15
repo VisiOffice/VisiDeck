@@ -125,7 +125,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 
 @(rodata) RIBBON_DESIGN := [?]Ribbon_Group {
 	{"Themes", "ribbon.group.themes", .Columns, {{.Office_Light, .Small, 0}, {.Office_Dark, .Small, 0}, {.Slate, .Small, 0}, {.Ocean, .Small, 0}, {.Sand, .Small, 0}}},
-	{"Customize", "ribbon.group.customize", .Columns, {{.Default_Font, .Small, 0}, {.Format_Background, .Small, 0}}},
+	{"Customize", "ribbon.group.customize", .Columns, {{.Default_Font, .Small, 0}, {.Format_Background, .Small, 0}, {.Slide_Size_Menu, .Small, 0}}},
 }
 
 @(rodata) RIBBON_SLIDE_SHOW := [?]Ribbon_Group {
@@ -296,7 +296,7 @@ ribbon_submenu_items :: proc(w: ^Window, command: Command) -> []sdlhost.Menu_Ite
 
 ribbon_is_submenu :: proc(command: Command) -> bool {
 	#partial switch command {
-	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu, .Crop_Menu: return true
+	case .Layout, .Audience_Display, .Select, .Grid_Spacing, .Change_Case, .Snap_Menu, .Crop_Menu, .Slide_Size_Menu: return true
 	}
 	return false
 }

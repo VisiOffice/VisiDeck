@@ -58,12 +58,12 @@ test_stack_dialog_and_drag_reorder :: proc(t: ^testing.T) {
 	// Entered, the first child dragged past the last goes to the end.
 	window_canvas(w)
 	sheet := editor_slide_bounds(w)
-	first := deck.slide_bounds(r0, sheet)
+	first := deck.slide_bounds(r0, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	testing.expect(t, group_enter(w, g, {first.x + first.width / 2, first.y + first.height / 2}))
 	testing.expect_value(t, w.box.selected, ids[0])
 	window_canvas(w)
 	r2, _ := deck.object_rect(&f.doc, s, ids[2])
-	last := deck.slide_bounds(r2, sheet)
+	last := deck.slide_bounds(r2, sheet, {deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU})
 	press := dagda.Point{first.x + first.width / 2, first.y + first.height / 2}
 	drop := dagda.Point{last.x + last.width, press.y}
 	before = deck.history_len(&f.doc)

@@ -33,6 +33,8 @@ import deck "../deck"
 // of them edited.
 pptx_template_is_builtin :: proc(d: ^deck.Deck) -> bool {
 	if d == nil || len(d.masters) != 1 { return false }
+	// The built-in path writes 16:9 slides only.
+	if w, h := deck.slide_dimensions(d); w != deck.SLIDE_WIDTH_EMU || h != deck.SLIDE_HEIGHT_EMU { return false }
 	m := &d.masters[0]
 	if m.theme_hint > u8(deck.Theme.Sand) || m.major_font != m.minor_font { return false }
 	for extended in ([2]bool{false, true}) {
@@ -807,7 +809,8 @@ export_pptx_template :: proc(d: ^deck.Deck, allocator: mem.Allocator, today: dec
 	build_content_types(&xml, count, o.has_png, o.has_jpg, len(d.masters), layouts)
 	zip_add_string(&z, "[Content_Types].xml", strings.to_string(xml))
 	zip_add_string(&z, "_rels/.rels", PPTX_ROOT_RELS)
-	build_presentation_xml(&xml, count, master_ids)
+	sw, sh := deck.slide_dimensions(d)
+	build_presentation_xml(&xml, count, master_ids, {sw, sh})
 	zip_add_string(&z, "ppt/presentation.xml", strings.to_string(xml))
 	build_presentation_rels(&xml, count, len(d.masters))
 	zip_add_string(&z, "ppt/_rels/presentation.xml.rels", strings.to_string(xml))

@@ -83,7 +83,7 @@ select_objects :: proc(w: ^Window, area: Maybe(dagda.Rect)) {
 		if r, limited := area.?; limited {
 			field, ok := box_snapshot(w, id)
 			if !ok { continue }
-			b := deck.slide_bounds(field.rect, editor_slide_bounds(w))
+			b := deck.slide_bounds(field.rect, editor_slide_bounds(w), deck.slide_size_of(w.doc))
 			if b.x < r.x || b.y < r.y || b.x + b.width > r.x + r.width || b.y + b.height > r.y + r.height { continue }
 		}
 		m.ids[m.count] = id
@@ -118,9 +118,10 @@ group_begin_move :: proc(w: ^Window) -> bool {
 group_delta :: proc(w: ^Window, dx, dy: i64) {
 	m := &w.box.multi
 	m.dx, m.dy = dx, dy
+	sw, sh_h := deck.slide_dimensions(w.doc)
 	for r in m.original[: m.move_count] {
-		m.dx = clamp(m.dx, 1 - i64(r.width) - i64(r.x), deck.SLIDE_WIDTH_EMU - 1 - i64(r.x))
-		m.dy = clamp(m.dy, 1 - i64(r.height) - i64(r.y), deck.SLIDE_HEIGHT_EMU - 1 - i64(r.y))
+		m.dx = clamp(m.dx, 1 - i64(r.width) - i64(r.x), i64(sw) - 1 - i64(r.x))
+		m.dy = clamp(m.dy, 1 - i64(r.height) - i64(r.y), i64(sh_h) - 1 - i64(r.y))
 	}
 }
 
@@ -129,7 +130,7 @@ preview_rect :: proc(w: ^Window, id: dagda.Object_Id, r: deck.Box_Rect) -> deck.
 	m := &w.box.multi
 	if m.moving {
 		for t, i in m.targets[: m.move_count] {
-			if t.id == id { return box_offset(m.original[i], .Border, m.dx, m.dy) }
+			if t.id == id { return box_offset(m.original[i], .Border, m.dx, m.dy, deck.slide_size_of(w.doc)) }
 		}
 	}
 	return w.box.drag.target.id == id ? w.box.drag.preview : r
@@ -139,15 +140,15 @@ group_finish_move :: proc(w: ^Window) -> bool {
 	m := &w.box.multi
 	defer m.moving = false
 	rects: [deck.MAX_LAYERS]deck.Box_Rect
-	for r, i in m.original[: m.move_count] { rects[i] = box_offset(r, .Border, m.dx, m.dy) }
+	for r, i in m.original[: m.move_count] { rects[i] = box_offset(r, .Border, m.dx, m.dy, deck.slide_size_of(w.doc)) }
 	return deck.group_geometry(w.doc, w.selected, m.targets[: m.move_count], rects[: m.move_count], PERSON).changed
 }
 
 group_pointer_move :: proc(w: ^Window, at: dagda.Point, mods: sdlhost.Key_Mods = {}) {
 	sheet := editor_slide_bounds(w)
 	p := w.box.drag.press
-	dx, dy := snap_group_move(w, i64(math.round(f64(at.x - p.x) * deck.SLIDE_WIDTH_EMU / f64(sheet.width))),
-	                          i64(math.round(f64(at.y - p.y) * deck.SLIDE_HEIGHT_EMU / f64(sheet.height))), mods)
+	ex, ey := sheet_to_emu(w.doc, sheet, f64(at.x - p.x), f64(at.y - p.y))
+	dx, dy := snap_group_move(w, ex, ey, mods)
 	group_delta(w, dx, dy)
 	snap_group_settle(w)
 }
@@ -181,7 +182,10 @@ arrange_selection :: proc(w: ^Window, selection: []dagda.Object_Id, command: Com
 		for distribute && j > 0 && start[order[j - 1]] > start[i] { order[j] = order[j - 1]; j -= 1 }
 		order[j] = i
 	}
-	if n == 1 { low, high = 0, vertical ? deck.SLIDE_HEIGHT_EMU : deck.SLIDE_WIDTH_EMU }
+	if n == 1 {
+		sw, sh_h := deck.slide_dimensions(w.doc)
+		low, high = 0, i64(vertical ? sh_h : sw)
+	}
 	occupied := i64(0)
 	for i, j in order[: n] {
 		at := low
