@@ -34,14 +34,14 @@ NOTES_MIN_HEIGHT :: f32(64)
 SPLIT_DIVIDER_HIT :: f32(6)
 STAGE_MARGIN :: f32(24)
 
-CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 80 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + SNAP_GRAPHIC_COUNT + RULER_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
-CHROME_LABELS_CAP :: 200 + RIBBON_LABELS + SNAP_LABEL_COUNT + RULER_LABEL_CAP + 1
-CHROME_BUTTONS_CAP :: RIBBON_BUTTONS + 74 + SELECTION_PANE_ROWS + SELECTION_PANE_ROW_CONTROLS
+CHROME_GRAPHICS_CAP :: RIBBON_GRAPHICS + 82 + deck.MAX_LAYERS + 2*OUTLINE_PAGE_SIZE + GUIDE_GRAPHIC_COUNT + SNAP_GRAPHIC_COUNT + RULER_GRAPHIC_COUNT + (CHROME_FACE_PARTS - 1) * CHROME_FACES_CAP
+CHROME_LABELS_CAP :: 202 + RIBBON_LABELS + SNAP_LABEL_COUNT + RULER_LABEL_CAP + 1
+CHROME_BUTTONS_CAP :: REVIEW_BUTTONS + RIBBON_BUTTONS + 74 + SELECTION_PANE_ROWS + SELECTION_PANE_ROW_CONTROLS
 // Dagda looks each element up in the whole accessibility table on every
 // frame. Reserve a name for every pane row (including its tree state).
 // Auxiliary buttons and named shapes share the optional budget.
 CHROME_A11Y_OPTIONAL :: 48
-CHROME_A11Y_CAP :: 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + SELECTION_PANE_ROWS + 2
+CHROME_A11Y_CAP :: REVIEW_A11Y + 112 + RIBBON_A11Y + CHROME_A11Y_OPTIONAL + SELECTION_PANE_ROWS + 2
 SELECTION_PANE_SCOPE_INDEX :: 5
 PLACEHOLDER_DASH_LEN :: f32(8)
 PLACEHOLDER_DASH_GAP :: f32(5)
@@ -101,6 +101,7 @@ Chrome_State :: struct {
 	selection_pane_div_rect: dagda.Rect,
 	selection_pane_rect:     dagda.Rect,
 	status_rect:             dagda.Rect,
+	review_rect:             dagda.Rect, // the review bar above the stage (review.odin)
 	rail_shown:              bool,
 	selection_pane_shown:    bool,
 	toolbar_rows:            int,
@@ -142,7 +143,7 @@ Chrome_State :: struct {
 	scope_ids:         [4]dagda.Object_Id,
 	scope_members:     [4][20]dagda.Object_Id,
 	dialog_members:    []dagda.Object_Id,
-	scopes:            [RIBBON_SCOPE_BASE + RIBBON_SCOPES]dagda.Focus_Scope,
+	scopes:            [RIBBON_SCOPE_BASE + RIBBON_SCOPES + 1]dagda.Focus_Scope, // the last: review.odin
 	scroll_containers: [2]dagda.Scroll_Container, // 0: Help shortcuts, 1: Selection Pane list
 
 	// Borrowed per-frame tables for sdlhost.App.
@@ -578,6 +579,12 @@ chrome_compute_layout :: proc(w: ^Window, toolbar_height, status_height: f32) {
 	c.rail_rect = c.rail_shown ? region_els[2].bounds : dagda.Rect{}
 	c.rail_div_rect = c.rail_shown ? region_els[3].bounds : dagda.Rect{}
 	c.stage_rect = region_els[4].bounds
+	c.review_rect = {}
+	if rh := review_bar_height(w); rh > 0 && c.stage_rect.height > rh + 160 {
+		c.review_rect = {c.stage_rect.x, c.stage_rect.y, c.stage_rect.width, rh}
+		c.stage_rect.y += rh
+		c.stage_rect.height -= rh
+	}
 	c.notes_div_rect = (w.notes_shown && !w.sorter.active) ? region_els[5].bounds : dagda.Rect{}
 	c.notes_rect = (w.notes_shown && !w.sorter.active) ? region_els[6].bounds : dagda.Rect{}
 	c.selection_pane_div_rect = c.selection_pane_shown ? region_els[8].bounds : dagda.Rect{}
@@ -946,6 +953,7 @@ window_hover :: proc(user_data: rawptr, ev: sdlhost.Hover_Event) {
 	if target != c.hovered_id && (chrome_text_faced(w, target) || chrome_text_faced(w, c.hovered_id)) {
 		changed = true
 	}
+	if review_hover(w, target) { changed = true }
 	c.hovered_id = target
 	c.hovered_thumb = next_thumb
 	if changed && w.file.handle.id != 0 {

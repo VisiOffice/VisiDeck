@@ -25,6 +25,7 @@ const runs = [
   ["slide body acceptance", "body_acceptance", "tests/body_scenario"],
   ["six slide acceptance", "six_slide_acceptance", "tests/six_slide_scenario"],
   ["duplicate slide acceptance", "duplicate_slide_acceptance", "tests/duplicate_slide_scenario"],
+  ["plan review acceptance", "plan_review_acceptance", "tests/plan_scenario"],
 ];
 let failed = false;
 for (const [what, name, where] of runs) {

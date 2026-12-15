@@ -208,7 +208,7 @@ status_bar_elements :: proc(w: ^Window, out: []dagda.Canvas_Element, position, c
 		out[n] = {
 			info   = {id = w.debug_status_id, role = "deck.status"},
 			kind   = .Label,
-			text   = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.history_len(w.doc)),
+			text   = fmt.bprintf(w.debug_status_buf[:], "revision %d, undo depth %d", u64(w.doc.revision), deck.undo_steps(w.doc)),
 			bounds = {x = -1024, y = bar.y, width = 256, height = 32},
 		}
 		n += 1

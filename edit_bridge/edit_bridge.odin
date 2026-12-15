@@ -15,7 +15,7 @@ EDIT_SET_OBJECT_NAME :: "set_object_name"
 EDIT_SET_OBJECT_HIDDEN :: "set_object_hidden"
 OBJECT_META_EDITS :: [2]string{EDIT_SET_OBJECT_NAME, EDIT_SET_OBJECT_HIDDEN}
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (27 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (29 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
 PLACEHOLDER_EDIT_COUNT :: 3 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
 
@@ -35,6 +35,10 @@ Bridge :: struct {
 	owned: [dynamic]dagda.Advertised_Edit,
 	fields: [MAX_EDITS]dagda.Advertised_Edit,
 	master_table: [MASTER_VIEW_EDITS]dagda.Advertised_Edit,
+	// Agents' plans waiting for the person (plan.odin). When set, slides
+	// advertise propose_plan, and with review.agents == .Propose an agent's
+	// commit becomes a proposal instead of an edit.
+	review: ^Review,
 }
 
 // Preview_Outcome pairs Dagda's Edit_Result with VisiDeck's current title
@@ -59,6 +63,8 @@ Commit_Outcome :: struct {
 
 Dispatch_Context :: struct {
 	d:          ^deck.Deck,
+	review:     ^Review, // where propose_plan puts a plan; nil refuses it
+	edits:      []dagda.Advertised_Edit,
 	actor:      deck.Actor,
 	commit_res: deck.Commit_Result,
 	dispatched: bool,
@@ -127,7 +133,9 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 	for slide_id in d.order[:d.count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
-			for op in ([6]dagda.Advertised_Edit{
+			for op in ([8]dagda.Advertised_Edit{
+				{object_id=dagda.Object_Id(slide.id),edit=EDIT_ADD_SLIDE,argument=.Text},
+				{object_id=dagda.Object_Id(slide.id),edit=EDIT_PROPOSE_PLAN,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit="set_default_font",argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_REPLACE_ALL,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_SET_HIDDEN,argument=.Text},
@@ -214,7 +222,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (27 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (29 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
 		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
@@ -335,28 +343,7 @@ preview :: proc(
 	if validation != .Applied {
 		return {}, {result = validation}
 	}
-	check: deck.Commit_Result
-	if is_master_target(b.d, target.id) {
-		check = edit == EDIT_SET_RECT ? master_rect_edit(b.d, target, arg.rect, {}, false) : master_edit(b.d, target, edit, arg.text, {}, false)
-	} else if edit == "insert_text_box" {
-		check = insert_box_edit(b.d, target, arg.rect, {}, false)
-	} else if edit == EDIT_REPLACE_ALL {
-		check = replace_all_edit(b.d, target, arg.text, {}, false)
-	} else if edit == EDIT_SET_RECT {
-		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
-	} else if is_group_edit(b.d, target, edit) {
-		check = group_edit(b.d, target, edit, arg.text, {}, false)
-	} else if is_format_edit(edit) {
-		check = format_edit(b.d,target,edit,arg.text,{},false)
-	} else if edit != EDIT_REPLACE_TEXT {
-		check = shape_edit(b.d, target, edit, arg.text, {}, false)
-	} else {
-		p, revision, err := deck.preview(b.d, target, arg.text)
-		if err == .None {
-			deck.preview_destroy(&p)
-		}
-		check = {revision = revision, err = err}
-	}
+	check := check_edit(b.d, target, edit, arg)
 	rev := check.revision
 	if check.err != .None {
 		return {}, {result = map_deck_error(check.err), current_revision = rev, deck_err = check.err}
@@ -376,6 +363,36 @@ preview :: proc(
 	}
 }
 
+// check_edit runs an advertised edit's own checks (its target, revision and
+// argument) without changing the deck. The caller has already checked the
+// edit is advertised for the target with this kind of argument.
+check_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> deck.Commit_Result {
+	if is_master_target(d, target.id) {
+		return edit == EDIT_SET_RECT ? master_rect_edit(d, target, arg.rect, {}, false) : master_edit(d, target, edit, arg.text, {}, false)
+	} else if edit == "insert_text_box" {
+		return insert_box_edit(d, target, arg.rect, {}, false)
+	} else if edit == EDIT_REPLACE_ALL {
+		return replace_all_edit(d, target, arg.text, {}, false)
+	} else if edit == EDIT_ADD_SLIDE {
+		return add_slide_edit(d, target, arg.text, {}, false)
+	} else if edit == EDIT_PROPOSE_PLAN {
+		return check_plan_edit(d, target, arg.text)
+	} else if edit == EDIT_SET_RECT {
+		return deck.check_box_rect(d, target, box_rect(arg.rect))
+	} else if is_group_edit(d, target, edit) {
+		return group_edit(d, target, edit, arg.text, {}, false)
+	} else if is_format_edit(edit) {
+		return format_edit(d, target, edit, arg.text, {}, false)
+	} else if edit != EDIT_REPLACE_TEXT {
+		return shape_edit(d, target, edit, arg.text, {}, false)
+	}
+	p, revision, err := deck.preview(d, target, arg.text)
+	if err == .None {
+		deck.preview_destroy(&p)
+	}
+	return {revision = revision, err = err}
+}
+
 handle_edit :: proc(
 	user_data: rawptr,
 	target: dagda.Action_Target,
@@ -391,6 +408,10 @@ handle_edit :: proc(
 		ctx.commit_res = insert_box_edit(ctx.d, target, arg.rect, ctx.actor, true)
 	} else if edit == EDIT_REPLACE_ALL {
 		ctx.commit_res = replace_all_edit(ctx.d, target, arg.text, ctx.actor, true)
+	} else if edit == EDIT_ADD_SLIDE {
+		ctx.commit_res = add_slide_edit(ctx.d, target, arg.text, ctx.actor, true)
+	} else if edit == EDIT_PROPOSE_PLAN {
+		ctx.commit_res = propose_plan_edit(ctx.review, ctx.d, ctx.edits, target, arg.text, ctx.actor)
 	} else if edit == EDIT_SET_RECT {
 		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
 	} else if is_group_edit(ctx.d, target, edit) {
@@ -418,12 +439,15 @@ commit :: proc(
 	actor: deck.Actor,
 ) -> Commit_Outcome {
 	if refresh(b) != .None { return {result=.Alloc_Failed, deck_err=.Alloc_Failed} }
-	return commit_declared(b.d, b.edits[:b.count], target, edit, arg, actor)
+	if b.review != nil && b.review.agents == .Propose && actor.origin == .Agent && proposable(edit) {
+		return propose_one(b.review, b.d, b.edits[:b.count], target, edit, arg, actor)
+	}
+	return commit_declared(b.d, b.edits[:b.count], target, edit, arg, actor, b.review)
 }
 
 commit_declared :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, target: dagda.Action_Target,
-                        edit: string, arg: dagda.Edit_Argument, actor: deck.Actor) -> Commit_Outcome {
-	ctx := Dispatch_Context{d=d, actor=actor}
+                        edit: string, arg: dagda.Edit_Argument, actor: deck.Actor, review: ^Review = nil) -> Commit_Outcome {
+	ctx := Dispatch_Context{d=d, actor=actor, review=review, edits=edits}
 	result := dagda.commit_edit(edits, target, edit, arg, handle_edit, &ctx)
 	return {
 		result           = result,

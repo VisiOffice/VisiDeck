@@ -178,6 +178,50 @@ while detached is kept as an orphan. Duplicating or pasting never copies
 threads. Threads are saved in the optional `cmnt` section, which older files
 do not have.
 
+### Agent plans
+
+`edit_bridge/plan.odin` lets an agent propose a set of edits for the person
+to review (#78), after VisiWrite's suggestions. Each slide advertises
+`propose_plan` (text) and `add_slide` (text: the new slide's title, added
+after that slide). A plan is JSON:
+
+```json
+{"agent": "Layout helper", "summary": "Tidy the opening slide",
+ "changes": [{"label": "optional", "edits": [EDIT, ...]}],
+ "edits": [EDIT, ...]}
+```
+
+`changes` groups edits that are accepted together; each entry of `edits` is a
+change of its own. An `EDIT` is `{"object": "<id>", "revision": "<rev>",
+"edit": "<advertised edit>", "text": "…"}` or with `"rect": {"x", "y",
+"width", "height"}` for a rectangle argument; IDs and revisions may be
+numbers or decimal strings. Every edit must be one the deck advertises for
+its object, at the revision the agent read, and pass that edit's own checks;
+otherwise the whole plan is refused with the edit's own result.
+
+- A pending plan never changes the deck or what it saves, and plans are not
+  saved: they live for the session, and opening or starting another
+  document drops them. There is no file-format change.
+- Each change gets a short label ("Title → Inter Bold", "Background →
+  #0B1E3A", "Move picture left", "New slide after 3") and a place: on an
+  object, on the slide as a whole, or a new slide. `preview_change` makes one
+  change on a copy of the deck, with revisions far above the live deck's.
+- An agent proposes; only a person (`origin == .Human`) accepts or rejects.
+  `plan_accept` applies the chosen changes through their ordinary edits as
+  the person's author with origin Agent, sealed into one batch: one undo
+  step, which `deck.undo` and `deck.redo` take whole and which restores the
+  deck's saved bytes exactly (`deck/batch.odin`). Accepting more of the same
+  plan straight after joins that step. `plan_reject` decides against
+  changes without touching the deck.
+- A change whose object has been edited or deleted since the plan came is
+  stale and is never applied. A background change is judged by the
+  background alone, a new slide by its slide still being there, so other
+  edits to the slide leave them fitting.
+- `Review.agents` is the session's review setting: `.Edit` (the default)
+  lets agents edit directly as before; `.Propose`, which only a person may
+  set, turns an agent's direct edits into a plan for review. The desktop has
+  no control for it yet.
+
 ## Saving and loading
 
 `deck/codec.odin` turns a deck into bytes and back (`save`, `save_into`,

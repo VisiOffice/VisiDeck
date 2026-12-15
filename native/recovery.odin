@@ -503,6 +503,7 @@ recovery_action :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 			return true
 		}
 		r.restored = true
+		review_reset(w)
 		w.count = 0
 		window_sync(w)
 		remove = true

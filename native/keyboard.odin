@@ -233,6 +233,7 @@ canvas_tab_active :: proc(w: ^Window) -> bool {
 window_focus_change :: proc(data: rawptr, change: sdlhost.Focus_Change) -> bool {
 	w := (^Window)(data)
 	rebuild := false
+	if review_focus_change(w, change) { rebuild = true }
 	if change.entered {
 		w.keyboard.canvas_active = false
 		if !change.is_scope {

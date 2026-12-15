@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: REVIEW_ELEMENT_COUNT + RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -256,7 +256,7 @@ Field :: struct {
 	row_layout_ids: [MAX_LAYOUT_CHOICES]dagda.Object_Id,
 }
 
-WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 14 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
+WINDOW_MAX_EDITS :: 13 * deck.MAX_SLIDES + 16 + len(bridge.GROUP_EDITS) * deck.MAX_SLIDE_GROUPS + 2 * len(bridge.OBJECT_META_EDITS) + len(bridge.BACKGROUND_EDITS) + len(bridge.HEADER_FOOTER_EDITS) + bridge.PLACEHOLDER_EDIT_COUNT * deck.MAX_PLACEHOLDERS + len(bridge.GUIDE_EDITS) + (1 + len(bridge.OBJECT_META_EDITS) + len(bridge.SHAPE_EDITS) + len(bridge.SHAPE_TEXT_EDITS)) * deck.MAX_SLIDE_SHAPES
 
 Window :: struct {
 	keyboard: Keyboard,
@@ -283,6 +283,7 @@ Window :: struct {
 	stack: Stack_Dialog,
 	comments: Comments_Dialog,
 	crop: Crop_Mode, // picture crop mode (#82)
+	review: Review_View, // an agent's plan under review (#78)
 	size_dialog: Size_Dialog, // Size and Position (#82)
 	import_notice: Import_Notice,
 	find:   Find_State,
@@ -451,7 +452,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -610,6 +611,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	n += selection_pane_view_ids(w, ids[n:])
 	n += ribbon_view_ids(w, ids[n:])
 	n += ribbon_view_ids_body(w, ids[n:])
+	n += review_view_ids(w, ids[n:])
 	return
 }
 
@@ -845,6 +847,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	}
 	w.selected = order[0]
 	chrome_init(w, storage)
+	review_init(w)
 	menus_init(w)
 	window_sync(w)
 	return true
@@ -1241,6 +1244,9 @@ window_action :: proc(user_data: rawptr, id: dagda.Object_Id, action: dagda.Acti
 		if changed, handled := find_action(w, id, sdlhost.current_action_origin()); handled {
 			return changed
 		}
+		if changed, handled := review_action(w, id, sdlhost.current_action_origin()); handled {
+			return changed
+		}
 	}
 	if w.appearance.panel!=nil && id==w.appearance.ids[6] { w.appearance.panel=nil; return true }
 	if layout_action(w, id, action_actor(sdlhost.current_action_origin())) {
@@ -1375,6 +1381,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		}
 		w.present_focus_id = 0
 	}
+	review_frame(w)
 	order, count := deck.slide_order(w.doc)
 	index, start, end := outline_page(w)
 	bar_h := toolbar_required_height(w)
@@ -1383,10 +1390,21 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 
 	n := 0
 	n += chrome_backdrop_elements(w, w.elements[n:])
+	if w.chrome.rail_shown {
+		page_count := end - start
+		for slide, slot in order[start:end] {
+			n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start + slot, slot, thumbnail_bounds(w, slot, page_count, count), w.elements[n:])
+		}
+		n += page_elements(w, start, end, count, w.elements[n:])
+	}
 
+	// While a proposed change is previewed, the slide is drawn from a copy
+	// of the deck with the change made (review.odin).
+	previewing := review_swap_in(w)
 	title, err := deck.find_title(w.doc, w.selected, deck.ROLE_TITLE)
 	body, _ := deck.find_body(w.doc, w.selected)
 	headline := headline_id(w, title.object.id)
+	if previewing && headline == 0 { headline = title.object.id }
 	theme_editor_fields(w, headline, body.object.id, w.multiline[1])
 	s := deck.slide_by_id(w.doc, w.selected)
 	slide_bounds := editor_slide_bounds(w)
@@ -1395,14 +1413,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	set_styled(w, 0, headline, deck.title_field(s).format, slide_bounds.width / 960, slide_text_px * title_look.scale, len(deck.title_field(s).text), &title_look)
 	set_styled(w, 1, deck.body_field(s).info.id, deck.body_field(s).format, slide_bounds.width / 960, slide_text_px * body_look.scale, len(deck.body_field(s).text), &body_look)
 	set_styled(w, 2, s.notes.info.id, s.notes.format, slide_bounds.width / 960)
-	box_sync(w, title, body, headline)
-	if w.chrome.rail_shown {
-		page_count := end - start
-		for slide, slot in order[start:end] {
-			n += thumbnail_elements(w, deck.slide_by_id(w.doc, slide), start + slot, slot, thumbnail_bounds(w, slot, page_count, count), w.elements[n:])
-		}
-		n += page_elements(w, start, end, count, w.elements[n:])
-	}
+	if !previewing { box_sync(w, title, body, headline) }
 	slide_start := n
 	n += chrome_slide_border_element(w, slide_bounds, w.elements[n:])
 	n += slide_background(w, s, w.slide_id, ROLE_SLIDE, slide_bounds, w.elements[n:])
@@ -1488,6 +1499,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	if w.placement.active { w.elements[n] = {info = {id = w.placement.id, role = "insert.placement"}, kind = .Rectangle, bounds = slide_bounds}; n += 1 }
 	n += group_overlays(w, w.elements[n:], 5 * deck.MAX_LAYERS)
 	for id, i in selected_objects(w) {
+		if previewing { break }
 		if crop_owns(w, id) { n += crop_decorations(w, w.elements[n:]); continue }
 		field, _ := box_snapshot(w, id)
 		n += box_decorations(w, box_bounds(w, field), w.elements[n:], i, object_locked(w, id))
@@ -1497,6 +1509,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		n += 1
 	}
 	n += snap_elements(w, slide_bounds, w.elements[n:])
+	review_swap_out(w)
 	slide_end := n
 	n += ruler_elements(w, w.elements[n:])
 	n += notes_pane_elements(w, w.elements[n:])
@@ -1506,6 +1519,9 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	n += toolbar_elements(w, w.elements[n:])
 	n += status_bar_elements(w, w.elements[n:], index + 1, count)
 	zoom_sync_canvas_zoom(w, w.elements[:n], slide_start, slide_end)
+	chips := n
+	n += review_elements(w, w.elements[n:])
+	zoom_append_chrome_ids(w, w.elements[chips:n])
 	return {size = w.viewport, elements = w.elements[:n]}
 }
 
@@ -1729,11 +1745,18 @@ window_agent_edit :: proc(
 			}
 		}
 	}
-	return bridge.commit_declared(w.doc, w.advertised[:w.edit_count], target, edit, arg, AGENT).result
+	// With agents set to propose, a direct edit waits for the person (#78).
+	if w.review.store.agents == .Propose && bridge.proposable(edit) {
+		return bridge.propose_one(&w.review.store, w.doc, w.advertised[:w.edit_count], target, edit, arg, AGENT).result
+	}
+	return bridge.commit_declared(w.doc, w.advertised[:w.edit_count], target, edit, arg, AGENT, &w.review.store).result
 }
 
 window_validate_edit :: proc(user_data: rawptr, target: dagda.Action_Target, edit: string, arg: dagda.Edit_Argument) -> dagda.Edit_Result {
 	w := (^Window)(user_data)
+	if edit == bridge.EDIT_PROPOSE_PLAN || edit == bridge.EDIT_ADD_SLIDE {
+		return bridge.map_deck_error(bridge.check_edit(w.doc, target, edit, arg).err)
+	}
 	if edit == "insert_text_box" { return bridge.map_deck_error(bridge.insert_box_edit(w.doc, target, arg.rect, {}, false).err) }
 	if edit == bridge.EDIT_REPLACE_ALL { return bridge.map_deck_error(bridge.replace_all_edit(w.doc, target, arg.text, {}, false).err) }
 	if edit == bridge.EDIT_SET_RECT {

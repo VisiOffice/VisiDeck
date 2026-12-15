@@ -250,6 +250,7 @@ file_do_new :: proc(w: ^Window) {
 	selection_pane_reset_tree(w)
 	import_notice_reset(w)
 	guides_reset(w)
+	review_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.keyboard.canvas_active = false
 	w.count = 0
@@ -306,6 +307,7 @@ file_do_open_path :: proc(w: ^Window, path: string) -> bool {
 	find_reset(w)
 	selection_pane_reset_tree(w)
 	guides_reset(w)
+	review_reset(w)
 	w.appearance.pending_family,w.appearance.panel=nil,nil
 	w.box.selected, w.box.drag = 0, {}
 	w.keyboard.canvas_active = false
