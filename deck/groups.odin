@@ -748,6 +748,114 @@ group_restack :: proc(d: ^Deck, slide: Slide_Id, id: dagda.Object_Id, op: Restac
 	return commit_tree(d, s, t, actor)
 }
 
+// group_move moves an object or group to another place in the slide's
+// tree as one undo step, as dragging a Selection Pane row does: into
+// group parent (0 for the slide itself), at position `at` among parent's
+// other children counted back to front (0 puts it behind them all, their
+// count in front of them all). Its objects keep their order and take that
+// place in the stacking order. A group cannot move into itself or a group
+// inside it. A locked object does not move, nor does any object whose
+// place in the stacking order the move would shift past a locked one. A
+// group the move leaves with no objects goes. With apply false only the
+// checks run.
+group_move :: proc(d: ^Deck, slide: Slide_Id, id, parent: dagda.Object_Id, place: int, actor: Actor, apply := true) -> Commit_Result {
+	s := slide_by_id(d, slide)
+	if s == nil { return {err = .Unknown_Slide} }
+	moved_is_group := is_group(s, id)
+	if !moved_is_group && (layer_index(s, id) < 0 || !layer_visible(s, id)) { return {err = .Unknown_Object} }
+	if parent != 0 && (!is_group(s, parent) || parent == id || group_contains(s, id, parent)) {
+		return {err = .Invalid_Position, revision = s.layer_revision}
+	}
+	moving: [MAX_LAYERS]dagda.Object_Id
+	mn := expand_groups(s, []dagda.Object_Id{id}, moving[:])
+	for leaf in moving[:mn] {
+		if slide_object_locked(s, leaf) { return {err = .Object_Locked, revision = s.layer_revision} }
+	}
+	in_block :: proc(block: []dagda.Object_Id, id: dagda.Object_Id) -> bool {
+		for b in block { if b == id { return true } }
+		return false
+	}
+
+	// The new parent's other children, back to front.
+	kids: [MAX_LAYERS + MAX_SLIDE_GROUPS]dagda.Object_Id
+	kn := 0
+	{
+		all: [MAX_LAYERS + MAX_SLIDE_GROUPS]dagda.Object_Id
+		for k in all[:group_children(s, parent, all[:])] {
+			if k != id { kids[kn] = k; kn += 1 }
+		}
+	}
+	at := clamp(place, 0, kn)
+
+	// The other objects in their order, and the moving ones put in at
+	// the place of the child they go behind (or in front of the last).
+	rest: [MAX_LAYERS]dagda.Object_Id
+	rn := 0
+	for i in 0 ..< layer_count(s) {
+		leaf := layer_id(s, i)
+		if !in_block(moving[:mn], leaf) { rest[rn] = leaf; rn += 1 }
+	}
+	pos := -1
+	if kn > 0 {
+		block: [MAX_LAYERS]dagda.Object_Id
+		bn := expand_groups(s, []dagda.Object_Id{kids[min(at, kn - 1)]}, block[:])
+		for leaf, i in rest[:rn] {
+			if !in_block(block[:bn], leaf) { continue }
+			if at < kn { pos = i; break }
+			pos = i + 1
+		}
+	}
+	if pos < 0 {
+		// Nothing else there: the objects stay where they are.
+		pos = rn
+		for i in 0 ..< layer_count(s) {
+			if in_block(moving[:mn], layer_id(s, i)) { pos = i; break }
+		}
+		pos = min(pos, rn)
+	}
+	order: [MAX_LAYERS]dagda.Object_Id
+	on := 0
+	for i in 0 ..= rn {
+		if i == pos { for leaf in moving[:mn] { order[on] = leaf; on += 1 } }
+		if i < rn { order[on] = rest[i]; on += 1 }
+	}
+	restacked := false
+	for i in 0 ..< on {
+		if order[i] == layer_id(s, i) { continue }
+		restacked = true
+		// A locked object keeps its place in the stacking order.
+		if slide_object_locked(s, order[i]) { return {err = .Object_Locked, revision = s.layer_revision} }
+	}
+	reparented := group_of(s, id) != parent
+	if !restacked && !reparented { return {revision = s.layer_revision} }
+	if !apply { return {revision = s.layer_revision} }
+
+	if restacked && !prepare_layers(s, d.allocator, 0) { return {err = .Alloc_Failed} }
+	t, err := clone_tree(d, s, restacked)
+	if err != .None { return {err = err} }
+	if restacked {
+		clear(&t.layers)
+		append(&t.layers, ..order[:on])
+	}
+	tree_set_parent(&t, id, parent)
+	// A group left with no object goes, innermost first.
+	for _ in 0 ..= len(t.groups) {
+		dropped := false
+		for i := len(t.groups) - 1; i >= 0; i -= 1 {
+			gid := t.groups[i].id
+			used := false
+			for link in t.links { if link.group == gid && layer_index(s, link.object) >= 0 { used = true; break } }
+			if !used { for other in t.groups { if other.parent == gid { used = true; break } } }
+			if !used {
+				ordered_remove(&t.groups, i)
+				dropped = true
+			}
+		}
+		if !dropped { break }
+	}
+	return commit_tree(d, s, t, actor)
+}
+
 // prune_tree_item builds the .Tree item a delete of ids adds: their links
 // go, and so does every group left with no objects.
 prune_tree_item :: proc(d: ^Deck, s: ^Slide, removed: []dagda.Object_Id) -> (item: Object_Edit, needed: bool, err: Error) {

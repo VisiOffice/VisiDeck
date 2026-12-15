@@ -225,14 +225,17 @@ Groups (#85) are nodes in a slide's object tree: a group has a stable ID from
 the object ID space, a name ("Group 1" when none is given) and a parent (the
 slide or another group), and holds objects and groups. Its place in the
 stacking order is that of its objects, which grouping closes up at the
-frontmost member. `deck.group_objects`, `deck.ungroup`, `deck.group_restack`
+frontmost member. `deck.group_objects`, `deck.ungroup`, `deck.group_restack`,
+`deck.group_move` (an object or group into another group, or out to the
+slide, at a given place among its new siblings; a group it leaves empty goes)
 and renaming are each one undo step for their author; moving or resizing a
 group (`set_rect` on its ID) scales its objects' boxes proportionally and keeps
 their font sizes; deleting, copying and duplicating a group carry its objects.
 Lock and hidden state live on objects only: locking or hiding a group sets it
 on every object in it, a group reads as locked or hidden when all its objects
 are, and any locked object in a group stops the group being moved, resized,
-restacked or deleted. Comments anchor to objects, never to groups, and keep
+restacked or deleted, and no tree move shifts a locked object in the stacking
+order. Comments anchor to objects, never to groups, and keep
 their anchors through grouping and ungrouping. Agents reach groups through the
 bridge: each slide advertises `group_objects` (`{"name":"…","objects":["…"]}`,
 each object a decimal ID or a name), each group advertises `set_rect`,

@@ -299,3 +299,99 @@ other_authors_edits_inside_a_group_survive :: proc(t: ^testing.T) {
 	testing.expect(t, gerr != .None)
 }
 
+
+// order_of returns the ids' layer indexes, to check their order.
+@(private = "file")
+order_of :: proc(f: ^Cards, ids: ..dagda.Object_Id) -> (out: [8]int) {
+	for id, i in ids { out[i] = deck.layer_index(f.s, id) }
+	return
+}
+
+@(test)
+moving_into_and_out_of_groups :: proc(t: ^testing.T) {
+	f: Cards
+	make_cards(t, &f)
+	defer deck.destroy(&f.d)
+	g, _ := deck.group_objects(&f.d, f.s.id, []dagda.Object_Id{f.a, f.b}, PERSON)
+
+	// Into a group, in front of its objects: no restack, one undo step.
+	before := deck.history_len(&f.d)
+	res := deck.group_move(&f.d, f.s.id, f.c, g, 2, PERSON)
+	testing.expect_value(t, res.err, deck.Error.None)
+	testing.expect(t, res.changed)
+	testing.expect_value(t, deck.history_len(&f.d), before + 1)
+	testing.expect_value(t, deck.group_of(f.s, f.c), g)
+	o := order_of(&f, f.a, f.b, f.c, f.box)
+	testing.expect(t, o[0] < o[1] && o[1] < o[2] && o[2] < o[3], "order kept")
+
+	// Into a group, behind its objects: the box goes back to the group's place.
+	testing.expect(t, deck.group_move(&f.d, f.s.id, f.box, g, 0, PERSON).changed)
+	testing.expect_value(t, deck.group_of(f.s, f.box), g)
+	o = order_of(&f, f.box, f.a, f.b, f.c)
+	testing.expect(t, o[0] < o[1] && o[1] < o[2] && o[2] < o[3], "box behind the group's other objects")
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.group_of(f.s, f.box), dagda.Object_Id(0))
+	o = order_of(&f, f.a, f.b, f.c, f.box)
+	testing.expect(t, o[2] < o[3], "undo put the box back in front")
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.group_of(f.s, f.box), g)
+
+	// Between a group's children: between a and b.
+	testing.expect(t, deck.group_move(&f.d, f.s.id, f.box, g, 1, PERSON).changed)
+	o = order_of(&f, f.a, f.box, f.b)
+	testing.expect(t, o[0] < o[1] && o[1] < o[2], "box between a and b")
+
+	// Out to the slide, in front of everything.
+	kids: [16]dagda.Object_Id
+	n := deck.group_children(f.s, 0, kids[:])
+	testing.expect(t, deck.group_move(&f.d, f.s.id, f.box, 0, n, PERSON).changed)
+	testing.expect_value(t, deck.group_of(f.s, f.box), dagda.Object_Id(0))
+	testing.expect_value(t, deck.layer_index(f.s, f.box), deck.layer_count(f.s) - 1)
+
+	// A group moves with its objects, into another group, but never into itself.
+	inner, _ := deck.group_objects(&f.d, f.s.id, []dagda.Object_Id{f.a, f.b}, PERSON)
+	testing.expect_value(t, deck.group_of(f.s, inner), g)
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, g, inner, 0, PERSON).err, deck.Error.Invalid_Position)
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, g, g, 0, PERSON).err, deck.Error.Invalid_Position)
+	testing.expect(t, deck.group_move(&f.d, f.s.id, inner, 0, 0, PERSON).changed)
+	testing.expect_value(t, deck.group_of(f.s, inner), dagda.Object_Id(0))
+	testing.expect_value(t, deck.group_of(f.s, f.a), inner)
+	o = order_of(&f, f.a, f.b)
+	testing.expect(t, o[0] == 0 || o[1] == o[0] + 1, "a group's objects move together")
+	testing.expect_value(t, deck.layer_index(f.s, f.a), 0)
+
+	// A group the move leaves empty goes; undo brings it back.
+	testing.expect(t, deck.group_move(&f.d, f.s.id, f.c, 0, 0, PERSON).changed)
+	testing.expect(t, deck.group_by_id(f.s, g) == nil, "the emptied group is gone")
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect(t, deck.is_group(f.s, g))
+	testing.expect_value(t, deck.group_of(f.s, f.c), g)
+}
+
+@(test)
+moving_respects_locks :: proc(t: ^testing.T) {
+	f: Cards
+	make_cards(t, &f)
+	defer deck.destroy(&f.d)
+	g, _ := deck.group_objects(&f.d, f.s.id, []dagda.Object_Id{f.a, f.b}, PERSON)
+	testing.expect(t, deck.set_locked(&f.d, f.s.id, []dagda.Object_Id{f.c}, true, PERSON).changed)
+	before := deck.history_len(&f.d)
+	// A locked object does not move.
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, f.c, g, 2, PERSON).err, deck.Error.Object_Locked)
+	// Nor does one whose move would shift a locked object in the stacking order.
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, f.box, g, 0, PERSON).err, deck.Error.Object_Locked)
+	// A group with a locked object does not move.
+	testing.expect(t, deck.set_locked(&f.d, f.s.id, []dagda.Object_Id{f.c}, false, PERSON).changed)
+	testing.expect(t, deck.set_locked(&f.d, f.s.id, []dagda.Object_Id{f.a}, true, PERSON).changed)
+	before = deck.history_len(&f.d)
+	kids: [16]dagda.Object_Id
+	n := deck.group_children(f.s, 0, kids[:])
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, g, 0, n, PERSON).err, deck.Error.Object_Locked)
+	// An unlocked object may join a group whose objects are locked, where
+	// nothing locked shifts.
+	testing.expect(t, deck.group_move(&f.d, f.s.id, f.c, g, 2, PERSON).changed)
+	testing.expect_value(t, deck.history_len(&f.d), before + 1)
+	// apply false only checks.
+	testing.expect_value(t, deck.group_move(&f.d, f.s.id, f.box, g, 3, PERSON, apply = false).err, deck.Error.None)
+	testing.expect_value(t, deck.group_of(f.s, f.box), dagda.Object_Id(0))
+}
