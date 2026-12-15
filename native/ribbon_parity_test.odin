@@ -9,7 +9,7 @@ import deck "../deck"
 
 // ribbon_reachable lists the commands a driver finds as ribbon buttons, on
 // every tab, with each contextual tab's selection made.
-ribbon_reachable :: proc(t: ^testing.T, f: ^Fixture, o: Ribbon_Test_Objects) -> (found: bit_set[Command]) {
+ribbon_reachable :: proc(t: ^testing.T, f: ^Fixture, o: Ribbon_Test_Objects) -> (found: [Command]bool) {
 	w := &f.window
 	w.layout = .Ribbon
 	for tab in Ribbon_Tab {
@@ -21,15 +21,15 @@ ribbon_reachable :: proc(t: ^testing.T, f: ^Fixture, o: Ribbon_Test_Objects) -> 
 		for g in ribbon_groups(tab) {
 			for e in g.entries {
 				if k, is_dropdown := ribbon_dropdown(e.command); is_dropdown {
-					if _, on := ribbon_test_find(frame, w.appearance.ids[int(k)]); on { found += {e.command} }
+					if _, on := ribbon_test_find(frame, w.appearance.ids[int(k)]); on { found[e.command] = true }
 					continue
 				}
 				if _, on := ribbon_test_find(frame, w.ribbon_body.ids.buttons[e.command]); on {
-					found += {e.command}
+					found[e.command] = true
 					// A submenu's button lists its items, so they are reachable too.
 					if ribbon_is_submenu(e.command) {
 						for item in ribbon_submenu_items(w, e.command) {
-							for c in Command { if item.info.id != 0 && command_id(w, c)^ == item.info.id { found += {c} } }
+							for c in Command { if item.info.id != 0 && command_id(w, c)^ == item.info.id { found[c] = true } }
 						}
 					}
 				}
@@ -92,37 +92,37 @@ test_compact_and_ribbon_offer_the_same_commands :: proc(t: ^testing.T) {
 	o, ok := ribbon_test_objects(t, &f)
 	if !ok { return }
 
-	menu_only: bit_set[Command]
+	menu_only: [Command]bool
 	for e in RIBBON_MENU_ONLY {
 		testing.expectf(t, e.reason != "", "%v needs a reason", e.command)
-		testing.expectf(t, e.command not_in menu_only, "%v is listed twice", e.command)
-		menu_only += {e.command}
+		testing.expectf(t, !menu_only[e.command], "%v is listed twice", e.command)
+		menu_only[e.command] = true
 	}
 
 	// Compact: the toolbar's commands, as a driver finds them.
 	w.layout = .Compact
 	ribbon_test_select_for(w, o, .Shape_Format)
-	compact: bit_set[Command]
+	compact: [Command]bool
 	{
 		frame, framed := ribbon_test_frame(t, w, 2400)
 		if framed {
 			defer dagda.frame_destroy(&frame)
 			for command, i in TOOLBAR_COMMANDS {
-				if _, on := ribbon_test_find(frame, w.toolbar_ids[i]); on { compact += {command} }
+				if _, on := ribbon_test_find(frame, w.toolbar_ids[i]); on { compact[command] = true }
 			}
 		}
 	}
-	testing.expect(t, compact != {}, "the Compact toolbar shows commands")
+	testing.expect(t, compact_any(compact), "the Compact toolbar shows commands")
 
 	ribbon := ribbon_reachable(t, &f, o)
 	for command in Command {
 		on_menu := command_id(w, command)^ != 0
-		testing.expectf(t, command not_in compact || command in ribbon, "%v is on the Compact toolbar but not the ribbon", command)
-		testing.expectf(t, command not_in ribbon || on_menu, "%v is on the ribbon but has no menu item", command)
-		if command in menu_only {
-			testing.expectf(t, command not_in ribbon, "%v is on the ribbon; take it off the menu-only list", command)
+		testing.expectf(t, !compact[command] || ribbon[command], "%v is on the Compact toolbar but not the ribbon", command)
+		testing.expectf(t, !ribbon[command] || on_menu, "%v is on the ribbon but has no menu item", command)
+		if menu_only[command] {
+			testing.expectf(t, !ribbon[command], "%v is on the ribbon; take it off the menu-only list", command)
 		} else if on_menu {
-			testing.expectf(t, command in ribbon, "%v is on a menu but not the ribbon, and is not listed as menu-only", command)
+			testing.expectf(t, ribbon[command], "%v is on a menu but not the ribbon, and is not listed as menu-only", command)
 		}
 	}
 }
@@ -263,4 +263,9 @@ test_switching_layout_takes_under_one_frame :: proc(t: ^testing.T) {
 	median := (samples[4] + samples[5]) / 2
 	fmt.printfln("layout switch: median %.2f ms, slowest %.2f ms", median, samples[9])
 	testing.expectf(t, median < 1000.0 / 60, "switching layout took %.2f ms, more than a frame", median)
+}
+
+compact_any :: proc(set: [Command]bool) -> bool {
+	for on in set { if on { return true } }
+	return false
 }

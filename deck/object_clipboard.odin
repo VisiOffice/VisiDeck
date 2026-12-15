@@ -174,12 +174,12 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids_in: []dagda.Object_Id) -> ([
 	}
 	for g in s.groups {
 		if !copied(s, ids, g.id) { continue }
-		if _, err := append(&dst.groups, Slide_Group{id = g.id, parent = kept_above(s, ids, g.id), name = g.name}); err != nil { return nil, .Alloc_Failed }
+		if _, err := append(&dst.groups, Slide_Group{id = g.id, parent = kept_above(s, ids, g.id), name = g.name, stack = g.stack, frame = g.frame, size = g.size}); err != nil { return nil, .Alloc_Failed }
 	}
 	if len(dst.groups) > 0 {
 		for id in dst.layers {
 			if p := kept_above(s, ids, id); p != 0 {
-				if _, err := append(&dst.group_links, Group_Link{object = id, group = p}); err != nil { return nil, .Alloc_Failed }
+				if _, err := append(&dst.group_links, Group_Link{object = id, group = p, size = stack_child_size(s, id)}); err != nil { return nil, .Alloc_Failed }
 			}
 		}
 	}
@@ -289,12 +289,12 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 		for sg in source.groups {
 			gid := find(group_old[:new_groups], group_new[:new_groups], sg.id)
 			if gid == 0 { continue }
-			append(&t.groups, Slide_Group{id = gid, parent = find(group_old[:new_groups], group_new[:new_groups], sg.parent), name = sg.name})
+			append(&t.groups, Slide_Group{id = gid, parent = find(group_old[:new_groups], group_new[:new_groups], sg.parent), name = sg.name, stack = sg.stack, frame = sg.frame, size = sg.size})
 		}
 		for link in source.group_links {
 			object := find(old_ids[:k], new_ids[:k], link.object)
 			group := find(group_old[:new_groups], group_new[:new_groups], link.group)
-			if object != 0 && group != 0 { append(&t.links, Group_Link{object = object, group = group}) }
+			if object != 0 && group != 0 { append(&t.links, Group_Link{object = object, group = group, size = link.size}) }
 		}
 		if _, e := append(&g.items, Object_Edit{kind = .Tree, tree = t, hash = tree_hash(dest, false)}); e != nil { free_group_tree(t); return 0, .Alloc_Failed }
 		for i in 0 ..< new_groups { d.shape_ids[u64(group_new[i])] = true }

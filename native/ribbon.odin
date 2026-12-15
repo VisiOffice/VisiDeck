@@ -110,7 +110,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1}, {.Fill_Slide, .Icon, 1},
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
-	{"Group", "ribbon.group.grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}}},
+	{"Group", "ribbon.group.grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
 	{"Editing", "ribbon.group.editing", .Columns, {{.Find, .Small, 0}, {.Replace, .Small, 0}, {.Select, .Small, 0}}},
 }
 
@@ -159,7 +159,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1},
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
-	{"Group", "ribbon.group.shape_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}}},
+	{"Group", "ribbon.group.shape_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
 }
 
 @(rodata) RIBBON_PICTURE_FORMAT := [?]Ribbon_Group {
@@ -169,7 +169,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Left_Edge, .Icon, 1}, {.Center_On_Slide, .Icon, 1}, {.Align_Right_Edge, .Icon, 1}, {.Distribute_Horizontal, .Icon, 1},
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
-	{"Group", "ribbon.group.picture_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}}},
+	{"Group", "ribbon.group.picture_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
 }
 
 @(rodata) RIBBON_TEXT := [?]Ribbon_Group {

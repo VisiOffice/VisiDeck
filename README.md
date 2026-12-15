@@ -246,6 +246,33 @@ tree as JSON (front to back, with parent and depth) and
 with groups, an object's `bring_forward` and `send_backward` step past a whole
 group. Saving and PPTX are described in `docs/format-v10.md`.
 
+Stacks (#86) lay a group's children out as a row or a column
+(`deck/stack.odin`). The children go in stacking order, back to front, with a
+gap between them and padding inside the group (both in points, stored in
+EMU), aligned across the stack to its start, centre or end. Each child sizes
+each way as fixed (its own size), hug (text fits its box: its longest line
+across, its wrapped lines down; a stack inside a stack fits its own children)
+or fill (an equal share of the room a fixed-size stack has left, or the
+stack's full inner size across it); by default text hugs its height and
+everything else is fixed. Pictures, lines and plain groups keep their size.
+The stack's frame, padding included, is the group's bounds; it hugs its
+children each way or keeps its size, and resizing it stops it hugging along
+the axes the resize changed. Hidden children take no space; a stack holding a
+locked object is frozen and its settings cannot change; stacks nest. After
+every change the deck lays out the stacks of the slide it touched, and what
+moves is part of the change's undo step for its author: a text edit that
+reflows a row undoes in one step, and so do setting a stack, sizing a child
+and reordering one (`deck.stack_move`, which moves it in the stacking order).
+Undo and redo lay the stacks out again, so two authors editing one stack
+converge. Every child's laid-out rectangle is saved as its own, so PDF, PNG,
+the browser build, `.pptx` export (an ordinary group shape; the stack settings
+are not exported) and readers without stacks show each object where it is.
+Hugging text is measured with the PDF layout's fonts once a host calls
+`export.install_stack_measure` (the desktop does), and otherwise
+estimated. Each group advertises `set_stack`, `set_stack_child`,
+`stack_move` and `add_to_group` to agents; `edit_bridge.stack_settings` reads
+a stack (see `edit_bridge/stack.odin`).
+
 `edit_bridge.open` opens a saved document over the bridge's live deck. It is
 `deck.load` followed by re-advertising the loaded titles, so discovery can
 resume at once on the same bridge. After a successful open, callers refresh

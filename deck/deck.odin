@@ -294,6 +294,7 @@ Change :: struct {
 	guide: Guide_Change,
 	master: Master_Change,
 	comment: Comment_Change,
+	reflows: [dynamic]Object_Group, // stack layouts the change brought about (stack.odin)
 	kind:            Change_Kind,
 	actor:           Actor,
 	object:          dagda.Object_Id,
@@ -585,6 +586,7 @@ init :: proc(deck: ^Deck, titles: [SLIDE_COUNT]string, allocator := context.allo
 clear_history :: proc(deck: ^Deck) {
 	for change in deck.history {
 		free_group(deck, change.group)
+		free_reflows(deck, change.reflows)
 		free_shape_change(change.shape, deck.allocator)
 		free_layout_change(change.layout, deck.allocator)
 		free_background_change(change.background)
@@ -693,7 +695,9 @@ snapshot_of :: proc(slide: ^Slide) -> Title_Snapshot {
 	return field_snapshot(slide, title_field(slide))
 }
 
-notify :: proc(deck: ^Deck, event: Event) {
+notify :: proc(deck: ^Deck, event_in: Event) {
+	event := event_in
+	stack_reflow(deck, &event)
 	if len(deck.comments.threads) > 0 { carry_comment_anchors(deck) }
 	for slot in deck.observers {
 		if slot.callback != nil {
@@ -1641,7 +1645,9 @@ clear_all_redo :: proc(deck: ^Deck) {
 // becomes undoable again if the later change is itself undone.
 //
 // actor.origin records who asked for the undo in the emitted event.
-undo :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
+// undo (stack.odin) puts back the stack layouts the change brought about,
+// then calls undo_change.
+undo_change :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	index := -1
 	#reverse for change, i in deck.history {
 		if change.actor.author == actor.author {
