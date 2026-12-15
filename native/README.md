@@ -1112,6 +1112,46 @@ rejects. Each button's accessible name says the change ("Accept change:
 Title → Inter Bold"). A driver's `invoke` of Accept or Reject acts as the
 agent and is refused; keys and clicks are the person's.
 
+### Layers
+
+**View > Layers** (`view.layers`, also on the ribbon's View tab, and **F4**)
+pulls the selected slide apart into a cascade of cards, back to front: the
+background, the master's art, the layout's art, each header and footer item,
+then the slide's own objects in stacking order. Each card's tab says what it
+is and where it comes from ("Master background · Master", "Layout art ·
+Layout: Title and Content", "Title · Placeholder, Layout: Title and Content",
+"Picture 3 · Slide", "Footer · Header & Footer"), and its accessible name says
+the same ("Picture 3, from Slide, hidden"). The background card is named for
+whichever of the slide, layout or master gives the slide its background. A
+top-level group is one card named for the group ("Diagram · Group of 3"); its
+nested groups and objects are on it, since they select and move as one. A
+hidden object (or a group whose objects are all hidden) is drawn on its card
+under a veil; a locked one shows a padlock on its tab.
+
+The cards are the editor's own slide, laid out at card size, with its
+elements sorted onto the cards, so each card shows exactly its layer as the
+slide draws it, and a closed view costs nothing but a flag test. The cards
+are all one size (text is laid out once, at the slide's size); when there are
+too many to show at once the cascade keeps the card in focus in view. They fan
+out over 180 ms and fold back on closing; with reduced motion they appear and
+go at once.
+
+- **Hover** a card to outline its object above the cards in front of it.
+- **Click** a card to select its object (or group) and return to the slide.
+  A master art or layout art card (or a background the master or layout gives)
+  opens Slide Master view on that master or layout; the slide's own
+  background opens Format Background, and a footer item Header & Footer.
+- **Drag** an object's card along the cascade to change its place in the
+  stacking order, one undo step; a locked object, or a move past one, is
+  refused with a message. Undo and redo leave the cards out to show the change.
+- **Keyboard:** the cascade is a modal focus scope, so Tab stays on the tabs.
+  Arrows, Home and End move between cards, Enter picks one, Escape closes.
+- **F4** opens the view. Held for more than 300 ms it is a peek: letting go
+  puts the slide back. A tap leaves it open until F4 or Escape. (A focused
+  dropdown keeps F4 for opening its list, as before.) Any other command closes
+  the view first. The driver cannot open or close it (`view.layers` is the
+  person's), but it reads the cards as `layers.card` buttons.
+
 ### Find and Replace
 
 **Edit > Find…** (**Ctrl+F**, `edit.find`) and **Edit > Replace…** (**Ctrl+H**, `edit.replace`) open a non-modal Find bar docked above the slide stage.
@@ -1509,8 +1549,9 @@ running. For example, to move Add Slide to Ctrl+Alt+M:
 
 Use the driver's `actions` operation to read action names, arguments, availability
 and active bindings. `primary` is Ctrl on Linux and Windows and Cmd on macOS.
-Ctrl+M adds a slide, Ctrl+D duplicates it, F5 presents from the start, and
-Shift+F5 presents from the current slide. Ctrl+L/E/R aligns text and
+Ctrl+M adds a slide, Ctrl+D duplicates it, F5 presents from the start,
+Shift+F5 presents from the current slide, and F4 shows the slide's layers
+(held, a peek). Ctrl+L/E/R aligns text and
 Ctrl+Shift+comma/period decreases/increases its size. In Present, B and W
 toggle black and white screens, P swaps Presenter and Audience views on a
 single display, and typing a slide number followed by Enter jumps to that slide.
