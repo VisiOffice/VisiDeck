@@ -10,6 +10,7 @@ SHAPE_EDITS :: [?]Shape_Edit{
 	{"restack", .Text}, {"delete_shape", .None}, {"bring_forward", .None}, {"send_backward", .None},
 	{"set_fill", .Text}, {"set_outline", .Text}, {"set_outline_width", .Text},
 	{"set_corner_radius", .Text}, {"set_line_points", .Text},
+	{EDIT_SET_SIZE, .Text}, {EDIT_CROP_PICTURE, .Text}, {EDIT_SET_PICTURE_CROP, .Text},
 }
 
 // Rectangles and ellipses also take the text edits of a text box. Their text
@@ -26,6 +27,7 @@ shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {
 	case "set_outline", "set_outline_width": return kind != .Picture
 	case "set_corner_radius": return kind == .Rectangle
 	case "set_line_points": return kind == .Line
+	case EDIT_CROP_PICTURE, EDIT_SET_PICTURE_CROP: return kind == .Picture
 	case: return true
 	}
 }
@@ -34,6 +36,7 @@ shape_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, arg: string
 	if is_guide_edit(edit) { return guide_edit(d, target, edit, arg, actor, apply) }
 	if is_background_edit(edit) { return background_edit(d, target, edit, arg, actor, apply) }
 	if is_header_footer_edit(edit) { return header_footer_edit(d, target, edit, arg, actor, apply) }
+	if is_crop_edit(edit) { return crop_edit(d, target, edit, arg, actor, apply) }
 	switch edit {
 	case "set_default_font":
 		s:=deck.slide_by_id(d,deck.Slide_Id(target.id))

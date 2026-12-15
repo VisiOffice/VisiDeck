@@ -18,11 +18,12 @@ GROUP_EDITS :: [?]Shape_Edit{
 	{EDIT_SET_RECT, .Rect}, {EDIT_SET_OBJECT_NAME, .Text}, {EDIT_SET_OBJECT_HIDDEN, .Text},
 	{EDIT_UNGROUP, .None}, {"bring_forward", .None}, {"send_backward", .None}, {EDIT_DELETE_GROUP, .None},
 	{EDIT_SET_STACK, .Text}, {EDIT_SET_STACK_CHILD, .Text}, {EDIT_STACK_MOVE, .Text}, {EDIT_ADD_TO_GROUP, .Text},
+	{EDIT_SET_SIZE, .Text},
 }
 
 is_group_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit: string) -> bool {
 	if edit == EDIT_GROUP_OBJECTS { return true }
-	if edit == EDIT_SET_OBJECT_NAME || edit == EDIT_SET_OBJECT_HIDDEN || edit == EDIT_SET_RECT { return false }
+	if edit == EDIT_SET_OBJECT_NAME || edit == EDIT_SET_OBJECT_HIDDEN || edit == EDIT_SET_RECT || edit == EDIT_SET_SIZE { return false }
 	s, _ := deck.group_slide(d, target.id)
 	return s != nil
 }
