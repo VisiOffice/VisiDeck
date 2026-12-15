@@ -35,7 +35,7 @@ slide_background :: proc(w: ^Window, s: ^deck.Slide, id: dagda.Object_Id, role: 
 		graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
 		picture_role = ROLE_BACKGROUND_PICTURE, art_role = ROLE_BACKGROUND_ART,
 		labels = labels, labels_used = &texts, text_base = text_base, text_role = ROLE_BACKGROUND_TEXT,
-		master_end = w.layers.open ? &w.layers.master_end : nil,
+		master_end = w.layers.open ? &w.layers.master_end : nil, paths = &w.shape_paths,
 	}, out[1:len(out) - 1])
 	for k in 0 ..< texts { chrome_add_slide_family(w, text_base + dagda.Object_Id(k)) }
 	w.backdrop_text_used += texts

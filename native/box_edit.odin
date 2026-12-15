@@ -189,6 +189,7 @@ box_pointer_shape :: proc(data: rawptr, event: sdlhost.Hover_Event) -> sdlhost.P
 		if shape := shape_text_hit(w, ev.target_id); shape != 0 { ev.target_id, ev.region = shape, .Interior }
 	}
 	if shape, ok := crop_pointer_shape(w, ev.point); ok { return shape }
+	if adjust_hit(w, ev.point) { return .Hand }
 	if shape, ok := guide_pointer_shape(w, ev.target_id); ok { return shape }
 	if ev.has_target {
 		if ev.target_id == w.chrome.rail_divider_id { return .Resize_EW }

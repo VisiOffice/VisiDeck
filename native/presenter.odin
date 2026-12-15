@@ -111,6 +111,8 @@ Audience_Window_State :: struct {
 	aligns:           [SHOW_SLIDE_STYLES][dynamic]dagda.Text_Paragraph_Align,
 	footer_texts:     Footer_Texts,
 	user_keymap_path: string,
+	shape_paths:      Shape_Path_Storage(deck.MAX_SLIDE_SHAPES + BACKDROP_ART_CAP),
+	paths:            Shape_Paths,
 }
 
 Presenter_Window_State :: struct {
@@ -146,6 +148,8 @@ Presenter_Window_State :: struct {
 	scroll_child:      [1]dagda.Object_Id,
 	a11y_nodes:        [32]sdlhost.Accessibility_Node,
 	user_keymap_path:  string,
+	shape_paths:       Shape_Path_Storage(2 * (deck.MAX_SLIDE_SHAPES + BACKDROP_ART_CAP)),
+	paths:             Shape_Paths,
 }
 
 show_actions_sync :: proc(w: ^Window, out: ^[SHOW_ACTION_COUNT]dagda.Named_Action) {
@@ -289,7 +293,8 @@ audience_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &ls in a.label_styles { ls = {} }
 	for &st in a.styled { st = {} }
 	for &fm in a.families { fm = {} }
-	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts)
+	shape_paths_reset(&a.paths)
+	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts, &a.paths)
 }
 
 // show_audience_canvas draws the audience view into a show window's own
@@ -309,9 +314,11 @@ show_audience_canvas :: proc(
 	position_buf: []u8,
 	show_controls: bool,
 	footer_texts: ^Footer_Texts,
+	paths: ^Shape_Paths = nil,
 ) -> dagda.Canvas {
 	target := Present_Slide_Target{
 		footer_texts    = footer_texts,
+		paths           = paths,
 		sheet_id        = w.present.sheet_id,
 		title_id        = w.present.title_id,
 		body_id         = w.present.body_id,
@@ -384,6 +391,7 @@ audience_window_on_action :: proc(ud: rawptr, inv: sdlhost.Action_Invocation) ->
 
 audience_window_app :: proc(a: ^Audience_Window_State) -> sdlhost.App {
 	show_actions_sync(a.window, &a.actions)
+	shape_paths_bind(&a.paths, &a.shape_paths)
 	return {
 		title            = "VisiDeck — Slide Show",
 		width            = i32(PRESENT_CANVAS_SIZE.width),
@@ -401,6 +409,7 @@ audience_window_app :: proc(a: ^Audience_Window_State) -> sdlhost.App {
 		pointer_shape    = audience_window_pointer_shape,
 		rebuild_handle   = &a.rebuild_handle,
 		graphics         = a.graphics[:],
+		paths            = a.paths.entries,
 		images           = a.images[:],
 		label_styles     = a.label_styles[:],
 		styled_texts     = a.styled[:],
@@ -1020,6 +1029,7 @@ presenter_canvas_in_editor :: proc(w: ^Window) -> dagda.Canvas {
 			span_storage  = w.span_storage[:],
 			aligns        = w.shape_text.aligns[:],
 			picture_views = w.shapes.picture_views,
+			paths         = &w.shape_paths,
 			bullets       = &w.present.bullets,
 			box_mask      = w.thumbs.mask,
 			text_mask     = w.shape_text.mask,
@@ -1116,13 +1126,14 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &bs in p.button_styles { bs = {} }
 	for &st in p.styled { st = {} }
 	for &fm in p.families { fm = {} }
+	shape_paths_reset(&p.paths)
 	for &sc in p.scroll_containers { sc = {} }
 	for &an in p.a11y_nodes { an = {} }
 
 	// After an audience display disconnect, the surviving window can swap
 	// between Presenter View and Audience View with P / present.swap_view.
 	if !w.present.two_window && w.present.view == .Audience {
-		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown, &p.footer_texts[0])
+		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown, &p.footer_texts[0], &p.paths)
 	}
 
 	target := Presenter_Canvas_Target{
@@ -1137,6 +1148,7 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 			span_storage  = p.span_storage[:],
 			aligns        = p.aligns[:],
 			picture_views = &p.picture_views,
+			paths         = &p.paths,
 			bullets       = &p.bullets,
 			box_mask      = w.thumbs.mask,
 			text_mask     = w.shape_text.mask,
@@ -1180,6 +1192,7 @@ presenter_window_on_action :: proc(ud: rawptr, inv: sdlhost.Action_Invocation) -
 
 presenter_window_app :: proc(p: ^Presenter_Window_State) -> sdlhost.App {
 	show_actions_sync(p.window, &p.actions)
+	shape_paths_bind(&p.paths, &p.shape_paths)
 	return {
 		title               = "VisiDeck — Presenter View",
 		width               = i32(PRESENTER_DEFAULT_SIZE.width),
@@ -1195,6 +1208,7 @@ presenter_window_app :: proc(p: ^Presenter_Window_State) -> sdlhost.App {
 		on_ready            = presenter_window_ready,
 		rebuild_handle      = &p.rebuild_handle,
 		graphics            = p.graphics[:],
+		paths               = p.paths.entries,
 		images              = p.images[:],
 		label_styles        = p.label_styles[:],
 		button_styles       = p.button_styles[:],

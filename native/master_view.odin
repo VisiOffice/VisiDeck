@@ -423,8 +423,16 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				g.image_id = source.id
 				g.image_fit = .Stretch
 			}
+			kind := kinds[sh.kind]
+			if deck.is_preset(sh^) {
+				moved := sh^
+				moved.rect = rect
+				if pb, ok := shape_path(&w.shape_paths, id, moved, bounds, g.stroke_width, sheet); ok {
+					kind, bounds, g.corner_radius = .Path, pb, 0
+				}
+			}
 			if gi < len(graphics) { graphics[gi] = g; gi += 1 }
-			out[n] = {info = {id = id, role = pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_ART}, kind = kinds[sh.kind], bounds = bounds}
+			out[n] = {info = {id = id, role = pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_ART}, kind = kind, bounds = bounds}
 			n += 1
 			if deck.shape_takes_text(sh.kind) && sh.has_text && len(sh.text.text) > 0 && li < len(labels) {
 				tid := text_ids[i]

@@ -245,7 +245,7 @@ ROLE_MOVE_DOWN :: "deck.move_down"
 // Room for chrome surfaces/dividers, dashed placeholder frames, one page of
 // thumbnails, the slide sheet, headline, body, shapes, notes pane, toolbar
 // and status bar. The menus are not canvas elements: the host draws them.
-ELEMENT_COUNT :: LAYERS_ELEMENT_COUNT + REVIEW_ELEMENT_COUNT + RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
+ELEMENT_COUNT :: deck.MAX_SLIDE_SHAPES + 1 + LAYERS_ELEMENT_COUNT + REVIEW_ELEMENT_COUNT + RIBBON_ELEMENTS + SELECTION_PANE_ROW_CONTROLS + SELECTION_PANE_ROWS + 5 + BACKDROP_CANVAS_SLOTS * BACKDROP_IDS + deck.MAX_LAYERS * (BOX_DECORATIONS + 5) + 96 + MAX_LAYOUT_CHOICES + GUIDE_ELEMENT_COUNT + SNAP_ELEMENT_COUNT + RULER_ELEMENT_COUNT + 2 + SHAPE_TEXT_LABELS + THUMB_GRAPHICS + OUTLINE_PAGE_SIZE * THUMB_PARTS + 6 + deck.MAX_SLIDE_SHAPES + CROP_VIEW_ID_COUNT + max(OUTLINE_PAGE_SIZE + 2 + 11 + len(TOOLBAR_COMMANDS) + BOX_DECORATIONS, PRESENT_ELEMENT_COUNT)
 
 // Field pairs a deck title with the element that shows it on the slide.
 // The outline row for the title uses the title's own ID.
@@ -271,6 +271,8 @@ Window :: struct {
 	appearance: Appearance_View,
 	shapes: Shape_View,
 	shape_text: Shape_Text_State,
+	shape_paths: Shape_Paths, // preset shape outlines (#53)
+	adjust: Adjust_Drag, // a preset's adjustment handle (#53)
 	thumbs: Thumbnails,
 	sorter: Sorter,
 	master_view: Master_View,
@@ -457,7 +459,7 @@ is_title :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 
 // Non-document element IDs shared by every slide. Each field keeps its
 // own headline and row command IDs separately.
-VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SLIDE_SIZE_DIALOG_VIEW_ID_COUNT + ALT_TEXT_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT + LAYERS_VIEW_ID_COUNT
+VIEW_ID_COUNT :: (deck.MAX_LAYERS - 1) * BOX_DECORATIONS + 1 + CHROME_ID_COUNT + ZOOM_EXTRA_ID_COUNT + (SELECTION_PANE_ID_COUNT - 2) + APPEARANCE_CONTROL_IDS + 9 + BOX_DECORATIONS + 8 + int(TEST_ADD_SLIDE) + len(Command) + len(TOOLBAR_COMMANDS) + PRESENT_ELEMENT_COUNT + PRESENTER_VIEW_ID_COUNT + AUDIENCE_DISPLAY_ITEMS + FILE_VIEW_ID_COUNT + HELP_VIEW_ID_COUNT + SYMBOL_VIEW_ID_COUNT + PNG_EXPORT_VIEW_ID_COUNT + FORMAT_BACKGROUND_VIEW_ID_COUNT + 1 + HEADER_FOOTER_VIEW_ID_COUNT + 3 + STACK_VIEW_ID_COUNT + COMMENTS_VIEW_ID_COUNT + 2 + FIND_VIEW_ID_COUNT + IMPORT_NOTICE_VIEW_ID_COUNT + GUIDE_VIEW_ID_COUNT - 13 + CROP_VIEW_ID_COUNT + SIZE_VIEW_ID_COUNT + SLIDE_SIZE_DIALOG_VIEW_ID_COUNT + ALT_TEXT_VIEW_ID_COUNT + SNAP_VIEW_ID_COUNT + (MAX_LAYOUT_CHOICES - 4) + TOOLBAR_LAYOUT_ID_COUNT + RIBBON_ID_COUNT + REVIEW_VIEW_ID_COUNT + LAYERS_VIEW_ID_COUNT + 1
 
 view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 	first := [?]^dagda.Object_Id {
@@ -469,6 +471,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		&w.zoom.zoom_in_id, &w.zoom.zoom_out_id, &w.zoom.zoom_fit_id,
 		&w.zoom.status_id, &w.zoom.vtrack_id, &w.zoom.vthumb_id, &w.zoom.htrack_id, &w.zoom.hthumb_id,
 		&w.export_menu_id, &w.export_pdf_id, &w.export_pptx_id, &w.export_png_id,
+		&w.adjust.id,
 	}
 	for id in first {
 		ids[n] = id
@@ -606,7 +609,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom, .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -714,6 +717,7 @@ sync_view_ids :: proc(w: ^Window) {
 	backdrop_namespace(w, &used)
 	thumbnail_namespace(w, used)
 	shape_text_namespace(w, used)
+	shape_path_namespace(w, used)
 	// Row IDs exist only while the pane is open, so the mask is checked
 	// against every live ID only then; opening the pane forces this pass.
 	w.selection_pane.mask_valid = w.selection_pane.open
@@ -858,6 +862,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.app_images = storage.images[:]
 	w.shapes.zones = storage.zones[:]
 	w.shapes.picture_views = &storage.picture_views
+	shape_paths_bind(&w.shape_paths, &storage.shape_paths)
 	order, count := deck.slide_order(doc)
 	if count == 0 {
 		return false
@@ -1374,6 +1379,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 		w.shapes.graphics[i], w.shapes.images[i] = {}, {}
 	}
 	w.thumbs.graphics_used = 0
+	shape_paths_reset(&w.shape_paths)
 	backdrop_frame_reset(w)
 	for &z in w.shapes.zones { z = {} }
 	for &style in w.label_styles[THUMB_STYLES_START:CHROME_LABELS_START] { style = {} }
@@ -1534,6 +1540,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 			field, _ := box_snapshot(w, id)
 			n += box_decorations(w, box_bounds(w, field), w.elements[n:], i, object_locked(w, id))
 		}
+		if !previewing { n += adjust_handle_elements(w, w.elements[n:]) }
 		if w.box.multi.marquee {
 			w.elements[n] = {info = {id = w.box.extra_ids[len(w.box.extra_ids) - 1], role = "selection.marquee"}, kind = .Frame, bounds = marquee_bounds(&w.box.multi)}
 			n += 1
@@ -1741,6 +1748,9 @@ window_pointer :: proc(user_data: rawptr, event: sdlhost.Pointer_Event) -> bool 
 			return painter_changed
 		}
 	}
+	if !w.presenting && w.file.prompt == .None {
+		if adjust_changed, adjust_handled := adjust_pointer(w, ev); adjust_handled { return adjust_changed }
+	}
 	box_changed := !w.presenting && w.file.prompt == .None && box_pointer(w, ev)
 	if ev.phase == .Press {
 		w.thumbs.navigating = !w.presenting && w.file.prompt == .None && ev.has_target && is_title(w, ev.target_id)
@@ -1873,6 +1883,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		pointer_shape         = box_pointer_shape,
 		edge_zones            = w.shapes.zones[:],
 		graphics              = w.shapes.graphics[:],
+		paths                 = w.shape_paths.entries,
 		images                = w.app_images,
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,

@@ -258,6 +258,7 @@ COMMAND_MENUS = {
     **{f"design.{theme}": "Design" for theme in ("office_light", "office_dark", "slate", "ocean", "sand")},
     "design.format_background": "Design",
     "design.slide_size": "Design",
+    "insert.shapes": "Insert",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
                                                                     "header_footer", "date_time", "slide_number", "placeholder")},
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit", "edit.review_agents": "Edit",
@@ -308,6 +309,8 @@ COMMAND_MENUS = {
     **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text",
                                                   "highlight", "clear_formatting")},
 }
+# Insert > Shapes (#53), as agents name them too.
+PRESET_SHAPES = ("rounded_rectangle", "triangle", "right_arrow", "left_arrow", "up_arrow", "down_arrow", "chevron", "star", "callout")
 # Commands housed inside a menu-bar submenu: role -> (top-level menu, submenu trigger role).
 COMMAND_SUBMENUS = {
     "deck.export_pdf": ("File", "file.export"),
@@ -316,6 +319,7 @@ COMMAND_SUBMENUS = {
     **{f"view.{cmd}": ("View", "view.grid_guides") for cmd in ("show_grid", "show_guides", "add_vertical_guide", "add_horizontal_guide")},
     **{f"view.appearance_{cmd}": ("View", "view.appearance") for cmd in ("system", "light", "dark")},
     **{f"design.slide_size_{size}": ("Design", "design.slide_size") for size in ("16_9", "4_3", "custom")},
+    **{f"insert.{kind}": ("Insert", "insert.shapes") for kind in PRESET_SHAPES},
     **{f"view.snap_{cmd}": ("View", "view.snap") for cmd in ("objects", "slide", "guides", "grid")},
     **{f"insert.placeholder_{kind}": ("Insert", "insert.placeholder") for kind in ("title", "content", "text", "picture", "date", "footer", "slide_number")},
     **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
@@ -5593,6 +5597,129 @@ def check_picture_fill(binary: Path, client: Path, sock: Path, capture: Path, tm
                 return tuple(pixels[i:i+3])
             check_pixels(pdf, pdf_pixel)
     print("[pictures] portrait and landscape crops survive undo, save and reopen in editor, thumbnail, Present, PDF and PPTX")
+
+
+def check_more_shapes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Insert > Shapes (#53), in light and dark: the submenu inserts a
+    triangle as one undo step, drawn as a triangle; its yellow handle moves
+    the apex as one undo step; an agent inserts every other preset; the
+    slide, its thumbnail and Present draw each one's outline; a shape takes
+    text; .pptx export names each preset."""
+    for scheme in ("light", "dark"):
+        root = tmp / ("more-shapes-" + scheme)
+        root.mkdir()
+        doc, choice = root / "shapes.vdeck", root / "choice"
+        write_document(doc, [(1, 2, "")])
+        agent = Agent(client, sock)
+        w = Window(binary, sock, capture, doc, save_as_file=choice)
+
+        def colour_at(shot, b, fx, fy):
+            row = shot.rows[int(b["y"] + fy*b["height"])]
+            i = shot.bpp * int(b["x"] + fx*b["width"])
+            return tuple(row[i:i+3])
+
+        def outlines():
+            return [el for el in agent.any("shape.outline") if el["kind"] == "path"]
+
+        try:
+            w.control("resize 1600x900")
+            w.control(f"appearance scheme={scheme}")
+            w.settle()
+            click_command(w, agent, agent.one("slide.layout"))
+            click_command(w, agent, agent.one("layout.blank"))
+            assert agent.one("insert.shapes")["text"] == "Shapes"
+
+            # The submenu, open.
+            open_menu(w, agent, "Insert")
+            px, py = middle(agent.one("insert.shapes"))
+            w.control(f"hover {px:.2f} {py:.2f}")
+            w.settle()
+            items = sorted((agent.one("insert." + kind) for kind in PRESET_SHAPES), key=lambda el: el["bounds"]["y"])
+            assert all(on_screen(el) for el in items), items
+            assert [el["text"] for el in items] == ["Rounded Rectangle", "Triangle", "Right Arrow", "Left Arrow", "Up Arrow",
+                                                   "Down Arrow", "Chevron", "Star", "Speech Bubble"], items
+            w.screenshot(f"shapes-menu-{scheme}")
+            w.key("escape")
+            w.key("escape")
+            w.settle()
+
+            # Insert > Shapes > Triangle: one undo step, drawn as a triangle.
+            rev, depth = agent.status()
+            click_command(w, agent, agent.one("insert.triangle"))
+            assert agent.status() == (rev + 1, depth + 1), agent.status()
+            tri = agent.one("shape.rectangle")
+            assert len(outlines()) == 1, outlines()
+            sheet = agent.one(SLIDE_ROLE)["bounds"]
+            shot = w.screenshot(f"triangle-{scheme}")
+            paper = colour_at(shot, sheet, 0.02, 0.98)
+            b = tri["bounds"]
+            assert close(colour_at(shot, b, 0.08, 0.15), paper), "the triangle's top corners are the slide"
+            assert not close(colour_at(shot, b, 0.5, 0.8), paper), "the triangle is filled"
+            assert any(el["role"] == "thumbnail.rectangle" and el["kind"] == "path" for el in agent.elements()), "the thumbnail draws the triangle"
+
+            # The yellow handle moves the apex left, as one undo step.
+            handle = agent.one("shape.adjust_handle")
+            hx, hy = middle(handle)
+            to = hx - 0.3*b["width"]
+            _, depth = agent.status()
+            w.batch(f"down {hx:.2f} {hy:.2f}", f"move {to:.2f} {hy:.2f}", f"up {to:.2f} {hy:.2f}")
+            w.settle()
+            assert agent.status()[1] == depth + 1, agent.status()
+            hx2, _ = middle(agent.one("shape.adjust_handle"))
+            assert abs(hx2 - to) < 3, (hx2, to)
+            shot = w.screenshot(f"triangle-adjusted-{scheme}")
+            assert not close(colour_at(shot, b, 0.24, 0.3), paper), "the apex moved left"
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.status()[1] == depth
+            w.key("delete")
+            w.settle()
+            assert not agent.any("shape.outline")
+
+            # An agent inserts every preset, in a three by three grid.
+            slide_id = agent.one(SLIDE_ROLE)["id"]
+            for i, kind in enumerate(PRESET_SHAPES):
+                code, info = agent.call("edits", str(slide_id))
+                assert code == 0 and {"name": "insert_shape", "argument": "text"} in info["edits"], info
+                x, y = 532000 + (i % 3) * 4064000, 243000 + (i // 3) * 2286000
+                code, reply = agent.call("commit", str(slide_id), "insert_shape", str(info["revision"]), "text", f"{kind} {x},{y},3000000,1800000")
+                assert code == 0, (kind, reply)
+            w.settle()
+            assert len(agent.elements("shape.rectangle")) == 9
+            assert len(outlines()) == 8, outlines()
+
+            # Any shape takes text.
+            star = agent.elements("shape.rectangle")[7]
+            w.double_click(*middle(star))
+            w.settle()
+            w.text("Go")
+            w.key("escape")
+            w.settle()
+            assert [e["text"] for e in agent.any("shape.text")] == ["Go"], agent.any("shape.text")
+            w.click(sheet["x"] + 4, sheet["y"] + 4)
+            w.settle()
+            w.screenshot(f"more-shapes-{scheme}")
+
+            w.key("f5")
+            w.settle()
+            assert sum(1 for el in agent.elements() if el["kind"] == "path" and on_screen(el)) >= 8
+            w.screenshot(f"more-shapes-present-{scheme}")
+            w.key("escape")
+            w.settle()
+
+            if scheme == "light":
+                pptx = root / "shapes.pptx"
+                choice.write_text(str(pptx))
+                click_command(w, agent, agent.one("deck.export_pptx"))
+                with zipfile.ZipFile(pptx) as ppt:
+                    xml = ET.fromstring(ppt.read("ppt/slides/slide1.xml"))
+                    prst = [g.get("prst") for g in xml.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}prstGeom")]
+                    for name in ("roundRect", "triangle", "rightArrow", "leftArrow", "upArrow", "downArrow", "chevron", "star5", "wedgeRoundRectCallout"):
+                        assert name in prst, (name, prst)
+            assert w.quit() == 0
+        finally:
+            w.close()
+    print("[more shapes] Insert > Shapes inserted a triangle drawn as one, its yellow handle moved the apex in one undo step, an agent inserted every preset, the slide, thumbnail and Present drew each outline, a star took text, and .pptx named every preset, in Light and Dark")
 
 
 def check_crop_and_size(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -15022,6 +15149,7 @@ def main() -> int:
         check_picture_fill(binary, client, sock, capture_dir, tmp)
         check_crop_and_size(binary, client, sock, capture_dir, tmp)
         check_alt_text(binary, client, sock, capture_dir, tmp)
+        check_more_shapes(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)

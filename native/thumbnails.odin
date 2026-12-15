@@ -49,7 +49,14 @@ Canvas_Storage :: struct {
 	ribbon_icons:  Ribbon_Icon_Store,
 	// Shapes, text, text border strips, then selected groups (#85).
 	zones:         [6 * deck.MAX_LAYERS]sdlhost.Edge_Zone,
+	// Preset shape outlines (#53, shape_paths.odin).
+	shape_paths:   Shape_Path_Storage(WINDOW_SHAPE_PATHS),
 }
+
+// Outlines the window draws in a frame: the editor's and its thumbnails'
+// preset shapes, and master and layout art. Past this they draw as
+// rectangles.
+WINDOW_SHAPE_PATHS :: 1024
 
 Thumbnails :: struct {
 	mask:          dagda.Object_Id,
@@ -180,7 +187,7 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 		// The editor's own slide is decoded already; others decode on the worker.
 		drawn, _ := backdrop_elements(w.doc, s, sheet, {
 			graphics = graphics, images = images, base = base, views = w.shapes.picture_views,
-			thumbnail = s.id != w.selected || w.sorter.active, clip = true,
+			thumbnail = s.id != w.selected || w.sorter.active, clip = true, paths = &w.shape_paths,
 			picture_role = "thumbnail.background_picture", art_role = "thumbnail.background_art",
 			labels = labels, labels_used = &texts, text_base = text_base, text_role = "thumbnail.background_text",
 		}, out[n:])

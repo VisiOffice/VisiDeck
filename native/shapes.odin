@@ -60,6 +60,8 @@ shape_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool {
 	case .Rectangle: return shape_insert(w, w.selected, default_shape(.Rectangle, w.doc.theme, deck.slide_size_of(w.doc)), actor)
 	case .Ellipse: return shape_insert(w, w.selected, default_shape(.Ellipse, w.doc.theme, deck.slide_size_of(w.doc)), actor)
 	case .Line: return shape_insert(w, w.selected, default_shape(.Line, w.doc.theme, deck.slide_size_of(w.doc)), actor)
+	case .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout:
+		return shape_insert(w, w.selected, default_shape(.Rectangle, w.doc.theme, deck.slide_size_of(w.doc), shapes_command_geometry(command)), actor)
 	case .Picture:
 		w.shapes.picture_slide, w.shapes.picture_actor = w.selected, actor
 		return window_choose_file(w, .Picture)
@@ -95,6 +97,9 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 	roles := deck.SHAPE_ROLES
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	scale := sheet_emu_scale(w.doc, sheet)
+	// The editor's preset outlines, added after the text labels.
+	extra: [deck.MAX_SLIDE_SHAPES]dagda.Canvas_Element
+	extras := 0
 	for sh, i in s.shapes {
 		rect := sh.rect
 		if editor || thumbnail {
@@ -129,7 +134,31 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			if preview.property==.Fill { g.fill=preview.color }
 			if preview.property==.Outline { g.stroke=preview.color }
 		}
-		if sh.kind == .Line {
+		if deck.is_preset(sh) {
+			// The outline (#53). A thumbnail draws it as the shape's own
+			// element; the editor keeps the shape's rectangle for selecting
+			// and resizing, with the outline drawn under it.
+			moved := sh
+			moved.rect = rect
+			path_id := thumbnail ? id : shape_path_view_id(w, sh.id)
+			clip: Maybe(dagda.Rect)
+			if thumbnail { clip = sheet }
+			if editor && !thumbnail && w.adjust.dragging && w.adjust.shape == sh.id { moved = w.adjust.preview; moved.rect = rect }
+			if pb, ok := shape_path(&w.shape_paths, path_id, moved, deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc)), g.stroke_width, clip); ok {
+				g.corner_radius = 0
+				if thumbnail {
+					out[i].kind, out[i].bounds = .Path, pb
+				} else {
+					// The rectangle is only there to be pointed at.
+					outline := g
+					outline.id = path_id
+					chrome_add_graphic(w, outline)
+					g = {id = id}
+					extra[extras] = {info = {id = path_id, role = ROLE_SHAPE_OUTLINE}, kind = .Path, bounds = pb}
+					extras += 1
+				}
+			}
+		} else if sh.kind == .Line {
 			out[i].bounds = line_bounds(bounds, g.stroke_width)
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(w.doc, sh.image)
@@ -171,5 +200,42 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.shape_text.emitted += 1
 		}
 	}
+	n += copy(out[n:], extra[:extras])
 	return n
+}
+
+// The role of a preset shape's outline under its rectangle in the editor.
+ROLE_SHAPE_OUTLINE :: "shape.outline"
+
+// Insert > Shapes (#53): a submenu of the preset shapes, each inserted as
+// Rectangle is, with the theme's colours, in the middle of the slide.
+ROLE_SHAPES_MENU :: "insert.shapes"
+
+shapes_command_geometry :: proc(command: Command) -> deck.Shape_Geometry {
+	#partial switch command {
+	case .Rounded_Rectangle: return .Rounded_Rectangle
+	case .Triangle: return .Triangle
+	case .Right_Arrow: return .Right_Arrow
+	case .Left_Arrow: return .Left_Arrow
+	case .Up_Arrow: return .Up_Arrow
+	case .Down_Arrow: return .Down_Arrow
+	case .Chevron: return .Chevron
+	case .Star: return .Star
+	case .Callout: return .Callout
+	}
+	return .None
+}
+
+shapes_command_text :: proc(command: Command) -> string {
+	if command == .Shapes_Menu { return "Shapes" }
+	names := deck.SHAPE_GEOMETRY_NAMES
+	return names[shapes_command_geometry(command)]
+}
+
+// shapes_menu_sync gives Shapes its submenu.
+shapes_menu_sync :: proc(w: ^Window) {
+	if objs := w.menus.objects; objs != nil {
+		items := w.menus.bar_items[:]
+		objs.submenus[SHAPES_SUBMENU_INDEX] = {item_id = command_id(w, .Shapes_Menu)^, items = items[int(Command.Rounded_Rectangle):int(Command.Callout) + 1]}
+	}
 }

@@ -62,6 +62,8 @@ Backdrop_Target :: struct {
 	// When set, receives how many elements the picture background and the
 	// master's art took, so the layout's art starts there (layers_view.odin).
 	master_end:  ^int,
+	// Preset shape outlines (#53); without a table they draw as rectangles.
+	paths:       ^Shape_Paths,
 }
 
 // backdrop_color is the sheet's fill: the resolved solid background, or
@@ -195,6 +197,12 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 				bounds = thumbnail_clip(bounds, sheet)
 			}
 			if sh.kind == .Line { bounds = line_bounds(bounds, g.stroke_width) }
+			if deck.is_preset(sh^) {
+				whole := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(d))
+				if pb, ok := shape_path(t.paths, id, sh^, whole, g.stroke_width, t.clip ? Maybe(dagda.Rect)(sheet) : nil); ok {
+					kind, bounds, g.corner_radius = .Path, pb, 0
+				}
+			}
 			t.graphics[slot] = g
 			out[n] = {info = {id = id, role = t.art_role}, kind = kind, bounds = bounds}
 			n += 1

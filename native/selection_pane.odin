@@ -314,9 +314,12 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8, prev
 			return fmt.bprintf(buf, "Text Box %d", box_ord)
 		}
 	}
+	// Rectangles are counted by their outline (#53): "Triangle 2".
 	shape_ord: [deck.Shape_Kind]int
+	geometry_ord: [deck.Shape_Geometry]int
 	for sh in s.shapes {
-		shape_ord[sh.kind] += 1
+		ord := sh.kind == .Rectangle ? &geometry_ord[sh.geometry] : &shape_ord[sh.kind]
+		ord^ += 1
 		if sh.id == id {
 			kind_names := [deck.Shape_Kind]string{
 				.Rectangle = "Rectangle",
@@ -329,11 +332,12 @@ object_display_name :: proc(s: ^deck.Slide, id: dagda.Object_Id, buf: []u8, prev
 			if sh.kind == .Picture && preview {
 				preview_buf: [24]u8
 				if alt := object_text_preview(deck.picture_alt_text(sh), preview_buf[:]); alt != "" {
-					return fmt.bprintf(buf, "Picture %d: %s", shape_ord[sh.kind], alt)
+					return fmt.bprintf(buf, "Picture %d: %s", ord^, alt)
 				}
-				if sh.decorative { return fmt.bprintf(buf, "Picture %d (decorative)", shape_ord[sh.kind]) }
+				if sh.decorative { return fmt.bprintf(buf, "Picture %d (decorative)", ord^) }
 			}
-			return fmt.bprintf(buf, "%s %d", kind_names[sh.kind], shape_ord[sh.kind])
+			name := sh.kind == .Rectangle ? deck.shape_display_name(sh) : kind_names[sh.kind]
+			return fmt.bprintf(buf, "%s %d", name, ord^)
 		}
 	}
 	return ""
