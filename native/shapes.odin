@@ -18,11 +18,8 @@ Shape_View :: struct {
 }
 
 // size is the slide's; the shape lands in the middle across it.
-default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light, size := [2]i32{deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}) -> deck.Shape {
-	colors := deck.palette(theme)
-	return {kind = kind, rect = {(size.x - 3_048_000) / 2, 2_286_000, 3_048_000, 1_714_500},
-	        fill = deck.color_from_rgba(colors.accent), outline = deck.color_from_rgba(kind == .Line ? colors.line : colors.outline), outline_width = 28_575,
-	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = kind == .Line ? 12 : 0}
+default_shape :: proc(kind: deck.Shape_Kind, theme: deck.Theme = .Office_Light, size := [2]i32{deck.SLIDE_WIDTH_EMU, deck.SLIDE_HEIGHT_EMU}, geometry := deck.Shape_Geometry.None) -> deck.Shape {
+	return deck.default_new_shape(theme, kind, geometry, size)
 }
 
 shape_insert :: proc(w: ^Window, slide: deck.Slide_Id, shape: deck.Shape, actor: deck.Actor, bytes: []u8 = nil) -> bool {

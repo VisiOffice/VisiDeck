@@ -14,9 +14,10 @@ import deck "../deck"
 //   insert_placeholder  "<kind> [x y w h]": title, body, subtitle, content,
 //                       picture, date, footer or slide_number, at the kind's
 //                       default place or the EMU rectangle given
-//   insert_art          "rectangle|ellipse|line x y w h", "text_box x y w h
-//                       [text]" or "picture <sha256> x y w h" of a picture
-//                       the deck holds
+//   insert_art          "rectangle|ellipse|line x y w h", a preset shape
+//                       named as insert_shape names it ("star x y w h"),
+//                       "text_box x y w h [text]" or "picture <sha256>
+//                       x y w h" of a picture the deck holds
 //   apply_theme         office_light, office_dark, slate, ocean or sand
 //   set_background      as on a slide (a master cannot inherit)
 //   set_text_style      on a master: "bucket=title|body|other; level=1..9|all;
@@ -277,6 +278,17 @@ parse_art :: proc(arg: string) -> (art: deck.Art_Object, text: string, ok: bool)
 		rect := parse_rect_fields(f[2:6]) or_return
 		art = {kind = .Shape, shape = {kind = .Picture, rect = rect, image = bg.image, fill = deck.color_transparent(), outline = deck.color_transparent()}}
 		return art, "", true
+	case:
+		// The preset shapes (#53), named as insert_shape names them.
+		tokens := deck.SHAPE_GEOMETRY_TOKENS
+		for token, g in tokens {
+			if g == .None || token != f[0] { continue }
+			if len(f) != 5 { return }
+			rect := parse_rect_fields(f[1:5]) or_return
+			art = {kind = .Shape, shape = deck.with_geometry({kind = .Rectangle, rect = rect, fill = deck.color_scheme(.Accent1),
+				outline = deck.color_scheme(.Accent2), outline_width = 12_700}, g)}
+			return art, "", true
+		}
 	}
 	return
 }

@@ -15,7 +15,7 @@ EDIT_SET_OBJECT_NAME :: "set_object_name"
 EDIT_SET_OBJECT_HIDDEN :: "set_object_hidden"
 OBJECT_META_EDITS :: [2]string{EDIT_SET_OBJECT_NAME, EDIT_SET_OBJECT_HIDDEN}
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (30 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
 PLACEHOLDER_EDIT_COUNT :: 3 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
 
@@ -133,7 +133,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 	for slide_id in d.order[:d.count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
-			for op in ([9]dagda.Advertised_Edit{
+			for op in ([10]dagda.Advertised_Edit{
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_ADD_SLIDE,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_PROPOSE_PLAN,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit="set_default_font",argument=.Text},
@@ -141,6 +141,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_REPLACE_ALL,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_SET_HIDDEN,argument=.Text},
 				{object_id = dagda.Object_Id(slide.id), edit = "insert_text_box", argument = .Rect},
+				{object_id = dagda.Object_Id(slide.id), edit = EDIT_INSERT_SHAPE, argument = .Text},
 				{object_id = deck.title_field(slide).info.id, edit = "restack", argument = .Text},
 				{object_id = deck.body_field(slide).info.id, edit = "restack", argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
@@ -223,7 +224,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (30 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
 		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)

@@ -431,3 +431,23 @@ set_shape_adjust :: proc(d: ^Deck, target: dagda.Action_Target, adjust: [MAX_SHA
 	if !apply { return {revision = sh.revision} }
 	return modify_shape(d, target, next, i, actor)
 }
+
+// default_new_shape is a shape as Insert makes it: the theme's colours, in
+// the middle of a slide of the given size. Rectangles keep the small
+// rounding they have always had; presets start with their default
+// adjustment, squares for the triangle and star, upright for the up and
+// down arrows.
+default_new_shape :: proc(theme: Theme, kind: Shape_Kind, geometry: Shape_Geometry = .None, size := [2]i32{SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU}) -> Shape {
+	colors := palette(theme)
+	sh := Shape{kind = kind, rect = {(size.x - 3_048_000) / 2, 2_286_000, 3_048_000, 1_714_500},
+	        fill = color_from_rgba(colors.accent), outline = color_from_rgba(kind == .Line ? colors.line : colors.outline), outline_width = 28_575,
+	        corner_radius = kind == .Rectangle ? 114_300 : 0, line_ends = kind == .Line ? 12 : 0}
+	if kind != .Rectangle || geometry == .None { return sh }
+	w, h: i32 = 3_048_000, 1_714_500
+	#partial switch geometry {
+	case .Triangle, .Star: w, h = 2_286_000, 2_286_000
+	case .Up_Arrow, .Down_Arrow: w, h = 1_714_500, 2_286_000
+	}
+	sh.rect = {(size.x - w) / 2, (size.y - h) / 2, w, h}
+	return with_geometry(sh, geometry)
+}

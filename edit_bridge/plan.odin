@@ -243,7 +243,7 @@ pending_changes :: proc(r: ^Review) -> (n: int) {
 
 // table_size is how many edits advertise_into writes for the whole deck.
 table_size :: proc(d: ^deck.Deck) -> int {
-	n := (30 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(d)
+	n := (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(d)
 	for id in d.order[:d.count] {
 		s := deck.slide_by_id(d, id)
 		n += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
@@ -808,12 +808,7 @@ object_noun :: proc(d: ^deck.Deck, id: dagda.Object_Id) -> string {
 		return f.info.role == deck.ROLE_BODY ? "Body" : "Placeholder"
 	}
 	if _, sh, _ := deck.find_shape(d, id); sh != nil {
-		switch sh.kind {
-		case .Picture:   return "Picture"
-		case .Rectangle: return "Rectangle"
-		case .Ellipse:   return "Ellipse"
-		case .Line:      return "Line"
-		}
+		return deck.shape_display_name(sh^)
 	}
 	if _, g := deck.group_slide(d, id); g != nil { return "Group" }
 	if deck.slide_by_id(d, deck.Slide_Id(id)) != nil { return "Slide" }
