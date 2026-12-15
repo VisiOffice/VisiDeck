@@ -294,6 +294,7 @@ Change :: struct {
 	guide: Guide_Change,
 	master: Master_Change,
 	comment: Comment_Change,
+	slide_size: Slide_Size_Change,
 	reflows: [dynamic]Object_Group, // stack layouts the change brought about (stack.odin)
 	batch:           u64, // non-zero: one undo step with the author's other entries of this batch (batch.odin)
 	kind:            Change_Kind,
@@ -329,6 +330,7 @@ Redo_Entry :: struct {
 	guide: Guide_Change,
 	master: Master_Change,
 	comment: Comment_Change,
+	slide_size: Slide_Size_Change,
 	batch:             u64, // as Change.batch
 	kind:              Change_Kind,
 	geometry:          bool,
@@ -383,6 +385,7 @@ Change_Kind :: enum {
 	Guides,
 	Master,
 	Comment,
+	Slide_Size,
 }
 
 // Borrowed view of one committed field, a title or a body; object.role
@@ -1671,6 +1674,7 @@ undo_change :: proc(deck: ^Deck, actor: Actor) -> Undo_Result {
 	if change.kind == .Default_Font { return replay_font(deck, index, actor, true) }
 	if change.kind == .Theme { return replay_theme(deck, index, actor, true) }
 	if change.kind == .Guides { return replay_guide(deck, index, actor, true) }
+	if change.kind == .Slide_Size { return replay_slide_size(deck, index, actor, true) }
 	if change.kind == .Layout { return replay_layout(deck, index, actor, true) }
 	if change.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, true) }
 	if change.kind == .Background { return replay_background(deck, index, actor, true) }
@@ -1775,6 +1779,7 @@ redo_step :: proc(deck: ^Deck, actor: Actor) -> Redo_Result {
 	if entry.kind == .Default_Font { return replay_font(deck, index, actor, false) }
 	if entry.kind == .Theme { return replay_theme(deck, index, actor, false) }
 	if entry.kind == .Guides { return replay_guide(deck, index, actor, false) }
+	if entry.kind == .Slide_Size { return replay_slide_size(deck, index, actor, false) }
 	if entry.kind == .Layout { return replay_layout(deck, index, actor, false) }
 	if entry.kind == .Slide_Hidden { return replay_slide_hidden(deck, index, actor, false) }
 	if entry.kind == .Background { return replay_background(deck, index, actor, false) }

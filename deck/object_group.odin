@@ -25,7 +25,9 @@ Object_Edit :: struct {
 	shape_previous, shape_next: dagda.Object_Id,
 	prior_revision: dagda.Revision,
 }
-Object_Group :: struct {slide: Slide_Id, items: [dynamic]Object_Edit}
+// adapt marks a slide size change's geometry (slide_size.odin): it moves
+// locked objects too, as the slide they are locked to changes shape.
+Object_Group :: struct {slide: Slide_Id, items: [dynamic]Object_Edit, adapt: bool}
 
 free_group :: proc(d: ^Deck, group: Object_Group) {
 	for item in group.items {
@@ -192,7 +194,7 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 		switch item.kind {
 		case .Geometry:
 			if (f != nil ? f.rect : sh.rect) != item.expected_rect { return .Stale_Revision }
-			if object_locked(d, item.id) { return .Object_Locked }
+			if object_locked(d, item.id) && !g.adapt { return .Object_Locked }
 		case .Lock:
 			_, flag := lock_flag(d, item.id)
 			if flag == nil { return .Unknown_Object }

@@ -365,6 +365,13 @@ commit_master :: proc(d: ^Deck, at: int, work: ^Master, actor: Actor, steps: []M
 	return {revision = live.revision, changed = true}
 }
 
+// commit_master_copy puts work, a changed clone of master at, in its place
+// as one undo step (a slide size change's adapted masters, slide_size.odin).
+// It takes ownership of work.
+commit_master_copy :: proc(d: ^Deck, at: int, work: ^Master, actor: Actor) -> Commit_Result {
+	return commit_master(d, at, work, actor)
+}
+
 // settle_master brings what follows a master into line after it changes:
 // the deck's theme, for its first master, and inherited slide rectangles.
 @(private = "file")
