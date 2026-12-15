@@ -156,22 +156,29 @@ parse_size_request :: proc(arg: string) -> (req: deck.Size_Request, ok: bool) {
 	if err != .None { return }
 	obj, is_obj := parsed.(json.Object)
 	if !is_obj { return }
-	for key, value in obj {
-		if key == "lock_aspect" {
-			b, is_bool := value.(json.Boolean)
-			if !is_bool { return }
-			req.lock_aspect = b
-			continue
-		}
-		n, is_int := value.(json.Integer)
-		if !is_int || n < i64(min(i32)) || n > i64(max(i32)) { return }
-		switch key {
-		case "width":  req.width, req.set_width = i32(n), true
-		case "height": req.height, req.set_height = i32(n), true
-		case "x":      req.x, req.set_x = i32(n), true
-		case "y":      req.y, req.set_y = i32(n), true
-		case: return
-		}
+	known := 0
+	if v, has := obj["lock_aspect"]; has {
+		b, is_bool := v.(json.Boolean)
+		if !is_bool { return }
+		req.lock_aspect = b
+		known += 1
 	}
-	return req, req.set_width || req.set_height || req.set_x || req.set_y
+	sides := [4]string{"width", "height", "x", "y"}
+	values: [4]i32
+	given: [4]bool
+	for name, i in sides {
+		v, has := obj[name]
+		if !has { continue }
+		n, is_int := v.(json.Integer)
+		if !is_int { return }
+		big := i64(n)
+		if big < i64(min(i32)) || big > i64(max(i32)) { return }
+		values[i] = i32(big)
+		given[i] = true
+		known += 1
+	}
+	if known != len(obj) { return }
+	req.width, req.height, req.x, req.y = values[0], values[1], values[2], values[3]
+	req.set_width, req.set_height, req.set_x, req.set_y = given[0], given[1], given[2], given[3]
+	return req, given[0] || given[1] || given[2] || given[3]
 }
