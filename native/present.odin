@@ -1190,8 +1190,9 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			target.elements[n].bounds = line_bounds(bounds, g.stroke_width)
 		} else if sh.kind == .Picture {
 			pic := deck.picture_by_hash(doc, sh.image)
-			full, visible := deck.picture_draw_rects(sh)
-			bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(doc))
+			size := deck.slide_size_of(doc)
+			full, visible := deck.picture_draw_rects(sh, size.x, size.y)
+			bounds = deck.slide_bounds(visible, sheet, size)
 			if clip { bounds = thumbnail_clip(bounds, sheet) }
 			target.elements[n].bounds = bounds
 			source: sdlhost.Image_Source

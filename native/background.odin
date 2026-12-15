@@ -176,8 +176,9 @@ backdrop_elements :: proc(d: ^deck.Deck, s: ^deck.Slide, sheet: dagda.Rect, t: B
 			}
 			kind := kinds[sh.kind]
 			if sh.kind == .Picture {
-				full, visible := deck.picture_draw_rects(sh^)
-				bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(d))
+				size := deck.slide_size_of(d)
+				full, visible := deck.picture_draw_rects(sh^, size.x, size.y)
+				bounds = deck.slide_bounds(visible, sheet, size)
 				if t.views == nil { continue }
 				if t.clip { bounds = thumbnail_clip(bounds, sheet) }
 				source, bad := place(t, deck.picture_by_hash(d, sh.image), full, visible, bounds, pic_scale)

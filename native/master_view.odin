@@ -363,8 +363,9 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 	out[n] = {info = {id = v.sheet, role = ROLE_MASTER_SHEET}, kind = .Rectangle, bounds = sheet}
 	n += 1
 	if pic, rect, ok := deck.owner_background_picture(d, v.owner); ok && w.shapes.picture_views != nil {
-		bounds := thumbnail_clip(deck.slide_bounds(deck.visible_picture_rect(rect), sheet, deck.slide_size_of(w.doc)), sheet)
-		source := picture_view(w.shapes.picture_views, pic, rect, deck.visible_picture_rect(rect), bounds)
+		size := deck.slide_size_of(w.doc)
+		bounds := thumbnail_clip(deck.slide_bounds(deck.visible_picture_rect(rect, size.x, size.y), sheet, size), sheet)
+		source := picture_view(w.shapes.picture_views, pic, rect, deck.visible_picture_rect(rect, size.x, size.y), bounds)
 		if len(source.bytes) > 0 {
 			images[gi] = source
 			graphics[gi] = {id = v.background, image_id = source.id, image_fit = .Stretch}
@@ -413,8 +414,9 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				if pic == nil || w.shapes.picture_views == nil { continue }
 				shown := sh^
 				shown.rect = rect
-				full, visible := deck.picture_draw_rects(shown)
-				bounds = deck.slide_bounds(visible, sheet, deck.slide_size_of(w.doc))
+				size := deck.slide_size_of(w.doc)
+				full, visible := deck.picture_draw_rects(shown, size.x, size.y)
+				bounds = deck.slide_bounds(visible, sheet, size)
 				source := picture_view(w.shapes.picture_views, pic, full, visible, bounds)
 				if len(source.bytes) == 0 { continue }
 				images[gi] = source
