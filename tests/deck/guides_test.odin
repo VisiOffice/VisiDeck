@@ -114,3 +114,35 @@ guides_and_spacing_reopen :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.load(&f.d, again), deck.Codec_Error.None)
 	testing.expect_value(t, len(f.d.guides), 0)
 }
+
+@(test)
+guides_clear_is_one_step :: proc(t: ^testing.T) {
+	f: Fixture
+	setup(t, &f)
+	defer deck.destroy(&f.d)
+	testing.expect(t, !deck.clear_guides(&f.d, PERSON).changed)
+	deck.add_guide(&f.d, .Vertical, 1_000_000, PERSON)
+	deck.add_guide(&f.d, .Horizontal, 2_000_000, PERSON)
+	deck.add_guide(&f.d, .Vertical, 3_000_000, PERSON)
+	want := [3]deck.Guide{{.Vertical, 1_000_000}, {.Horizontal, 2_000_000}, {.Vertical, 3_000_000}}
+	steps := deck.history_len(&f.d)
+	res := deck.clear_guides(&f.d, PERSON)
+	testing.expect_value(t, res.err, deck.Error.None)
+	testing.expect(t, res.changed)
+	testing.expect_value(t, len(f.d.guides), 0)
+	testing.expect_value(t, deck.history_len(&f.d), steps + 1)
+
+	// One undo brings all three back in their order; redo clears them again.
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, len(f.d.guides), 3)
+	for g, i in f.d.guides { testing.expect_value(t, g, want[i]) }
+	testing.expect_value(t, deck.redo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, len(f.d.guides), 0)
+
+	// Someone adding a guide after the clear blocks undoing it.
+	testing.expect_value(t, deck.undo(&f.d, PERSON).err, deck.Error.None)
+	testing.expect(t, deck.clear_guides(&f.d, PERSON).changed)
+	deck.add_guide(&f.d, .Horizontal, 500_000, PEER)
+	testing.expect(t, deck.undo(&f.d, PERSON).err != deck.Error.None)
+	testing.expect_value(t, len(f.d.guides), 1)
+}

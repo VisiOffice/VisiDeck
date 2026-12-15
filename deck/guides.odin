@@ -21,6 +21,8 @@ Guide_Change :: struct {
 	before, after: Guide,
 	had, has:      bool,
 	spacing:       [2]i32,
+	cleared:       [MAX_GUIDES]Guide,
+	clear_count:   int,
 }
 
 // grid_spacing_of is the spacing the grid is drawn at, in EMU.
@@ -73,6 +75,15 @@ remove_guide :: proc(d: ^Deck, index: int, actor: Actor, apply := true) -> Commi
 	return commit_guide_change(d, {index = i32(index), before = d.guides[index], had = true}, actor)
 }
 
+// clear_guides removes every guide as one change for actor.author, so one
+// undo puts them all back in order. With no guides it changes nothing.
+clear_guides :: proc(d: ^Deck, actor: Actor) -> Commit_Result {
+	if len(d.guides) == 0 { return {revision = d.revision} }
+	change := Guide_Change{clear_count = len(d.guides)}
+	copy(change.cleared[:], d.guides[:])
+	return commit_guide_change(d, change, actor)
+}
+
 // set_grid_spacing stores the grid spacing in EMU: 0 for the default, or
 // MIN_GRID_SPACING_EMU through MAX_GRID_SPACING_EMU.
 set_grid_spacing :: proc(d: ^Deck, spacing: i32, actor: Actor, apply := true) -> Commit_Result {
@@ -95,6 +106,12 @@ commit_guide_change :: proc(d: ^Deck, change: Guide_Change, actor: Actor) -> Com
 // spacing.
 @(private="file")
 guide_state_matches :: proc(d: ^Deck, c: Guide_Change, after_side: bool) -> bool {
+	if c.clear_count > 0 {
+		if after_side { return len(d.guides) == 0 }
+		if len(d.guides) != c.clear_count { return false }
+		for g, i in d.guides { if g != c.cleared[i] { return false } }
+		return true
+	}
 	if c.index < 0 { return d.grid_spacing == c.spacing[int(after_side)] }
 	present := after_side ? c.has : c.had
 	g := after_side ? c.after : c.before
@@ -108,6 +125,15 @@ guide_state_matches :: proc(d: ^Deck, c: Guide_Change, after_side: bool) -> bool
 // the other side. Capacity for an insertion is reserved by the caller.
 @(private="file")
 apply_guide_side :: proc(d: ^Deck, c: Guide_Change, to_after: bool) {
+	if c.clear_count > 0 {
+		if to_after {
+			clear(&d.guides)
+		} else {
+			// clear retains the capacity reserved for these guides.
+			for i in 0 ..< c.clear_count { append(&d.guides, c.cleared[i]) }
+		}
+		return
+	}
 	if c.index < 0 {
 		d.grid_spacing = c.spacing[int(to_after)]
 		return
