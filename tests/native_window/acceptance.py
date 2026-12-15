@@ -260,7 +260,7 @@ COMMAND_MENUS = {
     "design.slide_size": "Design",
     **{f"insert.{kind}": "Insert" for kind in ("rectangle", "ellipse", "line", "picture", "text_box", "symbol",
                                                                     "header_footer", "date_time", "slide_number", "placeholder")},
-    "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
+    "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit", "edit.review_agents": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
                                                     "align_bottom", "distribute_horizontal", "distribute_vertical", "lock",
@@ -2780,7 +2780,7 @@ class CompactMenu(Duplicate):
         assert [el["role"] for el in open_items(agent)] == [ADD_ROLE, DUPLICATE_ROLE, MOVE_UP_ROLE, MOVE_DOWN_ROLE, DELETE_ROLE, "slide.layout", "slide.reset", "slide.hide"]
         w.key("left", 2)
         w.settle()
-        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace"]
+        assert [el["role"] for el in open_items(agent)] == [UNDO_ROLE, "deck.redo", "edit.cut", "edit.copy", "edit.paste", "edit.paste_plain", "shape.delete", "object.duplicate", "edit.select", "edit.find", "edit.replace", "edit.review_agents"]
         w.key("escape")
         w.settle()
         assert self.closed()
@@ -14296,6 +14296,72 @@ def check_chrome_field_text(binary: Path, client: Path, sock: Path, capture_dir:
             w.close()
 
 
+def check_review_agent_edits(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Edit > Review Agent Edits (#78's settings.review.agents): unchecked,
+    an agent's direct edit lands; the driver, an agent, cannot check it;
+    the person checks it, and the agent's next direct edit shows as a chip
+    beside the title and leaves the deck alone; unchecked again, the
+    agent's edit lands. In light and dark."""
+    for scheme in ("light", "dark"):
+        root = tmp / ("review-agents-" + scheme)
+        root.mkdir()
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc = root / "review.vdeck"
+        write_document(doc, [(1, 2, "Quarterly plan"), (3, 4, "Backup")])
+        w = Window(binary, sock, capture, doc, config_home=config)
+        agent = Agent(client, sock)
+        title = 2
+
+        def toggle():
+            return agent.one("edit.review_agents")
+
+        def agent_edit(text):
+            code, reply = agent.call("edits", str(title))
+            assert code == 0, reply
+            code, reply = agent.call("commit", str(title), "replace_text", str(reply["revision"]), "text", text)
+            assert code == 0 and reply["ok"], reply
+            w.settle()
+
+        try:
+            item = toggle()
+            assert item["text"] == "Review Agent Edits" and not item.get("checked"), item
+            agent_edit("Edited directly")
+            assert agent.one(HEADLINE_ROLE)["text"] == "Edited directly"
+            assert not agent.any("review.chip")
+
+            # The driver is an agent: it cannot turn review on.
+            agent.call("invoke", str(item["id"]), "activate")
+            w.settle()
+            assert not toggle().get("checked"), "an agent turned on review of its own edits"
+
+            # The person checks it from the Edit menu.
+            click_command(w, agent, toggle())
+            assert toggle().get("checked"), toggle()
+            before = agent.status()
+            agent_edit("Proposed instead")
+            assert agent.status() == before, "the agent's edit changed the deck"
+            assert agent.one(HEADLINE_ROLE)["text"] == "Edited directly"
+            chips = await_state(lambda: agent.any("review.chip") or None, "a chip for the agent's edit")
+            assert [c["text"] for c in chips] == ["Title → “Proposed instead”"], chips
+            w.screenshot(f"review-agent-edits-chip-{scheme}")
+            w.key("alt+e")
+            w.settle()
+            assert on_screen(toggle()) and toggle().get("checked"), toggle()
+            w.screenshot(f"review-agent-edits-menu-{scheme}")
+            w.key("escape")
+            w.settle()
+
+            # Unchecked, the agent edits directly again.
+            click_command(w, agent, toggle())
+            assert not toggle().get("checked")
+            agent_edit("Direct again")
+            assert agent.one(HEADLINE_ROLE)["text"] == "Direct again"
+        finally:
+            w.close()
+
+
 def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Issue #65: on Omarchy the chrome and the host's menus take the
     current theme's colours, restyle within a second of a theme switch,
@@ -14728,6 +14794,7 @@ def main() -> int:
         check_presenter_view(binary, client, sock, capture_dir, tmp)
         check_desktop_appearance(binary, client, sock, capture_dir, tmp)
         check_chrome_field_text(binary, client, sock, capture_dir, tmp)
+        check_review_agent_edits(binary, client, sock, capture_dir, tmp)
         print("All window acceptance checks passed.")
         return 0
     finally:
