@@ -65,6 +65,7 @@ Editor_Region :: enum {
 	Notes,
 	Selection_Pane,
 	Rail,
+	Review, // an agent's plan (review.odin)
 }
 
 Selection_Pane_Drag :: struct {
@@ -947,6 +948,9 @@ selection_pane_multi_select_key :: proc(w: ^Window, range_select: bool) -> bool 
 
 // Report which top-level editor region currently holds keyboard focus.
 current_editor_region :: proc(w: ^Window) -> Editor_Region {
+	if review_has_focus(w) {
+		return .Review
+	}
 	if selection_pane_has_focus(w) {
 		return .Selection_Pane
 	}
@@ -970,10 +974,14 @@ cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
 	if w.presenting || w.sorter.active || dialog_open(w) || w.choosing != .None {
 		return false
 	}
-	regions: [4]Editor_Region
+	regions: [5]Editor_Region
 	count := 0
 	regions[count] = .Canvas
 	count += 1
+	if review_active(w) && w.review.slot_count > 0 {
+		regions[count] = .Review
+		count += 1
+	}
 	if w.notes_shown {
 		regions[count] = .Notes
 		count += 1
@@ -1034,6 +1042,9 @@ cycle_editor_region :: proc(w: ^Window, step: int) -> bool {
 		return true
 	case .Rail:
 		w.thumbs.navigating = true
+		return true
+	case .Review:
+		_ = review_focus_first(w)
 		return true
 	}
 	return false

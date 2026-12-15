@@ -1088,6 +1088,28 @@ driver activations).
       effective colour as the fill of a rectangle or ellipse, or the outline of
       a line.
 
+### Reviewing an agent's plan
+
+When an agent proposes a plan (`propose_plan`, see the top-level README), a
+review bar opens above the stage: who proposes how many changes, Accept All
+and Reject All. Each change is a chip, its label with Accept (✓) and Reject
+(×): beside its object on the slide in view (above it, else below, else just
+inside its top, so it does not sit on the object's text), or in the bar for a
+background, a new slide, or a change on another slide. Chips use the chrome's
+opaque colours, so they read the same over any slide in light and dark, and
+they keep their size and follow their object through zoom, scroll and resize.
+
+Hovering or focusing a chip previews its change on the stage from a copy of
+the deck; the deck, its revisions and its undo history are untouched.
+Activating a chip's label pins the preview and shows the slide it is on. A
+change whose object was edited since says "Stale ·" and cannot be accepted.
+Accepting is the person's: changes land as the person's edits marked as the
+agent's, and the changes of one plan accepted one after another are one undo
+step. F6 reaches the chips; Tab moves through them and Enter accepts or
+rejects. Each button's accessible name says the change ("Accept change:
+Title → Inter Bold"). A driver's `invoke` of Accept or Reject acts as the
+agent and is refused; keys and clicks are the person's.
+
 ### Find and Replace
 
 **Edit > Find…** (**Ctrl+F**, `edit.find`) and **Edit > Replace…** (**Ctrl+H**, `edit.replace`) open a non-modal Find bar docked above the slide stage.

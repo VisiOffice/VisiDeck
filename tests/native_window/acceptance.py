@@ -8132,6 +8132,179 @@ def check_comments(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
         w.close()
 
 
+def check_agent_plan_review(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """An agent proposes a plan through propose_plan: the title's text, a
+    move of a picture, the slide's background and a new slide. Nothing in
+    the deck changes; chips name each change beside its object (the
+    background and the new slide in the review bar above the stage).
+    Hovering a chip previews the change on the stage and leaves the deck
+    alone. The driver, an agent, cannot accept. By keyboard alone the person
+    reaches the chips with F6, accepts two and rejects the rest: one undo
+    step, which restores the saved bytes exactly. A plan whose object the
+    person edits after it arrives is marked stale. In light and dark."""
+    tile = Path(__file__).resolve().parents[1] / "fixtures" / "shape-tile.png"
+    navy = (0x0B, 0x1E, 0x3A)
+
+    def colour_at(shot, x, y):
+        i = shot.bpp * int(x)
+        return tuple(shot.rows[int(y)][i:i + 3])
+
+    for scheme in ("light", "dark"):
+        root = tmp / ("plan-" + scheme)
+        root.mkdir()
+        config = root / "config"
+        (config / "visideck").mkdir(parents=True)
+        (config / "visideck" / "appearance.txt").write_text(scheme + "\n", encoding="utf-8")
+        doc, chooser = root / "plan.vdeck", root / "choice"
+        chooser.write_text(str(tile))
+        write_document(doc, [(1, 2, "Quarterly plan"), (3, 4, "Backup")])
+        w = Window(binary, sock, capture, doc, save_as_file=chooser, config_home=config)
+        agent = Agent(client, sock)
+
+        def revision(oid):
+            code, reply = agent.call("edits", str(oid))
+            assert code == 0, reply
+            return reply["revision"]
+
+        def chips():
+            return {el["text"]: el for el in agent.any("review.chip")}
+
+        try:
+            click_command(w, agent, agent.one("insert.picture"))
+            w.key("escape")
+            w.settle()
+            picture = agent.one("shape.picture")
+            w.key("ctrl+s")
+            w.settle()
+            await_state(lambda: agent.one(SAVE_STATUS_ROLE)["text"] == "Saved", "saved before the plan")
+            original = doc.read_bytes()
+            rect = next(r for tag, kind, _f, r in _v10_first_slide_objects(original) if tag == 1 and kind == 3)
+            x, y, width, height = rect
+            slide = agent.one(SLIDE_ROLE)["id"]
+            title = 2
+            moved_x = x - 1_000_000 if x >= 1_000_000 else x + 1_000_000
+            way = "left" if moved_x < x else "right"
+            plan = json.dumps({"agent": "Layout helper", "summary": "Tidy the opening slide", "edits": [
+                {"object": str(title), "revision": str(revision(title)), "edit": "replace_text", "text": "Plan for the quarter"},
+                {"object": str(picture["id"]), "revision": str(revision(picture["id"])), "edit": "set_rect",
+                 "rect": {"x": moved_x, "y": y, "width": width, "height": height}},
+                {"object": str(slide), "revision": str(revision(slide)), "edit": "set_background", "text": "#0B1E3A"},
+                {"object": str(slide), "revision": str(revision(slide)), "edit": "add_slide", "text": "Next steps"},
+            ]}, ensure_ascii=False)
+            before = agent.status()
+            code, reply = agent.call("commit", str(slide), "propose_plan", str(revision(slide)), "text", plan)
+            assert code == 0 and reply["ok"], reply
+            w.settle()
+            assert agent.status() == before, "a pending plan changes nothing"
+            header = agent.one("review.header")["text"]
+            assert header.startswith("Layout helper proposes 4 changes"), header
+            shown = await_state(lambda: chips() if len(chips()) == 4 else None, "four chips")
+            want = ["Title → “Plan for the quarter”", f"Move picture {way}", "Background → #0B1E3A", "New slide after 1"]
+            assert sorted(shown) == sorted(want), list(shown)
+            # Each chip is beside its object; the slide-wide ones are in the bar.
+            headline, pic, bar = agent.one(HEADLINE_ROLE)["bounds"], agent.one("shape.picture")["bounds"], agent.one("review.bar")["bounds"]
+            def near(chip, box):
+                b = chip["bounds"]
+                return abs((b["y"] + b["height"]) - box["y"]) <= 8 or abs(b["y"] - (box["y"] + box["height"])) <= 8 or box["y"] <= b["y"] <= box["y"] + box["height"]
+            assert near(shown[want[0]], headline), (shown[want[0]], headline)
+            assert near(shown[want[1]], pic) and abs(shown[want[1]]["bounds"]["x"] - pic["x"]) <= 8, (shown[want[1]], pic)
+            for label in want[2:]:
+                b = shown[label]["bounds"]
+                assert bar["y"] <= b["y"] and b["y"] + b["height"] <= bar["y"] + bar["height"], (label, b, bar)
+            assert agent.one(SLIDE_ROLE)["bounds"]["y"] >= bar["y"] + bar["height"], "the bar covers no part of the slide"
+            w.screenshot(f"plan-chips-{scheme}")
+
+            # Hovering the background's chip shows it on the stage; the deck stays.
+            sb = agent.one(SLIDE_ROLE)["bounds"]
+            corner = (sb["x"] + 6, sb["y"] + sb["height"] - 6)
+            assert not close(colour_at(w.screenshot(f"plan-no-preview-{scheme}"), *corner), navy)
+            w.control("hover {:.2f} {:.2f}".format(*middle(shown[want[2]])))
+            w.settle()
+            shot = w.screenshot(f"plan-preview-background-{scheme}")
+            assert close(colour_at(shot, *corner), navy), colour_at(shot, *corner)
+            w.control("hover {:.2f} {:.2f}".format(*middle(shown[want[0]])))
+            w.settle()
+            await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Plan for the quarter", "title preview")
+            w.screenshot(f"plan-preview-title-{scheme}")
+            assert agent.status() == before, "previewing changes nothing"
+            w.control("hover 4.00 4.00")
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly plan"
+            if scheme == "dark":
+                continue
+
+            # Zoomed in, the picture's chip still sits on the picture as drawn.
+            click_command(w, agent, agent.one("view.zoom_in"))
+            click_command(w, agent, agent.one("view.zoom_in"))
+            def drawn(oid):
+                code, tree = agent.call("tree")
+                assert code == 0, tree
+                return next(e for e in tree["elements"] if e["id"] == oid)["drawn"]
+            zoomed = drawn(picture["id"])
+            chip = chips()[want[1]]["bounds"]
+            assert zoomed["width"] > pic["width"] * 1.1, (zoomed, pic)
+            assert abs(chip["y"] + chip["height"] + 4 - zoomed["y"]) <= 3 or abs(chip["y"] - zoomed["y"] - zoomed["height"] - 4) <= 3 or zoomed["y"] <= chip["y"], (chip, zoomed)
+            assert abs(chip["x"] - zoomed["x"]) <= 6 or chip["x"] > zoomed["x"], (chip, zoomed)
+            w.screenshot("plan-chips-zoomed")
+            click_command(w, agent, agent.one("view.zoom_fit"))
+
+            # An agent cannot accept its own plan.
+            accept = next(el for el in agent.elements("review.accept"))
+            agent.call("invoke", str(accept["id"]), "activate")
+            w.settle()
+            assert agent.status() == before and len(chips()) == 4, "the driver's accept is refused"
+            assert "Only a person" in agent.one("review.header")["text"], agent.one("review.header")
+
+            # Keyboard alone: F6 to the chips, accept the title and the
+            # picture's move, then Reject All.
+            w.key("f6")
+            w.key("tab")
+            w.key("return")
+            w.settle()
+            await_state(lambda: len(chips()) == 3, "title accepted")
+            w.key("return")
+            w.settle()
+            await_state(lambda: len(chips()) == 2, "picture accepted")
+            assert sorted(chips()) == sorted(want[2:]), list(chips())
+            w.key("tab", 6)
+            w.key("return")
+            w.settle()
+            await_state(lambda: not agent.any("review.chip"), "the rest rejected")
+            revision_after, depth = agent.status()
+            assert depth == before[1] + 1, ("two accepted changes are one undo step", before, depth)
+            assert agent.one(HEADLINE_ROLE)["text"] == "Plan for the quarter"
+            assert len(agent.elements(TITLE_ROLE)) == 2, "the new slide was rejected"
+            moved = agent.one("shape.picture")["bounds"]
+            assert (moved["x"] < pic["x"]) == (way == "left"), (moved, pic)
+            w.screenshot("plan-accepted")
+            w.key("ctrl+z")
+            w.settle()
+            assert agent.one(HEADLINE_ROLE)["text"] == "Quarterly plan"
+            w.key("ctrl+s")
+            w.settle()
+            await_state(lambda: doc.read_bytes() == original, "one undo restores the saved bytes")
+
+            # A plan made before the person edits the title goes stale.
+            stale_plan = json.dumps({"edits": [{"object": str(title), "revision": str(revision(title)), "edit": "replace_text", "text": "Later"}]})
+            code, reply = agent.call("commit", str(slide), "propose_plan", str(revision(slide)), "text", stale_plan)
+            assert code == 0 and reply["ok"], reply
+            w.click(*middle(agent.one(HEADLINE_ROLE)))
+            w.key("ctrl+a")
+            w.text("Edited by the person")
+            w.key("escape")
+            w.settle()
+            label = await_state(lambda: next((t for t in chips() if t.startswith("Stale · ")), None), "stale chip")
+            assert label == "Stale · Title → “Later”", label
+            assert next(el for el in agent.elements("review.accept"))["disabled"] is True
+            w.screenshot("plan-stale")
+            w.click(*middle(next(el for el in agent.elements("review.reject"))))
+            w.settle()
+            assert not agent.any("review.chip")
+        finally:
+            w.close()
+    print("[plan review] an agent's plan showed as chips on the title and picture and in the review bar, previewed on hover without changing the deck in light and dark; the driver could not accept; F6, Tab and Return accepted two and rejected the rest in one undo step that restored the saved bytes; editing the title made a later plan stale")
+
+
 def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """File > Export > Current Slide as PNG…: size dialog (1920x1080 default,
     1280x720 and 3840x2160 offered), command palette entry, disabled in Present,
@@ -14107,6 +14280,7 @@ def main() -> int:
         check_background_graphics(binary, client, sock, capture_dir, tmp)
         check_header_footer(binary, client, sock, capture_dir, tmp)
         check_comments(binary, client, sock, capture_dir, tmp)
+        check_agent_plan_review(binary, client, sock, capture_dir, tmp)
         check_shapes(binary, client, sock, capture_dir, tmp)
         check_level_line(binary, client, sock, capture_dir, tmp)
         check_shape_text(binary, client, sock, capture_dir, tmp)
