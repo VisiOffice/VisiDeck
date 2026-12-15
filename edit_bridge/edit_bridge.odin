@@ -15,7 +15,7 @@ EDIT_SET_OBJECT_NAME :: "set_object_name"
 EDIT_SET_OBJECT_HIDDEN :: "set_object_hidden"
 OBJECT_META_EDITS :: [2]string{EDIT_SET_OBJECT_NAME, EDIT_SET_OBJECT_HIDDEN}
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (26 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (27 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
 PLACEHOLDER_EDIT_COUNT :: 3 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
 
@@ -141,6 +141,15 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 					extra_at += 1
 				}
 			}
+			edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = EDIT_GROUP_OBJECTS, argument = .Text}
+			extra_at += 1
+			for g in slide.groups {
+				if !deck.is_group(slide, g.id) { continue }
+				for op in GROUP_EDITS {
+					edits[extra_at] = {object_id = g.id, edit = op.name, argument = op.argument}
+					extra_at += 1
+				}
+			}
 			for op in BACKGROUND_EDITS {
 				edits[extra_at] = {object_id = dagda.Object_Id(slide.id), edit = op.name, argument = op.argument}
 				extra_at += 1
@@ -205,10 +214,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (26 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (27 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
-		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s))
+		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
 	}
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
@@ -335,6 +344,8 @@ preview :: proc(
 		check = replace_all_edit(b.d, target, arg.text, {}, false)
 	} else if edit == EDIT_SET_RECT {
 		check = deck.check_box_rect(b.d, target, box_rect(arg.rect))
+	} else if is_group_edit(b.d, target, edit) {
+		check = group_edit(b.d, target, edit, arg.text, {}, false)
 	} else if is_format_edit(edit) {
 		check = format_edit(b.d,target,edit,arg.text,{},false)
 	} else if edit != EDIT_REPLACE_TEXT {
@@ -382,6 +393,8 @@ handle_edit :: proc(
 		ctx.commit_res = replace_all_edit(ctx.d, target, arg.text, ctx.actor, true)
 	} else if edit == EDIT_SET_RECT {
 		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
+	} else if is_group_edit(ctx.d, target, edit) {
+		ctx.commit_res = group_edit(ctx.d, target, edit, arg.text, ctx.actor, true)
 	} else if is_format_edit(edit) {
 		ctx.commit_res = format_edit(ctx.d,target,edit,arg.text,ctx.actor,true)
 	} else if edit != EDIT_REPLACE_TEXT {

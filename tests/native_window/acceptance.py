@@ -262,7 +262,8 @@ COMMAND_MENUS = {
     "shape.delete": "Edit", "object.duplicate": "Edit", "edit.select": "Edit",
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
-                                                    "align_bottom", "distribute_horizontal", "distribute_vertical", "lock")},
+                                                    "align_bottom", "distribute_horizontal", "distribute_vertical", "lock",
+                                                    "group", "ungroup")},
     "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
@@ -6928,6 +6929,107 @@ def check_object_lock(binary: Path, client: Path, sock: Path, capture: Path, tmp
     print("[object lock] Arrange > Lock, lock indicator, refused drag/resize/nudge/delete, text editing, object menu Unlock, undo, save and reopen passed")
 
 
+def check_groups(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Arrange > Group and Ungroup (#85): Ctrl+G groups the selection into
+    one object with one frame; a drag moves everything in it as one undo
+    step; a double-click enters it and Escape steps out; the Selection Pane
+    lists the group above its objects, indented; the group survives save
+    and reopen, and Ctrl+Shift+G takes it apart."""
+    doc = tmp / "groups.vdeck"
+    write_document(doc, [(1, 2, "Grouped")])
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+
+    def frames():
+        w.settle()
+        return agent.any("box.frame")
+
+    def boxes():
+        return [agent.one(role)["canvas_bounds"] for role in (HEADLINE_ROLE, BODY_ROLE, "shape.rectangle")]
+
+    def select_all():
+        sheet = agent.one("canvas.slide")["bounds"]
+        w.click(sheet["x"] + 4, sheet["y"] + 4)
+        w.key("ctrl+a")
+
+    try:
+        click_command(w, agent, agent.one("insert.rectangle"))
+        select_all()
+        await_state(lambda: len(frames()) == 3, "Ctrl+A selected the title, body and rectangle")
+        assert agent.one("arrange.group")["kind"] == "button" and agent.one("arrange.ungroup")["kind"] == "label"
+        revision, depth = agent.status()
+        w.key("ctrl+g")
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Group is one undo step")
+        await_state(lambda: len(frames()) == 1, "a group shows one frame")
+        group = agent.one("slide.group")
+        objects = boxes()
+        left = min(b["x"] for b in objects)
+        top = min(b["y"] for b in objects)
+        right = max(b["x"] + b["width"] for b in objects)
+        bottom = max(b["y"] + b["height"] for b in objects)
+        assert same_box(frames()[0]["canvas_bounds"], {"x": left, "y": top, "width": right - left, "height": bottom - top}), (frames(), objects)
+        assert agent.one("arrange.ungroup")["kind"] == "button"
+        w.screenshot("group-selected")
+
+        # A drag inside the group moves all three objects together.
+        before = boxes()
+        rect = agent.one("shape.rectangle")["bounds"]
+        x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        revision, depth = agent.status()
+        w.batch(f"down {x} {y}", f"move {x + 14} {y + 9}", f"up {x + 14} {y + 9}")
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "moving a group is one undo step")
+        after = boxes()
+        dx, dy = after[2]["x"] - before[2]["x"], after[2]["y"] - before[2]["y"]
+        assert dx > 1 and dy > 1, (before, after)
+        for old, new in zip(before, after):
+            assert abs(new["x"] - old["x"] - dx) < 0.1 and abs(new["y"] - old["y"] - dy) < 0.1, (old, new)
+
+        # A double-click enters the group and selects the rectangle; Escape
+        # steps back out to the group.
+        rect = agent.one("shape.rectangle")
+        w.double_click(*middle(rect))
+        await_state(lambda: len(frames()) == 1 and same_box(frames()[0]["canvas_bounds"], agent.one("shape.rectangle")["canvas_bounds"]), "double-click entered the group")
+        assert not agent.any("slide.group")
+        w.screenshot("group-entered")
+        w.key("escape")
+        await_state(lambda: len(agent.any("slide.group")) == 1, "Escape stepped out to the group")
+
+        # The Selection Pane lists the group above its objects, indented.
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+        await_state(lambda: len(agent.any("selection_pane.row")) == 4, "a row for the group and each object")
+        rows = sorted(agent.elements("selection_pane.row"), key=lambda el: el["bounds"]["y"])
+        assert rows[0]["text"] == "Group 1", rows
+        assert all(r["bounds"]["x"] > rows[0]["bounds"]["x"] for r in rows[1:]), rows
+        w.screenshot("group-selection-pane")
+        click_command(w, agent, agent.one("view.toggle_selection_pane"))
+
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        moved = boxes()
+        assert w.quit() == 0
+
+        # Reopened, the objects are still one group.
+        w = Window(binary, sock, capture, doc)
+        agent = Agent(client, sock)
+        assert all(same_box(a, b) for a, b in zip(boxes(), moved))
+        select_all()
+        await_state(lambda: len(frames()) == 1 and len(agent.any("slide.group")) == 1, "the reopened group selects as one")
+        revision, depth = agent.status()
+        w.key("ctrl+shift+g")
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Ungroup is one undo step")
+        await_state(lambda: len(frames()) == 3, "Ungroup selects what was in the group")
+        assert not agent.any("slide.group")
+        w.key("ctrl+z")
+        await_state(lambda: agent.status() == (revision + 2, depth), "undo of Ungroup")
+        select_all()
+        await_state(lambda: len(frames()) == 1 and len(agent.any("slide.group")) == 1, "undo put the group back")
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[groups] Ctrl+G, one frame, group drag, double-click enter, Escape out, Selection Pane tree, save and reopen, Ctrl+Shift+G, undo passed")
+
+
 def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
     choice = tmp / "layout-choice"
     w = Window(binary, sock, capture, save_as_file=choice)
@@ -13476,6 +13578,7 @@ def main() -> int:
         check_multi_selection(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_object_lock(binary, client, sock, capture_dir, tmp)
+        check_groups(binary, client, sock, capture_dir, tmp)
         check_box_layout(binary, client, sock, capture_dir, tmp)
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)

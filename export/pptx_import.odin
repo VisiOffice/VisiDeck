@@ -577,6 +577,32 @@ apply_cnvpr :: proc(doc: ^xml.Document, element: xml.Element_ID, s: ^deck.Slide,
 	flag^ = hidden || hide_too
 }
 
+// add_import_group makes a group on s, named from its element, of objects
+// imported from a group shape (#85): those not yet in a group join it, and
+// groups made from the group shapes inside it become its children. Outside
+// undo, for importers. 0 when there is nothing to group.
+add_import_group :: proc(d: ^deck.Deck, s: ^deck.Slide, doc: ^xml.Document, element: xml.Element_ID, objects: []dagda.Object_Id) -> dagda.Object_Id {
+	if len(objects) == 0 || len(s.groups) >= deck.MAX_SLIDE_GROUPS || !deck.reserve_shape_ids(d, 1) { return 0 }
+	s.groups.allocator, s.group_links.allocator = d.allocator, d.allocator
+	if reserve(&s.groups, len(s.groups) + 1) != nil || reserve(&s.group_links, len(s.group_links) + len(objects)) != nil { return 0 }
+	name, _ := cnvpr_meta(doc, element)
+	if name.length == 0 { name = deck.next_group_name(s) }
+	id := deck.fresh_shape_id(d)
+	d.shape_ids[u64(id)] = true
+	d.shape_cursor = u64(id) + 1
+	append(&s.groups, deck.Slide_Group{id = id, revision = s.layer_revision, name = name})
+	for object in objects {
+		top := deck.outermost_group(s, object)
+		if top == id { continue }
+		if top == object {
+			append(&s.group_links, deck.Group_Link{object = object, group = id})
+		} else if g := deck.group_by_id(s, top); g != nil {
+			g.parent = id
+		}
+	}
+	return id
+}
+
 // An object whose locks forbid moving or resizing it is imported locked.
 pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) -> bool {
 	locks, found := xml_child(doc, nonvisual, tag)
@@ -588,7 +614,7 @@ pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) 
 	return false
 }
 
-import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false) -> bool {
+import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
@@ -642,7 +668,7 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 	if e==.None && locked {
 		if _,live,_:=deck.find_shape(d,shape_id); live!=nil { live.locked=true }
 	}
-	if e==.None { apply_cnvpr(doc, id, s, shape_id) }
+	if e==.None { apply_cnvpr(doc, id, s, shape_id); if made != nil { made^ = shape_id } }
 	return e==.None
 }
 
@@ -652,18 +678,59 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 	has_placeholder := false
 	title_locked, body_locked := false, false
 	seen_title, seen_body := false, false
-	for el in doc.elements {
-		if xml_name(el.ident) != "spTree" { continue }
-		for child in el.value {
+	// The tree's objects in back-to-front order, group shapes' members
+	// included (#85). A group whose transform moves or scales its members
+	// is left out, as before groups.
+	Tree_Item :: struct {id: xml.Element_ID, group: int}
+	Tree_Group :: struct {id: xml.Element_ID, parent: int, depth: int}
+	items: [dynamic]Tree_Item
+	groups: [dynamic]Tree_Group
+	Tree_Member :: struct {object: dagda.Object_Id, group: int}
+	members: [dynamic]Tree_Member // each object read inside a group shape
+	defer { delete(items); delete(groups); delete(members) }
+	identity_group :: proc(doc: ^xml.Document, id: xml.Element_ID) -> bool {
+		pr, has := xml_child(doc, id, "grpSpPr")
+		if !has { return true }
+		x, has_x := xml_child(doc, pr, "xfrm")
+		if !has_x { return true }
+		if v := xml_attr(doc, x, "rot"); v != "" && v != "0" { return false }
+		pairs := [4][3]string{{"off", "chOff", "x"}, {"off", "chOff", "y"}, {"ext", "chExt", "cx"}, {"ext", "chExt", "cy"}}
+		for pair in pairs {
+			a, has_a := xml_child(doc, x, pair[0])
+			b, has_b := xml_child(doc, x, pair[1])
+			if !has_a || !has_b { return !has_b }
+			if xml_attr(doc, a, pair[2]) != xml_attr(doc, b, pair[2]) { return false }
+		}
+		return true
+	}
+	walk :: proc(pkg: ^Pptx_Package, doc: ^xml.Document, tree: xml.Element_ID, group, depth: int, items: ^[dynamic]Tree_Item, groups: ^[dynamic]Tree_Group, report: ^Import_Report, place: string) -> bool {
+		for child in doc.elements[tree].value {
 			id, ok := child.(xml.Element_ID)
 			if !ok { continue }
+			if xml_name(doc.elements[id].ident) != "grpSp" {
+				if _, e := append(items, Tree_Item{id, group}); e != nil { return false }
+				continue
+			}
+			if depth >= pkg.limits.group_depth { import_report_add(report, .Group_Depth, place); continue }
+			if !identity_group(doc, id) { import_report_add(report, .Group_Left_Out, place); continue }
+			if _, e := append(groups, Tree_Group{id, group, depth}); e != nil { return false }
+			if !walk(pkg, doc, id, len(groups) - 1, depth + 1, items, groups, report, place) { return false }
+		}
+		return true
+	}
+	for el, el_index in doc.elements {
+		if xml_name(el.ident) != "spTree" { continue }
+		if !walk(pkg, doc, xml.Element_ID(el_index), -1, 0, &items, &groups, report, place) { return false }
+		for item in items {
+			id := item.id
+			made: dagda.Object_Id
+			defer if made != 0 && item.group >= 0 { append(&members, Tree_Member{made, item.group}) }
 			rect, placed := import_rect(doc, id)
 			kind := xml_name(doc.elements[id].ident)
 			// This path takes text, simple shapes and pictures; the
 			// rest is noted.
 			switch kind {
 			case "graphicFrame": import_report_add(report, frame_note(doc, id), place)
-			case "grpSp": import_report_add(report, .Group_Left_Out, place)
 			case "cxnSp": import_report_add(report, .Shape_Geometry, place)
 			case "AlternateContent", "contentPart": import_report_add(report, .Graphic_Frame, place)
 			}
@@ -696,6 +763,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 				if err == .Invalid_Position || err == .Picture_Too_Large { continue }
 				if err != .None { return false }
 				apply_cnvpr(doc, id, s, pic_id)
+				made = pic_id
 				if nv, has_nv := xml_child(doc, id, "nvPicPr"); has_nv {
 					if cnv, has_cnv := xml_child(doc, nv, "cNvPicPr"); has_cnv && pptx_locked(doc, cnv, "picLocks") {
 						if _, live, _ := deck.find_shape(d, pic_id); live != nil { live.locked = true }
@@ -709,7 +777,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 			tx, has_text := xml_child(doc, id,"txBody")
 			locked := pptx_locked(doc, nonvisual, "spLocks")
 			if !has_text {
-				if !import_graphic(doc,id,rect,d,s,report,place,locked) { return false }
+				if !import_graphic(doc,id,rect,d,s,report,place,locked,&made) { return false }
 				continue
 			}
 			flag := xml_attr(doc, nonvisual,"txBox")
@@ -729,6 +797,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 				deck.text_box(s, box).locked = locked
 				deck.text_box(s, box).body_props.valign = pptx_anchor(doc, tx)
 				apply_cnvpr(doc, id, s, box)
+				made = box
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
 					f: ^deck.Field
@@ -757,6 +826,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 						extra.locked = locked
 						extra.body_props.valign = pptx_anchor(doc, tx)
 						apply_cnvpr(doc, id, s, extra.field.info.id)
+						made = extra.field.info.id
 						has_placeholder = true
 						continue
 					}
@@ -768,13 +838,29 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 					// Applied after the loop, since a locked placeholder cannot be restacked.
 					if f == deck.title_field(s) { title_locked = locked } else { body_locked = locked }
 					apply_cnvpr(doc, id, s, f.info.id)
-				} else if !import_graphic(doc, id, rect, d, s, report, place, locked) {
+					made = f.info.id
+				} else if !import_graphic(doc, id, rect, d, s, report, place, locked, &made) {
 					// Some producers attach an empty text body to a graphic.
 					return false
 				}
 			}
 		}
 		break
+	}
+	// Each group shape read becomes a group, innermost first.
+	for gi := len(groups) - 1; gi >= 0; gi -= 1 {
+		objects: [dynamic]dagda.Object_Id
+		defer delete(objects)
+		for m in members {
+			in_group := false
+			for at := m.group; at >= 0; at = groups[at].parent { if at == gi { in_group = true; break } }
+			if in_group { append(&objects, m.object) }
+		}
+		// Hiding a group shape hides its members.
+		if _, hidden := cnvpr_meta(doc, groups[gi].id); hidden {
+			for object in objects { if _, flag := deck.object_meta(s, object); flag != nil { flag^ = true } }
+		}
+		_ = add_import_group(d, s, doc, groups[gi].id, objects[:])
 	}
 	deck.title_ph(s).locked, deck.body_ph(s).locked = title_locked, body_locked
 	if !has_placeholder {

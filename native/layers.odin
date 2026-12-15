@@ -45,7 +45,8 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil { return false }
 	i := deck.layer_index(s, id)
-	if i<0 { return false }
+	group := window_is_group(w, id)
+	if i<0 && !group { return false }
 	multi := w.box.multi.count > 1 && object_selected(w, id)
 	#partial switch c {
 	case .Distribute_Horizontal, .Distribute_Vertical:
@@ -58,6 +59,19 @@ layer_command_available :: proc(w: ^Window, id: dagda.Object_Id, c: Command) -> 
 	}
 	// A locked object cannot be restacked, refilled or deleted.
 	if object_locked(w, id) { return false }
+	// On a slide with groups an object or group restacks among its siblings (#85).
+	if len(s.groups) > 0 {
+		#partial switch c {
+		case .Forward, .Front, .Backward, .Back:
+			kids: [deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS]dagda.Object_Id
+			n := deck.group_children(s, deck.group_of(s, id), kids[:])
+			at := -1
+			for k, j in kids[:n] { if k == id { at = j } }
+			return at >= 0 && (c == .Forward || c == .Front ? at + 1 < n : at > 0)
+		case .Shape_Delete: if group { return true }
+		case .Fill_Slide: if group { return false }
+		}
+	}
 	#partial switch c {
 	case .Fill_Slide:
 		_, sh, _ := deck.find_shape(w.doc, id)
@@ -85,6 +99,17 @@ run_layer_command :: proc(w: ^Window, id: dagda.Object_Id, c: Command, actor: de
 			return true
 		}
 		return result.changed
+	}
+	if len(s.groups) > 0 {
+		#partial switch c {
+		case .Front, .Back, .Forward, .Backward:
+			ops := #partial [Command]deck.Restack_Op{.Front = .Front, .Back = .Back, .Forward = .Forward, .Backward = .Backward}
+			return deck.group_restack(w.doc, s.id, id, ops[c], actor).changed
+		case .Shape_Delete:
+			if window_is_group(w, id) { return deck.group_delete(w.doc, s.id, []dagda.Object_Id{id}, actor).changed }
+		}
+	}
+	#partial switch c {
 	case .Front: i = deck.layer_count(s)-1
 	case .Back: i = 0
 	case .Forward: i += 1

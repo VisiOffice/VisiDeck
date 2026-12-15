@@ -221,6 +221,28 @@ the box must lie on the slide. Text and geometry share the box's revision
 and the author's undo history. Preview checks the proposal without changing
 the deck. Commit checks its base revision again.
 
+Groups (#85) are nodes in a slide's object tree: a group has a stable ID from
+the object ID space, a name ("Group 1" when none is given) and a parent (the
+slide or another group), and holds objects and groups. Its place in the
+stacking order is that of its objects, which grouping closes up at the
+frontmost member. `deck.group_objects`, `deck.ungroup`, `deck.group_restack`
+and renaming are each one undo step for their author; moving or resizing a
+group (`set_rect` on its ID) scales its objects' boxes proportionally and keeps
+their font sizes; deleting, copying and duplicating a group carry its objects.
+Lock and hidden state live on objects only: locking or hiding a group sets it
+on every object in it, a group reads as locked or hidden when all its objects
+are, and any locked object in a group stops the group being moved, resized,
+restacked or deleted. Comments anchor to objects, never to groups, and keep
+their anchors through grouping and ungrouping. Agents reach groups through the
+bridge: each slide advertises `group_objects` (`{"name":"…","objects":["…"]}`,
+each object a decimal ID or a name), each group advertises `set_rect`,
+`set_object_name`, `set_object_hidden`, `ungroup`, `bring_forward`,
+`send_backward` and `delete_group`; `edit_bridge.object_tree` lists a slide's
+tree as JSON (front to back, with parent and depth) and
+`edit_bridge.find_object` finds an object or group by name or ID. On a slide
+with groups, an object's `bring_forward` and `send_backward` step past a whole
+group. Saving and PPTX are described in `docs/format-v10.md`.
+
 `edit_bridge.open` opens a saved document over the bridge's live deck. It is
 `deck.load` followed by re-advertising the loaded titles, so discovery can
 resume at once on the same bridge. After a successful open, callers refresh

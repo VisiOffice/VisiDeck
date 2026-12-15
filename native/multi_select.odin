@@ -64,10 +64,21 @@ select_objects :: proc(w: ^Window, area: Maybe(dagda.Rect)) {
 	s := deck.slide_by_id(w.doc, w.selected)
 	m := &w.box.multi
 	select_frame(w, 0, true)
+	w.box.entered = 0
 	for i in 0..<deck.layer_count(s) {
 		id := deck.layer_id(s, i)
 		// Select All and the marquee skip hidden objects; the Selection Pane can still select them.
 		if !deck.layer_shown(s, id) { continue }
+		// Objects in a group are selected as the group.
+		if len(s.groups) > 0 {
+			top := deck.outermost_group(s, id)
+			if top != id {
+				seen := false
+				for have in m.ids[:m.count] { if have == top { seen = true } }
+				if seen { continue }
+				id = top
+			}
+		}
 		if r, limited := area.?; limited {
 			field, ok := box_snapshot(w, id)
 			if !ok { continue }
@@ -113,6 +124,7 @@ group_delta :: proc(w: ^Window, dx, dy: i64) {
 }
 
 preview_rect :: proc(w: ^Window, id: dagda.Object_Id, r: deck.Box_Rect) -> deck.Box_Rect {
+	if moved, inside := group_preview_rect(w, id, r); inside { return moved }
 	m := &w.box.multi
 	if m.moving {
 		for t, i in m.targets[: m.move_count] {

@@ -492,8 +492,10 @@ v10_slide_size :: proc(s: ^Slide) -> (n: u64, err: Codec_Error) {
 			n += sz
 		}
 	}
-	sext_sz, _ := ext_raw_size(s.unknown_ext)
-	n += sext_sz
+	gsz := slide_groups_size(s, objs[:count])
+	if gsz > u64(max(u16)) { return 0, .Document_Too_Large }
+	ext := u64(len(s.unknown_ext)) + (gsz > 0 ? 3 + gsz : 0)
+	if ext > 0 { n += 4 + ext }
 	return n, .None
 }
 
@@ -1032,7 +1034,10 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 	if s.show_master_shapes { flags |= SLIDE_FLAG_SHOW_MASTER_SHAPES }
 	if s.has_footer_override { flags |= SLIDE_FLAG_HAS_FOOTER_OVR }
 	if has_notes_fmt { flags |= SLIDE_FLAG_HAS_NOTES_FMT }
-	if len(s.unknown_ext) > 0 { flags |= SLIDE_FLAG_EXT }
+	objs: [MAX_LAYERS]Wire_Obj
+	count := slide_wire_objects(s, &objs)
+	gsz := slide_groups_size(s, objs[:count])
+	if len(s.unknown_ext) > 0 || gsz > 0 { flags |= SLIDE_FLAG_EXT }
 
 	p := put_u64(dst, at, u64(s.id))
 	p = put_u64(dst, p, u64(s.layout_id))
@@ -1047,8 +1052,6 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 		p = write_v10_formatting(dst, p, s.notes.format)
 	}
 
-	objs: [MAX_LAYERS]Wire_Obj
-	count := slide_wire_objects(s, &objs)
 	p = put_u16(dst, p, u16(count))
 	for obj in objs[:count] {
 		switch obj.kind {
@@ -1066,8 +1069,14 @@ write_v10_slide :: proc(dst: []u8, at: int, s: ^Slide) -> int {
 			p = write_v10_text_box(dst, p, &s.boxes[obj.index])
 		}
 	}
-	if len(s.unknown_ext) > 0 {
-		p = write_ext_raw(dst, p, s.unknown_ext)
+	if len(s.unknown_ext) > 0 || gsz > 0 {
+		p = put_u32(dst, p, u32(u64(len(s.unknown_ext)) + (gsz > 0 ? 3 + gsz : 0)))
+		if gsz > 0 {
+			dst[p] = EXT_SUBTAG_SLIDE_GROUPS
+			p = put_u16(dst, p + 1, u16(gsz))
+			p = write_slide_groups(dst, p, s, objs[:count])
+		}
+		p += copy(dst[p:], s.unknown_ext)
 	}
 	return p
 }
@@ -1483,6 +1492,7 @@ read_ext_block :: proc(
 	allow_object_tags: bool,
 	alloc: mem.Allocator = {},
 	materialize := false,
+	groups: ^[]u8 = nil, // a slide's: receives its SLIDE_GROUPS payload
 ) -> (name: Name_Text, hidden: bool, unknown_ext: []u8, err: Codec_Error) {
 	byte_len := r_u32(r) or_return
 	if byte_len == 0 { return {}, false, nil, .Corrupt }
@@ -1512,6 +1522,9 @@ read_ext_block :: proc(
 			if seen_hidden || sub_len != 1 || payload[0] > 1 { return {}, false, nil, .Corrupt }
 			seen_hidden = true
 			hidden = payload[0] == 1
+		} else if groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS {
+			if len(groups^) > 0 || sub_len == 0 { return {}, false, nil, .Corrupt }
+			groups^ = payload
 		} else if sub_tag & 0x80 != 0 {
 			return {}, false, nil, .Unsupported_Version
 		} else {
@@ -1528,7 +1541,7 @@ read_ext_block :: proc(
 			sub_tag, _ := r_u8(&er2)
 			sub_len, _ := r_u16(&er2)
 			_, _ = r_bytes(&er2, u64(sub_len))
-			known := allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN)
+			known := allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN) || groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS
 			if !known {
 				p += copy(buf[p:], block[entry_start:er2.pos])
 			}
@@ -2242,7 +2255,9 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 				}
 			}
 			if sflags & SLIDE_FLAG_EXT != 0 {
-				_, _, _ = read_ext_block(&sr, allow_object_tags = false) or_return
+				groups: []u8
+				_, _, _ = read_ext_block(&sr, allow_object_tags = false, groups = &groups) or_return
+				if len(groups) > 0 { validate_slide_groups(groups) or_return }
 			}
 		}
 		if r_rem(&sr) != 0 { return {}, .Corrupt }
@@ -2451,6 +2466,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 	// Decode SLDS.
 	sr := V10_Reader{data = sec.slds}
 	has_any_shapes_or_boxes := false
+	group_payloads: [MAX_SLIDES][]u8
 	for si in 0 ..< sec.slide_count {
 		s := &slides[si]
 		loaded_slides = si + 1
@@ -2568,7 +2584,7 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 
 		if sflags & SLIDE_FLAG_EXT != 0 {
 			sext_err: Codec_Error
-			_, _, s.unknown_ext, sext_err = read_ext_block(&sr, allow_object_tags = false, alloc = alloc, materialize = true)
+			_, _, s.unknown_ext, sext_err = read_ext_block(&sr, allow_object_tags = false, alloc = alloc, materialize = true, groups = &group_payloads[si])
 			if sext_err != .None { return sext_err }
 		}
 
@@ -2701,6 +2717,12 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 				s.layers = nil
 			}
 		}
+	}
+
+	// Groups, once every slide's objects and every ID are known.
+	for si in 0 ..< sec.slide_count {
+		if len(group_payloads[si]) == 0 { continue }
+		load_slide_groups(&slides[si], group_payloads[si], &all_ids, &shape_ids, next_rev, alloc) or_return
 	}
 
 	// Nothing below can fail — swap staged data atomically into Deck.

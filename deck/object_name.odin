@@ -23,6 +23,7 @@ object_meta :: proc(s: ^Slide, id: dagda.Object_Id) -> (name: ^Name_Text, hidden
 
 // object_hidden reports whether an object is hidden. Unknown objects are not.
 object_hidden :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
+	if group_by_id(s, id) != nil { return group_hidden(s, id) }
 	_, hidden := object_meta(s, id)
 	return hidden != nil && hidden^
 }
@@ -37,6 +38,7 @@ layer_shown :: proc(s: ^Slide, id: dagda.Object_Id) -> bool {
 // object_name is an object's stored name, or "" when it has none. The
 // string borrows the deck's storage until the next edit.
 object_name :: proc(s: ^Slide, id: dagda.Object_Id) -> string {
+	if g := group_by_id(s, id); g != nil { return name_string(&g.name) }
 	name, _ := object_meta(s, id)
 	if name == nil { return "" }
 	return name_string(name)
@@ -64,6 +66,7 @@ clean_object_name :: proc(text: string) -> (name: Name_Text, ok: bool) {
 // set_object_name renames one object as a single undo step. The target
 // revision is the object's own, as for any other object edit.
 set_object_name :: proc(d: ^Deck, target: dagda.Action_Target, text: string, actor: Actor, apply := true) -> Commit_Result {
+	if _, g := group_slide(d, target.id); g != nil { return set_group_name(d, target, text, actor, apply) }
 	s, revision := object_revision(d, target.id)
 	if s == nil || object_slide(d, target.id) != s || layer_index(s, target.id) < 0 { return {err = .Unknown_Object} }
 	if revision != target.base_revision { return {revision = revision, err = .Stale_Revision} }
@@ -83,10 +86,14 @@ set_object_name :: proc(d: ^Deck, target: dagda.Action_Target, text: string, act
 // set_hidden hides or shows the given objects on one slide as a single
 // undo step. Objects already in the requested state are left out; when
 // none change, nothing is recorded. Every ID must be a layer of that slide.
-set_hidden :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, hidden: bool, actor: Actor) -> Commit_Result {
+set_hidden :: proc(d: ^Deck, slide: Slide_Id, ids_in: []dagda.Object_Id, hidden: bool, actor: Actor) -> Commit_Result {
 	s := slide_by_id(d, slide)
 	if s == nil { return {err = .Unknown_Slide} }
-	if len(ids) == 0 { return {err = .Unknown_Object} }
+	if len(ids_in) == 0 { return {err = .Unknown_Object} }
+	// Hiding a group hides every object in it.
+	ids := ids_in
+	expanded: [MAX_LAYERS]dagda.Object_Id
+	if len(s.groups) > 0 { ids = expanded[:expand_groups(s, ids_in, expanded[:])] }
 	g := Object_Group{slide = slide}
 	g.items.allocator = d.allocator
 	for id in ids {
@@ -105,7 +112,8 @@ set_hidden :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, hidden: bo
 // snapshot; a stale revision is refused like any other edit.
 set_object_hidden :: proc(d: ^Deck, target: dagda.Action_Target, hidden: bool, actor: Actor, apply := true) -> Commit_Result {
 	s, revision := object_revision(d, target.id)
-	if s == nil || object_slide(d, target.id) != s || layer_index(s, target.id) < 0 { return {err = .Unknown_Object} }
+	grouped := s != nil && is_group(s, target.id)
+	if s == nil || (!grouped && (object_slide(d, target.id) != s || layer_index(s, target.id) < 0)) { return {err = .Unknown_Object} }
 	if revision != target.base_revision { return {revision = revision, err = .Stale_Revision} }
 	if !apply { return {revision = revision} }
 	result := set_hidden(d, s.id, []dagda.Object_Id{target.id}, hidden, actor)

@@ -6,7 +6,7 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign, Name, Hidden},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign, Name, Hidden, Tree},
 	rect, expected_rect: Box_Rect,
 	has_rect: bool,
 	format: Formatting,
@@ -19,6 +19,7 @@ Object_Edit :: struct {
 	valign: Text_V_Align, // .Valign: the stored value the next swap installs
 	name: Name_Text, // .Name: the name the next swap installs
 	hidden: bool, // .Hidden: the state the next swap installs
+	tree: Group_Tree, // .Tree: the slide's groups (and layers) the next swap installs
 	position, shape_position: int,
 	previous, next: dagda.Object_Id,
 	shape_previous, shape_next: dagda.Object_Id,
@@ -33,12 +34,33 @@ free_group :: proc(d: ^Deck, group: Object_Group) {
 		free_text_box(item.box, d.allocator)
 		free_shape(item.shape, d.allocator)
 		free_shape(item.expected_shape, d.allocator)
+		free_group_tree(item.tree)
 	}
 	delete(group.items)
 }
 
-group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets: []dagda.Action_Target, rects: []Box_Rect, actor: Actor) -> Commit_Result {
-	if len(targets) != len(rects) { return {err = .Invalid_Position} }
+group_geometry :: proc(d: ^Deck, slide: Slide_Id, targets_in: []dagda.Action_Target, rects_in: []Box_Rect, actor: Actor) -> Commit_Result {
+	if len(targets_in) != len(rects_in) { return {err = .Invalid_Position} }
+	// A group's target moves or scales every object in it.
+	targets, rects := targets_in, rects_in
+	expanded_targets: [MAX_LAYERS]dagda.Action_Target
+	expanded_rects: [MAX_LAYERS]Box_Rect
+	if s := slide_by_id(d, slide); s != nil && len(s.groups) > 0 {
+		n := 0
+		for t, i in targets_in {
+			if group_by_id(s, t.id) == nil {
+				if n >= MAX_LAYERS { return {err = .Invalid_Position} }
+				expanded_targets[n], expanded_rects[n] = t, rects_in[i]
+				n += 1
+				continue
+			}
+			if check := check_group_rect(d, t, rects_in[i]); check.err != .None { return check }
+			k, err := group_member_rects(d, s, t.id, rects_in[i], expanded_targets[n:], expanded_rects[n:])
+			if err != .None { return {err = err} }
+			n += k
+		}
+		targets, rects = expanded_targets[:n], expanded_rects[:n]
+	}
 	g := Object_Group{slide = slide}
 	g.items.allocator = d.allocator
 	for t, i in targets {
@@ -75,9 +97,13 @@ group_format :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, op: Form
 	return commit_group(d, g, actor)
 }
 
-group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: Actor) -> Commit_Result {
+group_delete :: proc(d: ^Deck, slide: Slide_Id, ids_in: []dagda.Object_Id, actor: Actor) -> Commit_Result {
 	s := slide_by_id(d, slide)
 	if s == nil { return {err = .Unknown_Slide} }
+	// Deleting a group deletes its objects; the group goes with them.
+	ids := ids_in
+	expanded: [MAX_LAYERS]dagda.Object_Id
+	if len(s.groups) > 0 { ids = expanded[:expand_groups(s, ids_in, expanded[:])] }
 	g := Object_Group{slide = slide}
 	g.items.allocator = d.allocator
 	// Store stacking order so adjacent deleted objects can be reinserted in order.
@@ -108,6 +134,16 @@ group_delete :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id, actor: A
 		}
 		if _, e := append(&g.items, item); e != nil { free_shape(item.shape, d.allocator); free_group(d, g); return {err = .Alloc_Failed} }
 	}
+	if len(s.groups) > 0 && len(g.items) > 0 {
+		removed: [MAX_LAYERS]dagda.Object_Id
+		rn := 0
+		for item in g.items { if item.kind == .Presence { removed[rn] = item.id; rn += 1 } }
+		prune, needed, err := prune_tree_item(d, s, removed[:rn])
+		if err != .None { free_group(d, g); return {err = err} }
+		if needed {
+			if _, e := append(&g.items, prune); e != nil { free_group_tree(prune.tree); free_group(d, g); return {err = .Alloc_Failed} }
+		}
+	}
 	return commit_group(d, g, actor)
 }
 
@@ -126,7 +162,11 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 	if s == nil { return .Unknown_Slide }
 	add, shapes, boxes := 0, 0, 0
 	structural := false
-	for item, i in g.items {
+	for &item, i in g.items {
+		if item.kind == .Tree {
+			if err := tree_prepare(s, &item); err != .None { return err }
+			continue
+		}
 		for earlier in g.items[: i] { if earlier.id == item.id { return .Invalid_Position } }
 		at := layer_index(s, item.id)
 		if item.kind == .Presence {
@@ -161,6 +201,7 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			_, flag := object_meta(s, item.id)
 			if flag == nil { return .Unknown_Object }
 			if flag^ == item.hidden { return .Stale_Revision }
+		case .Tree:
 		case .Format, .Clear, .Paint:
 			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
@@ -194,6 +235,10 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 	s := slide_by_id(d, g.slide)
 	d.revision += 1
 	for &item in g.items {
+		if item.kind == .Tree {
+			swap_tree(d, s, &item)
+			continue
+		}
 		_, f := field_by_id(d, item.id)
 		_, sh, shape_at := find_shape(d, item.id)
 		rect: ^Box_Rect
@@ -237,6 +282,7 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 		case .Hidden:
 			_, flag := object_meta(s, item.id)
 			flag^, item.hidden = item.hidden, flag^
+		case .Tree:
 		case .Shape:
 			next_sh := item.shape
 			next_sh.revision = sh.revision

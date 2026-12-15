@@ -146,9 +146,13 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 	extras := Slide{}
 	extras.layers.allocator, extras.boxes.allocator = d.allocator, d.allocator
 	slide_ext: []u8
+	paste_groups: [dynamic]Slide_Group
+	paste_links: [dynamic]Group_Link
 	pic_count := len(d.pictures)
 	ok := false
 	defer if !ok {
+		delete(paste_groups)
+		delete(paste_links)
 		for extra in d.pictures[pic_count:] { delete(extra.bytes, d.allocator) }
 		resize(&d.pictures, pic_count)
 		delete(slide_ext, d.allocator)
@@ -210,6 +214,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		}
 	}
 	slide_ext = clone_bytes(from.unknown_ext, d.allocator) or_return
+	if !reserve_slide_groups(d, from, &paste_groups, &paste_links) { return {}, .Alloc_Failed }
 	ok = true
 
 	// Nothing below can fail.
@@ -281,6 +286,13 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 	for id in from.layers {
 		append(&slide.layers, remap_id(from, slide, id))
 	}
+	if len(from.groups) > 0 {
+		old_ids, new_ids: [MAX_LAYERS]dagda.Object_Id
+		n := layer_count(from)
+		for i in 0 ..< n { old_ids[i] = layer_id(from, i); new_ids[i] = remap_id(from, slide, old_ids[i]) }
+		copy_slide_groups(d, from, &paste_groups, &paste_links, old_ids[:n], new_ids[:n], d.revision)
+	}
+	slide.groups, slide.group_links = paste_groups, paste_links
 	for i := d.count; i > at; i -= 1 {
 		d.order[i] = d.order[i - 1]
 	}

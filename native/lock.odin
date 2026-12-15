@@ -14,7 +14,10 @@ UNLOCK_LABEL :: "Unlock"
 
 // Objects the editor acts on are on the selected slide, so only it is searched.
 object_locked :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
-	return deck.slide_object_locked(deck.slide_by_id(w.doc, w.selected), id)
+	s := deck.slide_by_id(w.doc, w.selected)
+	// A group with a locked object in it stays where it is (#85).
+	if window_is_group(w, id) { return deck.group_any_locked(s, id) }
+	return deck.slide_object_locked(s, id)
 }
 
 // The objects a lock command acts on: the person's whole selection, or the
@@ -39,7 +42,12 @@ unlocked_objects :: proc(w: ^Window, ids: []dagda.Object_Id, out: []dagda.Object
 // Lock when any target is unlocked; otherwise every target is locked and
 // the command unlocks them.
 lock_wants_lock :: proc(w: ^Window, ids: []dagda.Object_Id) -> bool {
-	for id in ids { if !object_locked(w, id) { return true } }
+	s := deck.slide_by_id(w.doc, w.selected)
+	for id in ids {
+		// A group is locked when every object in it is.
+		locked := window_is_group(w, id) ? deck.group_locked(s, id) : object_locked(w, id)
+		if !locked { return true }
+	}
 	return false
 }
 
@@ -48,7 +56,7 @@ lock_available_for :: proc(w: ^Window, ids: []dagda.Object_Id) -> bool {
 	s := deck.slide_by_id(w.doc, w.selected)
 	if s == nil { return false }
 	for id in ids {
-		if deck.layer_index(s, id) < 0 || !deck.layer_visible(s, id) { return false }
+		if !pane_object_ok(s, id) { return false }
 	}
 	return true
 }

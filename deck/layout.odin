@@ -82,6 +82,7 @@ valid_rect :: proc(rect: Box_Rect) -> bool {
 }
 
 check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) -> Commit_Result {
+	if _, g := group_slide(deck, box.id); g != nil { return check_group_rect(deck, box, rect) }
 	sw, sh_h := slide_dimensions(deck)
 	_, sh, _ := find_shape(deck, box.id)
 	if sh != nil {
@@ -107,6 +108,7 @@ check_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect) ->
 set_box_rect :: proc{edit_box_rect}
 
 edit_box_rect :: proc(deck: ^Deck, box: dagda.Action_Target, rect: Box_Rect, actor: Actor) -> Commit_Result {
+	if _, g := group_slide(deck, box.id); g != nil { return set_group_rect(deck, box, rect, actor) }
 	check := check_box_rect(deck, box, rect)
 	if check.err != .None {
 		return check

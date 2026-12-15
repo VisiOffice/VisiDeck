@@ -21,9 +21,13 @@ remap_object_fonts :: proc(src_fonts, dst_fonts: ^Font_Table, f: ^Formatting) ->
 // placeholders serialize as Text_Box with resolved rect/size (or Shape.Picture
 // for populated picture placeholders), shapes keep Shape_Text, and ASET carries
 // referenced images.
-copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8, Codec_Error) {
+copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids_in: []dagda.Object_Id) -> ([]u8, Codec_Error) {
 	s := slide_by_id(d, slide)
-	if s == nil || len(ids) == 0 { return nil, .Corrupt }
+	if s == nil || len(ids_in) == 0 { return nil, .Corrupt }
+	// A selected group copies its objects, and the group with them.
+	expanded: [MAX_LAYERS]dagda.Object_Id
+	ids := expanded[:expand_groups(s, ids_in, expanded[:])]
+	if len(ids) == 0 { return nil, .Corrupt }
 
 	fragment := new(Deck)
 	defer free(fragment)
@@ -40,6 +44,7 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 	used_ids[u64(s.id)] = true
 	used_ids[u64(s.notes.info.id)] = true
 	for id in ids { used_ids[u64(id)] = true }
+	for g in s.groups { used_ids[u64(g.id)] = true }
 
 	src_m, _ := slide_master_layout(d, s)
 	cursor := MASTER_ID_START
@@ -147,6 +152,37 @@ copy_objects :: proc(d: ^Deck, slide: Slide_Id, ids: []dagda.Object_Id) -> ([]u8
 		if _, err := append(&dst.layers, id); err != nil { return nil, .Alloc_Failed }
 	}
 	if len(dst.layers) == 0 { return nil, .Corrupt }
+	// The groups every one of whose objects is copied come along.
+	defer free_slide_groups(dst)
+	copied :: proc(s: ^Slide, ids: []dagda.Object_Id, g: dagda.Object_Id) -> bool {
+		leaves: [MAX_LAYERS]dagda.Object_Id
+		n := group_leaves(s, g, leaves[:])
+		for leaf in leaves[:n] {
+			found := false
+			for id in ids { if id == leaf { found = true; break } }
+			if !found { return false }
+		}
+		return n > 0
+	}
+	kept_above :: proc(s: ^Slide, ids: []dagda.Object_Id, id: dagda.Object_Id) -> dagda.Object_Id {
+		p := group_of(s, id)
+		for _ in 0 ..= len(s.groups) {
+			if p == 0 || copied(s, ids, p) { return p }
+			p = group_of(s, p)
+		}
+		return 0
+	}
+	for g in s.groups {
+		if !copied(s, ids, g.id) { continue }
+		if _, err := append(&dst.groups, Slide_Group{id = g.id, parent = kept_above(s, ids, g.id), name = g.name}); err != nil { return nil, .Alloc_Failed }
+	}
+	if len(dst.groups) > 0 {
+		for id in dst.layers {
+			if p := kept_above(s, ids, id); p != 0 {
+				if _, err := append(&dst.group_links, Group_Link{object = id, group = p}); err != nil { return nil, .Alloc_Failed }
+			}
+		}
+	}
 	return save(fragment, context.allocator)
 }
 
@@ -224,7 +260,47 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 		append(&g.items, item)
 	}
 	if len(g.items) != n { return 0, .Invalid_Position }
+	// Pasted groups take new IDs and land on the slide itself.
+	new_groups := 0
+	if len(source.groups) > 0 {
+		old_ids, new_ids: [MAX_LAYERS]dagda.Object_Id
+		k := 0
+		for i in 0 ..< layer_count(source) {
+			old := layer_id(source, i)
+			if old == title_field(source).info.id || old == body_field(source).info.id { continue }
+			if k < len(g.items) { old_ids[k], new_ids[k] = old, g.items[k].id; k += 1 }
+		}
+		if !reserve_shape_ids(d, n + len(source.groups)) { return 0, .Alloc_Failed }
+		t, terr := clone_tree(d, dest, false)
+		if terr != .None { return 0, terr }
+		if reserve(&t.groups, len(dest.groups) + len(source.groups)) != nil { free_group_tree(t); return 0, .Alloc_Failed }
+		group_old, group_new: [MAX_SLIDE_GROUPS]dagda.Object_Id
+		for sg in source.groups {
+			if new_groups >= MAX_SLIDE_GROUPS || !is_group(source, sg.id) { continue }
+			for ids_has(&occupied, id) { id += 1 }
+			group_old[new_groups], group_new[new_groups] = sg.id, dagda.Object_Id(id)
+			new_groups += 1
+			id += 1
+		}
+		find :: proc(old, new: []dagda.Object_Id, id: dagda.Object_Id) -> dagda.Object_Id {
+			for o, i in old { if o == id { return new[i] } }
+			return 0
+		}
+		for sg in source.groups {
+			gid := find(group_old[:new_groups], group_new[:new_groups], sg.id)
+			if gid == 0 { continue }
+			append(&t.groups, Slide_Group{id = gid, parent = find(group_old[:new_groups], group_new[:new_groups], sg.parent), name = sg.name})
+		}
+		for link in source.group_links {
+			object := find(old_ids[:k], new_ids[:k], link.object)
+			group := find(group_old[:new_groups], group_new[:new_groups], link.group)
+			if object != 0 && group != 0 { append(&t.links, Group_Link{object = object, group = group}) }
+		}
+		if _, e := append(&g.items, Object_Edit{kind = .Tree, tree = t, hash = tree_hash(dest, false)}); e != nil { free_group_tree(t); return 0, .Alloc_Failed }
+		for i in 0 ..< new_groups { d.shape_ids[u64(group_new[i])] = true }
+	}
 	for &item, i in g.items {
+		if item.kind == .Tree { continue }
 		r := item.is_box ? &item.box.field.rect : &item.shape.rect
 		r.x, r.y = i32(i64(r.x) + dx), i32(i64(r.y) + dy)
 		r^ = clamp_rect_to_slide(r^, slide_w, slide_h)
@@ -248,7 +324,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 		copy(bytes, pic.bytes)
 		append(&d.pictures, Picture{hash = pic.hash, bytes = bytes, validation = pic.validation})
 	}
-	for item in g.items { d.shape_ids[u64(item.id)] = true }
+	for item in g.items { if item.id != 0 { d.shape_ids[u64(item.id)] = true } }
 	d.fonts, d.shape_cursor = table, id
 	handed_off = true
 	publish_group(d, g, actor)

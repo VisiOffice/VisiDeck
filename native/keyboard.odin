@@ -748,6 +748,8 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Distribute_Horizontal: return 'h'
 	case .Distribute_Vertical:   return 'v'
 	case .Lock:                  return 'o'
+	case .Group:                 return 'g'
+	case .Ungroup:               return 'u'
 	// Help
 	case .Getting_Started:       return 'g'
 	case .Keyboard_Shortcuts:    return 'k'

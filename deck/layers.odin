@@ -127,6 +127,7 @@ clone_box :: proc(source: ^Text_Box, alloc: mem.Allocator) -> (box: Text_Box, er
 object_hash :: proc(s: ^Slide) -> u64 {
 	h := shape_list_hash(s.shapes[:])
 	h = (h ~ text_hash(s.unknown_ext)) * 1099511628211
+	if len(s.groups) > 0 || len(s.group_links) > 0 { h = (h ~ tree_hash(s, false)) * 1099511628211 }
 	// The primary title and body have their own text hashes in Slide_State.
 	for &ph in s.placeholders[:min(len(s.placeholders), FIRST_EXTRA_SLOT)] {
 		h = (h ~ text_hash(ph.name.bytes[:ph.name.length]) ~ text_hash(ph.unknown_ext)) * 1099511628211
@@ -161,6 +162,7 @@ object_hash :: proc(s: ^Slide) -> u64 {
 object_revision :: proc(d: ^Deck, id: dagda.Object_Id) -> (s: ^Slide, revision: dagda.Revision) {
 	if owner, field := field_by_id(d, id); field != nil { return owner, field.revision }
 	if owner, sh, _ := find_shape(d, id); sh != nil { return owner, sh.revision }
+	if owner, g := group_slide(d, id); g != nil { return owner, g.revision }
 	return
 }
 
