@@ -49,7 +49,7 @@ Prints one JSON object on one line:
 |---|---|
 | `format` | The input's format: `pptx` or `visideck`. |
 | `slide_count` | How many slides there are, hidden ones included. |
-| `slide_size` | The size every slide is drawn at, in EMU (914400 to the inch). A file of another shape is stretched to it, and a note says so. |
+| `slide_size` | The deck's slide size, in EMU (914400 to the inch): 16:9 is 12192000 × 6858000 and 4:3 is 9144000 × 6858000. A .pptx keeps its own size; only one outside 1 to 56 inches is stretched to 16:9, and a note says so. PDF pages, PNG images and .pptx output follow it. |
 | `slides` | Each slide in order. `index` counts from 1; `title` is `""` when the slide has none. |
 | `notes` | Each kind of thing the import simplified or left out, as a sentence. Always empty for a VisiDeck file. |
 | `partial` | `true` when there is any note. |

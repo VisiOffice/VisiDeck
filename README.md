@@ -249,6 +249,12 @@ any field optional), and pictures advertise `crop_picture` (`fill`, `fit`,
 (`left,top,right,bottom` insets; the image stays put and the frame moves);
 `edit_bridge.picture_crop` reads a picture's frame, image and crop as JSON.
 
+Design > Slide Size switches a deck between 16:9 and 4:3 (#23) as one undo
+step; objects, masters and guides adapt as native/README.md's "Slide size"
+describes. Agents use `set_slide_size`, offered on every slide, with `16:9`,
+`4:3` or `<width> <height>` in EMU. PDF pages, PNG images, .pptx `sldSz` and
+every view follow the deck's size, and a .pptx opens at its own size.
+
 Saves write format version 10 (see [docs/format-v10.md](docs/format-v10.md)), a sectioned container (`SLSZ`, `FONT`, `MSTR`, `HDRF`, `SLDS`, `gude`, `ASET`) with slide masters, layouts, per-slide placeholders, backgrounds, headers/footers, guides, object locks, shape text, and a trailing CRC-32. Pictures reference PNG or JPEG bytes by SHA-256 and each referenced image is stored once in `ASET`. Rectangles use signed 32-bit English Metric Units (EMU) measured from the top left of a 12,192,000 × 6,858,000 (16:9) slide by default. The file starts with `VISIDECK`, a version and a slide count, and ends with a CRC-32. Integers are little-endian.
 
 Opening any v1–v9 document migrates it to a synthesized master for its theme and the four built-in layouts with zero visual movement, preserving IDs, order, text, formatting, geometry, shapes, pictures, and layers. Earlier desktop readers (v1–v9) report `Unsupported_Version` for v10 files.
