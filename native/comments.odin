@@ -255,10 +255,12 @@ thread_row_text :: proc(w: ^Window, th: ^deck.Comment_Thread, buf: []u8) -> stri
 	place := deck.comment_attached(w.doc, th) ? anchor_description(w, th.anchor, where_buf[:]) : "Detached"
 	state := th.resolved ? " · Resolved" : ""
 	replies := len(th.messages) - 1
+	shown_buf: [COMMENTS_ROW_BYTES]u8
+	shown := deck.comment_display_text(one_line(first.text, COMMENTS_ROW_BYTES), shown_buf[:])
 	if replies > 0 {
-		return fmt.bprintf(buf, "%s — %s: %s (+%d)%s", one_line(place, 40), first.author.name, one_line(first.text, 48), replies, state)
+		return fmt.bprintf(buf, "%s — %s: %s (+%d)%s", one_line(place, 40), first.author.name, one_line(shown, 48), replies, state)
 	}
-	return fmt.bprintf(buf, "%s — %s: %s%s", one_line(place, 40), first.author.name, one_line(first.text, 60), state)
+	return fmt.bprintf(buf, "%s — %s: %s%s", one_line(place, 40), first.author.name, one_line(shown, 60), state)
 }
 
 @(private = "file")
@@ -269,7 +271,9 @@ thread_detail_text :: proc(th: ^deck.Comment_Thread, buf: []u8) -> string {
 		at := time.unix(0, m.created * 1_000_000)
 		y, mon, d := time.date(at)
 		hh, mm, _ := time.clock(at)
-		fmt.sbprintf(&b, "%s, %d-%02d-%02d %02d:%02d UTC%s: %s", m.author.name, y, int(mon), d, hh, mm, m.edited != 0 ? " (edited)" : "", m.text)
+		shown_buf: [COMMENTS_DETAIL_BYTES]u8
+		shown := deck.comment_display_text(m.text, shown_buf[:])
+		fmt.sbprintf(&b, "%s, %d-%02d-%02d %02d:%02d UTC%s: %s", m.author.name, y, int(mon), d, hh, mm, m.edited != 0 ? " (edited)" : "", shown)
 	}
 	if th.resolved { fmt.sbprintf(&b, "\nResolved by %s", th.resolved_by.name) }
 	return strings.to_string(b)
