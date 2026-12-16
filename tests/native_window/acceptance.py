@@ -9274,6 +9274,188 @@ def check_export_png(binary: Path, client: Path, sock: Path, capture_dir: Path, 
     print("[export png] File > Export > Current Slide as PNG, size dialog (720p/1080p/4K), command palette, Present pixel match, empty placeholders, and error handling passed")
 
 
+STANDARD_PPTX = Path(__file__).resolve().parent.parent / "fixtures" / "standard.pptx"
+MIDNIGHT_PPTX = Path(__file__).resolve().parent.parent / "fixtures" / "templates" / "midnight.pptx"
+
+# Title and body inks for the placement check: green and purple, told apart
+# from each other, from the spelling underline's red and from the
+# selection frame's blue.
+PLACEMENT_TITLE_INK = "#127A2E"
+PLACEMENT_BODY_INK = "#9A1A9A"
+
+
+def placement_ink(rgb: tuple[int, int, int], ink: str) -> bool:
+    r, g, b = rgb
+    if ink == PLACEMENT_TITLE_INK:
+        return g - r > 40 and g - b > 30
+    return r - g > 50 and b - g > 50
+
+
+def ink_extent(image: "Image", sheet: dict, ink: str) -> tuple[float, float, float]:
+    """The top, left and bottom edges of the text in ink inside sheet, as
+    shares of the sheet's height and width. The top and left are found to a
+    fraction of a pixel from how much ink their antialiased pixels hold."""
+    x0, y0 = math.ceil(sheet["x"]), math.ceil(sheet["y"])
+    x1 = math.floor(sheet["x"] + sheet["width"])
+    y1 = math.floor(sheet["y"] + sheet["height"])
+    top = left = bottom = None
+    for y in range(y0, y1):
+        row = image.rows[y]
+        for x in range(x0, x1):
+            i = x * image.bpp
+            if placement_ink((row[i], row[i + 1], row[i + 2]), ink):
+                if top is None:
+                    top = y
+                bottom = y + 1
+                if left is None or x < left:
+                    left = x
+                break
+    assert top is not None, f"no {ink} text on the slide ({image.path})"
+    # How much ink a pixel holds: its place between the paper, sampled at
+    # the sheet's corner, and the ink, or none when it is another colour.
+    bg = image.rows[y0 + 2][(x0 + 2) * image.bpp:(x0 + 2) * image.bpp + 3]
+    want = tuple(int(ink[k:k + 2], 16) for k in (1, 3, 5))
+    span = [want[c] - bg[c] for c in range(3)]
+    norm = sum(v * v for v in span)
+
+    def cover(x: int, y: int) -> float:
+        i = x * image.bpp
+        d = [image.rows[y][i + c] - bg[c] for c in range(3)]
+        t = sum(d[c] * span[c] for c in range(3)) / norm
+        off = sum((d[c] - t * span[c]) ** 2 for c in range(3)) ** 0.5
+        return min(max(t, 0.0), 1.0) if off < 40 else 0.0
+
+    # An edge partly across a pixel leaves that pixel partly inked.
+    near_x = range(max(x0, left - 1), min(x1, left + int(sheet["width"] * 0.6)))
+    row_cover = lambda y: max(cover(x, y) for x in near_x) if y0 <= y < y1 else 0.0
+    top_edge = top + 1 - row_cover(top) - row_cover(top - 1)
+    near_y = range(top, bottom)
+    col_cover = lambda x: max(cover(x, y) for y in near_y) if x0 <= x < x1 else 0.0
+    left_edge = left + 1 - col_cover(left) - col_cover(left - 1)
+    return ((top_edge - sheet["y"]) / sheet["height"], (left_edge - sheet["x"]) / sheet["width"],
+            (bottom - sheet["y"]) / sheet["height"])
+
+
+def check_text_placement(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
+    """The PNG export, the PDF export and Present put title and body text
+    where the editor draws it (#107): at the box stored in the deck, in from
+    its top left by the editor's text insets, for a 16:9 deck, a 4:3 deck
+    and an imported .pptx. The title and body get a 28-point size and their
+    own colour, so every view draws them alike and each can be found.
+    Edges must agree within 3 pixels of a 1920-pixel-wide image: the editor's
+    own sheet is 825 pixels wide, so 3 is a little over one of its pixels.
+    A title its layout anchors at the bottom ends at the bottom of its box,
+    less the same inset, in every export."""
+    WIDE = 1920
+    TOLERANCE = 3.0
+
+    def commit(agent: "Agent", target: int, edit: str, argument: str) -> None:
+        code, edits = agent.call("edits", str(target))
+        assert code == 0, edits
+        code, reply = agent.call("commit", str(target), edit, str(edits["revision"]), "text", argument)
+        assert code == 0, (edit, argument, reply)
+
+    def export(w: "Window", agent: "Agent", choice: Path, out: Path, kind: str) -> None:
+        choice.write_text(str(out), encoding="utf-8")
+        click_command(w, agent, agent.one("deck.export_" + kind))
+        if kind == "png":
+            assert agent.one("export_png.size_1080")["toggle"] == "on"
+            w.click(*middle(agent.one("export_png.confirm")))
+        want = "Exported PNG" if kind == "png" else "Exported PDF"
+        await_state(lambda: out.exists() and agent.one("deck.save_status")["text"] == want, f"exported {out.name}")
+
+    def views(w: "Window", agent: "Agent", name: str, choice: Path) -> dict:
+        """Each view's image and the slide's rectangle in it."""
+        shots = {}
+        shots["editor"] = (w.screenshot(f"placement-{name}-editor"), agent.one(SLIDE_ROLE)["bounds"])
+        png = tmp / f"placement-{name}.png"
+        export(w, agent, choice, png, "png")
+        image = Image(png)
+        assert image.width == WIDE, image.width
+        shots["png"] = (image, {"x": 0, "y": 0, "width": image.width, "height": image.height})
+        pdf = tmp / f"placement-{name}.pdf"
+        export(w, agent, choice, pdf, "pdf")
+        page = tmp / f"placement-{name}-pdf"
+        subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-scale-to-x", str(WIDE), "-scale-to-y", "-1",
+                        "-png", "-singlefile", str(pdf), str(page)], check=True)
+        image = Image(page.with_suffix(".png"))
+        shots["pdf"] = (image, {"x": 0, "y": 0, "width": image.width, "height": image.height})
+        click_command(w, agent, agent.one(PRESENT_ROLE))
+        shots["present"] = (w.screenshot(f"placement-{name}-present"), agent.one("present.slide")["bounds"])
+        w.key("escape")
+        w.settle()
+        return shots
+
+    cases = (("16x9", SIX_SLIDES, "16:9"), ("4x3", SIX_SLIDES, "4:3"), ("imported", STANDARD_PPTX, None))
+    for name, source, size in cases:
+        doc = tmp / f"placement-{name}{source.suffix}"
+        shutil.copyfile(source, doc)
+        choice = tmp / f"placement-{name}-choice"
+        w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+        agent = Agent(client, sock)
+        try:
+            if size is not None:
+                commit(agent, agent.one(SLIDE_ROLE)["id"], "set_slide_size", size)
+                w.settle()
+            title = agent.elements(TITLE_ROLE)[0]
+            body = agent.one(BODY_ROLE)
+            for target, ink in ((title, PLACEMENT_TITLE_INK), (body, PLACEMENT_BODY_INK)):
+                n = len(target["text"].encode("utf-8"))
+                assert n > 0, target
+                commit(agent, target["id"], "set_character_size", f"0,{n},28")
+                commit(agent, target["id"], "set_text_color", f"0,{n},{ink}")
+            w.settle()
+            shots = views(w, agent, name, choice)
+            aspect = shots["png"][1]["height"] / shots["png"][1]["width"]
+            for ink in (PLACEMENT_TITLE_INK, PLACEMENT_BODY_INK):
+                image, sheet = shots["editor"]
+                want_top, want_left, _ = ink_extent(image, sheet, ink)
+                for view in ("png", "pdf", "present"):
+                    image, sheet = shots[view]
+                    top, left, _ = ink_extent(image, sheet, ink)
+                    dy, dx = (top - want_top) * WIDE * aspect, (left - want_left) * WIDE
+                    assert abs(dy) <= TOLERANCE and abs(dx) <= TOLERANCE, (
+                        f"{name}: {view} draws the {'title' if ink == PLACEMENT_TITLE_INK else 'body'} "
+                        f"{dx:+.1f}, {dy:+.1f} px from the editor at {WIDE} px wide ({image.path})")
+            assert w.quit() == 0
+        finally:
+            w.close()
+
+    # Midnight's Title Slide layout anchors the title at the bottom.
+    doc = tmp / "placement-bottom.pptx"
+    shutil.copyfile(MIDNIGHT_PPTX, doc)
+    choice = tmp / "placement-bottom-choice"
+    w = Window(binary, sock, capture_dir, doc, save_as_file=choice)
+    agent = Agent(client, sock)
+    try:
+        title = agent.elements(TITLE_ROLE)[0]
+        n = len(title["text"].encode("utf-8"))
+        commit(agent, title["id"], "set_character_size", f"0,{n},28")
+        commit(agent, title["id"], "set_text_color", f"0,{n},{PLACEMENT_TITLE_INK}")
+        w.settle()
+        sheet, box = agent.one(SLIDE_ROLE)["bounds"], agent.one(HEADLINE_ROLE)["bounds"]
+        # The text's foot (its last line's top plus its size) sits 12 of the
+        # editor's 464 pixels above the box's bottom.
+        want_foot = (box["y"] + box["height"] - sheet["y"]) / sheet["height"] - 12 / 464
+        shots = views(w, agent, "bottom", choice)
+        feet = {}
+        for view in ("png", "pdf", "present"):
+            image, sheet = shots[view]
+            _, _, foot = ink_extent(image, sheet, PLACEMENT_TITLE_INK)
+            feet[view] = foot
+            # "Quarterly Review" reaches below its foot only with Q's tail and
+            # y's descender: at most a fifth of its 28 points.
+            px = 28 / 960 * WIDE
+            got = (foot - want_foot) * WIDE * 9 / 16
+            assert -TOLERANCE <= got <= px / 5 + TOLERANCE, f"bottom-anchored title in {view} ends {got:+.1f} px from its box's foot ({image.path})"
+        spread = (max(feet.values()) - min(feet.values())) * WIDE * 9 / 16
+        assert spread <= TOLERANCE, (feet, spread)
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[text placement] PNG, PDF and Present put title and body text where the editor draws it on 16:9, 4:3 and imported decks, and a bottom-anchored title at its box's foot")
+
+
 def check_file_lifecycle(binary: Path, client: Path, sock: Path, capture_dir: Path, tmp: Path) -> None:
     """Redo, Ctrl+S, the close guard, New/Open and the positional argument.
 
@@ -15164,6 +15346,7 @@ def main() -> int:
         check_export_pdf(binary, client, sock, capture_dir, tmp)
         check_export_pptx(binary, client, sock, capture_dir, tmp)
         check_export_png(binary, client, sock, capture_dir, tmp)
+        check_text_placement(binary, client, sock, capture_dir, tmp)
         check_file_lifecycle(binary, client, sock, capture_dir, tmp)
         check_crash_recovery(binary, normal, client, capture_dir, tmp)
         check_status_bar(binary, client, sock, capture_dir, tmp)
