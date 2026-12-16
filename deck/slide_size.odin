@@ -86,15 +86,6 @@ slide_size_of :: proc(d: ^Deck) -> [2]i32 {
 	return {w, h}
 }
 
-// sized_default_rect is one of the stock 16:9 rectangles (DEFAULT_TITLE_RECT,
-// DEFAULT_BODY_RECT) as it lies on this deck's slides, adapted as a text
-// container is when the size changes.
-sized_default_rect :: proc(d: ^Deck, r: Box_Rect) -> Box_Rect {
-	w, h := slide_dimensions(d)
-	if w == SLIDE_WIDTH_EMU && h == SLIDE_HEIGHT_EMU { return r }
-	return size_map_text({from = {SLIDE_WIDTH_EMU, SLIDE_HEIGHT_EMU}, to = {w, h}}, r)
-}
-
 // slide_aspect is the slide's width over its height.
 slide_aspect :: proc(d: ^Deck) -> f64 {
 	w, h := slide_dimensions(d)

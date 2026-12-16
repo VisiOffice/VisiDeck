@@ -335,6 +335,7 @@ export_slide_png_bytes :: proc(
 		box_mask        = 0,
 		align_storage   = ctx.aligns[:],
 		picture_scale   = f32(resolved.width) / present_canvas_size(doc).width,
+		render_scale    = f32(resolved.width) / present_canvas_size(doc).width,
 		box_style_start = 2,
 		elements        = ctx.elements[:],
 		graphics        = ctx.graphics[:],

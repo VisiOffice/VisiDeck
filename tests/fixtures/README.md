@@ -94,3 +94,13 @@ first slide's layout adds a red (200, 10, 10) ellipse at (11125200,
 152400), 762000 across. The background acceptance checks open it to test
 Hide Background Graphics and Apply to All, and `tests/deck` checks it
 still opens with that art.
+
+## standard.pptx
+
+A 4:3 presentation (9144000 by 6858000 EMU), 43239 bytes, the same file
+as visideck-cloud's `private-browser-open/fixtures/standard.pptx`. Slide 1
+has a title, `Quarterly review — Q4`, placed by its layout, and a subtitle,
+`Revenue up 18%` / `Owner: Zoë`, with its own rectangle (900000, 2800000,
+7125000 by 3000000); the master anchors both at the top. The slide also
+has a rounded rectangle and a picture on its right half. The window
+acceptance check for text placement (#107) opens it as an imported deck.

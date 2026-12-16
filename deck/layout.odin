@@ -140,16 +140,34 @@ slide_bounds :: proc(rect: Box_Rect, sheet: dagda.Rect, size: [2]i32) -> dagda.R
 	}
 }
 
-// Map the document box into a view. Each view retains its original text
-// insets and line lengths at the default layout. Displacements scale with
-// the sheet, and sizes scale in proportion to the stored box.
-project_box :: proc(rect, initial: Box_Rect, sheet, initial_bounds: dagda.Rect, size: [2]i32) -> dagda.Rect {
-	return {
-		x = initial_bounds.x + f32(i64(rect.x) - i64(initial.x)) * sheet.width / f32(size.x),
-		y = initial_bounds.y + f32(i64(rect.y) - i64(initial.y)) * sheet.height / f32(size.y),
-		width = initial_bounds.width * (f32(rect.width) / f32(initial.width)),
-		height = initial_bounds.height * (f32(rect.height) / f32(initial.height)),
-	}
+// The desktop editor's slide sheet at its default window size is the slide
+// fitted into 906 by 464 pixels (824.89 by 464 for 16:9). There an editable
+// title or body lays its text out from 16 pixels in from the left of its box
+// and 12 below its top (Dagda's text_edit_multiline_layout), and as far in
+// from the right and bottom. Exports and Present inset the stored box by
+// the same share of the slide, so their text starts where the editor's does.
+EDITOR_REFERENCE_SHEET :: [2]f64{906, 464}
+EDITOR_TEXT_INSET :: [2]f64{16, 12}
+
+// editor_text_inset is how far in from its box's left and top edges the
+// editor starts a title's or body's text, in EMU, on slides of size.
+editor_text_inset :: proc(size: [2]i32) -> [2]f64 {
+	if size.x <= 0 || size.y <= 0 { return {} }
+	scale := min(EDITOR_REFERENCE_SHEET.x / f64(size.x), EDITOR_REFERENCE_SHEET.y / f64(size.y))
+	return EDITOR_TEXT_INSET / scale
+}
+
+// editor_text_area maps the stored box rect onto sheet less the editor's
+// text insets on every side: where the editor lays out the box's text.
+// Text anchored at the top starts at its top left; text anchored in the
+// middle or at the bottom is centred in it or ends at its bottom.
+editor_text_area :: proc(rect: Box_Rect, sheet: dagda.Rect, size: [2]i32) -> dagda.Rect {
+	b := slide_bounds(rect, sheet, size)
+	if size.x <= 0 || size.y <= 0 { return b }
+	inset := editor_text_inset(size)
+	ix := min(f32(inset.x * f64(sheet.width) / f64(size.x)), b.width * 0.5)
+	iy := min(f32(inset.y * f64(sheet.height) / f64(size.y)), b.height * 0.5)
+	return {b.x + ix, b.y + iy, b.width - 2 * ix, b.height - 2 * iy}
 }
 
 // slide_layout_placeholder reports whether a slide takes a placeholder of

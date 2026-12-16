@@ -1194,6 +1194,19 @@ pdf_valign_offset :: proc(d: ^deck.Deck, slide: ^deck.Slide, id: dagda.Object_Id
 	return 0
 }
 
+// pdf_block_height is how tall lines of field's text stand, from the top of
+// the first to the foot of the last line's text, each line taking line_pt
+// for a size of base points: what a vertical anchor places.
+@(private = "file")
+pdf_block_height :: proc(field: ^deck.Field, lines: []string, base, line_pt: f32) -> f32 {
+	block: f32
+	for line, k in lines {
+		points := line_points(field, line, base)
+		block += k < len(lines) - 1 ? line_pt * points / base : points
+	}
+	return block
+}
+
 @(private = "file")
 write_pdf_color :: proc(cb: ^strings.Builder, color: dagda.Color) {
 	fmt.sbprintf(cb, "%.5f %.5f %.5f rg\n", f32(color.r)/255, f32(color.g)/255, f32(color.b)/255)
@@ -1252,22 +1265,14 @@ emit_slide_stream :: proc(
 	title_look, body_look := deck.slide_title_look(d, slide), deck.slide_body_look(d, slide)
 	title_pt, title_line_pt := TITLE_FONT_PT * title_look.scale, TITLE_LINE_PT * title_look.scale
 	body_pt, body_line_pt := BODY_FONT_PT * body_look.scale, BODY_LINE_PT * body_look.scale
-	// Keep the PDF's original spacing for empty and wrapped titles.
-	// Measure at the stock width so resizing or moving the title does
-	// not move the independently positioned body.
+	// The title and body sit in their stored boxes, their text starting
+	// where the editor starts it (deck.editor_text_area).
+	title_box := deck.editor_text_area(title.rect, page, deck.slide_size_of(d))
+	body_box := deck.editor_text_area(body.rect, page, deck.slide_size_of(d))
+	title_rect := deck.slide_bounds(title.rect, page, deck.slide_size_of(d))
+	body_rect := deck.slide_bounds(body.rect, page, deck.slide_size_of(d))
 	clear(title_lines)
-	wrap_text(fonts, title.text, title_pt, pdf_content_width(d), title_lines,deck.title_field(slide))
-	title_ascent := title_pt * primary_ascent_ratio
-	body_top := min(pdf_page_height(d) - MARGIN_BOTTOM,
-		MARGIN_TOP + title_ascent + f32(len(title_lines)) * title_line_pt - 18 + 24)
-	title_box := deck.project_box(title.rect, deck.sized_default_rect(d, deck.DEFAULT_TITLE_RECT), page,
-		{MARGIN_X, MARGIN_TOP, pdf_content_width(d), max(title_line_pt, body_top - MARGIN_TOP)}, deck.slide_size_of(d))
-	body_box := deck.project_box(body.rect, deck.sized_default_rect(d, deck.DEFAULT_BODY_RECT), page,
-		{MARGIN_X, body_top, pdf_content_width(d), max(body_line_pt, pdf_page_height(d) - body_top - MARGIN_BOTTOM)}, deck.slide_size_of(d))
-	if title_box.width != pdf_content_width(d) {
-		clear(title_lines)
-		wrap_text(fonts, title.text, title_pt, title_box.width, title_lines,deck.title_field(slide))
-	}
+	wrap_text(fonts, title.text, title_pt, title_box.width, title_lines,deck.title_field(slide))
 	clear(body_lines)
 	layout_body_lines(fonts, body.text, body_pt, body_box.width, body_lines,deck.body_field(slide))
 
@@ -1289,40 +1294,47 @@ emit_slide_stream :: proc(
 		switch id {
 		case deck.title_field(slide).info.id:
 
-		// Title text.
-			block: f32
-			for line in title_lines^ { block += title_line_pt * line_points(deck.title_field(slide), line, title_pt) / title_pt }
-			y := pdf_page_height(d) - title_box.y - title_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, title_box.height, block)
+		// Title text. Lines may run into the box's bottom inset, as in
+		// the editor, but stop at its edge.
+			field := deck.title_field(slide)
+			top := pdf_page_height(d) - title_box.y - pdf_valign_offset(d, slide, id, title_box.height, pdf_block_height(field, title_lines[:], title_pt, title_line_pt))
+			floor := pdf_page_height(d) - (title_rect.y + title_rect.height)
 			write_pdf_color(cb, title_look.color)
 			for line in title_lines^ {
-				if y < pdf_page_height(d) - title_box.y - title_box.height {
+				points := line_points(field, line, title_pt)
+				baseline := top - points * primary_ascent_ratio
+				if baseline < floor {
 					break
 				}
-				emit_field_line(cb, fonts, active_fonts, deck.title_field(slide), line, title_box.x, y-(line_points(deck.title_field(slide),line,title_pt)-title_pt)*primary_ascent_ratio, title_pt, title_box.width, title_look.color)
-				y -= title_line_pt * line_points(deck.title_field(slide),line,title_pt)/title_pt
+				emit_field_line(cb, fonts, active_fonts, field, line, title_box.x, baseline, title_pt, title_box.width, title_look.color)
+				top -= title_line_pt * points / title_pt
 			}
 
 			// Subtle horizontal rule separating title and body.
-			rule_y := max(y + 18, MARGIN_BOTTOM + 24)
+			rule_y := max(top - title_pt * primary_ascent_ratio + 18, MARGIN_BOTTOM + 24)
 			fmt.sbprintf(cb, "0.80 0.84 0.90 RG 1.25 w %.2f %.2f m %.2f %.2f l S\n",
 				title_box.x, rule_y, title_box.x + title_box.width, rule_y)
 
 		case deck.body_field(slide).info.id:
 			// Body text.
-			block: f32
-			for line in body_lines^ { block += body_line_pt * line_points(deck.body_field(slide), line.text, body_pt) / body_pt }
-			body_y := pdf_page_height(d) - body_box.y - body_pt * primary_ascent_ratio - pdf_valign_offset(d, slide, id, body_box.height, block)
+			field := deck.body_field(slide)
+			texts := make([]string, len(body_lines), context.temp_allocator)
+			for line, k in body_lines^ { texts[k] = line.text }
+			top := pdf_page_height(d) - body_box.y - pdf_valign_offset(d, slide, id, body_box.height, pdf_block_height(field, texts, body_pt, body_line_pt))
+			floor := pdf_page_height(d) - (body_rect.y + body_rect.height)
 			write_pdf_color(cb, body_look.color)
 			for line in body_lines^ {
-				if body_y < pdf_page_height(d) - body_box.y - body_box.height {
+				points := line_points(field, line.text, body_pt)
+				baseline := top - points * primary_ascent_ratio
+				if baseline < floor {
 					break
 				}
 				if line.is_bullet {
-					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,body_pt)-body_pt)*primary_ascent_ratio, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = line.marker)
+					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = line.marker)
 				} else if len(line.text) > 0 {
-					emit_field_line(cb, fonts, active_fonts, deck.body_field(slide), line.text, body_box.x+(line.x-MARGIN_X), body_y-(line_points(deck.body_field(slide),line.text,body_pt)-body_pt)*primary_ascent_ratio, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color)
+					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color)
 				}
-				body_y -= body_line_pt * line_points(deck.body_field(slide),line.text,body_pt)/body_pt
+				top -= body_line_pt * points / body_pt
 			}
 		case:
 			if t, is_text := deck.free_text(d, slide, id); is_text {
