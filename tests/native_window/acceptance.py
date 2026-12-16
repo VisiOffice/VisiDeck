@@ -7167,7 +7167,10 @@ def check_box_drag(binary: Path, client: Path, sock: Path, capture: Path, tmp: P
             slide = agent.one("canvas.slide")["canvas_bounds"]
             close_to(after[coord] - before_present[coord],
                      (final[coord] - original[coord]) * show_sheet[dimension] / slide[dimension])
-            close_to(after[dimension], before_present[dimension] * final[dimension] / original[dimension])
+            # Present draws the text area (the box less the editor's text inset) plus the
+            # label's own pads, so a resize changes the label by the box's change, scaled.
+            close_to(after[dimension] - before_present[dimension],
+                     (final[dimension] - original[dimension]) * show_sheet[dimension] / slide[dimension])
         if before_pdf:
             after_pdf = pdf_origin("after")
             slide_after = agent.one("canvas.slide")["canvas_bounds"]
@@ -7704,7 +7707,16 @@ def check_box_layout(binary: Path, client: Path, sock: Path, capture: Path, tmp:
         moved = agent.one(BODY_ROLE)
         check_move(body["canvas_bounds"], moved["canvas_bounds"], agent.one("canvas.slide")["canvas_bounds"]["width"])
         assert w.screenshot("layout-editor").ink_right_edge(moved["bounds"], dark=True) > moved["bounds"]["x"] + 8
-        check_move(initial_present, present_body(), 920)
+        # Present lays the text out in the box less the editor's text inset, plus the
+        # label's own pads, so its label changes size by the box's change rather than
+        # in proportion, and never gets shorter than one line of text.
+        after_present = present_body()
+        k = 920 / agent.one("canvas.slide")["canvas_bounds"]["width"]
+        assert abs(after_present["x"] - initial_present["x"] - 920 / 8) < 0.02, (initial_present, after_present)
+        assert abs(after_present["y"] - initial_present["y"] - 920 * 9 / 160) < 0.02, (initial_present, after_present)
+        grew = (moved["canvas_bounds"]["width"] - body["canvas_bounds"]["width"]) * k
+        assert abs(after_present["width"] - initial_present["width"] - grew) < 0.05, (initial_present, after_present)
+        assert moved["canvas_bounds"]["height"] * k <= after_present["height"] < initial_present["height"], (initial_present, after_present)
         if initial_pdf:
             x, y = export_origin("layout-after")
             assert abs(x - initial_pdf[0] - 120) < 0.1 and abs(y - initial_pdf[1] - 54) < 0.1
