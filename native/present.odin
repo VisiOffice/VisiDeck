@@ -31,7 +31,9 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import "core:strconv"
+import "core:strings"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -71,7 +73,6 @@ PRESENT_CONTROLS_TIMEOUT_MS :: #config(VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS, 200
 // display, with thin bands only when the screen aspect differs from 16:9.
 PRESENT_CANVAS_SIZE :: dagda.Size{width = 920, height = 517.5}
 PRESENT_SHEET :: dagda.Rect{x = 0, y = 0, width = 920, height = 517.5}
-PRESENT_TITLE :: dagda.Rect{x = 48, y = 40, width = 824, height = 88}
 PRESENT_BODY :: dagda.Rect{x = 48, y = 152, width = 824, height = 320}
 PRESENT_END :: dagda.Rect{x = 48, y = 214, width = 824, height = 88}
 
@@ -1056,6 +1057,10 @@ Present_Slide_Target :: struct {
 	// element inside it.
 	sheet:           dagda.Rect,
 	clip:            bool,
+	// Output pixels per canvas unit where the canvas is drawn; zero means
+	// one. Title and body labels take Dagda's text insets, which depend on
+	// it, back out (present_text_bounds).
+	render_scale:    f32,
 	// Roles for the slide's own elements; an empty role keeps Present's.
 	roles:           Present_Slide_Roles,
 	// Set by present_slide_elements: one past the last label style and
@@ -1103,6 +1108,64 @@ present_set_styled :: proc(target: ^Present_Slide_Target, slot: int, id: dagda.O
 	}
 	target.text_families[slot] = {id = id, family = look_family(target.doc, look)}
 	target.styled_texts[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
+}
+
+// dagda_label_insets is how far in from its bounds Dagda starts a rich
+// label's text, in canvas units, when one canvas unit is render_scale
+// output pixels: 16 and 12 output pixels at a scale up to 2, as an editable
+// field (text_edit_multiline_layout), and no more beyond.
+dagda_label_insets :: proc(render_scale: f32) -> (x, y: f32) {
+	s := render_scale > 0 ? render_scale : 1
+	text_scale := clamp(s, 0.4, 2)
+	return max(16 * text_scale, 10) / s, max(12 * text_scale, 8) / s
+}
+
+// last_paragraph_px is the largest text size in the last paragraph of text,
+// px where no span sets one.
+last_paragraph_px :: proc(text: string, px: f32, spans: []dagda.Text_Style_Span) -> f32 {
+	start := strings.last_index_byte(text, '\n') + 1
+	largest: f32 = 0
+	whole := false
+	for span in spans {
+		size, ok := dagda.text_style_font_size(span.style)
+		if !ok || span.end <= start || span.start >= len(text) { continue }
+		largest = max(largest, size)
+		if span.start <= start && span.end >= len(text) { whole = true }
+	}
+	return whole ? largest : max(largest, px)
+}
+
+// present_text_bounds places a title's or body's label so its text sits
+// where the desktop editor draws it. area is where the editor lays the text
+// out (deck.editor_text_area). Text starts at its top left, as an editable
+// field does, unless the object, its layout or its master anchors it in the
+// middle or at the bottom. The bounds grow by the insets Dagda adds back
+// inside a label at target's render scale, so they cancel out.
+present_text_bounds :: proc(target: ^Present_Slide_Target, doc: ^deck.Deck, s: ^deck.Slide, id: dagda.Object_Id, area: dagda.Rect, text: string, px: f32, styled: dagda.Styled_Text_Entry, family: string) -> (dagda.Rect, dagda.Label_V_Align) {
+	dx, dy := dagda_label_insets(target.render_scale)
+	top := area.y
+	valign, _ := deck.explicit_text_valign(doc, s, id)
+	#partial switch valign {
+	case .Middle:
+		// Dagda centres the block in the bounds, which share area's centre.
+		return {area.x - dx, area.y - dy, area.width + 2 * dx, area.height + 2 * dy}, .Middle
+	case .Bottom:
+		// From the top of the first line to the foot of the last line's text.
+		if m, ok := sdlhost.measure_styled_text(text, px, styled, max_width = area.width, font_family = family); ok && m.line_count > 0 {
+			// A line stands 1.35 times its largest text; the last line's
+			// is taken from its paragraph's.
+			last := last_paragraph_px(text, px, styled.spans)
+			block := m.size.height - (math.ceil(last * 1.35) - last)
+			top = area.y + max(0, area.height - block)
+		} else if block, ok := shape_text_block_height(target.window, text, px, area.width); ok {
+			// Outside a frame builder only the window can measure.
+			top = area.y + max(0, area.height - block)
+		}
+	}
+	// Dagda pulls a label's text up when the bounds are shorter than a
+	// line and its insets; keep them at least that tall.
+	height := max(area.y + area.height - top, px * 1.4) + 2 * dy
+	return {area.x - dx, top - dy, area.width + 2 * dx, height}, .Top
 }
 
 // present_slide_elements builds the 16:9 Present slide into target: theme
@@ -1263,20 +1326,21 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			color     = title_look.color,
 			font_size = PRESENT_TITLE_FONT_SIZE * scale * title_look.scale,
 			align     = .Left,
-			valign    = .Middle,
+			valign    = .Top,
 		},
 	}
 	present_set_styled(target, 0, target.title_id, deck.title_field(s).format, text_scale, &title_look, len(deck.title_field(s).text))
-	title_bounds := deck.project_box(deck.title_field(s).rect, deck.sized_default_rect(doc, deck.DEFAULT_TITLE_RECT), sheet, present_scale_rect(PRESENT_TITLE, sheet), deck.slide_size_of(doc))
+	title_area := deck.editor_text_area(deck.title_field(s).rect, sheet, deck.slide_size_of(doc))
+	title_bounds: dagda.Rect
+	title_bounds, target.label_styles[0].style.valign = present_text_bounds(target, doc, s, deck.title_field(s).info.id, title_area, string(deck.title_field(s).text), target.label_styles[0].style.font_size.? or_else 0, target.styled_texts[0], look_family(doc, &title_look))
 	if clip { title_bounds = thumbnail_clip(title_bounds, sheet) }
-	title_bounds, target.label_styles[0].style.valign = place_text(target.window, doc, s, deck.title_field(s).info.id, title_bounds, string(deck.title_field(s).text), target.label_styles[0].style.font_size.? or_else 0, .Middle)
 	target.elements[n] = {info = {id = target.title_id, role = slide_roles.title}, kind = .Label, text = string(deck.title_field(s).text), bounds = title_bounds}
 	n += 1
 
-	body_bounds := deck.project_box(deck.body_field(s).rect, deck.sized_default_rect(doc, deck.DEFAULT_BODY_RECT), sheet, present_scale_rect(PRESENT_BODY, sheet), deck.slide_size_of(doc))
+	body_area := deck.editor_text_area(deck.body_field(s).rect, sheet, deck.slide_size_of(doc))
 	// Bullets wrap as they do at full size; the label scales with the sheet.
-	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_bounds.width / scale, deck.body_field(s).format)
-	if clip { body_bounds = thumbnail_clip(body_bounds, sheet) }
+	// bullet_label takes the width of a label with Dagda's 16-unit insets.
+	body_label := bullet_label(target.bullets, string(deck.body_field(s).text), body_area.width / scale + 32, deck.body_field(s).format)
 	body_format := target.bullets.transformed ? target.bullets.format : deck.body_field(s).format
 	target.label_styles[1] = {
 		id = target.body_id,
@@ -1288,8 +1352,10 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			valign    = .Top,
 		},
 	}
-	body_bounds, target.label_styles[1].style.valign = place_text(target.window, doc, s, deck.body_field(s).info.id, body_bounds, body_label, target.label_styles[1].style.font_size.? or_else 0, .Top)
 	present_set_styled(target, 1, target.body_id, body_format, text_scale, &body_look, len(body_label))
+	body_bounds: dagda.Rect
+	body_bounds, target.label_styles[1].style.valign = present_text_bounds(target, doc, s, deck.body_field(s).info.id, body_area, body_label, target.label_styles[1].style.font_size.? or_else 0, target.styled_texts[1], look_family(doc, &body_look))
+	if clip { body_bounds = thumbnail_clip(body_bounds, sheet) }
 	target.elements[n] = {info = {id = target.body_id, role = slide_roles.body}, kind = .Label, text = body_label, bounds = body_bounds}
 	n += 1
 
@@ -1409,6 +1475,10 @@ build_audience_canvas :: proc(
 	} else {
 		target.doc = w.doc
 		target.slide = w.present.slide
+		// The host fits this canvas to the window it draws in.
+		if vp, ok := sdlhost.current_viewport(); ok && target.render_scale == 0 {
+			target.render_scale = dagda.canvas_transform(present_canvas_size(w.doc), vp).scale
+		}
 		corrupt: bool
 		n, corrupt = present_slide_elements(target)
 		if corrupt {
