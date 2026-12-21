@@ -9,6 +9,12 @@
 #   scripts/native.sh vdeck-object <file.o>
 #                             build vdeck as one object file, for
 #                             scripts/vdeck-static.sh to link statically
+#   scripts/native.sh windows build build/visideck.exe on Windows: a
+#                             GUI-subsystem program (no console window)
+#                             with the app icon of packaging/windows/
+#                             visideck.rc built in. Run it from Git Bash
+#                             with ODIN set to the pinned odin.exe; see
+#                             docs/windows.md
 #
 # test never writes build/visideck. It builds its own executables under
 # build/acceptance: visideck-acceptance, which has the test-only
@@ -90,8 +96,13 @@ case "${1:-}" in
     shift
     exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out" -build-mode:obj "${vdeck_flags[@]}" "$@"
     ;;
+  windows)
+    shift
+    exec "$odin" build native -collection:dagda="$DAGDA_DIR" -out:build/visideck.exe "${release_flags[@]}" \
+      -subsystem:windows -resource:packaging/windows/visideck.rc "$@"
+    ;;
   *)
-    echo "usage: scripts/native.sh test|build|vdeck|vdeck-object [odin flags]" >&2
+    echo "usage: scripts/native.sh test|build|vdeck|vdeck-object|windows [odin flags]" >&2
     exit 2
     ;;
 esac
