@@ -8,8 +8,8 @@ import "dagda:dagda"
 import deck "../../deck"
 import exporter "../../export"
 
-// Issue #52: highlighted text, numbered lists and vertical text anchors in
-// PDF and PowerPoint.
+// Issue #52: highlighted and struck-through text, numbered lists and
+// vertical text anchors in PDF and PPTX.
 
 @(private = "file")
 YELLOW :: u32(0x01_FFFF00)
@@ -17,11 +17,17 @@ YELLOW :: u32(0x01_FFFF00)
 @(private = "file")
 NUMBERED :: "1. one\n  a. sub\n    i. deep\n  b. sub two\n2. two"
 
+// The first "sub", struck through.
+@(private = "file")
+STRUCK_START :: 12
+@(private = "file")
+STRUCK_END :: 15
+
 @(private = "file")
 NUMBERING :: [5]deck.Bullet_Kind{.Arabic, .Alpha_Lower, .Roman_Lower, .Alpha_Lower, .Arabic}
 
 // A slide whose body is a three-level numbered list with a highlighted
-// word, sitting at the bottom of its placeholder, and a highlighted text box
+// word and a struck-through one, sitting at the bottom of its placeholder, and a highlighted text box
 // whose text sits in the middle.
 @(private = "file")
 paragraph_deck :: proc(t: ^testing.T, d: ^deck.Deck) -> (box: dagda.Object_Id, ok: bool) {
@@ -32,6 +38,7 @@ paragraph_deck :: proc(t: ^testing.T, d: ^deck.Deck) -> (box: dagda.Object_Id, o
 	testing.expect(t, deck.commit_list(d, {body.info.id, body.revision}, string(body.text), {}, .Number).changed)
 	if !testing.expect_value(t, string(body.text), NUMBERED) { return }
 	testing.expect(t, deck.edit_format(d, {body.info.id, body.revision}, {start = 3, end = 6, property = .Highlight, value = {highlight = YELLOW}}, {}).changed)
+	testing.expect(t, deck.edit_format(d, {body.info.id, body.revision}, {start = STRUCK_START, end = STRUCK_END, bit = deck.STRIKETHROUGH, enabled = true}, {}).changed)
 	e: deck.Error
 	box, e = deck.insert_text_box(d, s.id, {914_400, 4_000_000, 3_000_000, 1_500_000}, {})
 	if !testing.expect_value(t, e, deck.Error.None) { return }
@@ -54,6 +61,8 @@ expect_paragraph_deck :: proc(t: ^testing.T, d: ^deck.Deck, how: string) {
 	}
 	testing.expectf(t, deck.character_at(body.format, 4).highlight == YELLOW, "%s: highlighted word", how)
 	testing.expectf(t, deck.character_at(body.format, 1).highlight == 0, "%s: number not highlighted", how)
+	testing.expectf(t, deck.range_state(body.format, STRUCK_START, STRUCK_END, deck.STRIKETHROUGH) == .On, "%s: struck-through word", how)
+	testing.expectf(t, deck.range_state(body.format, 0, STRUCK_START, deck.STRIKETHROUGH) == .Off, "%s: rest not struck through", how)
 	v, _ := deck.text_valign(d, s, body.info.id)
 	testing.expectf(t, v == .Bottom, "%s: body at the bottom, got %v", how, v)
 	if !testing.expectf(t, len(s.boxes) == 1, "%s: one text box", how) { return }
@@ -87,6 +96,10 @@ paragraph_formats_round_trip_through_a_pptx_template :: proc(t: ^testing.T) {
 	// An edited master exports as a template of its own.
 	_, res := deck.add_layout(&d, u64(d.masters[0].id), "Agenda", {})
 	if !testing.expect_value(t, res.err, deck.Error.None) { return }
+	// The master's title style strikes its text through.
+	title_ph: dagda.Object_Id
+	for ph in d.masters[0].placeholders { if ph.kind == .Title { title_ph = ph.id } }
+	testing.expect(t, deck.set_text_style(&d, title_ph, -1, {strikethrough = true}, {}).changed)
 	testing.expect(t, !exporter.pptx_template_is_builtin(&d))
 	data, err := exporter.export_pptx_bytes(&d)
 	defer delete(data)
@@ -98,6 +111,7 @@ paragraph_formats_round_trip_through_a_pptx_template :: proc(t: ^testing.T) {
 	testing.expect(t, report.template)
 	testing.expect_value(t, exporter.import_report_count(&report), 0)
 	expect_paragraph_deck(t, &back, "template")
+	testing.expect(t, deck.slide_title_look(&back, deck.slide_by_id(&back, back.order[0])).strikethrough, "master title struck through")
 }
 
 // A numbered item's number is its marker in the PDF, with the hanging
@@ -190,4 +204,33 @@ pdf_highlights_and_anchors_text :: proc(t: ^testing.T) {
 	if !testing.expect_value(t, top_err, exporter.Error.None) { return }
 	top := lowest_text(pdf_streams(top_pdf))
 	testing.expectf(t, bottom < top - 20, "bottom-anchored text sits lower: %v against %v", bottom, top)
+}
+
+// A struck-through run gets a bar through it, filled in the run's colour
+// like an underline.
+@(test)
+pdf_strikes_through_text :: proc(t: ^testing.T) {
+	d: deck.Deck
+	defer deck.destroy(&d)
+	if _, ok := paragraph_deck(t, &d); !ok { return }
+	bars :: proc(t: ^testing.T, d: ^deck.Deck) -> int {
+		pdf, err := exporter.export_pdf_bytes(d)
+		defer delete(pdf)
+		if !testing.expect_value(t, err, exporter.Error.None) { return -1 }
+		n := 0
+		for line in strings.split_lines(pdf_streams(pdf), context.temp_allocator) {
+			if strings.has_suffix(line, " re f") && !strings.has_prefix(line, "q ") { n += 1 }
+		}
+		return n
+	}
+	struck := bars(t, &d)
+	body := deck.body_field(deck.slide_by_id(&d, d.order[0]))
+	testing.expect(t, deck.edit_format(&d, {body.info.id, body.revision}, {start = STRUCK_START, end = STRUCK_END, bit = deck.STRIKETHROUGH, enabled = false}, {}).changed)
+	testing.expect_value(t, bars(t, &d), struck - 1)
+	// The master title's strikethrough strikes both slides' titles
+	// ("Agenda" and "Body", one line each) as the editor draws them.
+	title_ph: dagda.Object_Id
+	for ph in d.masters[0].placeholders { if ph.kind == .Title { title_ph = ph.id } }
+	testing.expect(t, deck.set_text_style(&d, title_ph, -1, {strikethrough = true}, {}).changed)
+	testing.expect_value(t, bars(t, &d), struck + 1)
 }

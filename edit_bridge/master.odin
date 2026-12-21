@@ -22,7 +22,8 @@ import deck "../deck"
 //   set_background      as on a slide (a master cannot inherit)
 //   set_text_style      on a master: "bucket=title|body|other; level=1..9|all;
 //                       font=<name>; size=<points>; color=<#RRGGBB|scheme
-//                       <role> [tint]|inherit>; bold|italic|underline=true|false"
+//                       <role> [tint]|inherit>;
+//                       bold|italic|underline|strikethrough=true|false"
 // On a layout:
 //   rename_layout, duplicate_layout (no argument), delete_layout ("" for the
 //   nearest layout or the decimal ID of the layout its slides move to),
@@ -237,9 +238,14 @@ parse_text_style :: proc(arg: string) -> (bucket: deck.Placeholder_Type, level: 
 			cv := parse_color(value) or_return
 			edit.ink = color_ink(cv) or_return
 			any = true
-		case "bold", "italic", "underline":
+		case "bold", "italic", "underline", "strikethrough":
 			v := flag(value) or_return
-			if key == "bold" { edit.bold = v } else if key == "italic" { edit.italic = v } else { edit.underline = v }
+			switch key {
+			case "bold": edit.bold = v
+			case "italic": edit.italic = v
+			case "underline": edit.underline = v
+			case: edit.strikethrough = v
+			}
 			any = true
 		case:
 			return

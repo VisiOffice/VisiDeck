@@ -882,7 +882,7 @@ edit_label :: proc(d: ^deck.Deck, e: Proposed_Edit, buf: []u8) -> Edit_Label {
 		return {noun = noun, value = fmt.bprintf(buf, "%s", after_range(text))}
 	case CHAR_STYLE:
 		name, _, state := strings.partition(after_range(text), ",")
-		word := name == "bold" ? "Bold" : name == "italic" ? "Italic" : "Underline"
+		word := name == "bold" ? "Bold" : name == "italic" ? "Italic" : name == "strikethrough" ? "Strikethrough" : "Underline"
 		return {noun = noun, value = fmt.bprintf(buf, "%s%s", state == "off" ? "Not " : "", state == "off" ? name : word)}
 	case SIZE:
 		v := after_range(text)

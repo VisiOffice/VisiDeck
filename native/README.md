@@ -669,7 +669,7 @@ the other prompts drawn in the style the slides get, in a grey
   or drag, then clears the selection, then closes the view. With nothing
   selected Up, Down, Home and End move through the rail.
 - The toolbar's Font, Size, B, I, U and Text Colour, and Format's Bold,
-  Italic, Underline, Larger and Smaller Text, set the selected placeholder's
+  Italic, Underline, Strikethrough, Larger and Smaller Text, set the selected placeholder's
   style on the master or layout (the master's title style, or its body
   style for the other placeholders); Fill and Outline colour an art shape.
   Design's themes apply to the master. Insert's Rectangle, Ellipse, Line,
@@ -1021,6 +1021,15 @@ them back; with both kinds selected the toggles show mixed. Present, PDF and
 PPTX draw a number with later lines hanging under its text; PPTX writes it as
 `buAutoNum` and reads it back.
 
+**Format > Strikethrough** (`format.strikethrough`, also on the ribbon's
+Home and Text tabs) draws a line through the selection, or the text typed
+next, and takes it off when all of the selection has it; the menu checks it
+and the ribbon button shows mixed for a mixed selection. The editor,
+thumbnails, Present, PNG and PDF draw it, PPTX writes it as
+`strike="sngStrike"` and reads it back, HTML paste keeps `<s>`, `<del>`
+and `line-through`, and agents set it with `set_character_style`
+(`<start>,<end>,strikethrough,on|off`).
+
 **Format > Highlight** (`format.highlight`, toolbar **H**, KeyTip **TH**)
 marks the selection, or the text typed next, with a yellow highlighter, and
 takes it off when all of the selection has one. **Format > Clear Formatting**
@@ -1033,8 +1042,8 @@ each letter's style; list markers stay as they are. **Format > Vertical
 Alignment ▸** (`format.text_top`, `format.text_middle`, `format.text_bottom`)
 now also applies to text boxes and placeholders, showing a mixed selection
 unchecked. Each is one undo step and reaches the command palette;
-Highlight, Clear Formatting and Vertical Alignment also apply to every
-selected box at once.
+Strikethrough, Highlight, Clear Formatting and Vertical Alignment also apply
+to every selected box at once.
 
 ### Clipboard and paste
 
@@ -1586,8 +1595,8 @@ a driver.
 - The editor's slide and the rail's thumbnails share 128 labels a frame for
   master and layout art text; past that, thumbnails leave the rest of it
   out (shapes and pictures still draw).
-- Dagda v0.17's text styles have no strikethrough, character spacing,
-  justified alignment, line spacing or space before and after paragraphs,
+- Dagda's text styles have no character spacing, justified alignment,
+  line spacing or space before and after paragraphs (dagda-framework/dagda#323),
   so VisiDeck offers none of them yet. Highlight uses one colour, yellow;
   an imported highlight keeps its own colour.
 - Dagda's editable text always lays out from the top, so the editor draws a
@@ -1599,8 +1608,9 @@ a driver.
   typed later into an imported body has no bullet until Bullets is
   turned on. A placeholder after the title and body draws at its
   physical size, which is smaller than the title and body, as before.
-- PDF export draws a placeholder in its master's colour and size but not
-  in the master's font family or base bold, italic and underline. PPTX
+- PDF export draws a placeholder in its master's colour, size and base
+  bold, italic, underline and strikethrough, but not in the master's font
+  family. PPTX
   export writes an edited master and all its layouts (see "Exporting
   templates to PowerPoint").
 - The menu titles' IDs are the host's, chosen from the top of the ID range,

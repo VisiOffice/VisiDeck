@@ -752,6 +752,7 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Bold:                  return 'b'
 	case .Italic:                return 'i'
 	case .Underline:             return 'u'
+	case .Strikethrough:         return 'k'
 	case .Highlight:             return 'h'
 	case .Clear_Formatting:      return 'f'
 	case .Change_Case:           return 'g'
@@ -899,7 +900,7 @@ command_disabled_reason :: proc(w: ^Window, cmd: Command) -> string {
 		return "Select at least three objects"
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Center_On_Slide, .Middle_On_Slide:
 		return "Select an object first"
-	case .Bold, .Italic, .Underline, .Highlight, .Clear_Formatting, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
+	case .Bold, .Italic, .Underline, .Strikethrough, .Highlight, .Clear_Formatting, .Align_Left, .Align_Center, .Align_Right, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
 		return "Select text or a text box first"
 	case .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words:
 		return "Select text first"

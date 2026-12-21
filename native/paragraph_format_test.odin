@@ -228,3 +228,87 @@ thumbnail_body_y :: proc(w: ^Window, id: dagda.Object_Id) -> f32 {
 	}
 	return -1
 }
+
+// struck reports whether a styled text span strikes through byte at of
+// the element id; id 0 matches any element.
+@(private = "file")
+struck :: proc(w: ^Window, id: dagda.Object_Id, at: int) -> bool {
+	for entry in w.format.styled {
+		if id != 0 && entry.id != id { continue }
+		for span in entry.spans {
+			if span.style.strikethrough.? or_else false {
+				if span.start <= at && at < span.end { return true }
+			}
+		}
+	}
+	return false
+}
+
+@(test)
+test_strikethrough_command_toggles_shows_mixed_and_draws :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	body := body_with(t, w, "strike this word")
+	select_text(w, body, 7, 11)
+	testing.expect(t, command_available(w, .Strikethrough))
+	before := deck.history_len(w.doc)
+	testing.expect(t, command_run(w, .Strikethrough, .Local))
+	testing.expect_value(t, deck.history_len(w.doc), before + 1)
+	testing.expect_value(t, format_button_state(w, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	// The editor draws it, the Format menu checks it and the ribbon shows it on.
+	window_canvas(w)
+	testing.expect(t, struck(w, body.info.id, 8))
+	testing.expect(t, !struck(w, body.info.id, 2))
+	checked, has := find_menu_check(w, command_id(w, .Strikethrough)^)
+	testing.expect(t, has && checked)
+	state, toggle := ribbon_toggle_state(w, .Strikethrough)
+	testing.expect(t, toggle)
+	testing.expect_value(t, state, dagda.Toggle_State.On)
+	// A wider selection is mixed and unchecked, and the command then strikes all of it.
+	select_text(w, body, 0, 16)
+	window_canvas(w)
+	testing.expect_value(t, format_button_state(w, deck.STRIKETHROUGH), dagda.Toggle_State.Mixed)
+	state, _ = ribbon_toggle_state(w, .Strikethrough)
+	testing.expect_value(t, state, dagda.Toggle_State.Mixed)
+	checked, _ = find_menu_check(w, command_id(w, .Strikethrough)^)
+	testing.expect(t, !checked)
+	testing.expect(t, command_run(w, .Strikethrough, .Local))
+	testing.expect_value(t, format_button_state(w, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	// Present draws it too.
+	testing.expect(t, present_enter(w, w.selected))
+	window_canvas(w)
+	testing.expect(t, struck(w, 0, 2))
+	present_exit(w)
+	// Again takes it off, in one step that undo reverses.
+	select_text(w, body, 0, 16)
+	testing.expect(t, command_run(w, .Strikethrough, .Local))
+	testing.expect_value(t, format_button_state(w, deck.STRIKETHROUGH), dagda.Toggle_State.Off)
+	testing.expect_value(t, len(body.format.runs), 0)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect_value(t, format_button_state(w, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	// At a caret it sets the style the next typed text takes, and the
+	// typed text keeps it.
+	testing.expect(t, deck.edit_format(w.doc, {body.info.id, body.revision}, {start = 0, end = 16, bit = deck.STRIKETHROUGH}, PERSON).changed)
+	select_text(w, body, 16, 16)
+	testing.expect(t, command_run(w, .Strikethrough, .Local))
+	typing, typed := w.format.typing.?
+	testing.expect(t, typed && typing.bits & deck.STRIKETHROUGH != 0)
+	window_canvas(w)
+	testing.expect(t, w.format.typing_entry[0].style.strikethrough.? or_else false)
+}
+
+@(test)
+test_strikethrough_reaches_every_selected_box_and_html_paste :: proc(t: ^testing.T) {
+	text: strings.Builder
+	defer strings.builder_destroy(&text)
+	runs: [dynamic]deck.Run
+	defer delete(runs)
+	testing.expect(t, parse_html_paste(`<p>a <s>b</s> <del>c</del> <span style="text-decoration: line-through underline">d</span></p>`, false, &text, &runs))
+	testing.expect_value(t, strings.to_string(text), "a b c d")
+	want := [3]u8{deck.STRIKETHROUGH, deck.STRIKETHROUGH, deck.STRIKETHROUGH | deck.UNDERLINE}
+	if testing.expect_value(t, len(runs), 3) {
+		for r, i in runs { testing.expect_value(t, r.style.bits, want[i]) }
+	}
+}

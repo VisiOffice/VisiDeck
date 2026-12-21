@@ -149,7 +149,8 @@ html_trim_ascii :: proc(s: string) -> string {
 	return s[lo:hi]
 }
 
-// Parse inline CSS style="" declarations for bold, italic and underline only.
+// Parse inline CSS style="" declarations for bold, italic, underline and
+// strikethrough only.
 // Font family, size, colour, background and layout declarations are dropped.
 @(private = "file")
 html_apply_inline_style :: proc(style_attr: string, bits: ^u8) {
@@ -184,21 +185,23 @@ html_apply_inline_style :: proc(style_attr: string, bits: ^u8) {
 				bits^ &~= deck.ITALIC
 			}
 		} else if html_eq_ci(prop, "text-decoration") || html_eq_ci(prop, "text-decoration-line") {
-			saw_underline, saw_none := false, false
+			saw_underline, saw_strike, saw_none := false, false, false
 			rem := val
 			for len(rem) > 0 {
 				i := 0
 				for i < len(rem) && !html_is_space(rem[i]) { i += 1 }
 				tok := rem[:i]
 				if html_eq_ci(tok, "underline") { saw_underline = true }
+				if html_eq_ci(tok, "line-through") { saw_strike = true }
 				if html_eq_ci(tok, "none") { saw_none = true }
 				for i < len(rem) && html_is_space(rem[i]) { i += 1 }
 				rem = rem[i:]
 			}
-			if saw_underline {
-				bits^ |= deck.UNDERLINE
+			if saw_underline || saw_strike {
+				if saw_underline { bits^ |= deck.UNDERLINE }
+				if saw_strike { bits^ |= deck.STRIKETHROUGH }
 			} else if saw_none {
-				bits^ &~= deck.UNDERLINE
+				bits^ &~= deck.UNDERLINE | deck.STRIKETHROUGH
 			}
 		}
 	}
@@ -300,9 +303,10 @@ html_append_run :: proc(runs: ^[dynamic]deck.Run, start, end: int, bits: u8) {
 }
 
 // parse_html_paste converts an HTML clipboard fragment into sanitized text
-// and bold/italic/underline runs. Keeps bold, italic, underline, line breaks
-// (in multiline fields), and unordered list markers ("- "). Drops font
-// families, sizes, colours, links, images, styles, scripts and layout markup.
+// and bold/italic/underline/strikethrough runs. Keeps bold, italic,
+// underline, strikethrough, line breaks (in multiline fields), and
+// unordered list markers ("- "). Drops font families, sizes, colours,
+// links, images, styles, scripts and layout markup.
 // Tabs become two spaces. Returns false if html is invalid UTF-8 or empty.
 parse_html_paste :: proc(html: string, multiline: bool, out_text: ^strings.Builder, out_runs: ^[dynamic]deck.Run) -> bool {
 	strings.builder_reset(out_text)
@@ -506,6 +510,7 @@ parse_html_paste :: proc(html: string, multiline: bool, out_text: ^strings.Build
 			case "b", "strong": bits |= deck.BOLD
 			case "i", "em":     bits |= deck.ITALIC
 			case "u", "ins":    bits |= deck.UNDERLINE
+			case "s", "strike", "del": bits |= deck.STRIKETHROUGH
 			case "pre":         in_pre = true
 			case "ul":          in_ul = true
 			case "ol":          in_ul = false

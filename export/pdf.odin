@@ -773,9 +773,11 @@ line_points :: proc(field:^deck.Field,line:string,base:f32) -> f32 {
 	return height
 }
 
-emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "") {
+// base is the style bits the field's text takes where its runs do not set
+// them: a placeholder's master emphasis (deck.look_bits).
+emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Active_Font, f: ^deck.Field, line: string, x,y,pt,width: f32, color: dagda.Color, prefix := "", base: u8 = 0) {
 	shape := deck.is_shape_text(f)
-	if !shape && len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,fonts,active,line,x,y,pt,prefix); return }
+	if !shape && base==0 && len(f.format.runs)==0 && len(f.format.aligns)==0 { emit_text_line(b,fonts,active,line,x,y,pt,prefix); return }
 	start := len(line)>0 ? int(uintptr(raw_data(line))-uintptr(raw_data(f.text))) : 0
 	paragraph := deck.paragraph_at(string(f.text),start)
 	a := shape ? deck.shape_paragraph_align(f.format,paragraph) : deck.alignment_at(f.format,paragraph)
@@ -793,7 +795,7 @@ emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Act
 		c, next := deck.character_segment(f.format, start+at, start+len(line))
 		end := next - start
 		part := line[at:end]
-		bits:=c.bits
+		bits:=(base&~c.bits_mask)|c.bits
 		points:=c.size==0 ? pt : f32(c.size)/100
 		ink:=deck.ink_color(c.ink,color)
 		ink,bits=pdf_link_style(c,ink,bits)
@@ -808,6 +810,8 @@ emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Act
 		write_pdf_color(b,ink)
 		emit_text_line(b,fonts,active,part,pen,y,points,bits=bits,family=c.family)
 		if bits&deck.UNDERLINE!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y-points*0.12,w,points*0.055) }
+		// Strikethrough crosses the run where the editor draws it, near the middle of its lowercase letters.
+		if bits&deck.STRIKETHROUGH!=0 { fmt.sbprintf(b,"%.3f %.3f %.3f %.3f re f\n",pen,y+points*0.28,w,points*0.055) }
 		strings.write_string(b,"Q\n")
 		pen+=w
 		at=end
@@ -1308,7 +1312,7 @@ emit_slide_stream :: proc(
 				if baseline < floor {
 					break
 				}
-				emit_field_line(cb, fonts, active_fonts, field, line, title_box.x, baseline, title_pt, title_box.width, title_look.color)
+				emit_field_line(cb, fonts, active_fonts, field, line, title_box.x, baseline, title_pt, title_box.width, title_look.color, base = deck.look_bits(title_look))
 				top -= title_line_pt * points / title_pt
 			}
 
@@ -1332,9 +1336,9 @@ emit_slide_stream :: proc(
 					break
 				}
 				if line.is_bullet {
-					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = line.marker)
+					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, prefix = line.marker, base = deck.look_bits(body_look))
 				} else if len(line.text) > 0 {
-					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color)
+					emit_field_line(cb, fonts, active_fonts, field, line.text, body_box.x+(line.x-MARGIN_X), baseline, body_pt, body_box.width-(line.x-MARGIN_X), body_look.color, base = deck.look_bits(body_look))
 				}
 				top -= body_line_pt * points / body_pt
 			}
@@ -1355,7 +1359,7 @@ emit_slide_stream :: proc(
 					height:=line_points(t.field,line,size)
 					y:=top-height*primary_ascent_ratio
 					if y<pdf_page_height(d)-r.y-r.height { break }
-					emit_field_line(cb, fonts, active_fonts, t.field, line, r.x, y, size, r.width, look.color)
+					emit_field_line(cb, fonts, active_fonts, t.field, line, r.x, y, size, r.width, look.color, base = deck.look_bits(look))
 					top -= height*1.2
 				}
 				delete(lines)

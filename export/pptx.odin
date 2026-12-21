@@ -903,6 +903,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 			if bits&deck.BOLD!=0 { strings.write_string(b,` b="1"`) }
 			if bits&deck.ITALIC!=0 { strings.write_string(b,` i="1"`) }
 			if bits&deck.UNDERLINE!=0 { strings.write_string(b,` u="sng"`) }
+			if bits&deck.STRIKETHROUGH!=0 { strings.write_string(b,` strike="sngStrike"`) }
 			strings.write_string(b,">")
 			if style.ink!=0 {
 				strings.write_string(b,"<a:solidFill>")

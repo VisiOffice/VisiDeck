@@ -67,7 +67,7 @@ Command :: enum {
 	Delete, Layout, Reset, Hide_Slide,
 	Rectangle, Ellipse, Line, Shapes_Menu, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment, Link, Remove_Link,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background, Slide_Size_Menu,
-	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
+	Bold, Italic, Underline, Strikethrough, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
 	// Arrange's last items (#82); Crop and Fit's submenu follows them, outside
 	// every menu bar range.
@@ -109,7 +109,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
 	.Crop_Menu=.Arrange, .Crop=.Format, .Aspect_1_1=.Format, .Aspect_4_3=.Format, .Aspect_3_2=.Format, .Aspect_16_9=.Format, .Aspect_3_4=.Format, .Aspect_2_3=.Format, .Aspect_9_16=.Format, .Crop_Fill=.Format, .Crop_Fit=.Format, .Reset_Picture=.Format, .Size_Position=.Arrange, .Alt_Text=.Arrange,
-	.Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
+	.Strikethrough=.Format, .Highlight=.Format, .Clear_Formatting=.Format, .Change_Case=.Format, .Sentence_Case=.Format, .Lowercase=.Format, .Uppercase=.Format, .Capitalize_Words=.Format, .Numbering=.Format, .List_Menu=.Format,
 	.Slide_Sorter = .View, .Slide_Master = .View,
 	.Grid_Guides = .View, .Show_Grid = .View, .Show_Guides = .View, .Grid_Spacing = .View, .Add_Vertical_Guide = .View, .Add_Horizontal_Guide = .View,
 	.Ruler = .View, .Snap_Menu = .View, .Snap_Objects = .View, .Snap_Slide = .View, .Snap_Guides = .View, .Snap_Grid = .View,
@@ -171,7 +171,7 @@ COMMAND_ROLES :: [Command]string {
 	.Text_Valign=ROLE_TEXT_VALIGN_MENU, .Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
 	.Crop_Menu=ROLE_CROP_MENU, .Crop="picture.crop", .Aspect_1_1="picture.crop_1_1", .Aspect_4_3="picture.crop_4_3", .Aspect_3_2="picture.crop_3_2", .Aspect_16_9="picture.crop_16_9", .Aspect_3_4="picture.crop_3_4", .Aspect_2_3="picture.crop_2_3", .Aspect_9_16="picture.crop_9_16",
 	.Crop_Fill="picture.crop_fill", .Crop_Fit="picture.crop_fit", .Reset_Picture="picture.reset", .Size_Position=ROLE_SIZE_MENU, .Alt_Text=ROLE_ALT_TEXT_MENU,
-	.Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering", .List_Menu=ROLE_LIST_MENU,
+	.Strikethrough="format.strikethrough", .Highlight="format.highlight", .Clear_Formatting="format.clear_formatting", .Change_Case=ROLE_CHANGE_CASE_MENU, .Sentence_Case="format.sentence_case", .Lowercase="format.lowercase", .Uppercase="format.uppercase", .Capitalize_Words="format.capitalize_words", .Numbering="format.numbering", .List_Menu=ROLE_LIST_MENU,
 	.Cut="edit.cut", .Copy="edit.copy", .Paste="edit.paste", .Paste_Plain="edit.paste_plain", .Format_Painter="edit.format_painter",
 	.Slide_Sorter = "view.slide_sorter", .Slide_Master = "view.slide_master",
 	.Grid_Guides = ROLE_GRID_GUIDES_MENU, .Show_Grid = "view.show_grid", .Show_Guides = "view.show_guides", .Grid_Spacing = ROLE_GRID_SPACING_MENU,
@@ -240,8 +240,9 @@ ROLE_SIZE_MENU :: "format.size_position"
 FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.List_Menu) - int(Command.Align_Left) + 1 + int(Command.Shape_Outline) - int(Command.Smaller_Text) + 1 + 1
 
 // format_menu_sync lists Format's items, gives Change Case, Bullets and
-// Numbering, and Vertical Alignment their submenus, and checks Highlight
-// and Numbering. The submenus keep Format short enough for a small window.
+// Numbering, and Vertical Alignment their submenus, and checks
+// Strikethrough, Highlight and Numbering. The submenus keep Format short
+// enough for a small window.
 format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 	items := w.menus.bar_items[:]
 	n := copy(w.menus.format_items[:], items[int(Command.Bold):int(Command.Change_Case) + 1])
@@ -256,6 +257,7 @@ format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 		numbered = state == .On
 	}
 	checks[1] = {id = command_id(w, .Numbering)^, checked = numbered}
+	checks[2] = {id = command_id(w, .Strikethrough)^, checked = format_button_state(w, deck.STRIKETHROUGH) == .On}
 	if objs := w.menus.objects; objs != nil {
 		objs.submenus[CHANGE_CASE_SUBMENU_INDEX] = {item_id = command_id(w, .Change_Case)^, items = items[int(Command.Sentence_Case):int(Command.Capitalize_Words) + 1]}
 		objs.submenus[LIST_SUBMENU_INDEX] = {item_id = command_id(w, .List_Menu)^, items = items[int(Command.Bullets):int(Command.Decrease_Indent) + 1]}
@@ -355,8 +357,8 @@ HIDE_CHECK :: AUDIENCE_CHECKS_START + AUDIENCE_DISPLAY_ITEMS + MAX_LAYOUT_CHOICE
 GUIDE_CHECKS_START :: HIDE_CHECK + 2
 SNAP_CHECKS_START :: GUIDE_CHECKS_START + GUIDE_CHECK_COUNT
 VALIGN_CHECKS_START :: SNAP_CHECKS_START + SNAP_CHECK_COUNT
-FORMAT_CHECKS_START :: VALIGN_CHECKS_START + 3 // Highlight, Numbering
-APPEARANCE_CHECKS_START :: FORMAT_CHECKS_START + 2
+FORMAT_CHECKS_START :: VALIGN_CHECKS_START + 3 // Highlight, Numbering, Strikethrough
+APPEARANCE_CHECKS_START :: FORMAT_CHECKS_START + 3
 TOOLBAR_CHECKS_START :: APPEARANCE_CHECKS_START + len(APPEARANCE_COMMANDS)
 SLIDE_SIZE_CHECKS_START :: TOOLBAR_CHECKS_START + len(TOOLBAR_LAYOUT_COMMANDS)
 REVIEW_AGENTS_CHECK :: SLIDE_SIZE_CHECKS_START + 2 // Design > Slide Size; then Edit > Review Agent Edits
@@ -404,7 +406,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Align_Left, .Align_Center, .Align_Right: return &w.format.ids[3+int(command)-int(Command.Align_Left)]
 	case .Bullets: return &w.format.ids[6]
 	case .Increase_Indent, .Decrease_Indent: return &w.format.ids[7+int(command)-int(Command.Increase_Indent)]
-	case .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu:
+	case .Strikethrough, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu:
 		return &w.shapes.commands[command]
 	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text:
 		return &w.shapes.commands[command]
@@ -552,7 +554,7 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return appearance_available(w, .Size)
 	case .Text_Valign, .Text_Top, .Text_Middle, .Text_Bottom:
 		return w.file.prompt == .None && !w.sorter.active && len(text_valign_targets(w)) > 0
-	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right:
+	case .Bold, .Italic, .Underline, .Strikethrough, .Align_Left, .Align_Center, .Align_Right:
 		f,_,_ := appearance_selection(w)
 		return w.file.prompt == .None && f != nil
 	case .Text_Box, .Rectangle, .Ellipse, .Line, .Picture, .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout:
@@ -757,6 +759,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Bold: return "Bold"
 	case .Italic: return "Italic"
 	case .Underline: return "Underline"
+	case .Strikethrough: return "Strikethrough"
 	case .Align_Left: return "Align Left"
 	case .Align_Center: return "Align Center"
 	case .Align_Right: return "Align Right"
@@ -947,7 +950,7 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		// How the window looks is the person's, like the toolbar.
 		if origin == .Driver { return false }
 		return desktop_choose(w, desktop_command_choice(command))
-	case .Bold, .Italic, .Underline, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
+	case .Bold, .Italic, .Underline, .Strikethrough, .Align_Left, .Align_Center, .Align_Right: return format_command(w,command,action_actor(origin))
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture:
 		return shape_command(w, command, action_actor(origin))
 	case .Text_Top, .Text_Middle, .Text_Bottom:

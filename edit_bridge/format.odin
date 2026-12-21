@@ -17,7 +17,8 @@ is_format_edit :: proc(name:string) -> bool {
 	return false
 }
 
-// UTF-8 byte range followed by bold|italic|underline,on|off or left|center|right.
+// UTF-8 byte range followed by bold|italic|underline|strikethrough,on|off or
+// left|center|right.
 format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
 	f, e := deck.resolve(d, target)
 	if e != .None { return {err = e, revision = f != nil ? f.revision : 0} }
@@ -38,6 +39,7 @@ format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: 
 		case "bold":      op.bit = deck.BOLD
 		case "italic":    op.bit = deck.ITALIC
 		case "underline": op.bit = deck.UNDERLINE
+		case "strikethrough": op.bit = deck.STRIKETHROUGH
 		case:             return bad
 		}
 		if state != "on" && state != "off" { return bad }

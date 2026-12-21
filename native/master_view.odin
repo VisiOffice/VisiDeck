@@ -802,7 +802,7 @@ master_view_command_available :: proc(w: ^Window, command: Command) -> (availabl
 		return selected_kind == .Placeholder || selected_kind == .Art, true
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		return w.file.prompt == .None && w.choosing == .None, true
-	case .Bold, .Italic, .Underline, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
+	case .Bold, .Italic, .Underline, .Strikethrough, .Smaller_Text, .Larger_Text, .Font_Family, .Point_Size, .Text_Color:
 		return selected_kind == .Placeholder, true
 	case .Shape_Fill, .Shape_Outline:
 		return art != nil && art.kind == .Shape && art.shape.kind != .Picture && (command == .Shape_Outline || art.shape.kind != .Line), true
@@ -849,12 +849,13 @@ master_view_command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Ac
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand:
 		m, _ := deck.owner_master_layout(w.doc, v.owner)
 		return deck.apply_master_theme(w.doc, u64(m.id), command_theme(command), actor).changed, true
-	case .Bold, .Italic, .Underline:
+	case .Bold, .Italic, .Underline, .Strikethrough:
 		look := master_view_selected_look(w)
 		edit: deck.Text_Style_Edit
 		if command == .Bold { edit.bold = !look.bold }
 		if command == .Italic { edit.italic = !look.italic }
 		if command == .Underline { edit.underline = !look.underline }
+		if command == .Strikethrough { edit.strikethrough = !look.strikethrough }
 		return deck.set_text_style(w.doc, v.selected, 0, edit, actor).changed, true
 	case .Smaller_Text, .Larger_Text:
 		size := master_view_selected_size(w)

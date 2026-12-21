@@ -338,6 +338,15 @@ test_master_text_style_reaches_every_slide :: proc(t: ^testing.T) {
 	testing.expect_value(t, rc.size, u16(3600))
 	testing.expect(t, !rc.bold)
 
+	// Strikethrough, like bold, is part of the placeholder's look.
+	testing.expect(t, deck.set_text_style(&d, title_ph, 0, {strikethrough = true}, ALICE).changed)
+	look := deck.slide_title_look(&d, s)
+	testing.expect(t, look.strikethrough)
+	testing.expect_value(t, deck.look_bits(look), deck.STRIKETHROUGH)
+	testing.expect(t, deck.resolve_character(&d, s, 0, {}, is_placeholder = true, ph_kind = .Title).strikethrough)
+	testing.expect_value(t, deck.undo(&d, ALICE).err, deck.Error.None)
+	testing.expect(t, !deck.slide_title_look(&d, s).strikethrough)
+
 	// Every level at once, and bad values.
 	testing.expect(t, deck.set_text_style(&d, title_ph, -1, {size = u16(1000)}, ALICE).changed)
 	for lvl in d.masters[0].title_style { testing.expect_value(t, lvl.character.size, u16(1000)) }
