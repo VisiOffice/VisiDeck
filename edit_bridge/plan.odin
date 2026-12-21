@@ -243,10 +243,10 @@ pending_changes :: proc(r: ^Review) -> (n: int) {
 
 // table_size is how many edits advertise_into writes for the whole deck.
 table_size :: proc(d: ^deck.Deck) -> int {
-	n := (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(d)
+	n := (33 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(d)
 	for id in d.order[:d.count] {
 		s := deck.slide_by_id(d, id)
-		n += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
+		n += 13*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
 	}
 	return n
 }

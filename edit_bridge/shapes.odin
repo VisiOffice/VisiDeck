@@ -20,6 +20,7 @@ VALIGN :: "set_text_valign"
 SHAPE_TEXT_EDITS :: [?]Shape_Edit{
 	{EDIT_REPLACE_TEXT, .Text}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {FAMILY, .Text},
 	{SIZE, .Text}, {INK, .Text}, {"set_font_size", .Text}, {VALIGN, .Text},
+	{EDIT_SET_LINK, .Text},
 }
 
 shape_supports :: proc(kind: deck.Shape_Kind, edit: string) -> bool {

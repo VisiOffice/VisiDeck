@@ -15,9 +15,9 @@ EDIT_SET_OBJECT_NAME :: "set_object_name"
 EDIT_SET_OBJECT_HIDDEN :: "set_object_hidden"
 OBJECT_META_EDITS :: [2]string{EDIT_SET_OBJECT_NAME, EDIT_SET_OBJECT_HIDDEN}
 // Capacity of the original text-and-box discovery table.
-MAX_EDITS :: (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
+MAX_EDITS :: (33 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS)) * deck.MAX_SLIDES
 // Edits advertised for each placeholder after a slide's title and body.
-PLACEHOLDER_EDIT_COUNT :: 3 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
+PLACEHOLDER_EDIT_COUNT :: 4 + len(OBJECT_META_EDITS) + len(FORMAT_EDITS)
 
 // Bridge binds one live deck.Deck to its Dagda advertised-edit table.
 // It owns no title text or history; every preview and commit validates
@@ -133,7 +133,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 	for slide_id in d.order[:d.count] {
 		slide := deck.slide_by_id(d, slide_id)
 		if body_on == 0 || slide_id == body_on {
-			for op in ([10]dagda.Advertised_Edit{
+			for op in ([12]dagda.Advertised_Edit{
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_ADD_SLIDE,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit=EDIT_PROPOSE_PLAN,argument=.Text},
 				{object_id=dagda.Object_Id(slide.id),edit="set_default_font",argument=.Text},
@@ -144,6 +144,8 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 				{object_id = dagda.Object_Id(slide.id), edit = EDIT_INSERT_SHAPE, argument = .Text},
 				{object_id = deck.title_field(slide).info.id, edit = "restack", argument = .Text},
 				{object_id = deck.body_field(slide).info.id, edit = "restack", argument = .Text},
+				{object_id = deck.title_field(slide).info.id, edit = EDIT_SET_LINK, argument = .Text},
+				{object_id = deck.body_field(slide).info.id, edit = EDIT_SET_LINK, argument = .Text},
 			}) { edits[extra_at] = op; extra_at += 1 }
 			for id in ([2]dagda.Object_Id{deck.title_field(slide).info.id, deck.body_field(slide).info.id}) {
 				for name in OBJECT_META_EDITS {
@@ -178,7 +180,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 			// Further placeholders edit like the body: text, rectangle,
 			// character and paragraph formatting, and stacking order.
 			for ph in deck.extra_placeholders(slide) {
-				for op in ([3]Shape_Edit{{EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {"restack", .Text}}) {
+				for op in ([4]Shape_Edit{{EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {"restack", .Text}, {EDIT_SET_LINK, .Text}}) {
 					edits[extra_at] = {object_id = ph.field.info.id, edit = op.name, argument = op.argument}
 					extra_at += 1
 				}
@@ -193,7 +195,7 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 			}
 			for box in slide.boxes {
 				if !box.live { continue }
-				for op in ([12]Shape_Edit{{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}, {EDIT_SET_OBJECT_NAME, .Text}, {EDIT_SET_OBJECT_HIDDEN, .Text}}) {
+				for op in ([13]Shape_Edit{{EDIT_SET_LINK,.Text},{FAMILY,.Text},{SIZE,.Text},{INK,.Text},{"set_font_size", .Text}, {EDIT_REPLACE_TEXT, .Text}, {EDIT_SET_RECT, .Rect}, {CHAR_STYLE, .Text}, {PARA_ALIGN, .Text}, {"delete_text_box", .None}, {"restack", .Text}, {EDIT_SET_OBJECT_NAME, .Text}, {EDIT_SET_OBJECT_HIDDEN, .Text}}) {
 					edits[extra_at] = {object_id = box.field.info.id, edit = op.name, argument = op.argument}
 					extra_at += 1
 				}
@@ -224,10 +226,10 @@ advertise_into :: proc(d: ^deck.Deck, edits: []dagda.Advertised_Edit, body_on: d
 }
 
 refresh :: proc(b: ^Bridge) -> deck.Error {
-	max_edits := (31 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
+	max_edits := (33 + 2*len(OBJECT_META_EDITS) + len(BACKGROUND_EDITS) + len(HEADER_FOOTER_EDITS))*b.d.count + (1 + len(OBJECT_META_EDITS) + len(SHAPE_EDITS) + len(SHAPE_TEXT_EDITS))*deck.shape_count(b.d)
 	for id in b.d.order[:b.d.count] {
 		s := deck.slide_by_id(b.d, id)
-		max_edits += 12*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
+		max_edits += 13*deck.live_box_count(s) + PLACEHOLDER_EDIT_COUNT*len(deck.extra_placeholders(s)) + len(GROUP_EDITS)*len(s.groups)
 	}
 	if max_edits <= len(b.fields) {
 		b.edits = b.fields[:]
@@ -383,6 +385,8 @@ check_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit: string, arg
 		return deck.check_box_rect(d, target, box_rect(arg.rect))
 	} else if is_group_edit(d, target, edit) {
 		return group_edit(d, target, edit, arg.text, {}, false)
+	} else if edit == EDIT_SET_LINK {
+		return link_edit(d, target, arg.text, {}, false)
 	} else if is_format_edit(edit) {
 		return format_edit(d, target, edit, arg.text, {}, false)
 	} else if edit != EDIT_REPLACE_TEXT {
@@ -418,6 +422,8 @@ handle_edit :: proc(
 		ctx.commit_res = deck.set_box_rect(ctx.d, target, box_rect(arg.rect), ctx.actor)
 	} else if is_group_edit(ctx.d, target, edit) {
 		ctx.commit_res = group_edit(ctx.d, target, edit, arg.text, ctx.actor, true)
+	} else if edit == EDIT_SET_LINK {
+		ctx.commit_res = link_edit(ctx.d, target, arg.text, ctx.actor, true)
 	} else if is_format_edit(edit) {
 		ctx.commit_res = format_edit(ctx.d,target,edit,arg.text,ctx.actor,true)
 	} else if edit != EDIT_REPLACE_TEXT {
