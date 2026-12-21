@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -51,7 +50,7 @@ pptx_geometry_of :: proc(prst: string) -> (deck.Shape_Geometry, bool) {
 // pptx_geometry_adjust reads a preset's adjust values from its avLst,
 // keeping the preset's default for each one not given, and bounds them
 // as the deck stores them.
-pptx_geometry_adjust :: proc(doc: ^xml.Document, geom: xml.Element_ID, g: deck.Shape_Geometry, prst: string) -> (adjust: [deck.MAX_SHAPE_ADJUST]i32) {
+pptx_geometry_adjust :: proc(doc: ^Xml_Doc, geom: Xml_Id, g: deck.Shape_Geometry, prst: string) -> (adjust: [deck.MAX_SHAPE_ADJUST]i32) {
 	defaults := deck.SHAPE_ADJUST_DEFAULTS
 	counts := deck.SHAPE_ADJUST_COUNTS
 	adjust = defaults[g]
@@ -59,9 +58,9 @@ pptx_geometry_adjust :: proc(doc: ^xml.Document, geom: xml.Element_ID, g: deck.S
 	n := counts[g]
 	av, has := xml_child(doc, geom, "avLst")
 	if !has { return }
-	for v in doc.elements[av].value {
-		gd, is_el := v.(xml.Element_ID)
-		if !is_el || xml_name(doc.elements[gd].ident) != "gd" { continue }
+	for v := doc.nodes[av].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		gd, is_el := xml_element(doc, v)
+		if !is_el || xml_tag(doc, gd) != "gd" { continue }
 		name := xml_attr(doc, gd, "name")
 		at := -1
 		if name == "adj" {

@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:fmt"
 import "core:strings"
 import deck "../deck"
@@ -24,7 +23,7 @@ import deck "../deck"
 pptx_out_links: ^[dynamic]string
 
 @(thread_local, private)
-pptx_in_rels: ^xml.Document
+pptx_in_rels: ^Xml_Doc
 
 @(thread_local, private)
 pptx_in_deck: ^deck.Deck
@@ -75,7 +74,7 @@ write_hyperlink_rels :: proc(b: ^strings.Builder, links: []string) {
 // pptx_links_in_begin makes runs read until pptx_links_in_end take their
 // links from rels, into d's pool.
 @(private)
-pptx_links_in_begin :: proc(rels: ^xml.Document, d: ^deck.Deck) {
+pptx_links_in_begin :: proc(rels: ^Xml_Doc, d: ^deck.Deck) {
 	pptx_in_rels, pptx_in_deck = rels, d
 }
 
@@ -85,16 +84,16 @@ pptx_links_in_end :: proc() { pptx_in_rels, pptx_in_deck = nil, nil }
 // pptx_run_link is the URL a run's properties link to, pooled in the
 // importing deck, or "" for none.
 @(private)
-pptx_run_link :: proc(doc: ^xml.Document, rpr: xml.Element_ID) -> string {
+pptx_run_link :: proc(doc: ^Xml_Doc, rpr: Xml_Id) -> string {
 	if pptx_in_rels == nil || pptx_in_deck == nil { return "" }
 	hl, found := xml_child(doc, rpr, "hlinkClick")
 	if !found || xml_attr(doc, hl, "action") != "" { return "" }
 	rid := xml_attr(doc, hl, "r:id")
 	if rid == "" { return "" }
 	rels := pptx_in_rels
-	for el, i in rels.elements {
-		if xml_name(el.ident) != "Relationship" { continue }
-		idx := xml.Element_ID(i)
+	for el, i in rels.nodes {
+		if xml_node_tag(el) != "Relationship" { continue }
+		idx := Xml_Id(i)
 		if xml_attr(rels, idx, "Id") != rid { continue }
 		if !strings.has_suffix(xml_attr(rels, idx, "Type"), "/hyperlink") || xml_attr(rels, idx, "TargetMode") != "External" { return "" }
 		url := strings.trim_space(xml_attr(rels, idx, "Target"))

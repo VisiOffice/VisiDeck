@@ -53,6 +53,11 @@ Import_Limit :: enum u8 {
 	Part_Size,     // an XML part over limits.part_bytes
 	Part_Elements, // an XML part with more tags than limits.part_elements
 	Bytes,         // more XML read in all than limits.xml_bytes
+	// The XML parser's own limits (pptx_xml_limits, office-formats'
+	// opc.Xml_Limits), which a real part meets only by being built to:
+	Part_Depth,      // an XML part with elements nested more than 128 deep
+	Part_Attributes, // more than 128 attributes on an element, or 500,000 in a part
+	Part_Text,       // an attribute value over 64 KiB
 }
 
 IMPORT_NOTE_PLACE_BYTES :: 80

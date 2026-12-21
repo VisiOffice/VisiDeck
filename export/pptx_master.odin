@@ -859,5 +859,7 @@ export_pptx_template :: proc(d: ^deck.Deck, allocator: mem.Allocator, today: dec
 		build_notes_slide_rels(&xml, i + 1)
 		zip_add_string(&z, fmt.bprintf(path_buf[:], "ppt/notesSlides/_rels/notesSlide%d.xml.rels", i + 1), strings.to_string(xml))
 	}
-	return zip_finish(&z), .None
+	out, written := zip_finish(&z)
+	if !written { return nil, .Write_Failed }
+	return out, .None
 }

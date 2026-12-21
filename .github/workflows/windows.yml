@@ -63,6 +63,10 @@ jobs:
         shell: bash
         run: bash scripts/dagda.sh
 
+      - name: Fetch the pinned office-formats
+        shell: bash
+        run: bash scripts/office-formats.sh
+
       - name: Install the pinned Odin compiler
         shell: pwsh
         run: '& ./.deps/dagda/scripts/setup-odin.ps1'
@@ -87,7 +91,7 @@ jobs:
           MSYS_NO_PATHCONV: '1'
         run: |
           odin_version=$(python -c 'import json; print(json.load(open(".deps/dagda/dagda.lock"))["platforms"]["windows-amd64"]["version"])')
-          ODIN="$PWD/.deps/dagda/.tools/odin-$odin_version/odin.exe" DAGDA_DIR=.deps/dagda bash scripts/native.sh windows
+          ODIN="$PWD/.deps/dagda/.tools/odin-$odin_version/odin.exe" DAGDA_DIR=.deps/dagda OFFICE_FORMATS_DIR=.deps/office-formats bash scripts/native.sh windows
           test -f build/visideck.exe
 
       - name: Check that visideck.exe is a GUI program with the VisiDeck icon

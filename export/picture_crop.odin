@@ -1,7 +1,6 @@
 package export
 
 
-import "core:encoding/xml"
 import "core:strconv"
 import deck "../deck"
 
@@ -58,7 +57,7 @@ picture_from_src_rect :: proc(frame: deck.Box_Rect, sides: [4]int, readable: boo
 
 // read_src_rect reads an a:srcRect's l, t, r and b; readable is false when
 // one is not a number.
-read_src_rect :: proc(doc: ^xml.Document, crop: xml.Element_ID) -> (sides: [4]int, readable: bool) {
+read_src_rect :: proc(doc: ^Xml_Doc, crop: Xml_Id) -> (sides: [4]int, readable: bool) {
 	for side, i in ([4]string{"l", "t", "r", "b"}) {
 		value := xml_attr(doc, crop, side)
 		if value == "" { continue }

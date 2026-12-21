@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:fmt"
 import "core:mem"
 import "core:strconv"
@@ -79,38 +78,38 @@ Tpl :: struct {
 // VisiDeck's own exporter writes under its "VisiDeck Theme", with no art.
 // Such files import exactly as they always have, keeping the deck's
 // built-in masters and layouts.
-pptx_is_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document) -> bool {
+pptx_is_plain :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc) -> bool {
 	masters := 0
-	for el in pres.elements { if xml_name(el.ident) == "sldMasterId" { masters += 1 } }
+	for el in pres.nodes { if xml_node_tag(el) == "sldMasterId" { masters += 1 } }
 	if masters == 0 { return true }
 	if masters > 1 { return false }
 	master := related_part(rels, "ppt/presentation.xml", "", "/slideMaster")
 	if master == "" { return true }
 	doc := pptx_xml(pkg, master)
 	if doc == nil { return true }
-	defer xml.destroy(doc)
+	defer xml_free(doc)
 	if has_art(doc) { return false }
 	mrels := part_relations(pkg, master)
 	if mrels == nil { return false }
-	defer xml.destroy(mrels)
+	defer xml_free(mrels)
 	layouts := 0
 	theme_name := ""
-	for el, i in mrels.elements {
-		if xml_name(el.ident) != "Relationship" { continue }
-		kind := xml_attr(mrels, xml.Element_ID(i), "Type")
+	for el, i in mrels.nodes {
+		if xml_node_tag(el) != "Relationship" { continue }
+		kind := xml_attr(mrels, Xml_Id(i), "Type")
 		if strings.has_suffix(kind, "/slideLayout") { layouts += 1 }
 	}
 	if layouts > 1 { return false }
 	if theme := related_part(mrels, master, "", "/theme"); theme != "" {
 		if tdoc := pptx_xml(pkg, theme); tdoc != nil {
-			defer xml.destroy(tdoc)
-			if len(tdoc.elements) > 0 { theme_name = strings.clone(xml_attr(tdoc, 0, "name"), context.temp_allocator) }
+			defer xml_free(tdoc)
+			if len(tdoc.nodes) > 0 { theme_name = strings.clone(xml_attr(tdoc, 0, "name"), context.temp_allocator) }
 		}
 	}
 	if theme_name != "VisiDeck Theme" { return false }
 	if layout := related_part(mrels, master, "", "/slideLayout"); layout != "" {
 		if ldoc := pptx_xml(pkg, layout); ldoc != nil {
-			defer xml.destroy(ldoc)
+			defer xml_free(ldoc)
 			if has_art(ldoc) { return false }
 		}
 	}
@@ -118,13 +117,13 @@ pptx_is_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Docume
 
 	// has_art reports whether a master or layout's shape tree holds
 	// anything but placeholders.
-	has_art :: proc(doc: ^xml.Document) -> bool {
-		for el, i in doc.elements {
-			if xml_name(el.ident) != "spTree" { continue }
-			for v in el.value {
-				id, ok := v.(xml.Element_ID)
+	has_art :: proc(doc: ^Xml_Doc) -> bool {
+		for el, i in doc.nodes {
+			if xml_node_tag(el) != "spTree" { continue }
+			for v := el.first_child; v >= 0; v = doc.nodes[v].next_sibling {
+				id, ok := xml_element(doc, v)
 				if !ok { continue }
-				name := xml_name(doc.elements[id].ident)
+				name := xml_tag(doc, id)
 				if name == "nvGrpSpPr" || name == "grpSpPr" || name == "extLst" { continue }
 				if name != "sp" { return true }
 				nv, has_nv := xml_child(doc, id, "nvSpPr")
@@ -171,7 +170,7 @@ parse_i64 :: proc(token: string) -> (i64, bool) {
 
 // tpl_xfrm reads an a:xfrm (or p:xfrm) through the transform xf.
 @(private = "file")
-tpl_xfrm :: proc(doc: ^xml.Document, x: xml.Element_ID, xf: Xform) -> (r: deck.Box_Rect, rotated: bool, ok: bool) {
+tpl_xfrm :: proc(doc: ^Xml_Doc, x: Xml_Id, xf: Xform) -> (r: deck.Box_Rect, rotated: bool, ok: bool) {
 	off := xml_child(doc, x, "off") or_return
 	ext := xml_child(doc, x, "ext") or_return
 	px := parse_i64(xml_attr(doc, off, "x")) or_return
@@ -185,7 +184,7 @@ tpl_xfrm :: proc(doc: ^xml.Document, x: xml.Element_ID, xf: Xform) -> (r: deck.B
 
 // spPr's (or grpSpPr's) transform.
 @(private = "file")
-shape_xfrm :: proc(doc: ^xml.Document, id: xml.Element_ID, xf: Xform) -> (r: deck.Box_Rect, rotated: bool, ok: bool) {
+shape_xfrm :: proc(doc: ^Xml_Doc, id: Xml_Id, xf: Xform) -> (r: deck.Box_Rect, rotated: bool, ok: bool) {
 	pr, has := xml_child(doc, id, "spPr")
 	if !has { pr, has = xml_child(doc, id, "grpSpPr") }
 	if !has { return }
@@ -267,17 +266,17 @@ key_taken :: proc(phs: []Pptx_Ph, kind: deck.Placeholder_Type, index: u32) -> bo
 }
 
 @(private = "file")
-nv_props :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (nv: xml.Element_ID, c_nv: xml.Element_ID, pr: xml.Element_ID, ok: bool) {
-	for v in doc.elements[id].value {
-		child, is_el := v.(xml.Element_ID)
+nv_props :: proc(doc: ^Xml_Doc, id: Xml_Id) -> (nv: Xml_Id, c_nv: Xml_Id, pr: Xml_Id, ok: bool) {
+	for v := doc.nodes[id].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		child, is_el := xml_element(doc, v)
 		if !is_el { continue }
-		name := xml_name(doc.elements[child].ident)
+		name := xml_tag(doc, child)
 		if !strings.has_prefix(name, "nv") { continue }
 		nv = child
-		for w in doc.elements[child].value {
-			g, g_el := w.(xml.Element_ID)
+		for w := doc.nodes[child].first_child; w >= 0; w = doc.nodes[w].next_sibling {
+			g, g_el := xml_element(doc, w)
 			if !g_el { continue }
-			gname := xml_name(doc.elements[g].ident)
+			gname := xml_tag(doc, g)
 			if gname == "nvPr" { pr = g; ok = true }
 			if gname == "cNvPr" { c_nv = g }
 		}
@@ -287,14 +286,14 @@ nv_props :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (nv: xml.Element_ID,
 }
 
 @(private = "file")
-placeholder_of :: proc(doc: ^xml.Document, id: xml.Element_ID) -> (ph: xml.Element_ID, ok: bool) {
+placeholder_of :: proc(doc: ^Xml_Doc, id: Xml_Id) -> (ph: Xml_Id, ok: bool) {
 	_, _, pr, has := nv_props(doc, id)
 	if !has { return 0, false }
 	return xml_child(doc, pr, "ph")
 }
 
 @(private = "file")
-ph_idx :: proc(doc: ^xml.Document, ph: xml.Element_ID) -> (u32, bool) {
+ph_idx :: proc(doc: ^Xml_Doc, ph: Xml_Id) -> (u32, bool) {
 	v, ok := strconv.parse_int(xml_attr(doc, ph, "idx"))
 	if !ok || v < 0 || v > int(max(u32)) { return 0, false }
 	return u32(v), true
@@ -304,7 +303,7 @@ ph_idx :: proc(doc: ^xml.Document, ph: xml.Element_ID) -> (u32, bool) {
 // missing, too large, not PNG or JPEG, or over the package's picture
 // limits is noted and ok is false.
 @(private = "file")
-tpl_picture :: proc(t: ^Tpl, doc: ^xml.Document, blip_fill: xml.Element_ID, rels: ^xml.Document, part: string, place: string, data: ^[dynamic]u8) -> bool {
+tpl_picture :: proc(t: ^Tpl, doc: ^Xml_Doc, blip_fill: Xml_Id, rels: ^Xml_Doc, part: string, place: string, data: ^[dynamic]u8) -> bool {
 	blip, has := xml_child(doc, blip_fill, "blip")
 	if !has { return false }
 	rid := xml_attr(doc, blip, "r:embed")
@@ -334,7 +333,7 @@ add_asset :: proc(d: ^deck.Deck, bytes: []u8) -> (hash: deck.Image_Hash, ok: boo
 // tpl_background reads a cSld's p:bg as a background, or Inherit when it
 // has none.
 @(private = "file")
-tpl_background :: proc(t: ^Tpl, doc: ^xml.Document, rels: ^xml.Document, part: string, cc: ^Pptx_Colors, theme: ^Pptx_Theme, place: string) -> (bg: deck.Background, picture: [dynamic]u8) {
+tpl_background :: proc(t: ^Tpl, doc: ^Xml_Doc, rels: ^Xml_Doc, part: string, cc: ^Pptx_Colors, theme: ^Pptx_Theme, place: string) -> (bg: deck.Background, picture: [dynamic]u8) {
 	bg.kind = .Inherit
 	csld, has_csld := xml_child(doc, 0, "cSld"); if !has_csld { return }
 	el, has_bg := xml_child(doc, csld, "bg"); if !has_bg { return }
@@ -382,7 +381,7 @@ Sink :: struct {
 	theme:  ^Pptx_Theme,
 	other:  deck.Text_Style_List, // non-placeholder text's inherited style
 	place:  string,
-	rels:   ^xml.Document,
+	rels:   ^Xml_Doc,
 	part:   string,
 	order:  ^[dynamic]dagda.Object_Id,
 }
@@ -409,7 +408,7 @@ Text_Opts :: struct {
 // carry no colour map. Each paragraph's alignment is recorded, and body
 // paragraphs whose style has a bullet get the bullet syntax.
 @(private = "file")
-tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, cc: ^Pptx_Colors, opts: Text_Opts, place: string) -> (first_size: u16, ok: bool) {
+tpl_text :: proc(t: ^Tpl, doc: ^Xml_Doc, body: Xml_Id, f: ^deck.Field, alloc: mem.Allocator, cc: ^Pptx_Colors, opts: Text_Opts, place: string) -> (first_size: u16, ok: bool) {
 	d := t.d
 	text := strings.builder_make(allocator = alloc)
 	defer strings.builder_destroy(&text)
@@ -437,9 +436,9 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		return deck.add_paragraph_style(&f.format, paragraph, ps)
 	}
 	paragraph := 0
-	for value in doc.elements[body].value {
-		p, is_el := value.(xml.Element_ID)
-		if !is_el || xml_name(doc.elements[p].ident) != "p" { continue }
+	for value := doc.nodes[body].first_child; value >= 0; value = doc.nodes[value].next_sibling {
+		p, is_el := xml_element(doc, value)
+		if !is_el || xml_tag(doc, p) != "p" { continue }
 		if paragraph > 0 { strings.write_byte(&text, '\n') }
 		level := 0
 		style := styles[0]
@@ -456,13 +455,13 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		align := style.paragraph.mask & deck.PARA_ALIGN != 0 ? style.paragraph.align : (opts.shape ? deck.Paragraph_Align.Center : .Left)
 		// A bullet shows only on a paragraph with text.
 		has_text := false
-		for child in doc.elements[p].value {
-			run, run_el := child.(xml.Element_ID)
+		for child := doc.nodes[p].first_child; child >= 0; child = doc.nodes[child].next_sibling {
+			run, run_el := xml_element(doc, child)
 			if !run_el { continue }
-			kind := xml_name(doc.elements[run].ident)
+			kind := xml_tag(doc, run)
 			if kind != "r" && kind != "fld" { continue }
 			if tt, has_t := xml_child(doc, run, "t"); has_t {
-				for v in doc.elements[tt].value { if s, is_s := v.(string); is_s && len(s) > 0 { has_text = true } }
+				for v := doc.nodes[tt].first_child; v >= 0; v = doc.nodes[v].next_sibling { if s, is_s := xml_text_node(doc, v); is_s && len(s) > 0 { has_text = true } }
 			}
 		}
 		bulleted := opts.bullets && has_text && style.paragraph.mask & deck.PARA_BULLET != 0 && style.paragraph.bullet_kind != .None && style.paragraph.bullet_kind != .Inherit
@@ -475,10 +474,10 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 		}
 		base := own.character
 		if opts.bake { base = style.character }
-		for child in doc.elements[p].value {
-			run, run_el := child.(xml.Element_ID)
+		for child := doc.nodes[p].first_child; child >= 0; child = doc.nodes[child].next_sibling {
+			run, run_el := xml_element(doc, child)
 			if !run_el { continue }
-			kind := xml_name(doc.elements[run].ident)
+			kind := xml_tag(doc, run)
 			if kind == "br" {
 				strings.write_byte(&text, '\n')
 				paragraph += 1
@@ -495,8 +494,8 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 			tt, has_t := xml_child(doc, run, "t")
 			if !has_t { continue }
 			at := strings.builder_len(text)
-			for v in doc.elements[tt].value {
-				if chars, is_text := v.(string); is_text { strings.write_string(&text, chars) }
+			for v := doc.nodes[tt].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+				if chars, is_text := xml_text_node(doc, v); is_text { strings.write_string(&text, chars) }
 			}
 			if !deck.add_character(&f.format, at, strings.builder_len(text), ch) { return 0, false }
 		}
@@ -550,7 +549,7 @@ Style_Refs :: struct {
 }
 
 @(private = "file")
-style_refs :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink) -> (s: Style_Refs) {
+style_refs :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, sink: ^Sink) -> (s: Style_Refs) {
 	st, has := xml_child(doc, id, "style")
 	if !has { return }
 	if ref, ok := xml_child(doc, st, "fillRef"); ok {
@@ -569,7 +568,7 @@ style_refs :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink)
 
 // The fill and outline of an sp or cxnSp: its own, else its style's.
 @(private = "file")
-paint :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink, refs: Style_Refs) -> (fill, outline: deck.Color_Value, width: i32, blip: Pptx_Fill) {
+paint :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, sink: ^Sink, refs: Style_Refs) -> (fill, outline: deck.Color_Value, width: i32, blip: Pptx_Fill) {
 	fill, outline = deck.color_transparent(), deck.color_transparent()
 	pr, has_pr := xml_child(doc, id, "spPr")
 	f: Pptx_Fill
@@ -579,7 +578,7 @@ paint :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink, refs
 	} else if refs.has_fill && refs.fill_idx > 0 {
 		fill = pptx_theme_fill(sink.theme, refs.fill_idx, refs.fill, sink.cc, t.report, sink.place).color
 	}
-	ln: xml.Element_ID
+	ln: Xml_Id
 	has_ln := false
 	if has_pr { ln, has_ln = xml_child(doc, pr, "ln") }
 	line_fill: Pptx_Fill
@@ -604,7 +603,7 @@ paint :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink, refs
 	if width < 0 { width = refs.line_idx > 0 ? pptx_theme_line_width(sink.theme, refs.line_idx) : 9525 }
 	if outline.kind == .Transparent { width = max(width, 0) }
 	if has_pr {
-		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && len(doc.elements[fx].value) > 0 { import_report_add(t.report, .Effect, sink.place) }
+		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && xml_first(doc, fx) >= 0 { import_report_add(t.report, .Effect, sink.place) }
 		if _, has_fx := xml_child(doc, pr, "effectDag"); has_fx { import_report_add(t.report, .Effect, sink.place) }
 		if _, has_3d := xml_child(doc, pr, "scene3d"); has_3d { import_report_add(t.report, .Three_D, sink.place) }
 		if _, has_3d := xml_child(doc, pr, "sp3d"); has_3d { import_report_add(t.report, .Three_D, sink.place) }
@@ -613,14 +612,14 @@ paint :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, sink: ^Sink, refs
 }
 
 @(private = "file")
-locked_of :: proc(doc: ^xml.Document, id: xml.Element_ID) -> bool {
-	for v in doc.elements[id].value {
-		nv, ok := v.(xml.Element_ID)
-		if !ok || !strings.has_prefix(xml_name(doc.elements[nv].ident), "nv") { continue }
-		for w in doc.elements[nv].value {
-			c, c_ok := w.(xml.Element_ID)
+locked_of :: proc(doc: ^Xml_Doc, id: Xml_Id) -> bool {
+	for v := doc.nodes[id].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		nv, ok := xml_element(doc, v)
+		if !ok || !strings.has_prefix(xml_tag(doc, nv), "nv") { continue }
+		for w := doc.nodes[nv].first_child; w >= 0; w = doc.nodes[w].next_sibling {
+			c, c_ok := xml_element(doc, w)
 			if !c_ok { continue }
-			name := xml_name(doc.elements[c].ident)
+			name := xml_tag(doc, c)
 			if name == "cNvSpPr" { return pptx_locked(doc, c, "spLocks") }
 			if name == "cNvPicPr" { return pptx_locked(doc, c, "picLocks") }
 			if name == "cNvCxnSpPr" { return pptx_locked(doc, c, "cxnSpLocks") }
@@ -630,7 +629,7 @@ locked_of :: proc(doc: ^xml.Document, id: xml.Element_ID) -> bool {
 }
 
 @(private = "file")
-hidden_of :: proc(doc: ^xml.Document, id: xml.Element_ID) -> bool {
+hidden_of :: proc(doc: ^Xml_Doc, id: Xml_Id) -> bool {
 	_, c_nv, _, _ := nv_props(doc, id)
 	if c_nv == 0 { return false }
 	v := xml_attr(doc, c_nv, "hidden")
@@ -736,7 +735,7 @@ other_inherit :: proc(sink: ^Sink, refs: Style_Refs) -> deck.Text_Style_List {
 // tpl_sp imports an sp that is not a placeholder: a shape, a shape with
 // text, or a text box.
 @(private = "file")
-tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink: ^Sink) -> bool {
+tpl_sp :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink) -> bool {
 	rect, rotated, placed := shape_xfrm(doc, id, xf)
 	if !placed { return true }
 	if rotated { import_report_add(t.report, .Rotation, sink.place) }
@@ -751,7 +750,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 	pr, _ := xml_child(doc, id, "spPr")
 	prst := ""
 	custom := false
-	geom: xml.Element_ID
+	geom: Xml_Id
 	if g, has := xml_child(doc, pr, "prstGeom"); has { prst, geom = xml_attr(doc, g, "prst"), g }
 	if _, has := xml_child(doc, pr, "custGeom"); has { custom = true }
 	kind := deck.Shape_Kind.Rectangle
@@ -768,14 +767,14 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 	}
 	has_words := false
 	if has_tx {
-		for el in doc.elements[tx].value {
-			p, is_el := el.(xml.Element_ID)
-			if !is_el || xml_name(doc.elements[p].ident) != "p" { continue }
-			for r in doc.elements[p].value {
-				run, run_el := r.(xml.Element_ID)
+		for el := doc.nodes[tx].first_child; el >= 0; el = doc.nodes[el].next_sibling {
+			p, is_el := xml_element(doc, el)
+			if !is_el || xml_tag(doc, p) != "p" { continue }
+			for r := doc.nodes[p].first_child; r >= 0; r = doc.nodes[r].next_sibling {
+				run, run_el := xml_element(doc, r)
 				if !run_el { continue }
 				if tt, has_t := xml_child(doc, run, "t"); has_t {
-					for v in doc.elements[tt].value { if s, is_s := v.(string); is_s && len(s) > 0 { has_words = true } }
+					for v := doc.nodes[tt].first_child; v >= 0; v = doc.nodes[v].next_sibling { if s, is_s := xml_text_node(doc, v); is_s && len(s) > 0 { has_words = true } }
 				}
 			}
 		}
@@ -862,7 +861,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink:
 }
 
 @(private = "file")
-tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink: ^Sink, rect_override: Maybe(deck.Box_Rect) = nil) -> bool {
+tpl_pic :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink, rect_override: Maybe(deck.Box_Rect) = nil) -> bool {
 	rect, rotated, placed := shape_xfrm(doc, id, xf)
 	if r, has := rect_override.?; has && !placed { rect, placed = r, true }
 	if !placed { return true }
@@ -880,7 +879,7 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 	shape.rect = fit_slide(t, shape.rect)
 	if shape.crop != {} && !deck.valid_picture_crop(shape.rect, shape.crop) { shape.crop = {} }
 	if pr, has := xml_child(doc, id, "spPr"); has {
-		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && len(doc.elements[fx].value) > 0 { import_report_add(t.report, .Effect, sink.place) }
+		if fx, has_fx := xml_child(doc, pr, "effectLst"); has_fx && xml_first(doc, fx) >= 0 { import_report_add(t.report, .Effect, sink.place) }
 	}
 	alt_buf: [deck.MAX_ALT_TEXT_BYTES]u8
 	alt, decorative := picture_alt_from_cnvpr(doc, id, alt_buf[:])
@@ -892,11 +891,11 @@ tpl_pic :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, xf: Xform, sink
 // counts the groups and fallbacks it is inside; past the package's
 // group_depth they are left out, as each is a stack frame.
 @(private = "file")
-tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, sink: ^Sink, depth := 0) -> bool {
-	for v in doc.elements[tree].value {
-		id, ok := v.(xml.Element_ID)
+tpl_tree :: proc(t: ^Tpl, doc: ^Xml_Doc, tree: Xml_Id, xf: Xform, sink: ^Sink, depth := 0) -> bool {
+	for v := doc.nodes[tree].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		id, ok := xml_element(doc, v)
 		if !ok { continue }
-		name := xml_name(doc.elements[id].ident)
+		name := xml_tag(doc, id)
 		if (name == "AlternateContent" || name == "grpSp") && depth >= t.pkg.limits.group_depth {
 			import_report_add(t.report, .Group_Depth, sink.place)
 			continue
@@ -955,7 +954,7 @@ tpl_tree :: proc(t: ^Tpl, doc: ^xml.Document, tree: xml.Element_ID, xf: Xform, s
 // --- Slide placeholders ---
 
 @(private = "file")
-tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, ph: xml.Element_ID, xf: Xform, sink: ^Sink) -> bool {
+tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, ph: Xml_Id, xf: Xform, sink: ^Sink) -> bool {
 	sc := sink.sc
 	s := sink.slide
 	d := t.d
@@ -977,7 +976,7 @@ tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, p
 	rect := placed ? fit_slide(t, own) : inherited
 	// A picture in a picture placeholder is a picture where the
 	// placeholder is; the empty placeholder goes.
-	if xml_name(doc.elements[id].ident) == "pic" {
+	if xml_tag(doc, id) == "pic" {
 		for &p, k in s.placeholders {
 			if k < len(sc.filled) && !sc.filled[k] && !sc.consumed[k] && p.kind == kind && p.index == index {
 				sc.consumed[k] = true
@@ -1049,16 +1048,16 @@ tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^xml.Document, id: xml.Element_ID, p
 // that has no geometry takes its master's (by type), and keeps it as its
 // own when the deck's model would not find the same.
 @(private = "file")
-tpl_placeholders :: proc(t: ^Tpl, doc: ^xml.Document, cc: ^Pptx_Colors, master: ^Tpl_Master, model_master: ^deck.Master, out: ^[dynamic]Pptx_Ph, place: string) -> (master_phs: [dynamic]deck.Master_Placeholder, layout_phs: [dynamic]deck.Layout_Placeholder, ok: bool) {
+tpl_placeholders :: proc(t: ^Tpl, doc: ^Xml_Doc, cc: ^Pptx_Colors, master: ^Tpl_Master, model_master: ^deck.Master, out: ^[dynamic]Pptx_Ph, place: string) -> (master_phs: [dynamic]deck.Master_Placeholder, layout_phs: [dynamic]deck.Layout_Placeholder, ok: bool) {
 	alloc := t.d.allocator
 	master_phs.allocator, layout_phs.allocator = alloc, alloc
 	xf := Xform{sx = t.sx, sy = t.sy}
-	for el, i in doc.elements {
-		if xml_name(el.ident) != "spTree" { continue }
-		for v in el.value {
-			id, is_el := v.(xml.Element_ID)
+	for el, i in doc.nodes {
+		if xml_node_tag(el) != "spTree" { continue }
+		for v := el.first_child; v >= 0; v = doc.nodes[v].next_sibling {
+			id, is_el := xml_element(doc, v)
 			if !is_el { continue }
-			name := xml_name(doc.elements[id].ident)
+			name := xml_tag(doc, id)
 			if name != "sp" && name != "pic" { continue }
 			ph, is_ph := placeholder_of(doc, id)
 			if !is_ph { continue }
@@ -1111,13 +1110,13 @@ tpl_placeholders :: proc(t: ^Tpl, doc: ^xml.Document, cc: ^Pptx_Colors, master: 
 }
 
 @(private = "file")
-tpl_art :: proc(t: ^Tpl, doc: ^xml.Document, rels: ^xml.Document, part: string, cc: ^Pptx_Colors, theme: ^Pptx_Theme, other: deck.Text_Style_List, place: string, art: ^[dynamic]deck.Art_Object) -> bool {
+tpl_art :: proc(t: ^Tpl, doc: ^Xml_Doc, rels: ^Xml_Doc, part: string, cc: ^Pptx_Colors, theme: ^Pptx_Theme, other: deck.Text_Style_List, place: string, art: ^[dynamic]deck.Art_Object) -> bool {
 	art.allocator = t.d.allocator
 	sink := Sink{art = art, cc = cc, theme = theme, other = other, place = place, rels = rels, part = part}
-	for el, i in doc.elements {
-		if xml_name(el.ident) != "spTree" { continue }
+	for el, i in doc.nodes {
+		if xml_node_tag(el) != "spTree" { continue }
 		_ = i
-		return tpl_tree(t, doc, xml.Element_ID(i), {sx = t.sx, sy = t.sy}, &sink)
+		return tpl_tree(t, doc, Xml_Id(i), {sx = t.sx, sy = t.sy}, &sink)
 	}
 	return true
 }
@@ -1134,10 +1133,10 @@ tpl_layout :: proc(t: ^Tpl, ti: int, m: ^deck.Master, part: string) -> bool {
 	tm := &t.masters[ti]
 	doc := pptx_xml(t.pkg, part)
 	if doc == nil { return true }
-	defer xml.destroy(doc)
-	if len(doc.elements) == 0 || xml_name(doc.elements[0].ident) != "sldLayout" { return true }
+	defer xml_free(doc)
+	if len(doc.nodes) == 0 || xml_tag(doc, 0) != "sldLayout" { return true }
 	rels := part_relations(t.pkg, part)
-	defer if rels != nil { xml.destroy(rels) }
+	defer if rels != nil { xml_free(rels) }
 	alloc := t.d.allocator
 	l := deck.Layout{id = deck.Layout_Id(tpl_id(t)), kind = .Custom, show_master_shapes = true}
 	l.placeholders.allocator, l.art.allocator = alloc, alloc
@@ -1181,13 +1180,13 @@ tpl_layout :: proc(t: ^Tpl, ti: int, m: ^deck.Master, part: string) -> bool {
 tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: bool) {
 	alloc := t.d.allocator
 	doc := pptx_xml(t.pkg, part)
-	if doc == nil || len(doc.elements) == 0 || xml_name(doc.elements[0].ident) != "sldMaster" {
-		if doc != nil { xml.destroy(doc) }
+	if doc == nil || len(doc.nodes) == 0 || xml_tag(doc, 0) != "sldMaster" {
+		if doc != nil { xml_free(doc) }
 		return {}, true
 	}
-	defer xml.destroy(doc)
+	defer xml_free(doc)
 	rels := part_relations(t.pkg, part)
-	defer if rels != nil { xml.destroy(rels) }
+	defer if rels != nil { xml_free(rels) }
 	tm := Tpl_Master{part = strings.clone(part, context.temp_allocator)}
 	if theme := related_part(rels, part, "", "/theme"); theme != "" {
 		tm.theme = pptx_parse_theme(pptx_xml(t.pkg, theme))
@@ -1235,10 +1234,10 @@ tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: b
 	if !tpl_art(t, doc, rels, part, &t.masters[ti].cc, &t.masters[ti].theme, merge_lists(tm.styles[2], t.defaults), place, &m.art) { ok = false; return }
 	// Layouts in the master's own order.
 	count := 0
-	for el, i in doc.elements {
-		if xml_name(el.ident) != "sldLayoutId" { continue }
+	for el, i in doc.nodes {
+		if xml_node_tag(el) != "sldLayoutId" { continue }
 		rid := ""
-		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
+		rid = xml_rel_id(doc, el)
 		_ = i
 		target := related_part(rels, part, rid, "/slideLayout")
 		if target == "" { continue }
@@ -1263,9 +1262,9 @@ tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: b
 // --- Slides ---
 
 @(private = "file")
-tpl_slide_background :: proc(t: ^Tpl, doc: ^xml.Document, part: string, s: ^deck.Slide, cc: ^Pptx_Colors, theme: ^Pptx_Theme, place: string) -> bool {
+tpl_slide_background :: proc(t: ^Tpl, doc: ^Xml_Doc, part: string, s: ^deck.Slide, cc: ^Pptx_Colors, theme: ^Pptx_Theme, place: string) -> bool {
 	rels := part_relations(t.pkg, part)
-	defer if rels != nil { xml.destroy(rels) }
+	defer if rels != nil { xml_free(rels) }
 	bg, picture := tpl_background(t, doc, rels, part, cc, theme, place)
 	defer delete(picture)
 	switch bg.kind {
@@ -1284,11 +1283,11 @@ tpl_slide_background :: proc(t: ^Tpl, doc: ^xml.Document, part: string, s: ^deck
 }
 
 @(private = "file")
-tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> bool {
+tpl_slide :: proc(t: ^Tpl, part: string, doc: ^Xml_Doc, number: int) -> bool {
 	d := t.d
 	place := fmt.tprintf("on slide %d", number)
 	srels := part_relations(t.pkg, part)
-	defer if srels != nil { xml.destroy(srels) }
+	defer if srels != nil { xml_free(srels) }
 	layout_part := related_part(srels, part, "", "/slideLayout")
 	li := -1
 	for &l, i in t.layouts { if l.part != "" && l.part == layout_part { li = i; break } }
@@ -1299,7 +1298,7 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 	if err != .None { return false }
 	s := deck.slide_by_id(d, added.slide)
 	if s == nil { return false }
-	if len(doc.elements) > 0 && xml_name(doc.elements[0].ident) == "sld" {
+	if len(doc.nodes) > 0 && xml_tag(doc, 0) == "sld" {
 		show := xml_attr(doc, 0, "show")
 		s.hidden = show == "0" || show == "false"
 		master_shapes := xml_attr(doc, 0, "showMasterSp")
@@ -1320,9 +1319,9 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 	sink := Sink{slide = s, sc = &sc, cc = &cc, theme = &tm.theme, other = merge_lists(tm.styles[2], t.defaults), place = place, rels = srels, part = part, order = &order}
 	// The slide's own text takes its hyperlinks (pptx_links.odin).
 	pptx_links_in_begin(srels, d)
-	for el, i in doc.elements {
-		if xml_name(el.ident) != "spTree" { continue }
-		if !tpl_tree(t, doc, xml.Element_ID(i), {sx = t.sx, sy = t.sy}, &sink) { pptx_links_in_end(); return false }
+	for el, i in doc.nodes {
+		if xml_node_tag(el) != "spTree" { continue }
+		if !tpl_tree(t, doc, Xml_Id(i), {sx = t.sx, sy = t.sy}, &sink) { pptx_links_in_end(); return false }
 		break
 	}
 	pptx_links_in_end()
@@ -1364,7 +1363,7 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 	if np := related_part(srels, part, "", "/notesSlide"); np != "" {
 		nd := pptx_xml(t.pkg, np)
 		if nd != nil {
-			defer xml.destroy(nd)
+			defer xml_free(nd)
 			if !import_placeholders(nd, s, true, d.allocator, &d.fonts) { return false }
 		}
 	}
@@ -1373,7 +1372,7 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 
 // import_pptx_template builds d from a package whose template is its own.
 // d is a freshly initialised deck.
-import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck, report: ^Import_Report) -> bool {
+import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc, d: ^deck.Deck, report: ^Import_Report) -> bool {
 	main_part :: "ppt/presentation.xml"
 	t := Tpl{pkg = pkg, d = d, report = report, cursor = deck.MASTER_ID_START, sx = 1, sy = 1}
 	t.used.allocator = context.allocator
@@ -1393,9 +1392,9 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml
 	if cx, cy, stretch := pptx_slide_size(pres); stretch {
 		t.sx, t.sy = f64(deck.SLIDE_WIDTH_EMU) / f64(cx), f64(deck.SLIDE_HEIGHT_EMU) / f64(cy)
 	}
-	for el, i in pres.elements {
-		if xml_name(el.ident) != "defaultTextStyle" { continue }
-		t.defaults = pptx_style_list(pres, xml.Element_ID(i), &d.fonts, &Pptx_Colors{colors = deck.theme_colors(.Office_Light), cmap = deck.IDENTITY_COLOR_MAP}, nil, "")
+	for el, i in pres.nodes {
+		if xml_node_tag(el) != "defaultTextStyle" { continue }
+		t.defaults = pptx_style_list(pres, Xml_Id(i), &d.fonts, &Pptx_Colors{colors = deck.theme_colors(.Office_Light), cmap = deck.IDENTITY_COLOR_MAP}, nil, "")
 		// Its colours and fonts come from each master instead.
 		for &l in t.defaults { l.character.ink, l.character.family = 0, 0 }
 		break
@@ -1405,10 +1404,10 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml
 	masters.allocator = d.allocator
 	keep := false
 	defer if !keep { deck.free_masters(&masters, d.allocator) }
-	for el in pres.elements {
-		if xml_name(el.ident) != "sldMasterId" { continue }
+	for el in pres.nodes {
+		if xml_node_tag(el) != "sldMasterId" { continue }
 		rid := ""
-		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
+		rid = xml_rel_id(pres, el)
 		part := related_part(rels, main_part, rid, "/slideMaster")
 		if part == "" { continue }
 		if len(masters) == deck.MAX_MASTERS {
@@ -1431,7 +1430,7 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml
 	// The first master's header and footer are the deck's.
 	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
 		if doc := pptx_xml(pkg, master); doc != nil {
-			defer xml.destroy(doc)
+			defer xml_free(doc)
 			hf: Pptx_Header_Footer
 			if read_master_header_footer(doc, &hf) {
 				if deck.apply_header_footer_to_all(d, d.order[0], pptx_header_footer_settings(&hf), {}).err != .None { return false }
@@ -1439,19 +1438,19 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml
 		}
 	}
 	slides := 0
-	for el in pres.elements {
-		if xml_name(el.ident) != "sldId" { continue }
+	for el in pres.nodes {
+		if xml_node_tag(el) != "sldId" { continue }
 		if slides == deck.MAX_SLIDES {
 			import_report_add(report, .Too_Many_Slides, "")
 			continue
 		}
 		rid: string
-		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
+		rid = xml_rel_id(pres, el)
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
 		doc := pptx_xml(pkg, part)
 		if doc == nil { return false }
-		defer xml.destroy(doc)
+		defer xml_free(doc)
 		if d.count >= deck.MAX_SLIDES {
 			// Room for the slides the fresh deck started with goes first.
 			for id in original[:count] {

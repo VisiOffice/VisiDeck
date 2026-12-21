@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:fmt"
 import "core:strings"
 import deck "../deck"
@@ -253,25 +252,25 @@ pptx_header_footer_settings :: proc(p: ^Pptx_Header_Footer) -> deck.Header_Foote
 
 // gather_text writes the text of each a:t at or under id, in order.
 @(private = "file")
-gather_text :: proc(doc: ^xml.Document, id: xml.Element_ID, b: ^strings.Builder) {
+gather_text :: proc(doc: ^Xml_Doc, id: Xml_Id, b: ^strings.Builder) {
 	inside_t := -1 // an a:t whose own descendants are passed over
-	for i := int(id); i < len(doc.elements); i += 1 {
-		el := &doc.elements[i]
-		if i > int(id) && int(el.parent) < int(id) { break }
-		if inside_t >= 0 && int(el.parent) >= inside_t { continue }
+	for i := int(id); i < len(doc.nodes); i += 1 {
+		el := &doc.nodes[i]
+		if i > int(id) && el.parent < int(id) { break }
+		if inside_t >= 0 && el.parent >= inside_t { continue }
 		inside_t = -1
-		if xml_name(el.ident) != "t" { continue }
-		for v in el.value { if s, ok := v.(string); ok { strings.write_string(b, s) } }
+		if xml_node_tag(el^) != "t" { continue }
+		for v := el.first_child; v >= 0; v = doc.nodes[v].next_sibling { if s, ok := xml_text_node(doc, v); ok { strings.write_string(b, s) } }
 		inside_t = i
 	}
 }
 
 // find_descendant is the first element under id named name.
-find_descendant :: proc(doc: ^xml.Document, id: xml.Element_ID, name: string) -> (xml.Element_ID, bool) {
-	for i := int(id) + 1; i < len(doc.elements); i += 1 {
-		el := &doc.elements[i]
-		if int(el.parent) < int(id) { break }
-		if xml_name(el.ident) == name { return xml.Element_ID(i), true }
+find_descendant :: proc(doc: ^Xml_Doc, id: Xml_Id, name: string) -> (Xml_Id, bool) {
+	for i := int(id) + 1; i < len(doc.nodes); i += 1 {
+		el := &doc.nodes[i]
+		if el.parent < int(id) { break }
+		if xml_node_tag(el^) == name { return Xml_Id(i), true }
 	}
 	return 0, false
 }
@@ -285,10 +284,10 @@ keep :: proc(buf: []u8, text: string) -> int {
 
 // read_header_footer_placeholders reads the dt, ftr and sldNum
 // placeholders in a slide's or master's shape tree.
-read_header_footer_placeholders :: proc(doc: ^xml.Document, out: ^Pptx_Header_Footer) {
-	for el, i in doc.elements {
-		if xml_name(el.ident) != "sp" { continue }
-		id := xml.Element_ID(i)
+read_header_footer_placeholders :: proc(doc: ^Xml_Doc, out: ^Pptx_Header_Footer) {
+	for el, i in doc.nodes {
+		if xml_node_tag(el) != "sp" { continue }
+		id := Xml_Id(i)
 		nv, ok := xml_child(doc, id, "nvSpPr"); if !ok { continue }
 		pr, has := xml_child(doc, nv, "nvPr"); if !has { continue }
 		ph, placeholder := xml_child(doc, pr, "ph"); if !placeholder { continue }
@@ -320,8 +319,8 @@ read_header_footer_placeholders :: proc(doc: ^xml.Document, out: ^Pptx_Header_Fo
 // read_master_header_footer reads a master's settings: its placeholders'
 // texts, and from <p:hf> which items show. A master without <p:hf> has
 // none, and present is false.
-read_master_header_footer :: proc(doc: ^xml.Document, out: ^Pptx_Header_Footer) -> (present: bool) {
-	if doc == nil || len(doc.elements) == 0 { return false }
+read_master_header_footer :: proc(doc: ^Xml_Doc, out: ^Pptx_Header_Footer) -> (present: bool) {
+	if doc == nil || len(doc.nodes) == 0 { return false }
 	hf, has := xml_child(doc, 0, "hf")
 	if !has { return false }
 	read_header_footer_placeholders(doc, out)
@@ -331,16 +330,16 @@ read_master_header_footer :: proc(doc: ^xml.Document, out: ^Pptx_Header_Footer) 
 	if !off(xml_attr(doc, hf, "ftr")) { out.flags |= deck.FOOTER_SHOW_FOOTER }
 	if !off(xml_attr(doc, hf, "sldNum")) { out.flags |= deck.FOOTER_SHOW_SLIDE_NUMBER }
 	// VisiDeck's own extension.
-	for el in doc.elements {
-		if xml_name(el.ident) != "hf" { continue }
-		for a in el.attribs {
-			switch xml_name(a.key) {
+	for el in doc.nodes {
+		if xml_node_tag(el) != "hf" { continue }
+		for a in xml_node_attrs(doc, el) {
+			switch a.local {
 			case "notOnTitle":
-				if a.val == "1" { out.flags |= deck.FOOTER_DONT_SHOW_ON_TITLE }
+				if a.value == "1" { out.flags |= deck.FOOTER_DONT_SHOW_ON_TITLE }
 			case "dateFormat":
-				for name, format in PPTX_DATE_FORMAT_NAMES { if name == a.val { out.format = format } }
+				for name, format in PPTX_DATE_FORMAT_NAMES { if name == a.value { out.format = format } }
 			case "dateText":
-				if out.flags & deck.FOOTER_DATE_AUTO != 0 { out.date_len = keep(out.date_buf[:], a.val) }
+				if out.flags & deck.FOOTER_DATE_AUTO != 0 { out.date_len = keep(out.date_buf[:], a.value) }
 			}
 		}
 	}

@@ -13,7 +13,8 @@
 # "system:freetype", which are plain -lSDL3 and -lfreetype, so the static
 # archives on the container's library path satisfy them; Dagda is unchanged.
 #
-#   ODIN, DAGDA_DIR       as for scripts/native.sh
+#   ODIN, DAGDA_DIR,      as for scripts/native.sh
+#   OFFICE_FORMATS_DIR
 #   CONTAINER             podman or docker (default: podman, else docker)
 #   VDECK_STATIC_SOURCES  a directory that already holds the tarballs, to
 #                         build without downloading them
@@ -48,6 +49,11 @@ if [[ -z "${DAGDA_DIR:-}" ]]; then
   DAGDA_DIR="$root/.deps/dagda"
 fi
 export DAGDA_DIR
+if [[ -z "${OFFICE_FORMATS_DIR:-}" ]]; then
+  "$root/scripts/office-formats.sh"
+  OFFICE_FORMATS_DIR="$root/.deps/office-formats"
+fi
+export OFFICE_FORMATS_DIR
 odin=${ODIN:-odin}
 engine=${CONTAINER:-}
 if [[ -z "$engine" ]]; then
@@ -141,6 +147,7 @@ mv "$work/vdeck-static" "$root/build/vdeck-static"
   echo "visideck $(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo unknown)"
   echo "odin $("$odin" version | sed 's/^.* version //')"
   echo "dagda $(git -C "$DAGDA_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "office-formats $(git -C "$OFFICE_FORMATS_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
   echo "image $ALPINE_IMAGE"
   echo "SDL3 $SDL_VERSION $SDL_SHA256"
   echo "freetype $FREETYPE_VERSION $FREETYPE_SHA256"

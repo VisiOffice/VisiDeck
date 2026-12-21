@@ -1,8 +1,8 @@
 package export_test
 
-import "core:archive/zip"
 import "core:strings"
 import "core:testing"
+import "office:opc"
 import deck "../../deck"
 import exporter "../../export"
 
@@ -13,14 +13,12 @@ PERSON :: deck.Actor{author = 1, origin = .Human}
 
 @(private = "file")
 pptx_part :: proc(t: ^testing.T, pkg: []u8, name: string) -> string {
-	z: zip.Reader
-	if !testing.expect(t, zip.open(&z, pkg) == nil, "package opens") { return "" }
-	defer zip.close(&z)
-	entry, e := zip.find(&z, name)
-	if !testing.expectf(t, e == nil, "%s is in the package", name) { return "" }
-	data := make([dynamic]u8, context.temp_allocator)
-	if !testing.expect(t, zip.extract(&z, entry.handle, &data) == nil, "part reads") { return "" }
-	return string(data[:])
+	z, err := opc.open(pkg)
+	if !testing.expect_value(t, err, opc.Error.None) { return "" }
+	defer opc.close(&z)
+	data, e := opc.read_part_bytes(&z, strings.concatenate({"/", name}, context.temp_allocator), context.temp_allocator)
+	if !testing.expectf(t, e == .None, "%s is in the package and reads: %v", name, e) { return "" }
+	return string(data)
 }
 
 @(private = "file")

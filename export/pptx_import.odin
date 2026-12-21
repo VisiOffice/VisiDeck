@@ -1,15 +1,13 @@
 package export
 
-import "core:archive/zip"
-import "core:encoding/xml"
 import "core:fmt"
 import "core:image"
 import "core:mem"
-import path "core:path/slashpath"
 import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
 import "dagda:dagda"
+import "office:opc"
 import deck "../deck"
 
 // What one import may read. A PPTX file can come from anyone (a preview
@@ -60,15 +58,47 @@ PPTX_LIMITS :: Pptx_Limits{
 // importer read a tiny part millions of times within the byte budgets.
 PPTX_MIN_READ_COST :: 4096
 
-// An open package and what the import has read from it so far. OPC part
-// names are ZIP members. Relationships resolve within the package; the
-// importer never extracts to disk or follows external relationships.
+// An open package and what the import has read from it so far. It is
+// read only through office-formats (opc and its zip): part names are
+// checked and unique, every read is inflated under its limits, and
+// relationships resolve within the package. The importer never extracts
+// to disk or follows external relationships.
 Pptx_Package :: struct {
-	reader:  zip.Reader,
+	opc:     opc.Package,
 	limits:  Pptx_Limits,
 	xml_read, picture_read, pixels: i64,
 	// The first limit the file met.
 	limit:   Import_Limit,
+}
+
+// pptx_open_limits are the office-formats limits for an import within
+// limits. The importer's own budgets (part_bytes, xml_bytes,
+// picture_bytes) are charged before each read, so the archive's are set
+// just above them and only stop what those miss: [Content_Types].xml and
+// _rels/.rels, which the package reads as it opens.
+pptx_open_limits :: proc(limits: Pptx_Limits) -> opc.Limits {
+	l := opc.DEFAULT_LIMITS
+	l.max_parts = max(limits.entries, 1)
+	l.zip.max_entries = max(limits.entries, 0)
+	l.zip.max_entry_bytes = u64(max(limits.part_bytes, i64(deck.MAX_PICTURE_BYTES), 0))
+	l.zip.max_total_bytes = u64(max(limits.xml_bytes, 0)) + u64(max(limits.picture_bytes, 0)) + u64(l.zip.max_entry_bytes)
+	l.xml = pptx_xml_limits(limits)
+	return l
+}
+
+// pptx_xml_limits are the parser's limits for one part: its defaults
+// (depth 128, attributes of 64 KiB, text of 16 MiB), with no more nodes
+// than the part may have tags.
+pptx_xml_limits :: proc(limits: Pptx_Limits) -> opc.Xml_Limits {
+	l := opc.DEFAULT_XML_LIMITS
+	l.max_nodes = max(limits.part_elements, 1)
+	return l
+}
+
+// part_path is the OPC part name of a ZIP member name.
+@(private = "file")
+part_path :: proc(name: string) -> string {
+	return strings.concatenate({"/", name}, context.temp_allocator)
 }
 
 @(private = "file")
@@ -84,26 +114,44 @@ pptx_met :: proc(pkg: ^Pptx_Package, limit: Import_Limit) {
 	if pkg.limit == .None { pkg.limit = limit }
 }
 
-pptx_xml :: proc(pkg: ^Pptx_Package, name: string) -> ^xml.Document {
-	entry, e := zip.find(&pkg.reader, name)
-	if e != nil || entry.size < 0 { return nil }
-	if entry.size > pkg.limits.part_bytes { pptx_met(pkg, .Part_Size); return nil }
-	if !pptx_charge(&pkg.xml_read, entry.size, pkg.limits.xml_bytes) { pptx_met(pkg, .Bytes); return nil }
-	data: [dynamic]u8
+// pptx_xml_limit is the limit a parse error met, or .None for a part that
+// is malformed rather than too large.
+pptx_xml_limit :: proc(err: opc.Error) -> Import_Limit {
+	#partial switch err {
+	case .Xml_Depth_Exceeded:      return .Part_Depth
+	case .Xml_Nodes_Exceeded:      return .Part_Elements
+	case .Xml_Attributes_Exceeded: return .Part_Attributes
+	case .Xml_Text_Too_Large:      return .Part_Text
+	case .Max_Expanded_Bytes:      return .Bytes
+	}
+	return .None
+}
+
+pptx_xml :: proc(pkg: ^Pptx_Package, name: string) -> ^Xml_Doc {
+	if name == "" { return nil }
+	part := part_path(name)
+	size, found := opc.part_size(&pkg.opc, part)
+	if !found { return nil }
+	if size > u64(max(pkg.limits.part_bytes, 0)) { pptx_met(pkg, .Part_Size); return nil }
+	if !pptx_charge(&pkg.xml_read, i64(size), pkg.limits.xml_bytes) { pptx_met(pkg, .Bytes); return nil }
+	// The reader stops at the declared size and checks the CRC, so the
+	// charge above is all this can inflate.
+	data, err := opc.read_part_bytes(&pkg.opc, part)
 	defer delete(data)
-	// The reader stops at the declared size, so the charge above is all
-	// this can inflate.
-	if zip.extract(&pkg.reader, entry.handle, &data) != nil { return nil }
+	if err != .None {
+		if limit := pptx_xml_limit(err); limit != .None { pptx_met(pkg, limit) }
+		return nil
+	}
 	// Every tag starts with '<' (in text it is escaped), so this counts
 	// the elements before they are allocated.
 	tags := 0
 	for c in data { if c == '<' { tags += 1 } }
 	if tags > pkg.limits.part_elements { pptx_met(pkg, .Part_Elements); return nil }
-	// The parser is iterative, and expands only the predefined entities
-	// and character references, never a DOCTYPE's own.
-	doc, err := xml.parse(data[:])
-	if err != .None {
-		if doc != nil { xml.destroy(doc) }
+	// The parser refuses a DOCTYPE, and with it every entity but the five
+	// predefined ones, and stops at its limits before allocating.
+	doc, perr := xml_parse_doc(data, pptx_xml_limits(pkg.limits))
+	if perr != .None {
+		if limit := pptx_xml_limit(perr); limit != .None { pptx_met(pkg, limit) }
 		return nil
 	}
 	return doc
@@ -118,11 +166,16 @@ Pptx_Picture :: enum u8 { Ok, Missing, Too_Large, Format, Over_Limit }
 // holds is not decoded again.
 pptx_picture :: proc(pkg: ^Pptx_Package, d: ^deck.Deck, name: string, data: ^[dynamic]u8) -> Pptx_Picture {
 	if name == "" { return .Missing }
-	entry, e := zip.find(&pkg.reader, name)
-	if e != nil || entry.size < 0 { return .Missing }
-	if entry.size > deck.MAX_PICTURE_BYTES { return .Too_Large }
-	if !pptx_charge(&pkg.picture_read, entry.size, pkg.limits.picture_bytes) { return .Over_Limit }
-	if zip.extract(&pkg.reader, entry.handle, data) != nil { return .Missing }
+	part := part_path(name)
+	size, found := opc.part_size(&pkg.opc, part)
+	if !found { return .Missing }
+	if size > u64(deck.MAX_PICTURE_BYTES) { return .Too_Large }
+	if !pptx_charge(&pkg.picture_read, i64(size), pkg.limits.picture_bytes) { return .Over_Limit }
+	bytes, err := opc.read_part_bytes(&pkg.opc, part)
+	defer delete(bytes)
+	if err != .None { return err == .Max_Expanded_Bytes ? .Over_Limit : .Missing }
+	clear(data)
+	append(data, ..bytes)
 	if !deck.picture_format_ok(data[:]) { return .Format }
 	if deck.picture_by_hash(d, deck.picture_hash(data[:])) != nil { return .Ok }
 	if w, h, known := picture_header_size(data[:]); known {
@@ -193,55 +246,35 @@ picture_decodes :: proc(bytes: []u8) -> bool {
 	return ok
 }
 
-xml_name :: proc(tag: string) -> string {
-	_, sep, local := strings.partition(tag, ":")
-	return sep == "" ? tag : local
+part_relations :: proc(pkg: ^Pptx_Package, part: string) -> ^Xml_Doc {
+	name, err := opc.rels_path_for(part_path(part), context.temp_allocator)
+	if err != .None { return nil }
+	return pptx_xml(pkg, name[1:])
 }
 
-xml_child :: proc(d: ^xml.Document, parent: xml.Element_ID, name: string) -> (xml.Element_ID, bool) {
-	for value in d.elements[parent].value {
-		if i, ok := value.(xml.Element_ID); ok && xml_name(d.elements[i].ident) == name { return i, true }
-	}
-	return 0, false
-}
-
-xml_attr :: proc(d: ^xml.Document, id: xml.Element_ID, key: string) -> string {
-	val, _ := xml.find_attribute_val_by_key(d, id, key)
-	return val
-}
-
-part_relations :: proc(pkg: ^Pptx_Package, part: string) -> ^xml.Document {
-	name := fmt.aprintf("%s/_rels/%s.rels", path.dir(part, context.temp_allocator), path.base(part), allocator = context.temp_allocator)
-	return pptx_xml(pkg, name)
-}
-
-// related_part is the part a relationship of kind names, by id or else
-// the first. Only part names inside the package are returned: a target
-// with a scheme ("http:", "file:") or a backslash, or one that climbs
-// above the package root, is someone else's and is not followed.
-related_part :: proc(rels: ^xml.Document, part, id, kind: string) -> string {
+// related_part is the ZIP member name of the part a relationship of kind
+// names, by id or else the first. Only part names inside the package are
+// returned: opc.resolve_target refuses a target with a scheme ("http:",
+// "file:"), a backslash, a query or fragment, or one that climbs above the
+// package root, and an external relationship is never followed.
+related_part :: proc(rels: ^Xml_Doc, part, id, kind: string) -> string {
 	if rels == nil { return "" }
-	for el, i in rels.elements {
-		if xml_name(el.ident) != "Relationship" { continue }
-		idx := xml.Element_ID(i)
+	for el, i in rels.nodes {
+		if xml_node_tag(el) != "Relationship" { continue }
+		idx := Xml_Id(i)
 		if (id != "" && xml_attr(rels, idx, "Id") != id) || !strings.has_suffix(xml_attr(rels, idx, "Type"), kind) || xml_attr(rels, idx, "TargetMode") == "External" { continue }
 		target := xml_attr(rels, idx, "Target")
-		if target == "" || strings.contains_any(target, ":\\") { continue }
-		name: string
-		if strings.has_prefix(target, "/") {
-			name = path.clean(target[1:], context.temp_allocator)
-		} else {
-			name = path.join({path.dir(part, context.temp_allocator), target}, context.temp_allocator)
-		}
-		if name == ".." || strings.has_prefix(name, "../") || strings.has_prefix(name, "/") { continue }
-		return name
+		if target == "" { continue }
+		name, err := opc.resolve_target(part_path(part), target, context.temp_allocator)
+		if err != .None || len(name) < 2 { continue }
+		return name[1:]
 	}
 	return ""
 }
 
 // frame_note is the note for a graphic frame the deck cannot hold, by
 // what its graphicData carries.
-frame_note :: proc(doc: ^xml.Document, frame: xml.Element_ID) -> Import_Note_Kind {
+frame_note :: proc(doc: ^Xml_Doc, frame: Xml_Id) -> Import_Note_Kind {
 	graphic, has_graphic := xml_child(doc, frame, "graphic")
 	if !has_graphic { return .Graphic_Frame }
 	data, has_data := xml_child(doc, graphic, "graphicData")
@@ -259,13 +292,13 @@ frame_note :: proc(doc: ^xml.Document, frame: xml.Element_ID) -> Import_Note_Kin
 
 // pic_is_media reports whether a p:pic is a video or sound, which shows
 // only its poster picture.
-pic_is_media :: proc(doc: ^xml.Document, pic: xml.Element_ID) -> bool {
+pic_is_media :: proc(doc: ^Xml_Doc, pic: Xml_Id) -> bool {
 	nv, has_nv := xml_child(doc, pic, "nvPicPr"); if !has_nv { return false }
 	pr, has_pr := xml_child(doc, nv, "nvPr"); if !has_pr { return false }
-	for v in doc.elements[pr].value {
-		child, ok := v.(xml.Element_ID)
+	for v := doc.nodes[pr].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		child, ok := xml_element(doc, v)
 		if !ok { continue }
-		switch xml_name(doc.elements[child].ident) {
+		switch xml_tag(doc, child) {
 		case "videoFile", "audioFile", "quickTimeFile", "audioCd", "wavAudioFile": return true
 		case "extLst":
 			// p14:media, for media embedded in the package.
@@ -275,7 +308,7 @@ pic_is_media :: proc(doc: ^xml.Document, pic: xml.Element_ID) -> bool {
 	return false
 }
 
-pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character, fonts:^deck.Font_Table) -> (style:deck.Character,ok:bool) {
+pptx_style :: proc(d: ^Xml_Doc, props: Xml_Id, base: deck.Character, fonts:^deck.Font_Table) -> (style:deck.Character,ok:bool) {
 	style=base
 	bits := base.bits
 	for name, i in ([3]string{"b", "i", "u"}) {
@@ -319,7 +352,7 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 
 // Shape text is centred unless a paragraph says otherwise, so for a shape
 // every paragraph that is not centred records its alignment.
-import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table, shape := false) -> bool {
+import_text_body :: proc(d: ^Xml_Doc, body: Xml_Id, f: ^deck.Field, alloc: mem.Allocator, fonts:^deck.Font_Table, shape := false) -> bool {
 	// A paragraph's alignment, and for a numbered item its numbering, as
 	// one paragraph style.
 	record :: proc(f: ^deck.Field, paragraph: int, alignment: dagda.Label_H_Align, shape: bool, numbering := deck.Bullet_Kind.Inherit) -> bool {
@@ -343,9 +376,9 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 		}
 	}
 	paragraph := 0
-	for value in d.elements[body].value {
-		p, ok := value.(xml.Element_ID)
-		if !ok || xml_name(d.elements[p].ident) != "p" { continue }
+	for value := d.nodes[body].first_child; value >= 0; value = d.nodes[value].next_sibling {
+		p, ok := xml_element(d, value)
+		if !ok || xml_tag(d, p) != "p" { continue }
 		if paragraph > 0 { strings.write_byte(&text, '\n') }
 		alignment := dagda.Label_H_Align.Left
 		default_style: deck.Character
@@ -369,10 +402,10 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			}
 			if pr, found := xml_child(d, prop, "defRPr"); found { valid:bool; default_style,valid = pptx_style(d, pr, {},fonts); if !valid { return false } }
 		}
-		for child in d.elements[p].value {
-			run, is_el := child.(xml.Element_ID)
+		for child := d.nodes[p].first_child; child >= 0; child = d.nodes[child].next_sibling {
+			run, is_el := xml_element(d, child)
 			if !is_el { continue }
-			kind := xml_name(d.elements[run].ident)
+			kind := xml_tag(d, run)
 			if kind == "br" {
 				strings.write_byte(&text, '\n')
 				paragraph += 1
@@ -388,8 +421,8 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			t, found := xml_child(d, run, "t")
 			if !found { continue }
 			at := strings.builder_len(text)
-			for val in d.elements[t].value {
-				if chars, is_text := val.(string); is_text { strings.write_string(&text, chars) }
+			for val := d.nodes[t].first_child; val >= 0; val = d.nodes[val].next_sibling {
+				if chars, is_text := xml_text_node(d, val); is_text { strings.write_string(&text, chars) }
 			}
 			if !deck.add_character(&f.format, at, strings.builder_len(text), bits) { return false }
 		}
@@ -452,7 +485,7 @@ renumber_imported :: proc(text: ^strings.Builder, f: ^deck.Field, alloc: mem.All
 
 // pptx_anchor reads where a text body places its text. Top is a text
 // box's and a placeholder's default, so it stays inherited.
-pptx_anchor :: proc(doc: ^xml.Document, tx: xml.Element_ID) -> deck.Text_V_Align {
+pptx_anchor :: proc(doc: ^Xml_Doc, tx: Xml_Id) -> deck.Text_V_Align {
 	pr, has := xml_child(doc, tx, "bodyPr")
 	if !has { return .Inherit }
 	switch xml_attr(doc, pr, "anchor") {
@@ -464,7 +497,7 @@ pptx_anchor :: proc(doc: ^xml.Document, tx: xml.Element_ID) -> deck.Text_V_Align
 
 // Resolve a shape's transform through xf, the transform of the groups
 // holding it (identity on the slide itself). Its rectangle is in EMU.
-import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY, d: ^deck.Deck = nil) -> (r: deck.Box_Rect, ok: bool) {
+import_rect :: proc(doc: ^Xml_Doc, id: Xml_Id, xf := XFORM_IDENTITY, d: ^deck.Deck = nil) -> (r: deck.Box_Rect, ok: bool) {
 	pr := xml_child(doc, id,"spPr") or_return
 	x := xml_child(doc, pr,"xfrm") or_return
 	off := xml_child(doc, x,"off") or_return
@@ -481,7 +514,7 @@ import_rect :: proc(doc: ^xml.Document, id: xml.Element_ID, xf := XFORM_IDENTITY
 	return r, deck.valid_rect_for_deck(d, r)
 }
 
-shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
+shape_paint :: proc(doc:^Xml_Doc,parent:Xml_Id) -> dagda.Color {
 	fill,ok:=xml_child(doc,parent,"solidFill")
 	if !ok { return {} }
 	rgb,found:=xml_child(doc,fill,"srgbClr")
@@ -498,7 +531,7 @@ shape_paint :: proc(doc:^xml.Document,parent:xml.Element_ID) -> dagda.Color {
 
 // Text inside a rectangle or ellipse: its words, formatting, default size,
 // anchor and insets. It owns the returned text and formatting.
-import_shape_text :: proc(doc: ^xml.Document, tx: xml.Element_ID, d: ^deck.Deck) -> (text: deck.Shape_Text, ok: bool) {
+import_shape_text :: proc(doc: ^Xml_Doc, tx: Xml_Id, d: ^deck.Deck) -> (text: deck.Shape_Text, ok: bool) {
 	field: deck.Field
 	if !import_text_body(doc, tx, &field, context.allocator, &d.fonts, shape = true) {
 		delete(field.text)
@@ -537,10 +570,10 @@ import_shape_text :: proc(doc: ^xml.Document, tx: xml.Element_ID, d: ^deck.Deck)
 // non-visual properties (nvSpPr, nvPicPr, nvCxnSpPr or nvGrpSpPr). A name
 // PowerPoint or VisiDeck makes up, such as "Rectangle 3", "TextBox 4" or
 // "Title 1", is not kept, so the object shows VisiDeck's default name.
-cnvpr_meta :: proc(doc: ^xml.Document, object: xml.Element_ID) -> (name: deck.Name_Text, hidden: bool) {
-	for v in doc.elements[object].value {
-		nv, ok := v.(xml.Element_ID)
-		if !ok || !strings.has_prefix(xml_name(doc.elements[nv].ident), "nv") { continue }
+cnvpr_meta :: proc(doc: ^Xml_Doc, object: Xml_Id) -> (name: deck.Name_Text, hidden: bool) {
+	for v := doc.nodes[object].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		nv, ok := xml_element(doc, v)
+		if !ok || !strings.has_prefix(xml_tag(doc, nv), "nv") { continue }
 		c_nv, found := xml_child(doc, nv, "cNvPr")
 		if !found { continue }
 		flag := xml_attr(doc, c_nv, "hidden")
@@ -580,7 +613,7 @@ generated_object_name :: proc(name: string) -> bool {
 
 // apply_cnvpr gives an imported slide object the name and hidden flag read
 // from its element. hide_too hides it as well, for a member of a hidden group.
-apply_cnvpr :: proc(doc: ^xml.Document, element: xml.Element_ID, s: ^deck.Slide, object: dagda.Object_Id, hide_too := false) {
+apply_cnvpr :: proc(doc: ^Xml_Doc, element: Xml_Id, s: ^deck.Slide, object: dagda.Object_Id, hide_too := false) {
 	name, hidden := cnvpr_meta(doc, element)
 	stored, flag := deck.object_meta(s, object)
 	if stored == nil { return }
@@ -592,7 +625,7 @@ apply_cnvpr :: proc(doc: ^xml.Document, element: xml.Element_ID, s: ^deck.Slide,
 // imported from a group shape (#85): those not yet in a group join it, and
 // groups made from the group shapes inside it become its children. Outside
 // undo, for importers. 0 when there is nothing to group.
-add_import_group :: proc(d: ^deck.Deck, s: ^deck.Slide, doc: ^xml.Document, element: xml.Element_ID, objects: []dagda.Object_Id) -> dagda.Object_Id {
+add_import_group :: proc(d: ^deck.Deck, s: ^deck.Slide, doc: ^Xml_Doc, element: Xml_Id, objects: []dagda.Object_Id) -> dagda.Object_Id {
 	if len(objects) == 0 || len(s.groups) >= deck.MAX_SLIDE_GROUPS || !deck.reserve_shape_ids(d, 1) { return 0 }
 	s.groups.allocator, s.group_links.allocator = d.allocator, d.allocator
 	if reserve(&s.groups, len(s.groups) + 1) != nil || reserve(&s.group_links, len(s.group_links) + len(objects)) != nil { return 0 }
@@ -615,7 +648,7 @@ add_import_group :: proc(d: ^deck.Deck, s: ^deck.Slide, doc: ^xml.Document, elem
 }
 
 // An object whose locks forbid moving or resizing it is imported locked.
-pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) -> bool {
+pptx_locked :: proc(doc: ^Xml_Doc, nonvisual: Xml_Id, tag: string) -> bool {
 	locks, found := xml_child(doc, nonvisual, tag)
 	if !found { return false }
 	for attr in ([2]string{"noMove", "noResize"}) {
@@ -625,7 +658,7 @@ pptx_locked :: proc(doc: ^xml.Document, nonvisual: xml.Element_ID, tag: string) 
 	return false
 }
 
-import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil,xf:=XFORM_IDENTITY) -> bool {
+import_graphic :: proc(doc:^Xml_Doc,id:Xml_Id,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil,xf:=XFORM_IDENTITY) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
 	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
@@ -695,26 +728,26 @@ import_graphic :: proc(doc:^xml.Document,id:xml.Element_ID,r:deck.Box_Rect,d:^de
 	return e==.None
 }
 
-import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
+import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
 	rels := part_relations(pkg, part)
-	defer if rels != nil { xml.destroy(rels) }
+	defer if rels != nil { xml_free(rels) }
 	has_placeholder := false
 	title_locked, body_locked := false, false
 	seen_title, seen_body := false, false
 	// The tree's objects in back-to-front order, group shapes' members
 	// included (#85), each with the transform of the groups holding it.
-	Tree_Item :: struct {id: xml.Element_ID, group: int, xf: Xform}
-	Tree_Group :: struct {id: xml.Element_ID, parent: int, depth: int}
+	Tree_Item :: struct {id: Xml_Id, group: int, xf: Xform}
+	Tree_Group :: struct {id: Xml_Id, parent: int, depth: int}
 	items: [dynamic]Tree_Item
 	groups: [dynamic]Tree_Group
 	Tree_Member :: struct {object: dagda.Object_Id, group: int}
 	members: [dynamic]Tree_Member // each object read inside a group shape
 	defer { delete(items); delete(groups); delete(members) }
-	walk :: proc(pkg: ^Pptx_Package, doc: ^xml.Document, tree: xml.Element_ID, group, depth: int, xf: Xform, items: ^[dynamic]Tree_Item, groups: ^[dynamic]Tree_Group, report: ^Import_Report, place: string) -> bool {
-		for child in doc.elements[tree].value {
-			id, ok := child.(xml.Element_ID)
+	walk :: proc(pkg: ^Pptx_Package, doc: ^Xml_Doc, tree: Xml_Id, group, depth: int, xf: Xform, items: ^[dynamic]Tree_Item, groups: ^[dynamic]Tree_Group, report: ^Import_Report, place: string) -> bool {
+		for child := doc.nodes[tree].first_child; child >= 0; child = doc.nodes[child].next_sibling {
+			id, ok := xml_element(doc, child)
 			if !ok { continue }
-			if xml_name(doc.elements[id].ident) != "grpSp" {
+			if xml_tag(doc, id) != "grpSp" {
 				if _, e := append(items, Tree_Item{id, group, xf}); e != nil { return false }
 				continue
 			}
@@ -728,15 +761,15 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 		}
 		return true
 	}
-	for el, el_index in doc.elements {
-		if xml_name(el.ident) != "spTree" { continue }
-		if !walk(pkg, doc, xml.Element_ID(el_index), -1, 0, XFORM_IDENTITY, &items, &groups, report, place) { return false }
+	for el, el_index in doc.nodes {
+		if xml_node_tag(el) != "spTree" { continue }
+		if !walk(pkg, doc, Xml_Id(el_index), -1, 0, XFORM_IDENTITY, &items, &groups, report, place) { return false }
 		for item in items {
 			id := item.id
 			made: dagda.Object_Id
 			defer if made != 0 && item.group >= 0 { append(&members, Tree_Member{made, item.group}) }
 			rect, placed := import_rect(doc, id, item.xf, d)
-			kind := xml_name(doc.elements[id].ident)
+			kind := xml_tag(doc, id)
 			// This path takes text, simple shapes and pictures; the
 			// rest is noted.
 			switch kind {
@@ -879,11 +912,11 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Documen
 	}
 	return true
 }
-import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
+import_placeholders :: proc(d: ^Xml_Doc, slide: ^deck.Slide, notes: bool, alloc: mem.Allocator, fonts:^deck.Font_Table) -> bool {
 	seen_title, seen_body := false, false
-	for el, i in d.elements {
-		if xml_name(el.ident) != "sp" { continue }
-		id := xml.Element_ID(i)
+	for el, i in d.nodes {
+		if xml_node_tag(el) != "sp" { continue }
+		id := Xml_Id(i)
 		tx, found := xml_child(d, id, "txBody")
 		if !found { continue }
 		nv, ok := xml_child(d, id, "nvSpPr"); if !ok { continue }
@@ -918,7 +951,7 @@ import_placeholders :: proc(d: ^xml.Document, slide: ^deck.Slide, notes: bool, a
 // back from its own export still follows its theme. Gradients, patterns
 // and background references are left to the layout.
 @(private = "file")
-import_background :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
+import_background :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d: ^deck.Deck, s: ^deck.Slide, report: ^Import_Report, place: string) -> bool {
 	csld, has_csld := xml_child(doc, 0, "cSld"); if !has_csld { return true }
 	bg, has_bg := xml_child(doc, csld, "bg"); if !has_bg { return true }
 	pr, has_pr := xml_child(doc, bg, "bgPr"); if !has_pr { return true }
@@ -954,7 +987,7 @@ import_background :: proc(pkg: ^Pptx_Package, part: string, doc: ^xml.Document, 
 	rid := xml_attr(doc, blip, "r:embed")
 	if rid == "" { return true }
 	rels := part_relations(pkg, part)
-	defer if rels != nil { xml.destroy(rels) }
+	defer if rels != nil { xml_free(rels) }
 	data: [dynamic]u8
 	defer delete(data)
 	if got := pptx_picture(pkg, d, related_part(rels, part, rid, "/image"), &data); got != .Ok {
@@ -1002,18 +1035,25 @@ import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 	package_state := Pptx_Package{limits = limits}
 	pkg := &package_state
 	defer report.limit = pkg.limit
-	// Opening reads the whole central directory, which is linear in the
-	// file's size; the caller bounds that.
-	if zip.open(&pkg.reader, bytes) != nil { return false }
-	defer zip.close(&pkg.reader)
-	if zip.info(&pkg.reader).member_count > limits.entries { pkg.limit = .Entries; return false }
+	// Opening reads and checks the whole central directory, which is
+	// linear in the file's size; the caller bounds that.
+	opened, err := opc.open(bytes, pptx_open_limits(limits))
+	if err != .None {
+		#partial switch err {
+		case .Too_Many_Parts: pkg.limit = .Entries
+		case: pkg.limit = pptx_xml_limit(err)
+		}
+		return false
+	}
+	pkg.opc = opened
+	defer opc.close(&pkg.opc)
 	main_part :: "ppt/presentation.xml"
 	pres := pptx_xml(pkg, main_part)
 	if pres == nil { return false }
-	defer xml.destroy(pres)
+	defer xml_free(pres)
 	rels := part_relations(pkg, main_part)
 	if rels == nil { return false }
-	defer xml.destroy(rels)
+	defer xml_free(rels)
 	d: deck.Deck
 	if deck.init(&d, {"", ""}) != .None { return false }
 	defer deck.destroy(&d)
@@ -1040,12 +1080,12 @@ import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 // pptx_slide_size is the file's slide size in EMU (16:9 when it gives
 // none or one that is not a number); stretch is true when VisiDeck cannot
 // keep it and the slides are stretched to 16:9 instead.
-pptx_slide_size :: proc(pres: ^xml.Document) -> (cx, cy: i64, stretch: bool) {
+pptx_slide_size :: proc(pres: ^Xml_Doc) -> (cx, cy: i64, stretch: bool) {
 	cx, cy = i64(deck.SLIDE_WIDTH_EMU), i64(deck.SLIDE_HEIGHT_EMU)
-	for el, i in pres.elements {
-		if xml_name(el.ident) != "sldSz" { continue }
-		x, ok_x := parse_i64(xml_attr(pres, xml.Element_ID(i), "cx"))
-		y, ok_y := parse_i64(xml_attr(pres, xml.Element_ID(i), "cy"))
+	for el, i in pres.nodes {
+		if xml_node_tag(el) != "sldSz" { continue }
+		x, ok_x := parse_i64(xml_attr(pres, Xml_Id(i), "cx"))
+		y, ok_y := parse_i64(xml_attr(pres, Xml_Id(i), "cy"))
 		if !ok_x || !ok_y || x <= 0 || y <= 0 { break }
 		cx, cy = x, y
 		stretch = x > i64(max(i32)) || y > i64(max(i32)) || !deck.valid_slide_dimensions(i32(x), i32(y))
@@ -1057,12 +1097,12 @@ pptx_slide_size :: proc(pres: ^xml.Document) -> (cx, cy: i64, stretch: bool) {
 // import_pptx_plain reads the slides of a file without a template of its
 // own into d, on the deck's built-in masters and layouts.
 @(private = "file")
-import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Document, d: ^deck.Deck, report: ^Import_Report) -> bool {
+import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc, d: ^deck.Deck, report: ^Import_Report) -> bool {
 	main_part :: "ppt/presentation.xml"
 	// The master's header and footer are the deck's.
 	if master := related_part(rels, main_part, "", "/slideMaster"); master != "" {
 		if doc := pptx_xml(pkg, master); doc != nil {
-			defer xml.destroy(doc)
+			defer xml_free(doc)
 			hf: Pptx_Header_Footer
 			if read_master_header_footer(doc, &hf) {
 				if deck.apply_header_footer_to_all(d, d.order[0], pptx_header_footer_settings(&hf), {}).err != .None { return false }
@@ -1070,24 +1110,24 @@ import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Do
 		}
 	}
 	count := 0
-	for el in pres.elements {
-		if xml_name(el.ident) != "sldId" { continue }
+	for el in pres.nodes {
+		if xml_node_tag(el) != "sldId" { continue }
 		if count == deck.MAX_SLIDES {
 			import_report_add(report, .Too_Many_Slides, "")
 			continue
 		}
 		rid: string
-		for a in el.attribs { if strings.has_suffix(a.key, ":id") { rid = a.val } }
+		rid = xml_rel_id(pres, el)
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
 		place := fmt.tprintf("on slide %d", count + 1)
 		doc := pptx_xml(pkg, part)
 		if doc == nil { return false }
-		defer xml.destroy(doc)
+		defer xml_free(doc)
 		if count >= d.count { if _, e := deck.add_slide(d, "", {}); e != .None { return false } }
 		s := deck.slide_by_id(d, d.order[count])
 		// <p:sld show="0"> marks a hidden slide.
-		if len(doc.elements) > 0 && xml_name(doc.elements[0].ident) == "sld" {
+		if len(doc.nodes) > 0 && xml_tag(doc, 0) == "sld" {
 			show := xml_attr(doc, 0, "show")
 			s.hidden = show == "0" || show == "false"
 			// showMasterSp="0" is Hide Background Graphics.
@@ -1100,7 +1140,7 @@ import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Do
 		pptx_links_in_begin(link_rels, d)
 		imported := import_placeholders(doc, s, false, d.allocator,&d.fonts) && import_slide_objects(pkg, part, doc, d, s, report, place)
 		pptx_links_in_end()
-		if link_rels != nil { xml.destroy(link_rels) }
+		xml_free(link_rels)
 		if !imported { return false }
 		// A slide whose date, footer or slide number differ from the
 		// deck's has its own.
@@ -1110,11 +1150,11 @@ import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Do
 			if deck.set_slide_header_footer(d, s.id, settings, {}).err != .None { return false }
 		}
 		if sr := part_relations(pkg, part); sr != nil {
-			defer xml.destroy(sr)
+			defer xml_free(sr)
 			if np := related_part(sr, part, "", "/notesSlide"); np != "" {
 				nd := pptx_xml(pkg, np)
 				if nd == nil { return false }
-				defer xml.destroy(nd)
+				defer xml_free(nd)
 				if !import_placeholders(nd, s, true, d.allocator,&d.fonts) { return false }
 			}
 		}

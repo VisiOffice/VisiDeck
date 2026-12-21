@@ -1,6 +1,5 @@
 package export_test
 
-import "core:encoding/xml"
 import "core:strings"
 import "core:testing"
 import deck "../../deck"
@@ -71,9 +70,9 @@ test_related_part_stays_in_package :: proc(t: ^testing.T) {
 	for c in cases {
 		text := strings.concatenate({`<Relationships><Relationship Id="rId1" Type="http://x/image" Target="`, c.target, `"/></Relationships>`})
 		defer delete(text)
-		rels, err := xml.parse(text)
-		if !testing.expect_value(t, err, xml.Error.None) { continue }
-		defer xml.destroy(rels)
+		rels := exporter.xml_parse_text(text)
+		if !testing.expect(t, rels != nil, "relationships parse") { continue }
+		defer exporter.xml_free(rels)
 		testing.expectf(t, exporter.related_part(rels, "ppt/slides/slide1.xml", "rId1", "/image") == c.want, "%q resolves to %q", c.target, c.want)
 	}
 }

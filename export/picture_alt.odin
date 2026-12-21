@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
@@ -68,16 +67,16 @@ xml_write_attr_escaped :: proc(b: ^strings.Builder, text: string) {
 // marker from the cNvPr in its non-visual properties. A description that
 // cannot be stored is cut at MAX_ALT_TEXT_BYTES and loses its control
 // characters; carriage returns become line breaks.
-picture_alt_from_cnvpr :: proc(doc: ^xml.Document, object: xml.Element_ID, out: []u8) -> (text: string, decorative: bool) {
-	for v in doc.elements[object].value {
-		nv, ok := v.(xml.Element_ID)
-		if !ok || !strings.has_prefix(xml_name(doc.elements[nv].ident), "nv") { continue }
+picture_alt_from_cnvpr :: proc(doc: ^Xml_Doc, object: Xml_Id, out: []u8) -> (text: string, decorative: bool) {
+	for v := doc.nodes[object].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		nv, ok := xml_element(doc, v)
+		if !ok || !strings.has_prefix(xml_tag(doc, nv), "nv") { continue }
 		c_nv, found := xml_child(doc, nv, "cNvPr")
 		if !found { continue }
 		if lst, has_lst := xml_child(doc, c_nv, "extLst"); has_lst {
-			for e in doc.elements[lst].value {
-				ext, is_el := e.(xml.Element_ID)
-				if !is_el || xml_name(doc.elements[ext].ident) != "ext" { continue }
+			for e := doc.nodes[lst].first_child; e >= 0; e = doc.nodes[e].next_sibling {
+				ext, is_el := xml_element(doc, e)
+				if !is_el || xml_tag(doc, ext) != "ext" { continue }
 				if dec, has_dec := xml_child(doc, ext, "decorative"); has_dec {
 					val := xml_attr(doc, dec, "val")
 					if val == "1" || val == "true" { decorative = true }

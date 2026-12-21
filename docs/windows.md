@@ -22,7 +22,8 @@ Settings live in `%LOCALAPPDATA%\visideck`, recovery copies in
 On every pull request, push to `main`, `v*` tag and published release:
 
 1. **Build** (`package` job, Windows runner). Fetches the pinned Dagda
-   (`scripts/dagda.sh`) and its pinned Odin compiler
+   (`scripts/dagda.sh`), the pinned office-formats
+   (`scripts/office-formats.sh`) and Dagda's pinned Odin compiler
    (`.deps/dagda/scripts/setup-odin.ps1`), installs SDL3 and FreeType with
    vcpkg, and runs `scripts/native.sh windows` in Git Bash. That builds
    `build/visideck.exe` with `-subsystem:windows`, so no console window
@@ -113,6 +114,7 @@ checkout:
 
 ```sh
 bash scripts/dagda.sh
+bash scripts/office-formats.sh
 powershell -ExecutionPolicy Bypass -File .deps/dagda/scripts/setup-odin.ps1
 LIB='C:\vcpkg\installed\x64-windows\lib' MSYS_NO_PATHCONV=1 \
   ODIN="$PWD/.deps/dagda/.tools/odin-dev-2026-12/odin.exe" DAGDA_DIR=.deps/dagda \

@@ -397,7 +397,8 @@ Dagda repository; `dev-2026-12` for the revision used here).
 ./scripts/test.sh
 ```
 
-The script clones Dagda at the pinned commit into `.deps/dagda` and runs the
+The script clones Dagda and office-formats at their pinned commits into
+`.deps/dagda` and `.deps/office-formats` and runs the
 native suites in `tests/deck` and `tests/edit_bridge`. It then builds the save
 and load acceptance (`tests/codec_scenario`) and the open regression
 (`tests/open_scenario`) for `js_wasm32` and runs it under
@@ -413,11 +414,16 @@ crash or a leak. These environment variables adjust it:
 |---|---|
 | `ODIN` | Compiler to run. Defaults to `odin` on `PATH`. |
 | `DAGDA_REPO` | Where to clone Dagda from. Defaults to the public repository; a local clone works too. |
+| `OFFICE_FORMATS_REPO` | Where to clone office-formats from. Defaults to the public repository; a local clone works too. |
 | `NODE` | Node.js to run the `js_wasm32` build with. Defaults to `node` on `PATH`. Without one the build still runs and the run is reported as skipped. |
 | `PPTX_HOSTILE_ASAN` | `1` also imports the hostile `.pptx` files in a `-sanitize:address` build. It takes a few minutes. |
 | `VDECK_STATIC` | `1` also builds the static `build/vdeck-static` (needs podman or docker), compares it with `build/vdeck` and runs it in a `FROM scratch` container. Without it, a `build/vdeck-static` built from the same commit is still compared. |
 
-The Dagda commit is pinned in `scripts/dagda.sh`.
+The Dagda commit is pinned in `scripts/dagda.sh`, and the office-formats
+commit in `scripts/office-formats.sh`. office-formats
+(https://github.com/VisiOffice/office-formats, AGPL-3.0) holds the hardened
+ZIP, OPC and XML readers and the ZIP writer that every `.pptx` import and
+export goes through; its README lists the limits it enforces.
 
 ## License
 

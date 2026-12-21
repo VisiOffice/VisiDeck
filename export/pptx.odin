@@ -1,19 +1,19 @@
-// Headless, zero-dependency 16:9 PowerPoint (.pptx) exporter for VisiDeck.
+// Headless 16:9 PPTX exporter for VisiDeck.
 //
-// Writes a deterministic ECMA-376 / PresentationML OpenXML package as an
-// uncompressed (stored) ZIP archive using core:hash CRC-32 with fixed DOS
-// date/time metadata (no wall-clock timestamps), so exporting the same deck
-// twice produces byte-identical files.
+// Writes a deterministic ECMA-376 / PresentationML OpenXML package with
+// the office-formats ZIP writer: entries stored uncompressed, in the order
+// written, with fixed DOS date/time metadata (no wall-clock timestamps), so
+// exporting the same deck twice produces byte-identical files.
 package export
 
 import "core:fmt"
-import "core:hash"
 import "core:math"
 import "core:mem"
 import "core:strings"
 import aw "../atomic_write"
 import deck "../deck"
 import "dagda:dagda"
+import ozip "office:zip"
 
 // Standard 16:9 widescreen slide dimensions in EMU (1 pt = 12700 EMU):
 // 960 x 540 pt = 13.3333" x 7.5" = 12192000 x 6858000 EMU.
@@ -54,133 +54,60 @@ pptx_slide_placement :: proc(d: ^deck.Deck, slide_id: deck.Slide_Id) -> PPTX_Sli
 
 // --- Stored (uncompressed) deterministic ZIP writer ---
 
-@(private)
-ZIP_DOS_TIME :: u16(0x0000) // 00:00:00
-@(private)
-ZIP_DOS_DATE :: u16(0x0021) // 1980-01-01 (constant, valid DOS date, no timestamps)
-
-@(private)
-Zip_Entry :: struct {
-	name:         string,
-	crc:          u32,
-	size:         u32,
-	local_offset: u32,
-}
-
+// Zip_Writer collects a package's parts for ozip.write. Text parts are
+// copied, as the exporter reuses its builders; picture bytes are borrowed
+// and must outlive zip_finish.
 @(private)
 Zip_Writer :: struct {
 	allocator: mem.Allocator,
-	buf:       [dynamic]u8,
-	entries:   [dynamic]Zip_Entry,
+	entries:   [dynamic]ozip.Write_Entry,
+	owned:     [dynamic][]u8,
+	failed:    bool,
 }
 
 @(private)
 zip_init :: proc(z: ^Zip_Writer, allocator := context.allocator) {
 	z.allocator = allocator
-	z.buf = make([dynamic]u8, 0, 16384, allocator)
-	z.entries = make([dynamic]Zip_Entry, 0, 24, allocator)
+	z.entries = make([dynamic]ozip.Write_Entry, 0, 24, allocator)
+	z.owned = make([dynamic][]u8, 0, 48, allocator)
 }
 
 @(private)
 zip_destroy :: proc(z: ^Zip_Writer) {
-	for e in z.entries {
-		delete(e.name, z.allocator)
-	}
+	for b in z.owned { delete(b, z.allocator) }
+	delete(z.owned)
 	delete(z.entries)
-	delete(z.buf)
 	z^ = {}
 }
 
 @(private)
-zip_put_u16 :: proc(buf: ^[dynamic]u8, v: u16) {
-	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF))
-}
-
-@(private)
-zip_put_u32 :: proc(buf: ^[dynamic]u8, v: u32) {
-	append(buf, u8(v & 0xFF), u8((v >> 8) & 0xFF), u8((v >> 16) & 0xFF), u8((v >> 24) & 0xFF))
+zip_keep :: proc(z: ^Zip_Writer, data: []u8) -> []u8 {
+	copied, err := make([]u8, len(data), z.allocator)
+	if err != nil { z.failed = true; return nil }
+	copy(copied, data)
+	if _, e := append(&z.owned, copied); e != nil { delete(copied, z.allocator); z.failed = true; return nil }
+	return copied
 }
 
 @(private)
 zip_add_stored :: proc(z: ^Zip_Writer, name: string, data: []u8) {
-	local_offset := u32(len(z.buf))
-	crc := hash.crc32(data)
-	size := u32(len(data))
-	name_len := u16(len(name))
-
-	// Local file header (30 bytes + name + data).
-	zip_put_u32(&z.buf, 0x04034b50)
-	zip_put_u16(&z.buf, 20)           // version needed: 2.0
-	zip_put_u16(&z.buf, 0)            // flags
-	zip_put_u16(&z.buf, 0)            // method: 0 (store)
-	zip_put_u16(&z.buf, ZIP_DOS_TIME) // mod time
-	zip_put_u16(&z.buf, ZIP_DOS_DATE) // mod date
-	zip_put_u32(&z.buf, crc)
-	zip_put_u32(&z.buf, size)         // compressed size
-	zip_put_u32(&z.buf, size)         // uncompressed size
-	zip_put_u16(&z.buf, name_len)
-	zip_put_u16(&z.buf, 0)            // extra length
-	append(&z.buf, ..transmute([]u8)name)
-	append(&z.buf, ..data)
-
-	append(&z.entries, Zip_Entry{
-		name         = strings.clone(name, z.allocator),
-		crc          = crc,
-		size         = size,
-		local_offset = local_offset,
-	})
+	stored_name := string(zip_keep(z, transmute([]u8)name))
+	if _, e := append(&z.entries, ozip.Write_Entry{name = stored_name, data = data, method = .Store}); e != nil { z.failed = true }
 }
 
 @(private)
 zip_add_string :: proc(z: ^Zip_Writer, name: string, text: string) {
-	zip_add_stored(z, name, transmute([]u8)text)
+	zip_add_stored(z, name, zip_keep(z, transmute([]u8)text))
 }
 
+// zip_finish writes the archive, or returns false when a part could not
+// be kept or the writer refused a name.
 @(private)
-zip_finish :: proc(z: ^Zip_Writer) -> []u8 {
-	cd_offset := u32(len(z.buf))
-	for e in z.entries {
-		// Central directory file header (46 bytes + name).
-		zip_put_u32(&z.buf, 0x02014b50)
-		zip_put_u16(&z.buf, 20)           // version made by: 2.0
-		zip_put_u16(&z.buf, 20)           // version needed: 2.0
-		zip_put_u16(&z.buf, 0)            // flags
-		zip_put_u16(&z.buf, 0)            // method: 0 (store)
-		zip_put_u16(&z.buf, ZIP_DOS_TIME) // mod time
-		zip_put_u16(&z.buf, ZIP_DOS_DATE) // mod date
-		zip_put_u32(&z.buf, e.crc)
-		zip_put_u32(&z.buf, e.size)
-		zip_put_u32(&z.buf, e.size)
-		zip_put_u16(&z.buf, u16(len(e.name)))
-		zip_put_u16(&z.buf, 0)            // extra length
-		zip_put_u16(&z.buf, 0)            // comment length
-		zip_put_u16(&z.buf, 0)            // disk number start
-		zip_put_u16(&z.buf, 0)            // internal attrs
-		zip_put_u32(&z.buf, 0)            // external attrs
-		zip_put_u32(&z.buf, e.local_offset)
-		append(&z.buf, ..transmute([]u8)e.name)
-	}
-	cd_size := u32(len(z.buf)) - cd_offset
-	entry_count := u16(len(z.entries))
-
-	// End of central directory record (22 bytes).
-	zip_put_u32(&z.buf, 0x06054b50)
-	zip_put_u16(&z.buf, 0)           // this disk
-	zip_put_u16(&z.buf, 0)           // disk with central directory
-	zip_put_u16(&z.buf, entry_count) // entries on this disk
-	zip_put_u16(&z.buf, entry_count) // total entries
-	zip_put_u32(&z.buf, cd_size)
-	zip_put_u32(&z.buf, cd_offset)
-	zip_put_u16(&z.buf, 0)           // comment length
-
-	for e in z.entries {
-		delete(e.name, z.allocator)
-	}
-	delete(z.entries)
-	z.entries = nil
-	out := z.buf[:]
-	z.buf = nil
-	return out
+zip_finish :: proc(z: ^Zip_Writer) -> ([]u8, bool) {
+	if z.failed { return nil, false }
+	out, err := ozip.write(z.entries[:], {order = .Preserve}, z.allocator)
+	if err != .None { return nil, false }
+	return out, true
 }
 
 // --- XML helpers ---
@@ -1254,7 +1181,9 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today :
 		zip_add_string(&z, notes_rels_path, strings.to_string(xml))
 	}
 
-	return zip_finish(&z), .None
+	out, written := zip_finish(&z)
+	if !written { return nil, .Write_Failed }
+	return out, .None
 }
 
 // export_pptx_file writes the exported PowerPoint (.pptx) atomically using the

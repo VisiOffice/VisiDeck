@@ -271,8 +271,11 @@ def build() -> dict[str, bytes]:
     f["deep-groups-shallow"] = zip_bytes(with_slide1(midnight(), slide(title("Groups") + nested(grp_open, "</p:grpSp>", 40, rect(3)))))
     alt = '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Fallback>'
     f["deep-alternate-content"] = zip_bytes(with_slide1(midnight(), slide(title("Alt") + nested(alt, "</mc:Fallback></mc:AlternateContent>", 100_000, rect(3)))))
+    f["deep-alternate-content-40"] = zip_bytes(with_slide1(midnight(), slide(title("Alt") + nested(alt, "</mc:Fallback></mc:AlternateContent>", 40, rect(3)))))
     name = "N" * (12 * MB)
     f["huge-attribute"] = zip_bytes(with_slide1(midnight(), slide(title("Attr") + rect(3).replace('name="R3"', f'name="{name}"'))))
+    many_attrs = " ".join(f'x{i}="1"' for i in range(200))
+    f["many-attributes"] = zip_bytes(with_slide1(midnight(), slide(title("Attrs") + rect(3).replace('name="R3"', f'name="R3" {many_attrs}'))))
     f["huge-text"] = zip_bytes(plain({"slide1.xml": slide(title("T" * (12 * MB)))}))
     f["huge-text-template"] = zip_bytes(with_slide1(midnight(), slide(title("T" * (12 * MB)))))
     runs = "".join("<a:r><a:rPr b=\"1\"/><a:t>x</a:t></a:r>" if i % 2 else "<a:r><a:t>y</a:t></a:r>" for i in range(60_000))
@@ -461,11 +464,18 @@ EXPECT = {
     "bomb-many-tags": "limit=Part_Elements",
     "bomb-giant-pictures": "ok",
     "bomb-many-large-pictures": "notes=Picture_Budget",
-    "deep-xml-plain": "ok", "deep-xml-template": "ok",
-    "deep-groups": "notes=Group_Depth",
+    "duplicate-entries": "fail",
+    # The XML parser (office-formats) refuses parts nested more than 128
+    # deep, attributes over 64 KiB or more than 128 on an element, and any
+    # DOCTYPE, so a file with one is refused whole.
+    "deep-xml-plain": "limit=Part_Depth", "deep-xml-template": "limit=Part_Depth",
+    "deep-groups": "limit=Part_Depth",
     "deep-groups-shallow": "ok",
-    "deep-alternate-content": "notes=Group_Depth",
-    "billion-laughs": "ok", "external-entity": "ok",
+    "deep-alternate-content": "limit=Part_Depth",
+    "deep-alternate-content-40": "notes=Group_Depth",
+    "huge-attribute": "limit=Part_Text",
+    "many-attributes": "limit=Part_Attributes",
+    "billion-laughs": "fail", "external-entity": "fail",
     "rel-escapes-package": "ok", "rel-file-url": "ok", "rel-http-url": "ok", "rel-external-mode": "ok",
     "slide-id-100000-times": "notes=Too_Many_Slides",
     "many-shapes-template": "notes=Too_Many_Objects",
