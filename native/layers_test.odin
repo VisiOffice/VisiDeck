@@ -1114,11 +1114,11 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 	// 1. Body focused: exact 14-item menu including Bullets/Increase/Decrease Indent, submenus, and shortcuts.
 	// Unfocused visible text fields also already have their text menu bound (for v0.14 right-click focus).
 	unfocused_hl, has_uhl := find_context_menu(w, hl)
-	testing.expect(t, has_uhl && len(unfocused_hl.items) == 11 && unfocused_hl.items[0].info.role == "text.cut")
+	testing.expect(t, has_uhl && len(unfocused_hl.items) == 14 && unfocused_hl.items[0].info.role == "text.cut")
 	unfocused_body, has_ub := find_context_menu(w, body_id)
-	testing.expect(t, has_ub && len(unfocused_body.items) == 14 && unfocused_body.items[0].info.role == "text.cut")
+	testing.expect(t, has_ub && len(unfocused_body.items) == 17 && unfocused_body.items[0].info.role == "text.cut")
 	unfocused_box, has_ubx := find_context_menu(w, box_id)
-	testing.expect(t, has_ubx && len(unfocused_box.items) == 11 && unfocused_box.items[0].info.role == "text.cut")
+	testing.expect(t, has_ubx && len(unfocused_box.items) == 14 && unfocused_box.items[0].info.role == "text.cut")
 
 	testing.expect(t, window_commit(w, body_id, "Alpha"))
 	w.format.selection = {active = true, id = body_id, anchor = 0, caret = 5}
@@ -1131,12 +1131,14 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 		"text.bold", "text.italic", "text.underline",
 		"text.bullets", "text.increase_indent", "text.decrease_indent",
 		"text.font_menu", "text.size_menu", "text.color_menu",
+		"text.link", "text.open_link", "text.remove_link",
 	}
 	want_body_labels := [?]string{
 		"Cut", "Copy", "Paste", "Paste as Plain Text", "Select All",
 		"Bold", "Italic", "Underline",
 		"Bullets", "Increase Indent", "Decrease Indent",
 		"Font", "Size", "Text Color",
+		"Link…", "Open Link", "Remove Link",
 	}
 	testing.expect_value(t, len(bm.items), len(want_body_roles))
 	for role, i in want_body_roles {
@@ -1225,6 +1227,7 @@ test_text_context_menu_items_field_kinds_submenus_shortcuts_and_ids :: proc(t: ^
 		"text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
 		"text.bold", "text.italic", "text.underline",
 		"text.font_menu", "text.size_menu", "text.color_menu",
+		"text.link", "text.open_link", "text.remove_link",
 	}
 	testing.expect_value(t, len(tm.items), len(want_plain_field_roles))
 	for role, i in want_plain_field_roles {

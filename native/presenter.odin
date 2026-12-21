@@ -100,6 +100,7 @@ Audience_Window_State :: struct {
 	position_buf:     [32]u8,
 	bullets:          Bullet_Layout,
 	picture_views:    Picture_Views,
+	links:            Present_Links,
 	actions:          [SHOW_ACTION_COUNT]dagda.Named_Action,
 	elements:         [SHOW_SLIDE_ELEMENTS + PRESENT_ELEMENT_COUNT]dagda.Canvas_Element,
 	graphics:         [SHOW_SLIDE_GRAPHICS]sdlhost.Graphic,
@@ -117,6 +118,7 @@ Audience_Window_State :: struct {
 
 Presenter_Window_State :: struct {
 	window:            ^Window,
+	links:             Present_Links, // the audience view's links (#24)
 	rebuild_handle:    sdlhost.Rebuild_Handle,
 	tick_timer:        sdlhost.Timer_Id,
 	viewport:          dagda.Size,
@@ -294,7 +296,7 @@ audience_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &st in a.styled { st = {} }
 	for &fm in a.families { fm = {} }
 	shape_paths_reset(&a.paths)
-	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts, &a.paths)
+	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts, &a.paths, &a.links)
 }
 
 // show_audience_canvas draws the audience view into a show window's own
@@ -315,8 +317,10 @@ show_audience_canvas :: proc(
 	show_controls: bool,
 	footer_texts: ^Footer_Texts,
 	paths: ^Shape_Paths = nil,
+	links: ^Present_Links = nil,
 ) -> dagda.Canvas {
 	target := Present_Slide_Target{
+		links           = links,
 		footer_texts    = footer_texts,
 		paths           = paths,
 		sheet_id        = w.present.sheet_id,
@@ -378,6 +382,7 @@ audience_window_action :: proc(ud: rawptr, id: dagda.Object_Id, action: dagda.Ac
 		}
 		return false
 	}
+	if changed, handled := present_link_action(w, &a.links, id, origin); handled { return changed }
 	if a.fullscreen && a.controls_shown && id != w.present.control_ids[.Exit] {
 		audience_show_controls(a)
 	}
@@ -413,6 +418,7 @@ audience_window_app :: proc(a: ^Audience_Window_State) -> sdlhost.App {
 		images           = a.images[:],
 		label_styles     = a.label_styles[:],
 		styled_texts     = a.styled[:],
+		text_links       = a.links.table[:],
 		text_families    = a.families[:],
 	}
 }
@@ -1129,11 +1135,12 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	shape_paths_reset(&p.paths)
 	for &sc in p.scroll_containers { sc = {} }
 	for &an in p.a11y_nodes { an = {} }
+	present_links_reset(&p.links)
 
 	// After an audience display disconnect, the surviving window can swap
 	// between Presenter View and Audience View with P / present.swap_view.
 	if !w.present.two_window && w.present.view == .Audience {
-		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown, &p.footer_texts[0], &p.paths)
+		return show_audience_canvas(w, p.elements[:], p.graphics[:], p.images[:], p.label_styles[:], p.styled[:], p.families[:], p.span_storage[:], p.aligns[:], &p.picture_views, &p.bullets, p.position_buf[:], !p.fullscreen || p.controls_shown, &p.footer_texts[0], &p.paths, &p.links)
 	}
 
 	target := Presenter_Canvas_Target{
@@ -1179,6 +1186,7 @@ presenter_window_action :: proc(ud: rawptr, id: dagda.Object_Id, action: dagda.A
 		return false
 	}
 	if !w.present.two_window && w.present.view == .Audience {
+		if changed, handled := present_link_action(w, &p.links, id, origin); handled { return changed }
 		return show_audience_action(w, id)
 	}
 	changed, _ := presenter_control_action(w, id, w.present.presenter_ids[:], origin)
@@ -1213,6 +1221,7 @@ presenter_window_app :: proc(p: ^Presenter_Window_State) -> sdlhost.App {
 		label_styles        = p.label_styles[:],
 		button_styles       = p.button_styles[:],
 		styled_texts        = p.styled[:],
+		text_links          = p.links.table[:],
 		text_families       = p.families[:],
 		scroll_containers   = p.scroll_containers[:],
 		accessibility_nodes = p.a11y_nodes[:],

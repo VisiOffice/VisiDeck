@@ -378,7 +378,10 @@ import_text_body :: proc(d: ^xml.Document, body: xml.Element_ID, f: ^deck.Field,
 			}
 			if kind != "r" && kind != "fld" { continue }
 			bits := default_style
-			if pr, found := xml_child(d, run, "rPr"); found { valid:bool; bits,valid = pptx_style(d,pr,bits,fonts); if !valid { return false } }
+			if pr, found := xml_child(d, run, "rPr"); found {
+				valid:bool; bits,valid = pptx_style(d,pr,bits,fonts); if !valid { return false }
+				bits.link = pptx_run_link(d, pr)
+			}
 			t, found := xml_child(d, run, "t")
 			if !found { continue }
 			at := strings.builder_len(text)
@@ -1089,7 +1092,13 @@ import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^xml.Document, rels: ^xml.Do
 			s.show_master_shapes = !(master_shapes == "0" || master_shapes == "false")
 			if !import_background(pkg, part, doc, d, s, report, place) { return false }
 		}
-		if !import_placeholders(doc, s, false, d.allocator,&d.fonts) || !import_slide_objects(pkg, part, doc, d, s, report, place) { return false }
+		// The slide's own text takes its hyperlinks (pptx_links.odin).
+		link_rels := part_relations(pkg, part)
+		pptx_links_in_begin(link_rels, d)
+		imported := import_placeholders(doc, s, false, d.allocator,&d.fonts) && import_slide_objects(pkg, part, doc, d, s, report, place)
+		pptx_links_in_end()
+		if link_rels != nil { xml.destroy(link_rels) }
+		if !imported { return false }
 		// A slide whose date, footer or slide number differ from the
 		// deck's has its own.
 		hf: Pptx_Header_Footer

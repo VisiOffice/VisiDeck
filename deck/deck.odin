@@ -449,6 +449,7 @@ Deck :: struct {
 	slide_height:     i32,
 	unknown_sections: [dynamic]Unknown_Section,
 	fonts:        Font_Table,
+	links:        Link_Pool, // the URLs text links open (links.odin)
 	pictures:     [dynamic]Picture,
 	shape_cursor: u64,
 	shape_ids:    map[u64]bool, // reserved for the lifetime of this document
@@ -640,6 +641,7 @@ destroy :: proc(deck: ^Deck) {
 	}
 	delete(deck.redo)
 	free_batch_fonts(deck)
+	free_link_pool(&deck.links)
 	deck^ = {}
 }
 

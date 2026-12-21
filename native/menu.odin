@@ -65,7 +65,7 @@ Command :: enum {
 	Move_Up,
 	Move_Down,
 	Delete, Layout, Reset, Hide_Slide,
-	Rectangle, Ellipse, Line, Shapes_Menu, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment,
+	Rectangle, Ellipse, Line, Shapes_Menu, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment, Link, Remove_Link,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background, Slide_Size_Menu,
 	Bold, Italic, Underline, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
 	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
@@ -119,7 +119,7 @@ COMMAND_MENU :: [Command]Menu {
 	.Office_Light=.Design, .Office_Dark=.Design, .Slate=.Design, .Ocean=.Design, .Sand=.Design,
 	.Slide_Size_Menu=.Design, .Slide_Size_Wide=.Format, .Slide_Size_Standard=.Format, .Slide_Size_Custom=.Format,
 	.Shapes_Menu=.Insert, .Rounded_Rectangle=.Format, .Triangle=.Format, .Right_Arrow=.Format, .Left_Arrow=.Format, .Up_Arrow=.Format, .Down_Arrow=.Format, .Chevron=.Format, .Star=.Format, .Callout=.Format,
-	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert,
+	.Rectangle=.Insert, .Ellipse=.Insert, .Line=.Insert, .Picture=.Insert, .Symbol=.Insert, .Header_Footer=.Insert, .Date_Time=.Insert, .Slide_Number=.Insert, .Insert_Placeholder=.Insert, .Insert_Comment=.Insert, .Link=.Insert, .Remove_Link=.Insert,
 	.Shape_Delete = .Edit, .Duplicate_Box = .Edit, .Select = .Edit, .Find = .Edit, .Replace = .Edit, .Review_Agent_Edits = .Edit, .Text_Box = .Insert, .Forward = .Arrange, .Backward = .Arrange, .Front = .Arrange, .Back = .Arrange, .Fill_Slide = .Arrange,
 	.New            = .File,
 	.Open           = .File,
@@ -183,7 +183,7 @@ COMMAND_ROLES :: [Command]string {
 	.Office_Light="design.office_light", .Office_Dark="design.office_dark", .Slate="design.slate", .Ocean="design.ocean", .Sand="design.sand",
 	.Slide_Size_Menu=ROLE_SLIDE_SIZE_MENU, .Slide_Size_Wide="design.slide_size_16_9", .Slide_Size_Standard="design.slide_size_4_3", .Slide_Size_Custom=ROLE_SLIDE_SIZE_CUSTOM,
 	.Shapes_Menu=ROLE_SHAPES_MENU, .Rounded_Rectangle="insert.rounded_rectangle", .Triangle="insert.triangle", .Right_Arrow="insert.right_arrow", .Left_Arrow="insert.left_arrow", .Up_Arrow="insert.up_arrow", .Down_Arrow="insert.down_arrow", .Chevron="insert.chevron", .Star="insert.star", .Callout="insert.callout",
-	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT,
+	.Rectangle="insert.rectangle", .Ellipse="insert.ellipse", .Line="insert.line", .Picture="insert.picture", .Symbol=ROLE_SYMBOL_MENU, .Header_Footer=ROLE_HEADER_FOOTER_MENU, .Date_Time=ROLE_DATE_TIME_MENU, .Slide_Number=ROLE_SLIDE_NUMBER_MENU, .Insert_Placeholder=ROLE_INSERT_PLACEHOLDER, .Insert_Comment=ROLE_INSERT_COMMENT, .Link=ROLE_LINK_MENU, .Remove_Link=ROLE_REMOVE_LINK_MENU,
 	.Text_Box = "insert.text_box", .Duplicate_Box = "object.duplicate", .Select = ROLE_SELECT_MENU, .Find = ROLE_FIND_MENU, .Replace = ROLE_REPLACE_MENU, .Review_Agent_Edits = ROLE_REVIEW_AGENTS_MENU, .Front = "arrange.bring_to_front", .Back = "arrange.send_to_back",
 	.Fill_Slide="picture.fill_slide", .Shape_Delete="shape.delete", .Forward="shape.bring_forward", .Backward="shape.send_backward",
 	.New            = ROLE_NEW,
@@ -419,6 +419,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 	case .Format_Background: return &w.format_bg.command
 	case .Header_Footer, .Date_Time, .Slide_Number: return &w.hf.commands[int(command) - int(Command.Header_Footer)]
 	case .Insert_Comment: return &w.comments.commands[0]
+	case .Link, .Remove_Link: return &w.shapes.commands[command]
 	case .View_Comments: return &w.comments.commands[1]
 	case .New:
 		return &w.file.view_ids[FILE_ID_NEW]
@@ -578,6 +579,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 	case .Format_Background: return format_background_available(w) && !w.sorter.active
 	case .Header_Footer, .Date_Time, .Slide_Number: return header_footer_available(w)
 	case .Insert_Comment, .View_Comments: return comments_available(w)
+	case .Link: return link_available(w)
+	case .Remove_Link: return remove_link_available(w)
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand, .Reset, .Hide_Slide:
 		return w.file.prompt == .None && w.choosing == .None && w.selected != 0
 	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard: return slide_size_command_available(w, command)
@@ -787,6 +790,8 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Date_Time: return DATE_TIME_LABEL
 	case .Slide_Number: return SLIDE_NUMBER_LABEL
 	case .Insert_Comment: return INSERT_COMMENT_LABEL
+	case .Link: return LINK_MENU_LABEL
+	case .Remove_Link: return REMOVE_LINK_MENU_LABEL
 	case .View_Comments: return VIEW_COMMENTS_LABEL
 	case .Duplicate_Box: return "Duplicate Text Box"
 	case .Select: return "Select"
@@ -993,6 +998,10 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return header_footer_open(w, .Slide_Number)
 	case .Insert_Comment:
 		return comments_open(w, true)
+	case .Link:
+		return link_open_dialog(w)
+	case .Remove_Link:
+		return link_remove_command(w, origin)
 	case .View_Comments:
 		return comments_open(w, false)
 	case .New:

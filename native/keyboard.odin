@@ -734,6 +734,8 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Slide_Number:          return 'n'
 	case .Insert_Placeholder:    return 'a'
 	case .Insert_Comment:        return 'm'
+	case .Link:                  return 'k'
+	case .Remove_Link:           return 'v'
 	// Design
 	case .Office_Light:          return 'l'
 	case .Office_Dark:           return 'd'

@@ -276,6 +276,20 @@ not a fully tagged PDF). Agents use the bridge: pictures advertise
 `{"alt_text":…,"decorative":…}`. On the desktop a picture's element text is
 its alt text, so a driver's `inspect` shows it.
 
+Text can link to a web page or an email address (#24). A link is a
+character property, so it stays on its characters through typing, paste,
+find and replace and undo; `deck.set_link` links a range (or, at a caret,
+retargets or removes the link around it) as one undo step. It saves in a
+`TEXT_LINKS` sub-tag only when used, and a reader from before links keeps
+the text. .pptx export and import carry links as `a:hlinkClick` with
+external hyperlink relationships; the PDF underlines linked text and adds a
+link annotation for each one. Any scheme is stored, but only `http`,
+`https` and `mailto` links are ever opened or annotated: a `file:` or
+`javascript:` link from an imported file stays in the deck and does
+nothing. Agents use the bridge: text advertises `set_link`
+(`start,end,url`, an empty URL to remove), and `edit_bridge.text_links`
+reads `[{"start":…,"end":…,"url":…,"opens":…}]`.
+
 Design > Slide Size switches a deck between 16:9 and 4:3 (#23) as one undo
 step; objects, masters and guides adapt as native/README.md's "Slide size"
 describes. Agents use `set_slide_size`, offered on every slide, with `16:9`,

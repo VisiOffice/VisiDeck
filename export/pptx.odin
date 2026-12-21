@@ -594,7 +594,7 @@ write_slide_shapes :: proc(
 }
 
 @(private)
-build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, media: []PPTX_Media, slide_media: []PPTX_Slide_Media) {
+build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, media: []PPTX_Media, slide_media: []PPTX_Slide_Media, links: []string = nil) {
 	strings.builder_reset(b)
 	strings.write_string(b, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
 	strings.write_string(b, `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
@@ -603,6 +603,7 @@ build_slide_rels :: proc(b: ^strings.Builder, slide_num: int, media: []PPTX_Medi
 	for sm in slide_media {
 		fmt.sbprintf(b, `  <Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../%s"/>` + "\n", sm.rid, media[sm.media_idx].target)
 	}
+	write_hyperlink_rels(b, links)
 	strings.write_string(b, `</Relationships>` + "\n")
 }
 
@@ -914,6 +915,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 				strings.write_string(b,"</a:highlight>")
 			}
 			write_latin(b,deck.font_name(fonts,style.family))
+			write_run_link(b,style.link)
 			strings.write_string(b,"</a:rPr><a:t>")
 			xml_write_escaped(b,text[at:next])
 			strings.write_string(b,"</a:t></a:r>")
@@ -1188,6 +1190,8 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today :
 
 	slide_media := make([dynamic]PPTX_Slide_Media, 0, 8, allocator)
 	defer delete(slide_media)
+	links := make([dynamic]string, 0, 8, allocator)
+	defer delete(links)
 
 	path_buf: [64]u8
 	for slide_id, i in order[:count] {
@@ -1230,11 +1234,13 @@ export_pptx_bytes :: proc(d: ^deck.Deck, allocator := context.allocator, today :
 			}
 		}
 
+		pptx_links_out_begin(&links)
 		build_slide_xml(d, deck.palette(d.theme),&d.fonts, &xml, placement, slide, shapes, media[:], slide_media[:], today)
+		pptx_links_out_end()
 		slide_path := fmt.bprintf(path_buf[:], "ppt/slides/slide%d.xml", slide_num)
 		zip_add_string(&z, slide_path, strings.to_string(xml))
 
-		build_slide_rels(&xml, slide_num, media[:], slide_media[:])
+		build_slide_rels(&xml, slide_num, media[:], slide_media[:], links[:])
 		rels_path := fmt.bprintf(path_buf[:], "ppt/slides/_rels/slide%d.xml.rels", slide_num)
 		zip_add_string(&z, rels_path, strings.to_string(xml))
 

@@ -24,6 +24,9 @@ Character :: struct {
 	ink:          u32,
 	highlight:    u32,
 	char_spacing: i16,
+	// The URL these characters open (links.odin), "" for none. Pooled in
+	// the deck's Link_Pool; the Formatting record does not store it.
+	link:         string,
 }
 Run :: struct { start, end: int, style: Character }
 INK_PRESENT :: u32(1<<24)
@@ -299,7 +302,7 @@ updated_format :: proc(d: ^Deck, field: ^Field, op: Format_Edit) -> (Formatting,
 			case .Size: style.size = op.value.size
 			case .Ink: style.ink = op.value.ink
 			case .Highlight: style.highlight = op.value.highlight
-			case .Clear: style = {}
+			case .Clear: style = {link = style.link} // links are not formatting
 			}
 			changed = changed || before != style
 		}
@@ -366,6 +369,11 @@ splice_format :: proc(field: ^Field, next: string, hint: Maybe(Text_Splice), all
 		h.runs = nil
 	}
 	typing := normalize_character(h.style.? or_else character_at(field.format, hi > lo ? lo : max(0, lo - 1)))
+	// Typing just after a link does not extend it (links.odin); typing
+	// inside one, or over linked text, does.
+	if lo == hi && typing.link != "" && character_at(field.format, lo).link != typing.link && (lo == 0 || character_at(field.format, lo - 1).link == typing.link) {
+		typing.link = ""
+	}
 	out.runs.allocator, out.aligns.allocator, out.paragraphs.allocator = alloc, alloc, alloc
 	source_offset :: proc(at, lo, hi, inserted:int) ->int {
 		if at <= lo { return at }
@@ -413,6 +421,7 @@ field_hash :: proc(f: ^Field) -> u64 {
 			u64(r.style.highlight),
 			u64(u16(r.style.char_spacing)),
 		}) { h = (h ~ v) * 1099511628211 }
+		if r.style.link != "" { h = (h ~ text_hash(transmute([]u8)r.style.link)) * 1099511628211 }
 	}
 	for p in f.format.paragraphs {
 		for v in ([8]u64{

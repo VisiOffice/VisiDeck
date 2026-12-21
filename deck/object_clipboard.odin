@@ -238,6 +238,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 				free_text_box(copy_box, d.allocator)
 				return 0, .Invalid_Text
 			}
+			remap_format_links(d, &copy_box.field.format)
 			item.box, item.is_box = copy_box, true
 			item.hash = field_hash(&item.box.field)
 			r = &item.box.field.rect
@@ -250,6 +251,7 @@ paste_objects :: proc(d: ^Deck, slide: Slide_Id, data: []u8, actor: Actor, inser
 				free_shape(cloned_sh, d.allocator)
 				return 0, .Invalid_Text
 			}
+			if cloned_sh.has_text { remap_format_links(d, &cloned_sh.text.format) }
 			item.shape = cloned_sh
 			item.shape_position = shapes
 			shapes += 1

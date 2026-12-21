@@ -20,8 +20,9 @@ Format_View :: struct {
 	families: []sdlhost.Text_Family_Entry,
 }
 
-canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table) -> dagda.Text_Style {
+canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table, link_color := LINK_DEFAULT_COLOR) -> dagda.Text_Style {
 	s := deck.run_style(c.bits)
+	link_style(&s, c, link_color)
 	if c.family != 0 { s.font_family = content_family(deck.font_name(fonts, c.family)) }
 	if c.size != 0 { s.font_size = f32(c.size)*scale/100 }
 	if c.ink != 0 { s.color = deck.ink_color(c.ink,{}) }
@@ -74,8 +75,9 @@ set_styled_into :: proc(
 		append(spans, dagda.Text_Style_Span{0, length, {font_size = override_size}})
 	}
 	append_look_span(spans, look, length)
+	ink := format_link_color(doc, f)
 	for run in f.runs {
-		st := canvas_character(run.style, scale, &doc.fonts)
+		st := canvas_character(run.style, scale, &doc.fonts, ink)
 		if !keep_run_sizes {
 			st.font_size = nil
 		}
@@ -91,8 +93,9 @@ set_styled :: proc(w:^Window, slot:int, id:dagda.Object_Id, f:deck.Formatting, s
 	clear(spans)
 	if size>0 && length>0 { append(spans,dagda.Text_Style_Span{0,length,{font_size=size}}) }
 	append_look_span(spans, look, length)
+	ink := format_link_color(w.doc, f, w.selected)
 	for run in f.runs {
-		append(spans,dagda.Text_Style_Span{run.start,run.end,canvas_character(run.style,scale,&w.doc.fonts)})
+		append(spans,dagda.Text_Style_Span{run.start,run.end,canvas_character(run.style,scale,&w.doc.fonts,ink)})
 	}
 	preview:=w.appearance.preview
 	if preview.id!=0 && preview.property==.Text && preview.start<preview.end {

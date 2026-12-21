@@ -129,7 +129,8 @@ write_character :: proc(b: ^strings.Builder, tag: string, c: deck.Character, fon
 	case deck.FONT_SCHEME_MINOR: typeface = "+mn-lt"
 	case: typeface = deck.font_name(fonts, c.family)
 	}
-	if c.ink == 0 && c.highlight == 0 && typeface == "" {
+	link := tag == "a:rPr" && run_has_link(c.link)
+	if c.ink == 0 && c.highlight == 0 && typeface == "" && !link {
 		strings.write_string(b, "/>")
 		return
 	}
@@ -145,6 +146,7 @@ write_character :: proc(b: ^strings.Builder, tag: string, c: deck.Character, fon
 		strings.write_string(b, `</a:highlight>`)
 	}
 	write_latin(b, typeface)
+	if link { write_run_link(b, c.link) }
 	fmt.sbprintf(b, "</%s>", tag)
 }
 
@@ -707,6 +709,9 @@ write_slide_placeholder :: proc(b: ^strings.Builder, d: ^deck.Deck, s: ^deck.Sli
 build_slide :: proc(o: ^Tpl_Out, b, rels: ^strings.Builder, s: ^deck.Slide, slide_num, layout_num: int) {
 	d := o.d
 	p := slide_paint(d, s, scheme = true)
+	links := make([dynamic]string, context.temp_allocator)
+	pptx_links_out_begin(&links)
+	defer pptx_links_out_end()
 	begin_part(o, 3)
 	strings.builder_reset(b)
 	strings.write_string(b, XML_HEAD)
@@ -749,6 +754,7 @@ build_slide :: proc(o: ^Tpl_Out, b, rels: ^strings.Builder, s: ^deck.Slide, slid
 	fmt.sbprintf(rels, `  <Relationship Id="rId1" Type="` + REL + `slideLayout" Target="../slideLayouts/slideLayout%d.xml"/>` + "\n", layout_num)
 	fmt.sbprintf(rels, `  <Relationship Id="rId2" Type="` + REL + `notesSlide" Target="../notesSlides/notesSlide%d.xml"/>` + "\n", slide_num)
 	write_image_rels(rels, o)
+	write_hyperlink_rels(rels, links[:])
 	strings.write_string(rels, `</Relationships>` + "\n")
 }
 

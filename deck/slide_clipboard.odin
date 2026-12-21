@@ -174,6 +174,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		cph := clone_slide_placeholder(ph, d.allocator) or_return
 		append(&phs, cph)
 		if !remap_format_fonts(&src.fonts, &table, &phs[len(phs)-1].field.format) { return {}, .Invalid_Text }
+		remap_format_links(d, &phs[len(phs)-1].field.format)
 	}
 	if from.has_footer_override {
 		cloned_footer = clone_header_footer(from.footer, d.allocator) or_return
@@ -182,6 +183,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 		cloned_sh := clone_shape(original, d.allocator) or_return
 		append(&shapes, cloned_sh)
 		if cloned_sh.has_text && !remap_format_fonts(&src.fonts, &table, &shapes[len(shapes)-1].text.format) { return {}, .Invalid_Text }
+		if cloned_sh.has_text { remap_format_links(d, &shapes[len(shapes)-1].text.format) }
 	}
 	if len(from.layers) > 0 {
 		box_count := live_box_count(from)
@@ -193,6 +195,7 @@ paste_slide :: proc(d: ^Deck, after: Slide_Id, data: []u8, actor: Actor) -> (ins
 			cloned := clone_box(&b, d.allocator) or_return
 			append(&extras.boxes, cloned)
 			if !remap_format_fonts(&src.fonts, &table, &extras.boxes[len(extras.boxes)-1].field.format) { return {}, .Invalid_Text }
+			remap_format_links(d, &extras.boxes[len(extras.boxes)-1].field.format)
 		}
 	}
 

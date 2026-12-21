@@ -191,6 +191,8 @@ aux_sync :: proc(w: ^Window, n: int, editor: bool) {
 			case .Bullets:         bind_direct(k, item, action_name(.Bullets))
 			case .Increase_Indent: bind_direct(k, item, action_name(.Increase_Indent))
 			case .Decrease_Indent: bind_direct(k, item, action_name(.Decrease_Indent))
+			case .Link:            bind_direct(k, item, action_name(.Link))
+			case .Remove_Link:     bind_direct(k, item, action_name(.Remove_Link))
 			}
 		}
 	}
@@ -243,6 +245,7 @@ aux_perform :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> bool {
 		if changed, handled := size_dialog_action(w, c.id); handled { return changed }
 		if changed, handled := slide_size_dialog_action(w, c.id); handled { return changed }
 		if changed, handled := alt_text_action(w, c.id); handled { return changed }
+		if changed, handled := link_action(w, c.id); handled { return changed }
 		if changed, handled := comments_action(w, c.id); handled { return changed }
 		if changed, handled := file_action(w,c.id); handled { return changed }
 		return window_action(w,c.id,.Activate)
