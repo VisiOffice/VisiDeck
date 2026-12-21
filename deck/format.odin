@@ -60,6 +60,7 @@ run_style :: proc(bits: u8) -> (s: dagda.Text_Style) {
 	if bits & BOLD != 0 { s.bold = true }
 	if bits & ITALIC != 0 { s.italic = true }
 	if bits & UNDERLINE != 0 { s.underline = true }
+	if bits & STRIKETHROUGH != 0 { s.strikethrough = true }
 	return
 }
 
@@ -259,7 +260,7 @@ edit_format :: proc(d: ^Deck, target: dagda.Action_Target, op: Format_Edit, acto
 	text := string(field.text)
 	lo, hi := op.start, op.end
 	if lo < 0 || hi < lo || hi > len(text) || dagda.clamp_grapheme_boundary(text, lo) != lo ||
-	   dagda.clamp_grapheme_boundary(text, hi) != hi || (op.bit != 0 && op.bit != BOLD && op.bit != ITALIC && op.bit != UNDERLINE) ||
+	   dagda.clamp_grapheme_boundary(text, hi) != hi || (op.bit != 0 && op.bit != BOLD && op.bit != ITALIC && op.bit != UNDERLINE && op.bit != STRIKETHROUGH) ||
 	   !dagda.label_h_align_valid(op.align) { return {err = .Invalid_Position, revision = field.revision} }
 	if !valid_character(op.value, d.fonts.count, require_mask = false) {
 		return {err=.Invalid_Position, revision=field.revision}

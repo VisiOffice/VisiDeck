@@ -607,6 +607,25 @@ test_format_edits_preview_reject_stale_and_commit :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_agents_strike_through_text :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	title := deck.title_field(deck.slide_by_id(&d, d.order[0]))
+	on := dagda.argument_text("0,3,strikethrough,on")
+	testing.expect(t, bridge.commit(&b, {title.info.id, title.revision}, bridge.CHAR_STYLE, on, AGENT).changed)
+	testing.expect_value(t, deck.range_state(title.format, 0, 3, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	off := dagda.argument_text("0,3,strikethrough,off")
+	testing.expect(t, bridge.commit(&b, {title.info.id, title.revision}, bridge.CHAR_STYLE, off, AGENT).changed)
+	testing.expect_value(t, len(title.format.runs), 0)
+	bad := dagda.argument_text("0,3,strike,on")
+	testing.expect(t, !bridge.commit(&b, {title.info.id, title.revision}, bridge.CHAR_STYLE, bad, AGENT).changed)
+}
+
+@(test)
 text_box_edits_preview_and_refuse_stale_targets :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {"Photo","End"}), deck.Error.None)

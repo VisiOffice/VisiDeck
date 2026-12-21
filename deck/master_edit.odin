@@ -72,6 +72,7 @@ Text_Style_Edit :: struct {
 	bold:      Maybe(bool),
 	italic:    Maybe(bool),
 	underline: Maybe(bool),
+	strikethrough: Maybe(bool),
 }
 
 // --- Lookup ---
@@ -765,7 +766,7 @@ apply_character_edit :: proc(d: ^Deck, c: ^Character, edit: Text_Style_Edit) -> 
 		if !valid_ink(ink) { return .Invalid_Position }
 		c.ink = ink
 	}
-	bits := [3]struct{value: Maybe(bool), bit: u8}{{edit.bold, BOLD}, {edit.italic, ITALIC}, {edit.underline, UNDERLINE}}
+	bits := [4]struct{value: Maybe(bool), bit: u8}{{edit.bold, BOLD}, {edit.italic, ITALIC}, {edit.underline, UNDERLINE}, {edit.strikethrough, STRIKETHROUGH}}
 	for b in bits {
 		on, set := b.value.?
 		if !set { continue }

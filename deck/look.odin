@@ -6,7 +6,8 @@ import "dagda:dagda"
 // and layout style it: the colour, the font (empty for the deck's default
 // font), the size as a multiple of the size each surface uses for that
 // kind of placeholder when the master is unedited, and the base bold,
-// italic and underline. The slide's own runs are drawn over it.
+// italic, underline and strikethrough. The slide's own runs are drawn over
+// it.
 //
 // An unedited master gives the theme's title or body colour, no font,
 // scale 1 and no emphasis, so decks that never edit their master draw as
@@ -18,6 +19,16 @@ Placeholder_Look :: struct {
 	bold:      bool,
 	italic:    bool,
 	underline: bool,
+	strikethrough: bool,
+}
+
+// look_bits is a look's emphasis as Character style bits.
+look_bits :: proc(look: Placeholder_Look) -> (bits: u8) {
+	if look.bold { bits |= BOLD }
+	if look.italic { bits |= ITALIC }
+	if look.underline { bits |= UNDERLINE }
+	if look.strikethrough { bits |= STRIKETHROUGH }
+	return
 }
 
 // placeholder_look resolves level 1 of the slide placeholder of kind and
@@ -32,7 +43,7 @@ placeholder_look :: proc(d: ^Deck, s: ^Slide, kind: Placeholder_Type, index: u32
 placeholder_look_in :: proc(d: ^Deck, m: ^Master, l: ^Layout, kind: Placeholder_Type, index: u32 = 0) -> Placeholder_Look {
 	rc := resolve_character_in(d, m, l, 0, {}, is_placeholder = true, ph_kind = kind, ph_index = index)
 	base: f32 = kind == .Title ? 3600 : 2200
-	look := Placeholder_Look{color = rc.color, scale = f32(rc.size) / base, bold = rc.bold, italic = rc.italic, underline = rc.underline}
+	look := Placeholder_Look{color = rc.color, scale = f32(rc.size) / base, bold = rc.bold, italic = rc.italic, underline = rc.underline, strikethrough = rc.strikethrough}
 	// A built-in theme's fonts are the deck's default font: only a font
 	// picked for the master or layout changes it. A theme of its own (one
 	// imported from PowerPoint) shows its heading and body fonts.

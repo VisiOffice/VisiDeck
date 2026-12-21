@@ -243,3 +243,59 @@ test_text_valign_for_placeholders_boxes_and_shapes :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, deck.set_text_valign(&d, s.id, ids, .Inherit, PERSON).err, deck.Error.Invalid_Position)
 }
+
+@(test)
+test_strikethrough_is_one_step_reports_mixed_and_round_trips :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Title", "Body"}), deck.Error.None)
+	defer deck.destroy(&d)
+	f := body_of(&d)
+	set_text(t, &d, f, "strike this word")
+	before := deck.history_len(&d)
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 7, end = 11, bit = deck.STRIKETHROUGH, enabled = true}, PERSON).changed)
+	testing.expect_value(t, deck.history_len(&d), before + 1)
+	testing.expect_value(t, deck.range_state(f.format, 7, 11, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	testing.expect_value(t, deck.range_state(f.format, 0, 11, deck.STRIKETHROUGH), dagda.Toggle_State.Mixed)
+	testing.expect_value(t, deck.range_state(f.format, 0, 6, deck.STRIKETHROUGH), dagda.Toggle_State.Off)
+	// Dagda draws it like underline.
+	style := deck.run_style(deck.character_at(f.format, 8).bits)
+	testing.expect_value(t, style.strikethrough.? or_else false, true)
+	testing.expect(t, style.underline == nil)
+	// It survives a save and load (format v10's Character bit 3).
+	data, err := deck.save(&d)
+	testing.expect_value(t, err, deck.Codec_Error.None)
+	defer delete(data)
+	other: deck.Deck
+	testing.expect_value(t, deck.init(&other, {"x", "y"}), deck.Error.None)
+	defer deck.destroy(&other)
+	testing.expect_value(t, deck.load(&other, data), deck.Codec_Error.None)
+	testing.expect_value(t, deck.character_at(body_of(&other).format, 8).bits, deck.STRIKETHROUGH)
+	testing.expect_value(t, deck.character_at(body_of(&other).format, 2).bits, u8(0))
+	// Clear Formatting takes it off; undo puts it back.
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 0, end = len(f.text), property = .Clear}, PERSON).changed)
+	testing.expect_value(t, deck.range_state(f.format, 7, 11, deck.STRIKETHROUGH), dagda.Toggle_State.Off)
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.range_state(f.format, 7, 11, deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	// Turning it off again is one more step and leaves no run behind.
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 7, end = 11, bit = deck.STRIKETHROUGH, enabled = false}, PERSON).changed)
+	testing.expect_value(t, len(f.format.runs), 0)
+}
+
+@(test)
+test_strikethrough_applies_to_every_selected_box_at_once :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Title", "Body"}), deck.Error.None)
+	defer deck.destroy(&d)
+	s := deck.slide_by_id(&d, d.order[0])
+	title, body := deck.title_field(s), body_of(&d)
+	set_text(t, &d, body, "and the body")
+	before := deck.history_len(&d)
+	ids := [2]dagda.Object_Id{title.info.id, body.info.id}
+	testing.expect(t, deck.group_format(&d, s.id, ids[:], {bit = deck.STRIKETHROUGH, enabled = true}, PERSON).changed)
+	testing.expect_value(t, deck.history_len(&d), before + 1)
+	testing.expect_value(t, deck.range_state(title.format, 0, len(title.text), deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	testing.expect_value(t, deck.range_state(body.format, 0, len(body.text), deck.STRIKETHROUGH), dagda.Toggle_State.On)
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, len(title.format.runs), 0)
+	testing.expect_value(t, len(body.format.runs), 0)
+}

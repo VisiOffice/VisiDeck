@@ -284,6 +284,9 @@ pptx_style :: proc(d: ^xml.Document, props: xml.Element_ID, base: deck.Character
 		flag := u8(1 << uint(i))
 		if v == "0" || v == "false" || v == "none" { bits &~= flag } else { bits |= flag }
 	}
+	if v := xml_attr(d, props, "strike"); v != "" {
+		if v == "noStrike" { bits &~= deck.STRIKETHROUGH } else { bits |= deck.STRIKETHROUGH }
+	}
 	style.bits = bits
 	style.bits_mask = bits
 	if sz := xml_attr(d,props,"sz"); sz!="" {

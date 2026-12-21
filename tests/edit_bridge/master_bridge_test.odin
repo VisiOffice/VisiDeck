@@ -90,6 +90,9 @@ test_bridge_master_edits :: proc(t: ^testing.T) {
 		testing.expect_value(t, rc.color, dagda.Color{0xC8, 0x1E, 0x1E, 255})
 		testing.expect(t, rc.bold)
 	}
+	out = bridge.commit_master_edit(&b, 0, 0, master_target(&d, m), bridge.EDIT_SET_TEXT_STYLE, dagda.argument_text("bucket=title; level=all; strikethrough=true"), AGENT)
+	testing.expect_value(t, out.result, dagda.Edit_Result.Applied)
+	testing.expect(t, deck.resolve_character(&d, deck.slide_by_id(&d, order[0]), 0, {}, is_placeholder = true, ph_kind = .Title).strikethrough)
 
 	// Art: a text box with text, then a rectangle that gets text and a fill.
 	out = bridge.commit_master_edit(&b, 0, 0, master_target(&d, m), bridge.EDIT_INSERT_ART, dagda.argument_text("text_box 0 6000000 3000000 400000 Company name"), AGENT)
