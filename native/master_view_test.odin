@@ -130,6 +130,37 @@ test_master_view_title_style_reaches_every_slide :: proc(t: ^testing.T) {
 	testing.expect_value(t, look, deck.Placeholder_Look{color = deck.palette(f.doc.theme).title, scale = 1})
 }
 
+// Strikethrough on the master title strikes every slide's title, drawn
+// under the slide's own runs, in one undo step.
+@(test)
+test_master_view_strikethrough_reaches_every_slide :: proc(t: ^testing.T) {
+	f: Fixture
+	if !start(t, &f) { return }
+	defer deck.destroy(&f.doc)
+	w := &f.window
+	testing.expect(t, master_view_open(w))
+	testing.expect(t, master_view_key(w, .Home, {}))
+	title := master_title(&f.doc)
+	mv_drag(t, &f, title, 0, 0)
+	testing.expect(t, command_available(w, .Strikethrough))
+	steps := deck.history_len(&f.doc)
+	testing.expect(t, command_run(w, .Strikethrough, .Local))
+	testing.expect_value(t, deck.history_len(&f.doc), steps + 1)
+	for slide in ([2]deck.Slide_Id{f.a.slide, f.b.slide}) {
+		testing.expect(t, deck.slide_title_look(&f.doc, deck.slide_by_id(&f.doc, slide)).strikethrough)
+	}
+	testing.expect(t, master_view_close(w))
+	window_canvas(w)
+	// Slot 0 is the slide title as the editor draws it.
+	found := false
+	for span in w.format.styled[0].spans {
+		if span.start == 0 && (span.style.strikethrough.? or_else false) { found = true }
+	}
+	testing.expect(t, found)
+	testing.expect(t, undo_for_author(w, PERSON))
+	testing.expect(t, !deck.slide_title_look(&f.doc, deck.slide_by_id(&f.doc, f.a.slide)).strikethrough)
+}
+
 // Dragging a placeholder moves it, as one undo step, on every slide that
 // inherits it; Delete removes art; the theme applies to the master.
 @(test)

@@ -93,7 +93,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 	{"Slides", "ribbon.group.slides", .Columns, {{.Add_Slide, .Large, 0}, {.Layout, .Small, 0}, {.Reset, .Small, 0}, {.Duplicate, .Small, 0}}},
 	{"Font", "ribbon.group.font", .Rows, {
 		{.Font_Family, .Small, 0}, {.Point_Size, .Small, 0}, {.Larger_Text, .Icon, 0}, {.Smaller_Text, .Icon, 0},
-		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Text_Color, .Small, 1},
+		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Strikethrough, .Icon, 1}, {.Text_Color, .Small, 1},
 		{.Highlight, .Small, 2}, {.Change_Case, .Small, 2}, {.Clear_Formatting, .Small, 2},
 	}},
 	{"Paragraph", "ribbon.group.paragraph", .Rows, {
@@ -178,7 +178,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 @(rodata) RIBBON_TEXT := [?]Ribbon_Group {
 	{"Font", "ribbon.group.text_font", .Rows, {
 		{.Font_Family, .Small, 0}, {.Point_Size, .Small, 0}, {.Larger_Text, .Icon, 0}, {.Smaller_Text, .Icon, 0},
-		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Text_Color, .Small, 1},
+		{.Bold, .Icon, 1}, {.Italic, .Icon, 1}, {.Underline, .Icon, 1}, {.Strikethrough, .Icon, 1}, {.Text_Color, .Small, 1},
 		{.Highlight, .Small, 2}, {.Change_Case, .Small, 2}, {.Clear_Formatting, .Small, 2},
 	}},
 	{"Paragraph", "ribbon.group.text_paragraph", .Rows, {
@@ -322,6 +322,7 @@ ribbon_toggle_state :: proc(w: ^Window, command: Command) -> (state: dagda.Toggl
 	case .Bold:      return format_button_state(w, 1 << 0), true
 	case .Italic:    return format_button_state(w, 1 << 1), true
 	case .Underline: return format_button_state(w, 1 << 2), true
+	case .Strikethrough: return format_button_state(w, 1 << 3), true
 	case .Align_Left, .Align_Center, .Align_Right: return alignment_state(w, command), true
 	case .Text_Top, .Text_Middle, .Text_Bottom: return shape_text_valign_state(w, command), true
 	case .Format_Painter: return painter_toggle_state(w), true

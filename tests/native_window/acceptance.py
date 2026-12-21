@@ -307,7 +307,7 @@ COMMAND_MENUS = {
     "help.report_problem": "Help",
     "help.about": "Help",
     **{"format." + name: "Format" for name in ("bold", "italic", "underline", "align_left", "align_center", "align_right", "smaller_text", "larger_text",
-                                                  "highlight", "clear_formatting")},
+                                                  "strikethrough", "highlight", "clear_formatting")},
 }
 # Insert > Shapes (#53), as agents name them too.
 PRESET_SHAPES = ("rounded_rectangle", "triangle", "right_arrow", "left_arrow", "up_arrow", "down_arrow", "chevron", "star", "callout")
@@ -4842,8 +4842,8 @@ HIGHLIGHT_YELLOW = (255, 255, 0)
 
 
 def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
-    """Numbering, Highlight, Clear Formatting, Change Case and Vertical
-    Alignment, each from the Format menu as one undo step, drawn alike in
+    """Numbering, Highlight, Strikethrough, Clear Formatting, Change Case
+    and Vertical Alignment, each from the Format menu as one undo step, drawn alike in
     the editor, thumbnail and Present, and through PowerPoint and back."""
     choice = tmp / "paragraph-picker"
     pptx = tmp / "paragraph.pptx"
@@ -4911,6 +4911,14 @@ def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path
         label, shown = present_body()
         assert shown.count(label["bounds"], HIGHLIGHT_YELLOW) > 100
 
+        # Strikethrough is one step too, checked in the Format menu while
+        # the selection has it.
+        w.click(*middle(agent.one(BODY_ROLE)))
+        w.key("ctrl+a")
+        one_step("format.strikethrough", "1. one\n  a. sub\n2. two")
+        w.settle()
+        assert agent.one("format.strikethrough")["checked"]
+
         # Vertical Alignment places the body's text lower in the
         # thumbnail and in Present, given a box with room below the text.
         oid = str(agent.one(BODY_ROLE)["id"])
@@ -4941,6 +4949,7 @@ def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path
         nums = [n.get("type") for n in body.iter("{%s}buAutoNum" % ns["a"])]
         assert nums == ["arabicPeriod", "alphaLcPeriod", "arabicPeriod"], nums
         assert body.find(".//a:rPr/a:highlight", ns) is not None
+        assert any(r.get("strike") == "sngStrike" for r in body.iter("{%s}rPr" % ns["a"]))
 
         # Clear Formatting takes the highlight off; Change Case leaves the
         # numbers alone.
@@ -4949,6 +4958,7 @@ def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path
         one_step("format.clear_formatting", "1. one\n  a. sub\n2. two")
         w.settle()
         assert agent.one("toolbar.highlight")["toggle"] == "off"
+        assert not agent.one("format.strikethrough")["checked"]
         w.key("ctrl+a")
         one_step("format.uppercase", "1. ONE\n  a. SUB\n2. TWO")
         w.key("ctrl+a")
@@ -4975,9 +4985,10 @@ def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path
         w.key("shift+end")
         w.settle()
         assert agent.one("toolbar.highlight")["toggle"] == "on", agent.one("toolbar.highlight")
+        assert agent.one("format.strikethrough")["checked"]
     finally:
         w.close()
-    print("[paragraph] numbering, highlight, clear formatting, change case and vertical alignment; PowerPoint round trip passed")
+    print("[paragraph] numbering, highlight, strikethrough, clear formatting, change case and vertical alignment; PowerPoint round trip passed")
 
 
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:

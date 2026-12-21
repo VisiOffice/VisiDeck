@@ -35,11 +35,8 @@ canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table, li
 // append_look_span adds the master's emphasis for a placeholder under the
 // slide's own runs. An unedited master adds nothing.
 append_look_span :: proc(spans: ^[dynamic]dagda.Text_Style_Span, look: ^deck.Placeholder_Look, length: int) {
-	if look == nil || length <= 0 || !(look.bold || look.italic || look.underline) { return }
-	st: dagda.Text_Style
-	if look.bold { st.bold = true }
-	if look.italic { st.italic = true }
-	if look.underline { st.underline = true }
+	if look == nil || length <= 0 || deck.look_bits(look^) == 0 { return }
+	st := deck.run_style(deck.look_bits(look^))
 	append(spans, dagda.Text_Style_Span{0, length, st})
 }
 
@@ -163,7 +160,8 @@ format_command :: proc(w: ^Window, command: Command, actor: deck.Actor) -> bool 
 	f, lo, hi := appearance_selection(w)
 	if f == nil { return false }
 	op := deck.Format_Edit{start = lo, end = hi}
-	if command <= .Underline {
+	// Bold, Italic, Underline and Strikethrough are the style bits in order.
+	if command <= .Strikethrough {
 		op.bit = 1 << uint(int(command) - int(Command.Bold))
 		op.enabled = format_button_state(w, op.bit) != .On
 		if actor == PERSON && w.box.multi.count > 1 { return deck.group_format(w.doc, w.selected, selected_objects(w), op, actor).changed }
