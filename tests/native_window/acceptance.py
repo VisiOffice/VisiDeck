@@ -4988,7 +4988,7 @@ def check_paragraph_format(binary: Path, client: Path, sock: Path, capture: Path
         assert agent.one("format.strikethrough")["checked"]
     finally:
         w.close()
-    print("[paragraph] numbering, highlight, strikethrough, clear formatting, change case and vertical alignment; PowerPoint round trip passed")
+    print("[paragraph] numbering, highlight, strikethrough, clear formatting, change case and vertical alignment; PPTX round trip passed")
 
 
 def check_themes(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:

@@ -9,7 +9,7 @@ import deck "../../deck"
 import exporter "../../export"
 
 // Issue #52: highlighted and struck-through text, numbered lists and
-// vertical text anchors in PDF and PowerPoint.
+// vertical text anchors in PDF and PPTX.
 
 @(private = "file")
 YELLOW :: u32(0x01_FFFF00)
