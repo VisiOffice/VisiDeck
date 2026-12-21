@@ -1,0 +1,205 @@
+name: Windows installer
+
+# Builds visideck.exe on Windows, packages it with Dagda's packager and the
+# Dagda installer (setup.exe plus a portable zip), then installs, runs,
+# upgrades and uninstalls that setup.exe on a second, fresh runner. A
+# release (a v* tag, or a release being published) also attaches setup.exe
+# and the zip, with their SHA-256 files, to the GitHub release. See
+# docs/windows.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run for the older commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Build and package (setup.exe, zip)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # git describe gives the About box its version
+
+      - name: Choose the version
+        id: version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag=${RELEASE_TAG:-}
+          if [[ -z "$tag" && "$GITHUB_REF" == refs/tags/v* ]]; then tag=${GITHUB_REF#refs/tags/}; fi
+          if [[ -n "$tag" ]]; then
+            version=${tag#v}
+          else
+            version=$(python -c 'import json; print(json.load(open("packaging/package.json"))["version"])')
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "not a MAJOR.MINOR.PATCH version: $version" >&2
+            exit 1
+          fi
+          # A later version of the same build, for the upgrade test only.
+          IFS=. read -r major minor patch <<<"${version%%-*}"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "upgrade=$major.$minor.$((patch + 1))" >>"$GITHUB_OUTPUT"
+          echo "packaging VisiDeck $version"
+
+      - name: Fetch the pinned Dagda
+        shell: bash
+        run: bash scripts/dagda.sh
+
+      - name: Install the pinned Odin compiler
+        shell: pwsh
+        run: '& ./.deps/dagda/scripts/setup-odin.ps1'
+
+      - name: Cache vcpkg SDL3 and FreeType
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed
+          key: windows-2025-vcpkg-sdl3-freetype-visideck-v1
+
+      - name: Install SDL3 and FreeType (vcpkg)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\vcpkg\installed\x64-windows\lib\SDL3.lib') -or -not (Test-Path 'C:\vcpkg\installed\x64-windows\lib\freetype.lib')) {
+            & C:\vcpkg\vcpkg.exe install sdl3:x64-windows freetype:x64-windows
+          }
+
+      - name: Build visideck.exe (GUI subsystem, icon built in)
+        shell: bash
+        env:
+          LIB: C:\vcpkg\installed\x64-windows\lib
+          MSYS_NO_PATHCONV: '1'
+        run: |
+          odin_version=$(python -c 'import json; print(json.load(open(".deps/dagda/dagda.lock"))["platforms"]["windows-amd64"]["version"])')
+          ODIN="$PWD/.deps/dagda/.tools/odin-$odin_version/odin.exe" DAGDA_DIR=.deps/dagda bash scripts/native.sh windows
+          test -f build/visideck.exe
+
+      - name: Check that visideck.exe is a GUI program with the VisiDeck icon
+        shell: pwsh
+        run: '& ./tests/packaging/windows_exe_check.ps1 -Exe build/visideck.exe'
+
+      - name: Build the Dagda installer window
+        shell: pwsh
+        env:
+          LIB: C:\vcpkg\installed\x64-windows\lib
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = Join-Path (Get-Location) 'build/dagda-setup-ui.exe'
+          Push-Location .deps/dagda
+          try {
+            & ./scripts/odin.ps1 build tools/installer-ui "-collection:dagda=." -o:speed -subsystem:windows "-out:$out"
+          } finally { Pop-Location }
+          if (-not (Test-Path $out)) { throw "$out was not built" }
+
+      - name: Package with the Dagda installer
+        shell: pwsh
+        env:
+          # Signing is for releases only, and only when the repository has
+          # these secrets; otherwise the packages are unsigned. The packager
+          # never prints them (docs/windows.md).
+          DAGDA_WINDOWS_SIGN_SHA1: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')) && secrets.DAGDA_WINDOWS_SIGN_SHA1 || '' }}
+          DAGDA_WINDOWS_SIGN_COMMAND: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')) && secrets.DAGDA_WINDOWS_SIGN_COMMAND || '' }}
+          DAGDA_TIMESTAMP_URL: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')) && secrets.DAGDA_TIMESTAMP_URL || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $common = @('windows', '--installer', 'dagda', '--require-installer',
+            '--setup-ui', 'build/dagda-setup-ui.exe', '--manifest', 'packaging/package.json',
+            '--binary', 'build/visideck.exe', '--dll-dir', 'C:\vcpkg\installed\x64-windows\bin')
+          python .deps/dagda/scripts/dagda-package.py @common --out dist/windows --version '${{ steps.version.outputs.version }}'
+          # The same build as a later version, never released: the install
+          # job upgrades to it in place.
+          python .deps/dagda/scripts/dagda-package.py @common --out dist/windows-upgrade --version '${{ steps.version.outputs.upgrade }}'
+          foreach ($f in Get-ChildItem dist/windows/* -File -Include *-setup.exe, *.zip) {
+            $hash = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLowerInvariant()
+            Set-Content -NoNewline -Path "$($f.FullName).sha256" -Value "$hash  $($f.Name)`n"
+            Write-Host "$hash  $($f.Name)"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visideck-windows
+          if-no-files-found: error
+          path: |
+            dist/windows/*-setup.exe
+            dist/windows/*.zip
+            dist/windows/*.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visideck-windows-upgrade-test
+          if-no-files-found: error
+          retention-days: 7
+          path: dist/windows-upgrade/*-setup.exe
+
+  install:
+    name: Install, open files, upgrade and uninstall on a fresh runner
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            packaging
+            tests/packaging
+            tests/fixtures
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: visideck-windows
+          path: artifact
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: visideck-windows-upgrade-test
+          path: upgrade
+
+      - name: Install, run, upgrade and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem artifact/*-setup.exe).FullName
+          $upgrade = (Get-ChildItem upgrade/*-setup.exe).FullName
+          & ./tests/packaging/windows_install.ps1 -Setup $setup -Upgrade $upgrade -Fixtures tests/fixtures
+
+  release:
+    name: Attach to the GitHub release
+    needs: [package, install]
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: visideck-windows
+          path: artifact
+
+      - name: Upload setup.exe and the zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "No release for $TAG yet; publishing the release runs this workflow again and attaches the files."
+            exit 0
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber artifact/*
