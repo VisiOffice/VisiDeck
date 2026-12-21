@@ -60,13 +60,17 @@ deps)
 link)
   work=$2 prefix=$3
   # The libraries are those Odin's own link line names for vdeck
-  # (odin build -print-linker-flags): its object, kb_text_shape, SDL3,
-  # FreeType, and libc, libm, libpthread and libdl, which musl has in one
-  # libc.a. Alpine's gcc makes -static a static PIE unless told -no-pie;
-  # an ordinary static executable is what file(1) and ldd recognise as
-  # one. -s drops the symbol table.
+  # (odin build -print-linker-flags): its object, Dagda's image decoders,
+  # kb_text_shape, SDL3, FreeType, and libc, libm, libpthread and libdl,
+  # which musl has in one libc.a. Alpine's gcc makes -static a static PIE
+  # unless told -no-pie; an ordinary static executable is what file(1) and
+  # ldd recognise as one. -s drops the symbol table.
+  # Dagda's image decoders (GIF, WebP, SVG) are C, vendored in Dagda;
+  # its own build makes a glibc archive, so they are compiled again here
+  # against musl, with the flags Dagda's build_unix.sh uses.
+  cc -O2 -fPIC -c "$work/imgdec/dagda_imgdec.c" -o "$work/dagda_imgdec.o"
   cc -static -no-pie -s -Wl,-z,relro -Wl,-z,now -o "$work/vdeck-static" \
-    "$work/vdeck.o" "$work/kb_text_shape.a" \
+    "$work/vdeck.o" "$work/dagda_imgdec.o" "$work/kb_text_shape.a" \
     -L"$prefix/lib" -lSDL3 -lfreetype -lm -lpthread
   if readelf -d "$work/vdeck-static" | grep -q NEEDED; then
     echo "vdeck-static-container.sh: the executable still needs shared libraries" >&2

@@ -123,6 +123,9 @@ fi
 }
 odin_root=$("$odin" root)
 cp "$odin_root/vendor/kb_text_shape/lib/kb_text_shape.a" "$work/kb_text_shape.a"
+rm -rf "$work/imgdec"
+mkdir "$work/imgdec"
+cp "$DAGDA_DIR"/dagda/sdlhost/imgdec/*.c "$DAGDA_DIR"/dagda/sdlhost/imgdec/*.h "$work/imgdec/"
 rm -f "$work/vdeck-static"
 in_container link /work "/work/$deps"
 
