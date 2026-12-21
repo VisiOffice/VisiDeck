@@ -491,6 +491,7 @@ tpl_text :: proc(t: ^Tpl, doc: ^xml.Document, body: xml.Element_ID, f: ^deck.Fie
 				ch = merge_level({character = pptx_character(doc, pr, &d.fonts, cc, t.report, place)}, {character = base}).character
 			}
 			ch = run_character(ch, cc)
+			if pr, has := xml_child(doc, run, "rPr"); has { ch.link = pptx_run_link(doc, pr) }
 			tt, has_t := xml_child(doc, run, "t")
 			if !has_t { continue }
 			at := strings.builder_len(text)
@@ -1317,11 +1318,14 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^xml.Document, number: int) -> boo
 	order: [dynamic]dagda.Object_Id
 	defer delete(order)
 	sink := Sink{slide = s, sc = &sc, cc = &cc, theme = &tm.theme, other = merge_lists(tm.styles[2], t.defaults), place = place, rels = srels, part = part, order = &order}
+	// The slide's own text takes its hyperlinks (pptx_links.odin).
+	pptx_links_in_begin(srels, d)
 	for el, i in doc.elements {
 		if xml_name(el.ident) != "spTree" { continue }
-		if !tpl_tree(t, doc, xml.Element_ID(i), {sx = t.sx, sy = t.sy}, &sink) { return false }
+		if !tpl_tree(t, doc, xml.Element_ID(i), {sx = t.sx, sy = t.sy}, &sink) { pptx_links_in_end(); return false }
 		break
 	}
+	pptx_links_in_end()
 	s = deck.slide_by_id(d, added.slide)
 	// Placeholders the slide does not have go: further ones are removed,
 	// and the primary title and body become absent stand-ins.

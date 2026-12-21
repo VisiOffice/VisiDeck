@@ -92,7 +92,7 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 					if op.ink_only {
 						cur.ink = norm_style.ink
 					} else {
-						cur = norm_style
+						cur = keep_link(norm_style, cur)
 					}
 				}
 			}
@@ -159,7 +159,7 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 					if op.ink_only {
 						prefix_style.ink = norm_style.ink
 					} else {
-						prefix_style = norm_style
+						prefix_style = keep_link(norm_style, prefix_style)
 					}
 				}
 				if !add_character(&f, dest_line_start, dest_line_start + new_prefix_len, prefix_style) {
@@ -181,7 +181,7 @@ build_painted_field :: proc(d: ^Deck, field: ^Field, op: Format_Paint, style: Ch
 					if op.ink_only {
 						c.ink = norm_style.ink
 					} else {
-						c = norm_style
+						c = keep_link(norm_style, c)
 					}
 				}
 				if !add_character(&f, dst, dst + len(cluster), c) {

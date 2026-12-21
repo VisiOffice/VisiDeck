@@ -796,7 +796,9 @@ emit_field_line :: proc(b: ^strings.Builder, fonts: []Loaded_Font, active: []Act
 		bits:=c.bits
 		points:=c.size==0 ? pt : f32(c.size)/100
 		ink:=deck.ink_color(c.ink,color)
+		ink,bits=pdf_link_style(c,ink,bits)
 		w := measure_text_pt(fonts,part,points,c.family)
+		pdf_link_area(c,pen,y-points*0.25,w,points*1.2)
 		if c.highlight!=0 {
 			// The highlight fills the run's line box behind its glyphs.
 			hl:=deck.ink_color(c.highlight,{})
@@ -1747,6 +1749,8 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 	page_w := include_notes ? NOTES_PAGE_WIDTH : pdf_page_width(d)
 	page_h := include_notes ? NOTES_PAGE_HEIGHT : pdf_page_height(d)
 
+	links := PDF_Links{rects = make([dynamic]PDF_Link_Rect, 0, 8, allocator)}
+	defer delete(links.rects)
 	for slide_id in order[:count] {
 		title, _ := deck.find_title(d, slide_id, deck.ROLE_TITLE)
 		body, _ := deck.find_body(d, slide_id)
@@ -1756,6 +1760,7 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 		cb := strings.builder_make(0, 1024, allocator)
 		defer strings.builder_destroy(&cb)
 
+		pdf_links_begin(&links, deck.link_color(d, slide), !include_notes)
 		if !include_notes {
 			emit_slide_stream(d, deck.palette(d.theme), &cb, fonts[:], active_fonts[:], primary_ascent_ratio, title, body, slide, shapes, pdf_images[:], alpha_states[:], &title_lines, &body_lines, today)
 		} else {
@@ -1791,19 +1796,23 @@ export_pdf_bytes_internal :: proc(d: ^deck.Deck, opts: Options, include_notes: b
 			}
 		}
 
+		pdf_links_end()
 		contents_id := pdf_reserve_obj(&pdf)
 		page_id := pdf_reserve_obj(&pdf)
 		append(&page_ids, page_id)
 
 		pdf_write_stream_obj(&pdf, contents_id, transmute([]u8)strings.to_string(cb))
+		annots := pdf_write_link_annots(&pdf, &links, allocator)
+		defer delete(annots, allocator)
 
 		page_str := fmt.aprintf(
-			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>\n",
+			"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R%s >>\n",
 			pages_id,
 			page_w,
 			page_h,
 			page_res,
 			contents_id,
+			annots,
 			allocator = allocator,
 		)
 		defer delete(page_str, allocator)
@@ -1937,4 +1946,28 @@ stack_measure :: proc(field: ^deck.Field, points: f32, wrap_pt: f32) -> (lines_p
 		start = i + 1
 	}
 	return
+}
+
+// pdf_write_link_annots writes one /Link annotation object per recorded
+// area and returns the page's /Annots entry ("" when there are none),
+// allocated with allocator.
+@(private = "file")
+pdf_write_link_annots :: proc(pdf: ^PDF_Builder, links: ^PDF_Links, allocator := context.allocator) -> string {
+	if len(links.rects) == 0 { return "" }
+	refs := strings.builder_make(0, 64, allocator)
+	strings.write_string(&refs, " /Annots [")
+	b := strings.builder_make(0, 256, context.temp_allocator)
+	for r in links.rects {
+		id := pdf_reserve_obj(pdf)
+		strings.builder_reset(&b)
+		fmt.sbprintf(&b, "<< /Type /Annot /Subtype /Link /Rect [%.2f %.2f %.2f %.2f] /Border [0 0 0] /A << /Type /Action /S /URI /URI ", r.x, r.y, r.x + r.w, r.y + r.h)
+		pdf_write_uri(&b, r.url)
+		strings.write_string(&b, " >> >>\n")
+		pdf_begin_obj(pdf, id)
+		pdf_write_str(pdf, strings.to_string(b))
+		pdf_end_obj(pdf)
+		fmt.sbprintf(&refs, " %d 0 R", id)
+	}
+	strings.write_string(&refs, " ]")
+	return strings.to_string(refs)
 }

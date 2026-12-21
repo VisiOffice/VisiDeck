@@ -106,6 +106,10 @@ get_i32 :: proc(src: []u8, at: int) -> i32 {
 V10_Reader :: struct {
 	data: []u8,
 	pos:  int,
+	// Set while reading slides: text records' TEXT_LINKS sub-tags are
+	// known, and with a pool they are put on the runs (links.odin).
+	links: bool,
+	pool:  ^Link_Pool,
 }
 
 @(private = "package")
@@ -247,8 +251,8 @@ write_ext_raw :: proc(dst: []u8, at: int, unknown_ext: []u8) -> int {
 }
 
 @(private = "file")
-ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil, geom: Geometry_Ext = {}) -> (size: u64, has_ext: bool) {
-	payload := u64(len(unknown_ext)) + geometry_ext_size(geom)
+ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil, geom: Geometry_Ext = {}, links: ^Formatting = nil) -> (size: u64, has_ext: bool) {
+	payload := u64(len(unknown_ext)) + geometry_ext_size(geom) + text_links_ext_size(links)
 	if alt != nil {
 		payload += picture_alt_ext_size(alt)
 	}
@@ -268,8 +272,8 @@ ext_object_size :: proc(name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, 
 }
 
 @(private = "file")
-write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil, geom: Geometry_Ext = {}) -> int {
-	sz, has := ext_object_size(name, hidden, unknown_ext, crop, alt, geom)
+write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unknown_ext: []u8 = nil, crop: Picture_Crop = {}, alt: ^Shape = nil, geom: Geometry_Ext = {}, links: ^Formatting = nil, text: []u8 = nil) -> int {
+	sz, has := ext_object_size(name, hidden, unknown_ext, crop, alt, geom, links)
 	if !has { return at }
 	n := name
 	p := put_u32(dst, at, u32(sz - 4))
@@ -296,6 +300,7 @@ write_ext_object :: proc(dst: []u8, at: int, name: Name_Text, hidden: bool, unkn
 	if alt != nil {
 		p = write_picture_alt_ext(dst, p, alt)
 	}
+	p = write_text_links_ext(dst, p, text, links)
 	if len(unknown_ext) > 0 {
 		p += copy(dst[p:], unknown_ext)
 	}
@@ -349,13 +354,13 @@ v10_text_style_list_size :: proc(list: Text_Style_List) -> u64 {
 
 @(private = "file")
 v10_formatting_has_data :: proc(f: Formatting) -> bool {
-	return len(f.runs) > 0 || len(f.paragraphs) > 0
+	return wire_run_count(f) > 0 || len(f.paragraphs) > 0
 }
 
 @(private = "file")
 v10_formatting_size :: proc(f: Formatting) -> u64 {
 	if !v10_formatting_has_data(f) { return 0 }
-	n: u64 = 8 + u64(len(f.runs)) * V10_RUN_BYTES
+	n: u64 = 8 + u64(wire_run_count(f)) * V10_RUN_BYTES
 	for p in f.paragraphs {
 		n += 4 + v10_para_style_size(p.style)
 	}
@@ -379,7 +384,7 @@ v10_shape_size :: proc(sh: ^Shape) -> (u64, Codec_Error) {
 		n += 2 + v10_body_props_size(sh.text.body_props) + 4 + u64(len(sh.text.text))
 		n += v10_formatting_size(sh.text.format)
 	}
-	ext_sz, _ := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^))
+	ext_sz, _ := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^), shape_links(sh))
 	n += ext_sz
 	return n, .None
 }
@@ -389,7 +394,7 @@ v10_text_box_size :: proc(b: ^Text_Box) -> (u64, Codec_Error) {
 	if u64(len(b.field.text)) > u64(max(u32)) { return 0, .Text_Too_Long }
 	// obj_tag(1) + id(8) + flags(1) + rect(16) + default_size(2) + body_props + text_len(4) + text + fmt + ext
 	n: u64 = 32 + v10_body_props_size(b.body_props) + u64(len(b.field.text)) + v10_formatting_size(b.field.format)
-	ext_sz, _ := ext_object_size(b.name, b.hidden, b.unknown_ext)
+	ext_sz, _ := ext_object_size(b.name, b.hidden, b.unknown_ext, links = &b.field.format)
 	n += ext_sz
 	return n, .None
 }
@@ -410,7 +415,8 @@ v10_placeholder_size :: proc(
 	n: u64 = 19 + v10_body_props_size(body_props) + u64(len(text)) + v10_formatting_size(format)
 	if has_rect { n += 16 }
 	if has_image { n += 32 }
-	ext_sz, _ := ext_object_size(name, hidden, unknown_ext)
+	links := format
+	ext_sz, _ := ext_object_size(name, hidden, unknown_ext, links = &links)
 	n += ext_sz
 	return n, .None
 }
@@ -798,12 +804,27 @@ write_text_style_list :: proc(dst: []u8, at: int, list: Text_Style_List) -> int 
 
 @(private = "file")
 write_v10_formatting :: proc(dst: []u8, at: int, f: Formatting) -> int {
-	p := put_u32(dst, at, u32(len(f.runs)))
+	p := put_u32(dst, at, u32(wire_run_count(f)))
 	p = put_u32(dst, p, u32(len(f.paragraphs)))
+	// Links are not part of the record (links.odin): write each run's
+	// style without its link, joining neighbours that then match.
+	pending: Run
+	has_pending := false
 	for r in f.runs {
-		p = put_u32(dst, p, u32(r.start))
-		p = put_u32(dst, p, u32(r.end))
-		p = write_v10_character(dst, p, r.style)
+		style := wire_style(r.style)
+		if style == {} { continue }
+		if has_pending && pending.end == r.start && pending.style == style { pending.end = r.end; continue }
+		if has_pending {
+			p = put_u32(dst, p, u32(pending.start))
+			p = put_u32(dst, p, u32(pending.end))
+			p = write_v10_character(dst, p, pending.style)
+		}
+		pending, has_pending = Run{r.start, r.end, style}, true
+	}
+	if has_pending {
+		p = put_u32(dst, p, u32(pending.start))
+		p = put_u32(dst, p, u32(pending.end))
+		p = write_v10_character(dst, p, pending.style)
 	}
 	for entry in f.paragraphs {
 		p = put_u32(dst, p, u32(entry.paragraph))
@@ -825,7 +846,7 @@ write_header_footer :: proc(dst: []u8, at: int, hf: Header_Footer) -> int {
 
 @(private = "file")
 write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
-	_, has_ext := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^))
+	_, has_ext := ext_object_size(sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^), shape_links(sh))
 	has_text_fmt := sh.has_text && v10_formatting_has_data(sh.text.format)
 	flags: u8 = 0
 	if sh.locked { flags |= SHAPE_FLAG_LOCKED }
@@ -856,14 +877,14 @@ write_v10_shape :: proc(dst: []u8, at: int, sh: ^Shape) -> int {
 		}
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^))
+		p = write_ext_object(dst, p, sh.name, sh.hidden, sh.unknown_ext, sh.crop, sh, geometry_ext_of(sh^), shape_links(sh), sh.text.text)
 	}
 	return p
 }
 
 @(private = "file")
 write_v10_text_box :: proc(dst: []u8, at: int, b: ^Text_Box) -> int {
-	_, has_ext := ext_object_size(b.name, b.hidden, b.unknown_ext)
+	_, has_ext := ext_object_size(b.name, b.hidden, b.unknown_ext, links = &b.field.format)
 	has_fmt := v10_formatting_has_data(b.field.format)
 	flags: u8 = 0
 	if b.locked { flags |= TBOX_FLAG_LOCKED }
@@ -881,7 +902,7 @@ write_v10_text_box :: proc(dst: []u8, at: int, b: ^Text_Box) -> int {
 		p = write_v10_formatting(dst, p, b.field.format)
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, b.name, b.hidden, b.unknown_ext)
+		p = write_ext_object(dst, p, b.name, b.hidden, b.unknown_ext, links = &b.field.format, text = b.field.text)
 	}
 	return p
 }
@@ -905,7 +926,8 @@ write_v10_placeholder :: proc(
 	hidden: bool,
 	unknown_ext: []u8 = nil,
 ) -> int {
-	_, has_ext := ext_object_size(name, hidden, unknown_ext)
+	links := format
+	_, has_ext := ext_object_size(name, hidden, unknown_ext, links = &links)
 	has_fmt := v10_formatting_has_data(format)
 	flags: u8 = 0
 	if locked { flags |= SPH_FLAG_LOCKED }
@@ -932,7 +954,7 @@ write_v10_placeholder :: proc(
 		p = write_v10_formatting(dst, p, format)
 	}
 	if has_ext {
-		p = write_ext_object(dst, p, name, hidden, unknown_ext)
+		p = write_ext_object(dst, p, name, hidden, unknown_ext, links = &links, text = text)
 	}
 	return p
 }
@@ -1523,6 +1545,7 @@ read_ext_block :: proc(
 	crop: ^Picture_Crop = nil, // a picture shape's: receives its PICTURE_CROP
 	geom: ^Geometry_Ext = nil, // a rectangle's: receives its SHAPE_GEOMETRY
 	alt: ^Picture_Alt_Read = nil, // a picture shape's: receives its PICTURE_ALT
+	links: ^[]u8 = nil, // a slide text record's: receives its TEXT_LINKS payload
 ) -> (name: Name_Text, hidden: bool, unknown_ext: []u8, err: Codec_Error) {
 	byte_len := r_u32(r) or_return
 	if byte_len == 0 { return {}, false, nil, .Corrupt }
@@ -1573,6 +1596,9 @@ read_ext_block :: proc(
 			geom^ = read_geometry_ext(payload) or_return
 		} else if alt != nil && sub_tag == EXT_SUBTAG_PICTURE_ALT {
 			if e := read_picture_alt_payload(alt, payload); e != .None { return {}, false, nil, e }
+		} else if links != nil && sub_tag == EXT_SUBTAG_TEXT_LINKS {
+			if len(links^) > 0 || sub_len == 0 { return {}, false, nil, .Corrupt }
+			links^ = payload
 		} else if sub_tag & 0x80 != 0 {
 			return {}, false, nil, .Unsupported_Version
 		} else {
@@ -1589,7 +1615,7 @@ read_ext_block :: proc(
 			sub_tag, _ := r_u8(&er2)
 			sub_len, _ := r_u16(&er2)
 			payload2, _ := r_bytes(&er2, u64(sub_len))
-			known := geom != nil && geometry_ext_known(sub_tag, payload2) || allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN) || groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS || stacks != nil && sub_tag == EXT_SUBTAG_SLIDE_STACKS || crop != nil && sub_tag == EXT_SUBTAG_PICTURE_CROP || alt != nil && sub_tag == EXT_SUBTAG_PICTURE_ALT
+			known := geom != nil && geometry_ext_known(sub_tag, payload2) || allow_object_tags && (sub_tag == EXT_SUBTAG_OBJECT_NAME || sub_tag == EXT_SUBTAG_OBJECT_HIDDEN) || groups != nil && sub_tag == EXT_SUBTAG_SLIDE_GROUPS || stacks != nil && sub_tag == EXT_SUBTAG_SLIDE_STACKS || crop != nil && sub_tag == EXT_SUBTAG_PICTURE_CROP || alt != nil && sub_tag == EXT_SUBTAG_PICTURE_ALT || links != nil && sub_tag == EXT_SUBTAG_TEXT_LINKS
 			if !known {
 				p += copy(buf[p:], block[entry_start:er2.pos])
 			}
@@ -1676,11 +1702,12 @@ read_v10_shape :: proc(
 		if needed_images != nil { needed_images^[sh.image] = true }
 	}
 
+	txt_raw: []u8
 	if has_text {
 		def_sz := r_u16(r) or_return
 		if def_sz > 40000 { return {}, .Corrupt }
 		bp := read_body_props(r) or_return
-		txt_raw := read_utf8_long(r) or_return
+		txt_raw = read_utf8_long(r) or_return
 		fmt_val: Formatting
 		if has_text_fmt {
 			fmt_val = read_v10_formatting(r, string(txt_raw), families, alloc, materialize) or_return
@@ -1700,7 +1727,11 @@ read_v10_shape :: proc(
 		geom: Geometry_Ext
 		alt: Picture_Alt_Read
 		is_picture := kind == .Picture
-		sh.name, sh.hidden, sh.unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, crop = is_picture ? &crop : nil, geom = kind == .Rectangle ? &geom : nil, alt = is_picture ? &alt : nil) or_return
+		links: []u8
+		sh.name, sh.hidden, sh.unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, crop = is_picture ? &crop : nil, geom = kind == .Rectangle ? &geom : nil, alt = is_picture ? &alt : nil, links = r.links && has_text ? &links : nil) or_return
+		if len(links) > 0 {
+			read_text_links(links, string(txt_raw), &sh.text.format, materialize ? r.pool : nil, alloc) or_return
+		}
 		if crop != {} && !valid_picture_crop(sh.rect, crop) { return {}, .Corrupt }
 		sh.crop = crop
 		sh.geometry, sh.adjust = geom.geometry, geom.adjust
@@ -1748,7 +1779,15 @@ read_v10_text_box :: proc(
 	hidden := false
 	unknown_ext: []u8
 	if flags & TBOX_FLAG_EXT != 0 {
-		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize) or_return
+		links: []u8
+		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, links = r.links ? &links : nil) or_return
+		if len(links) > 0 {
+			if e := read_text_links(links, string(txt_raw), &fmt_val, materialize ? r.pool : nil, alloc); e != .None {
+				free_format(fmt_val)
+				delete(unknown_ext, alloc)
+				return {}, e
+			}
+		}
 	}
 
 	box = {
@@ -1826,7 +1865,15 @@ read_v10_slide_placeholder :: proc(
 	hidden := false
 	unknown_ext: []u8
 	if flags & SPH_FLAG_EXT != 0 {
-		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize) or_return
+		links: []u8
+		name, hidden, unknown_ext = read_ext_block(r, allow_object_tags = true, alloc = alloc, materialize = materialize, links = r.links ? &links : nil) or_return
+		if len(links) > 0 {
+			if e := read_text_links(links, string(txt_raw), &fmt_val, materialize ? r.pool : nil, alloc); e != .None {
+				free_format(fmt_val)
+				delete(unknown_ext, alloc)
+				return {}, e
+			}
+		}
 	}
 
 	ph = {
@@ -2265,7 +2312,7 @@ parse_v10 :: proc(data: []u8, picture_check := Picture_Check.On_Load) -> (sec: V
 
 	// Validate SLDS.
 	{
-		sr := V10_Reader{data = sec.slds}
+		sr := V10_Reader{data = sec.slds, links = true}
 		for _ in 0 ..< sec.slide_count {
 			sid := r_u64(&sr) or_return
 			register_id(&ids, sid) or_return
@@ -2525,8 +2572,11 @@ load_v10_prepared :: proc(d: ^Deck, doc: ^Prepared_Document, allocator: mem.Allo
 		return default_placeholder_rect(kind)
 	}
 
-	// Decode SLDS.
-	sr := V10_Reader{data = sec.slds}
+	// Decode SLDS. Links go straight into the deck's pool, which only
+	// grows: on a failed open into a fresh deck it is freed again.
+	if d.links.urls.allocator.procedure == nil { d.links.urls.allocator = alloc }
+	defer if !staged_ok && !is_open { free_link_pool(&d.links) }
+	sr := V10_Reader{data = sec.slds, links = true, pool = &d.links}
 	has_any_shapes_or_boxes := false
 	group_payloads: [MAX_SLIDES][]u8
 	stack_payloads: [MAX_SLIDES][]u8
