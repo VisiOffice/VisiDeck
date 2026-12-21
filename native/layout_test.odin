@@ -145,7 +145,7 @@ test_body_placeholders_get_the_body_text_menu :: proc(t: ^testing.T) {
 	window_canvas(w)
 	menu, ok := find_context_menu(w, right)
 	testing.expect(t, ok)
-	testing.expect_value(t, len(menu.items), 14)
+	testing.expect_value(t, len(menu.items), 17)
 	testing.expect_value(t, menu.items[8].info.role, "text.bullets")
 	testing.expect(t, menu.items[8].enabled && menu.items[9].enabled)
 

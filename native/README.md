@@ -1728,6 +1728,21 @@ text in the editor and Present, which drivers read and screen readers
 announce, and travels into .pptx (`descr`) and PDF exports. Alt text can be
 set on a locked picture; Slide Master view does not offer the dialog.
 
+**Link…** (Insert menu, **Ctrl+K**, or the text context menu; #24) links
+the selected text, or edits the link around the caret, to a web page or an
+email address. Type the address (driver role `link.url`): `example.com`
+becomes `https://example.com` and `name@example.com` becomes a `mailto:`
+link. **OK** (`link.ok`) or **Enter** saves it as one undo step; **Remove
+Link** (`link.remove`, also on the Insert and text context menus) clears
+it; **Cancel** or **Escape** changes nothing. Linked text is underlined in
+the theme's hyperlink colour. **Open Link** on the text context menu opens
+the link under the caret. In Present each link is a Dagda text link (role
+`present.link`): a click, or **Enter** after **Tab**, opens it in the
+browser or mail app. Only `http`, `https` and `mailto` links open; another
+scheme, such as a `file:` link from a .pptx, only sets the message "Only
+http, https and mailto links open", and a driver's activation opens nothing.
+Speaker notes take no links.
+
 Right-clicking inside any visible text field (a title, body, independent text
 box or speaker notes) focuses it if needed, moves the caret to the click
 (keeping an existing selection if the click lands inside it), and opens the

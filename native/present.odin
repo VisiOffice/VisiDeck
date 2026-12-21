@@ -981,6 +981,9 @@ present_handle_action :: proc(w: ^Window, inv: sdlhost.Action_Invocation) -> boo
 // presentation is the person's view: a driver's activation changes nothing.
 // handled is false for any other ID.
 present_action :: proc(w: ^Window, id: dagda.Object_Id, origin: sdlhost.Action_Origin) -> (changed: bool, handled: bool) {
+	if w.presenting {
+		if l_changed, l_handled := present_link_action(w, &w.links.present, id, origin); l_handled { return l_changed, true }
+	}
 	if w.presenting && !w.present.show_windows && w.present.view == .Presenter {
 		if p_changed, p_handled := presenter_control_action(w, id, w.present.presenter_ids[:], origin); p_handled {
 			return p_changed, true
@@ -1080,6 +1083,9 @@ Present_Slide_Target :: struct {
 	footer_texts:      ^Footer_Texts,
 	// The date an auto-updating date shows; zero means today.
 	today:             deck.Calendar_Date,
+	// Where the slide's clickable links go (#24); without it links are
+	// drawn but do not open.
+	links:             ^Present_Links,
 }
 
 Present_Slide_Roles :: struct {
@@ -1103,9 +1109,11 @@ present_set_styled :: proc(target: ^Present_Slide_Target, slot: int, id: dagda.O
 	spans := &target.span_storage[slot]
 	clear(spans)
 	append_look_span(spans, look, length)
+	ink := format_link_color(target.doc, f, target.slide)
 	for run in f.runs {
-		append(spans, dagda.Text_Style_Span{run.start, run.end, canvas_character(run.style, scale, &target.doc.fonts)})
+		append(spans, dagda.Text_Style_Span{run.start, run.end, canvas_character(run.style, scale, &target.doc.fonts, ink)})
 	}
+	present_links_add(target.window, target.links, id, f)
 	target.text_families[slot] = {id = id, family = look_family(target.doc, look)}
 	target.styled_texts[slot] = {id = id, spans = spans[:], paragraph_aligns = f.aligns[:]}
 }
@@ -1175,6 +1183,7 @@ present_text_bounds :: proc(target: ^Present_Slide_Target, doc: ^deck.Deck, s: ^
 // corner controls, blank/end screens, or editor chrome are added.
 present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, corrupt_picture: bool) {
 	doc := target.doc
+	present_links_reset(target.links)
 	s := deck.slide_by_id(doc, target.slide)
 	if s == nil {
 		return 0, false
@@ -1545,6 +1554,7 @@ present_canvas :: proc(w: ^Window) -> dagda.Canvas {
 		bullets         = &w.present.bullets,
 		picture_views   = w.shapes.picture_views,
 		paths           = &w.shape_paths,
+		links           = &w.links.present,
 	}
 	target.backdrop_graphics, target.backdrop_images, target.backdrop_base = backdrop_slot(w, 0)
 	if target.backdrop_base != 0 { target.backdrop_text_base = w.backdrop_base + BACKDROP_TEXT_OFFSET }

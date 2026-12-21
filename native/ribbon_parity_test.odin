@@ -68,6 +68,8 @@ RIBBON_MENU_ONLY := [?]Ribbon_Menu_Only {
 	{.Toolbar_Layout_Menu, "a submenu heading"},
 	{.List_Menu, "a submenu heading; Bullets, Numbering and the indents are in the Paragraph group"},
 	{.Text_Valign, "a submenu heading; Text at Top, Middle and Bottom are in the Paragraph group"},
+	{.Link, "Insert menu, Ctrl+K and the text context menu; no ribbon icon yet"},
+	{.Remove_Link, "Insert menu, the Link dialog and the text context menu"},
 	{.Toolbar_Compact, "chooses the layout itself"},
 	{.Toolbar_Ribbon, "chooses the layout itself"},
 	{.Collapse_Ribbon, "Ctrl+F1, or clicking the chosen tab"},

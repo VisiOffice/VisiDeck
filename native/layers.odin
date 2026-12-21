@@ -245,7 +245,7 @@ OBJECT_CONTROLS_MAX :: 16
 OBJECT_MENU_SLOTS :: deck.MAX_LAYERS + deck.MAX_SLIDE_GROUPS
 SLIDE_MENU_ITEMS :: 11
 TEXT_SUBMENU_COUNT :: 3 // Font, Size, Text Color
-TEXT_TOP_CAP :: 14
+TEXT_TOP_CAP :: 17
 TEXT_FONT_CHOICES :: OPTION_CAP
 TEXT_SIZE_CHOICES :: 1 + len(SIZES)
 TEXT_COLOR_CHOICES :: 8
@@ -293,6 +293,9 @@ Text_Menu_Action :: enum {
 	Font_Menu,
 	Size_Menu,
 	Color_Menu,
+	Link,
+	Open_Link,
+	Remove_Link,
 }
 
 Slide_Menu_Action :: enum {
@@ -561,6 +564,12 @@ text_menu_available :: proc(w: ^Window, op: Text_Menu_Action) -> bool {
 		return false
 	case .Bold, .Italic, .Underline, .Font_Menu, .Size_Menu, .Color_Menu:
 		return true
+	case .Link:
+		return link_available(w)
+	case .Open_Link:
+		return link_under_caret(w) != ""
+	case .Remove_Link:
+		return remove_link_available(w)
 	case .Bullets, .Increase_Indent:
 		lf, _, _ := list_selection(w)
 		return lf != nil
@@ -661,6 +670,9 @@ text_menu_sync :: proc(w: ^Window) {
 	font_id := add_body(objs, &n, .Font_Menu, "text.font_menu", "Font", fmt_ok)
 	size_id := add_body(objs, &n, .Size_Menu, "text.size_menu", "Size", fmt_ok)
 	color_id := add_body(objs, &n, .Color_Menu, "text.color_menu", "Text Color", fmt_ok)
+	add_body(objs, &n, .Link, "text.link", LINK_MENU_LABEL, has_focused && link_available(w))
+	add_body(objs, &n, .Open_Link, "text.open_link", "Open Link", has_focused && link_under_caret(w) != "")
+	add_body(objs, &n, .Remove_Link, "text.remove_link", REMOVE_LINK_MENU_LABEL, has_focused && remove_link_available(w))
 	objs.text_body_count = n
 
 	// Single-line titles, independent text boxes and speaker notes omit Bullets and Indent,
@@ -670,7 +682,7 @@ text_menu_sync :: proc(w: ^Window) {
 		objs.text_top_plain[pn] = objs.text_top_body[i]
 		pn += 1
 	}
-	for i in 11 ..< 14 {
+	for i in 11 ..< 17 {
 		objs.text_top_plain[pn] = objs.text_top_body[i]
 		pn += 1
 	}
@@ -795,6 +807,9 @@ text_menu_run :: proc(w: ^Window, op: Text_Menu_Action, origin: sdlhost.Action_O
 	case .Bullets:         return command_run(w, .Bullets, origin)
 	case .Increase_Indent: return command_run(w, .Increase_Indent, origin)
 	case .Decrease_Indent: return command_run(w, .Decrease_Indent, origin)
+	case .Link:            return link_open_dialog(w)
+	case .Open_Link:       return link_open_under_caret(w)
+	case .Remove_Link:     return link_remove_command(w, origin)
 	}
 	return false
 }
