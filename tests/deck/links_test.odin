@@ -230,3 +230,24 @@ links_travel_with_a_pasted_slide :: proc(t: ^testing.T) {
 	testing.expect(t, raw_data(dst.links.urls[0]) == raw_data(ps.boxes[0].field.format.runs[0].style.link))
 	_ = dagda.Object_Id(0)
 }
+
+// A link is stored beside the text's formatting, and reading it back must
+// leave the paragraphs alone.
+@(test)
+link_keeps_paragraph_alignment_when_reopened :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Read the report today", "Second"}), deck.Error.None)
+	defer deck.destroy(&d)
+	f := title_of(&d, 0)
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 0, end = len(f.text), align = .Right}, PERSON).changed)
+	testing.expect(t, deck.set_link(&d, {f.info.id, f.revision}, 9, 15, SITE, PERSON).changed)
+	testing.expect(t, len(f.format.paragraphs) > 0)
+
+	data, e := deck.save(&d)
+	defer delete(data)
+	testing.expect_value(t, e, deck.Codec_Error.None)
+	re: deck.Deck
+	testing.expect_value(t, deck.load(&re, data), deck.Codec_Error.None)
+	defer deck.destroy(&re)
+	testing.expect(t, deck.format_equal(title_of(&re, 0).format, f.format))
+}
