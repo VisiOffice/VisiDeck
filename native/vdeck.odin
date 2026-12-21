@@ -10,7 +10,6 @@
 package main
 
 import "base:runtime"
-import "core:c"
 import "core:dynlib"
 import "core:encoding/json"
 import "core:fmt"
@@ -18,7 +17,6 @@ import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
-import "core:sys/posix"
 import aw "../atomic_write"
 import deck "../deck"
 import exporter "../export"
@@ -351,31 +349,14 @@ vdeck_parse :: proc(args: []string) -> (o: Vdeck_Options, failure: Vdeck_Failure
 // take: vdeck's own limits by their option and value, the importer's by
 // the Import_Limit name.
 
-// The wall-clock limit is SIGALRM: it stops a run stuck anywhere, in the
-// importer, in a renderer or waiting on a pipe, without the work having to
-// check a clock.
-@(private = "file")
-vdeck_timeout_buf: [96]u8
-
-@(private = "file")
-vdeck_timeout_line: string
-
-@(private = "file")
-vdeck_on_alarm :: proc "c" (_: posix.Signal) {
-	posix.write(2, raw_data(vdeck_timeout_line), c.size_t(len(vdeck_timeout_line)))
-	posix._exit(VDECK_EXIT_LIMIT)
-}
+// The wall-clock limit (vdeck_start_timer, in vdeck_posix.odin and
+// vdeck_windows.odin) stops a run stuck anywhere, in the importer, in a
+// renderer or waiting on a pipe, without the work having to check a clock.
 
 // vdeck_timeout_message is the line the alarm prints. It is made before
 // the alarm is set, because a signal handler must not format or allocate.
 vdeck_timeout_message :: proc(buf: []u8, seconds: int) -> string {
 	return fmt.bprintf(buf, "vdeck: the time limit of %d s (--timeout) was exceeded\n", seconds)
-}
-
-vdeck_start_timer :: proc(seconds: int) {
-	vdeck_timeout_line = vdeck_timeout_message(vdeck_timeout_buf[:], seconds)
-	posix.signal(.SIGALRM, vdeck_on_alarm)
-	posix.alarm(c.uint(seconds))
 }
 
 // Vdeck_Budget wraps the heap so the Odin side of the run (reading,
@@ -401,8 +382,7 @@ vdeck_budget_over :: proc(b: ^Vdeck_Budget) {
 		return
 	}
 	line := fmt.tprintf("vdeck: the memory limit of %d MiB (--max-memory) was exceeded\n", b.limit / runtime.Megabyte)
-	posix.write(2, raw_data(line), c.size_t(len(line)))
-	posix._exit(VDECK_EXIT_LIMIT)
+	vdeck_exit_limit(line)
 }
 
 @(private = "file")
@@ -489,64 +469,6 @@ vdeck_input_name :: proc(input: string) -> string {
 	return input == "-" ? "standard input" : input
 }
 
-// vdeck_read reads all of fd, refusing more than cap bytes. It stops at
-// cap + 1, so a huge or endless stream costs no more than the cap.
-@(private = "file")
-vdeck_read_fd :: proc(fd: posix.FD, cap: int) -> (data: []u8, over: bool, ok: bool) {
-	buf := make([dynamic]u8, 0, min(cap + 1, 1 << 20))
-	chunk: [64 * 1024]u8
-	for {
-		n := posix.read(fd, &chunk[0], len(chunk))
-		if n < 0 {
-			if posix.errno() == .EINTR { continue }
-			delete(buf)
-			return nil, false, false
-		}
-		if n == 0 { break }
-		if len(buf) + int(n) > cap {
-			delete(buf)
-			return nil, true, true
-		}
-		append(&buf, ..chunk[:n])
-	}
-	return buf[:], false, true
-}
-
-vdeck_read_input :: proc(o: ^Vdeck_Options) -> (data: []u8, failure: Vdeck_Failure) {
-	cap := o.max_input_mib * runtime.Megabyte
-	name := vdeck_input_name(o.input)
-	over, ok: bool
-	if o.input == "-" {
-		data, over, ok = vdeck_read_fd(0, cap)
-	} else {
-		cpath := strings.clone_to_cstring(o.input, context.temp_allocator)
-		fd := posix.open(cpath, {})
-		if fd < 0 {
-			return nil, vdeck_fail(VDECK_EXIT_FAILED, "%s: cannot open: %s", name, posix.strerror(posix.errno()))
-		}
-		defer posix.close(fd)
-		st: posix.stat_t
-		if posix.fstat(fd, &st) != .OK {
-			return nil, vdeck_fail(VDECK_EXIT_FAILED, "%s: cannot read: %s", name, posix.strerror(posix.errno()))
-		}
-		if posix.S_ISDIR(st.st_mode) {
-			return nil, vdeck_fail(VDECK_EXIT_FAILED, "%s: is a directory", name)
-		}
-		// A regular file says its size up front: refuse it before reading.
-		if posix.S_ISREG(st.st_mode) && i64(st.st_size) > i64(cap) {
-			return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the file is larger than the input limit of %d MiB (--max-input)", name, o.max_input_mib)
-		}
-		data, over, ok = vdeck_read_fd(fd, cap)
-	}
-	if !ok {
-		return nil, vdeck_fail(VDECK_EXIT_FAILED, "%s: cannot read: %s", name, posix.strerror(posix.errno()))
-	}
-	if over {
-		return nil, vdeck_fail(VDECK_EXIT_LIMIT, "%s: the input is larger than the input limit of %d MiB (--max-input)", name, o.max_input_mib)
-	}
-	return data, {}
-}
-
 // vdeck_detect says what the bytes are: --from when given, otherwise the
 // contents, then the name. A binary .ppt is named as such either way, so
 // the caller knows to use another converter.
@@ -627,24 +549,10 @@ vdeck_notes :: proc(report: ^exporter.Import_Report) -> []string {
 	return notes[:]
 }
 
-@(private = "file")
-vdeck_write_fd :: proc(fd: posix.FD, data: []u8) -> bool {
-	rest := data
-	for len(rest) > 0 {
-		n := posix.write(fd, raw_data(rest), c.size_t(len(rest)))
-		if n < 0 {
-			if posix.errno() == .EINTR { continue }
-			return false
-		}
-		rest = rest[n:]
-	}
-	return true
-}
-
 vdeck_write_output :: proc(o: ^Vdeck_Options, data: []u8) -> Vdeck_Failure {
 	if o.output == "" || o.output == "-" {
-		if !vdeck_write_fd(1, data) {
-			return vdeck_fail(VDECK_EXIT_FAILED, "cannot write to standard output: %s", posix.strerror(posix.errno()))
+		if !vdeck_write_stdout(data) {
+			return vdeck_fail(VDECK_EXIT_FAILED, "cannot write to standard output: %s", vdeck_os_error())
 		}
 		return {}
 	}
@@ -843,7 +751,7 @@ vdeck_run :: proc(o: ^Vdeck_Options) -> int {
 			return VDECK_EXIT_FAILED
 		}
 		text = strings.concatenate({text, "\n"})
-		if !vdeck_write_fd(1, transmute([]u8)text) {
+		if !vdeck_write_stdout(transmute([]u8)text) {
 			vdeck_print_failure(vdeck_fail(VDECK_EXIT_FAILED, "cannot write to standard output"))
 			return VDECK_EXIT_FAILED
 		}
@@ -851,7 +759,7 @@ vdeck_run :: proc(o: ^Vdeck_Options) -> int {
 	}
 
 	// Binary on a terminal is noise at best; the caller meant to redirect.
-	if (o.output == "" || o.output == "-") && posix.isatty(1) {
+	if (o.output == "" || o.output == "-") && vdeck_stdout_is_terminal() {
 		vdeck_print_failure(vdeck_fail(VDECK_EXIT_USAGE, "will not write %s to a terminal; give -o <file> or redirect standard output", VDECK_FORMAT_NAMES[o.to]))
 		return VDECK_EXIT_USAGE
 	}

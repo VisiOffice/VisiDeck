@@ -1,0 +1,5 @@
+// The Windows resources of visideck.exe: the application icon, which
+// Explorer, the taskbar and the window title bar show. Built in by
+// scripts/native.sh windows (Odin's -resource: flag), run from the
+// repository root. scripts/app-icon.sh makes visideck.ico.
+1 ICON "packaging\\windows\\visideck.ico"

@@ -1,0 +1,31 @@
+{
+  "$comment": "VisiDeck's package manifest for Dagda's packager (scripts/dagda-package.py, see .deps/dagda/docs/packaging.md). id, windows.app_id and the document types' utis are permanent: windows.app_id is how Windows recognises an installed VisiDeck as the same app, so it upgrades in place. Changing any of them after a release breaks upgrades and file associations. Never change windows.app_id. version is the latest release; CI builds a release with --version from its tag.",
+  "id": "com.visioffice.VisiDeck",
+  "name": "VisiDeck",
+  "executable": "visideck",
+  "version": "0.4.0",
+  "publisher": "RegAtlas, LLC",
+  "summary": "Create and present slide decks",
+  "icons": [
+    "icons/visideck-16.png",
+    "icons/visideck-32.png",
+    "icons/visideck-48.png",
+    "icons/visideck-64.png",
+    "icons/visideck-128.png",
+    "icons/visideck-256.png",
+    "icons/visideck-512.png"
+  ],
+  "categories": ["Office", "Presentation"],
+  "document_types": [
+    {"name": "VisiDeck presentation", "mime": "application/x-visideck",
+     "extensions": ["vdeck", "visideck"], "uti": "com.visioffice.visideck.document"},
+    {"name": "Open XML presentation", "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+     "extensions": ["pptx"], "uti": "org.openxmlformats.presentationml.presentation",
+     "open_with_only": true}
+  ],
+  "opens_files": true,
+  "windows": {"app_id": "{FF660704-BE03-40C9-B33A-713DDDC0E136}"},
+  "notices": [
+    {"component": "VisiDeck (GNU Affero General Public License v3.0)", "file": "../COPYING"}
+  ]
+}

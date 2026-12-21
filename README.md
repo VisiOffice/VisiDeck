@@ -20,6 +20,16 @@ builds VisiDeck, and installs it for your user. To use an existing matching
 compiler, set `ODIN` to its absolute path. Make sure `~/.local/bin` is on your
 desktop session’s `PATH` so the launcher and file manager can find `visideck`.
 
+### Install on Windows
+
+Download `visideck-<version>-windows-x64-setup.exe` from a
+[release](https://github.com/VisiOffice/VisiDeck/releases) and run it. It
+installs VisiDeck for your user, adds it to the Start menu, opens
+`.vdeck` and `.visideck` files in VisiDeck, and adds VisiDeck to **Open
+with** for `.pptx` files. A newer setup.exe
+upgrades it in place; uninstall it from the Apps list. How the installer
+is built: [docs/windows.md](docs/windows.md).
+
 ### Make and present a first deck
 
 1. Launch **VisiDeck** from your applications menu or run `~/.local/bin/visideck`.

@@ -8,8 +8,6 @@ import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:sys/linux"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 import "dagda:dagda"
@@ -43,7 +41,7 @@ Recovery :: struct {
 	offer:       string,
 	offer_lock:  ^os.File,
 	prepared:    deck.Prepared_Document,
-	offer_stat:  posix.stat_t,
+	offer_id:    Recovery_File_Id,
 	corrupt:     bool,
 	restored:    bool,
 
@@ -59,20 +57,6 @@ Recovery :: struct {
 	stopping:    bool,
 	worker:      ^thread.Thread,
 	handle:      sdlhost.Rebuild_Handle,
-}
-
-recovery_directory :: proc() -> string {
-	base, _ := os.lookup_env("XDG_STATE_HOME", context.allocator)
-	defer delete(base)
-	if filepath.is_abs(base) {
-		return fmt.aprintf("%s/visideck/recovery", base)
-	}
-	home, err := os.user_home_dir(context.allocator)
-	defer delete(home)
-	if err != nil || home == "" {
-		return ""
-	}
-	return fmt.aprintf("%s/.local/state/visideck/recovery", home)
 }
 
 recovery_absolute :: proc(path: string) -> string {
@@ -366,23 +350,16 @@ recovery_flush_due :: proc(w: ^Window, now: time.Tick) {
 	if r.owned == "" { r.owned = strings.clone(job.path) }
 }
 
-recovery_alive :: proc(pid: i32) -> bool {
-	return pid > 0 && (posix.kill(posix.pid_t(pid), posix.Signal(0)) == .OK || posix.errno() != .ESRCH)
-}
-
 // Lock the candidate before inspecting its owner. The lock spans the prompt,
 // so two restarts cannot claim or discard the same orphan. Live writers use
 // their own session names and never modify an orphan in place.
 recovery_candidate :: proc(entry: os.File_Info, prefix, original: string) -> (lock: ^os.File, corrupt: bool) {
-	f := os.open(entry.fullpath) or_else nil
+	f := recovery_open_locked(entry.fullpath)
 	if f == nil {
 		return nil, false
 	}
 	defer if lock == nil {
 		os.close(f)
-	}
-	if linux.flock(linux.Fd(os.fd(f)), {.EX, .NB}) != nil {
-		return nil, false
 	}
 	side := fmt.aprintf("%s.json", entry.fullpath)
 	defer delete(side)
@@ -458,7 +435,8 @@ recovery_offer :: proc(w: ^Window) {
 		return
 	}
 	if !r.corrupt && r.prepared.data == nil {
-		stat_ok := posix.fstat(posix.FD(os.fd(r.offer_lock)), &r.offer_stat) == .OK
+		id, stat_ok := recovery_file_id(r.offer_lock)
+		r.offer_id = id
 		bytes, read_err := os.read_entire_file(r.offer_lock, context.allocator)
 		err: deck.Codec_Error
 		if stat_ok && read_err == nil { r.prepared, err = deck.prepare_load(bytes) }
@@ -478,11 +456,7 @@ recovery_action :: proc(w: ^Window, id: dagda.Object_Id) -> bool {
 		}
 		// A non-cooperating writer may have changed or replaced the file
 		// while the prompt was open. Show the new offer before claiming it.
-		path := strings.clone_to_cstring(r.offer)
-		defer delete(path)
-		now: posix.stat_t
-		if posix.lstat(path, &now) != .OK || now.st_dev != r.offer_stat.st_dev ||
-		   now.st_ino != r.offer_stat.st_ino || now.st_ctim != r.offer_stat.st_ctim || now.st_size != r.offer_stat.st_size {
+		if !recovery_path_is(r.offer, r.offer_id) {
 			recovery_release_offer(r)
 			w.file.prompt = .None
 			recovery_offer(w)

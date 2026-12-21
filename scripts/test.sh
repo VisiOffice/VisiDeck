@@ -28,6 +28,13 @@ fi
 
 ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pptx/test_export_pptx.py
 
+# The Windows editor and vdeck type-check here too, so a POSIX-only call
+# shows up before the Windows build (.github/workflows/windows.yml) runs.
+# A check does not link, so it needs nothing from Windows.
+for define in VISIDECK_VDECK=false VISIDECK_VDECK=true; do
+  "${ODIN:-odin}" check native -collection:dagda=.deps/dagda -target:windows_amd64 -define:"$define"
+done
+
 # vdeck, the command-line converter, built as the package builds it and
 # run with no display.
 ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/native.sh" vdeck
