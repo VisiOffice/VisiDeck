@@ -6,8 +6,9 @@ with Dagda's packager and the Dagda installer. Running it shows a
 one-screen installer window with VisiDeck's name, icon and version, and
 installs for the current user (no administrator rights) into
 `%LOCALAPPDATA%\Programs\VisiDeck`, with a Start menu entry and an entry in
-the Apps list. `.vdeck`, `.visideck` and `.pptx` files then open in
-VisiDeck when double-clicked. Installing a newer release upgrades in place;
+the Apps list. `.vdeck` and `.visideck` files then open in VisiDeck when
+double-clicked; `.pptx` files list VisiDeck under **Open with** without
+changing the app that opens them by default. Installing a newer release upgrades in place;
 **Uninstall** in the Apps list (or `uninstall.exe` in the app folder)
 removes the app, its shortcut and its file associations, and leaves your
 documents alone. `visideck-<version>-windows-x64.zip` is the same app

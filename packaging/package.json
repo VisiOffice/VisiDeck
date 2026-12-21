@@ -20,7 +20,8 @@
     {"name": "VisiDeck presentation", "mime": "application/x-visideck",
      "extensions": ["vdeck", "visideck"], "uti": "com.visioffice.visideck.document"},
     {"name": "Open XML presentation", "mime": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-     "extensions": ["pptx"], "uti": "org.openxmlformats.presentationml.presentation"}
+     "extensions": ["pptx"], "uti": "org.openxmlformats.presentationml.presentation",
+     "open_with_only": true}
   ],
   "opens_files": true,
   "windows": {"app_id": "{FF660704-BE03-40C9-B33A-713DDDC0E136}"},

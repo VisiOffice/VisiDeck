@@ -96,12 +96,20 @@ if ($entry.DisplayName -ne 'VisiDeck') { Fail "Apps list name is '$($entry.Displ
 $version1 = $entry.DisplayVersion
 Write-Host "  Apps list: $($entry.DisplayName) $version1 by $($entry.Publisher)"
 if (-not (Test-Path $lnk)) { Fail 'no Start menu shortcut' }
-foreach ($ext in 'vdeck', 'visideck', 'pptx') {
+foreach ($ext in 'vdeck', 'visideck') {
   $progid = (Get-ItemProperty "HKCU:\Software\Classes\.$ext").'(default)'
   if ($progid -ne "$appId.$ext") { Fail ".$ext maps to '$progid'" }
   $icon = (Get-ItemProperty "HKCU:\Software\Classes\$appId.$ext\DefaultIcon").'(default)'
   Write-Host "  .$ext -> $progid, icon $icon"
 }
+# .pptx is offered under "Open with" only; VisiDeck never becomes its default.
+$pptx = Get-ItemProperty 'HKCU:\Software\Classes\.pptx' -ErrorAction SilentlyContinue
+if ($pptx.'(default)' -eq "$appId.pptx") { Fail '.pptx default was set to VisiDeck' }
+$owp = Get-ItemProperty 'HKCU:\Software\Classes\.pptx\OpenWithProgids' -ErrorAction SilentlyContinue
+if ($null -eq $owp -or -not ($owp.PSObject.Properties.Name -contains "$appId.pptx")) {
+  Fail ".pptx\OpenWithProgids does not list $appId.pptx"
+}
+Write-Host "  .pptx -> Open with only ($appId.pptx)"
 
 Write-Host '== run'
 Invoke-App 'new deck' $null 'Next steps'
@@ -133,6 +141,8 @@ foreach ($ext in 'vdeck', 'visideck', 'pptx') {
   if (Test-Path "HKCU:\Software\Classes\$appId.$ext") { Fail "ProgID $appId.$ext was left behind" }
   $left = (Get-ItemProperty "HKCU:\Software\Classes\.$ext" -ErrorAction SilentlyContinue).'(default)'
   if ($left -eq "$appId.$ext") { Fail ".$ext still maps to VisiDeck" }
+  $owp = Get-ItemProperty "HKCU:\Software\Classes\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
+  if ($owp -and ($owp.PSObject.Properties.Name -contains "$appId.$ext")) { Fail ".$ext Open with still lists VisiDeck" }
 }
 foreach ($f in Get-ChildItem $docs) {
   if (-not (Test-Path $f.FullName)) { Fail "uninstall removed the document $($f.Name)" }

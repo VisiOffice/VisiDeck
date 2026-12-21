@@ -24,8 +24,9 @@ desktop session’s `PATH` so the launcher and file manager can find `visideck`.
 
 Download `visideck-<version>-windows-x64-setup.exe` from a
 [release](https://github.com/VisiOffice/VisiDeck/releases) and run it. It
-installs VisiDeck for your user, adds it to the Start menu, and opens
-`.vdeck`, `.visideck` and `.pptx` files in VisiDeck. A newer setup.exe
+installs VisiDeck for your user, adds it to the Start menu, opens
+`.vdeck` and `.visideck` files in VisiDeck, and adds VisiDeck to **Open
+with** for `.pptx` files. A newer setup.exe
 upgrades it in place; uninstall it from the Apps list. How the installer
 is built: [docs/windows.md](docs/windows.md).
 
