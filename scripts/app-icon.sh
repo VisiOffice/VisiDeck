@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Render the application icon from packaging/linux/visideck.svg.
+# Render the application icon from packaging/linux/visideck.svg, and the
+# 16 px icon from packaging/icons/visideck-16.svg (a simpler drawing that
+# stays sharp at that size).
 #
 #   scripts/app-icon.sh
 #
@@ -28,7 +30,8 @@ fi
 svg="$root/packaging/linux/visideck.svg"
 out="$root/packaging/icons"
 mkdir -p "$out"
-for size in 16 32 48 64 128 256 512; do
+"$rsvg" --width 16 --height 16 --format png --output "$out/visideck-16.png" "$out/visideck-16.svg"
+for size in 32 48 64 128 256 512; do
   "$rsvg" --width "$size" --height "$size" --format png --output "$out/visideck-$size.png" "$svg"
 done
 

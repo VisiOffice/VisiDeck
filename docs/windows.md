@@ -80,11 +80,13 @@ permanent:
 
 ## Icons
 
-`packaging/linux/visideck.svg` is the one source. `scripts/app-icon.sh`
-renders it to `packaging/icons/visideck-<size>.png` (the manifest's icons,
-used by the installer window, the Start menu entry and the file types) and
-writes `packaging/windows/visideck.ico` (built into `visideck.exe`). The
-outputs are committed; run the script after changing the SVG.
+`packaging/linux/visideck.svg` is the logo: three slides stacked at an
+angle. At 16 px that blurs, so `packaging/icons/visideck-16.svg` is a
+simpler front-on drawing for that size only. `scripts/app-icon.sh` renders
+them to `packaging/icons/visideck-<size>.png` (the manifest's icons, used by
+the installer window, the Start menu entry and the file types) and writes
+`packaging/windows/visideck.ico` (built into `visideck.exe`). The outputs
+are committed; run the script after changing either SVG.
 
 ## Signing
 

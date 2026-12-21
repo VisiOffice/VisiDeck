@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <title>VisiDeck</title>
+  <!-- The 16 px icon: the slanted stack blurs at 16 px, so this is a front-on
+       slide with one slide behind it, drawn on whole pixels. -->
+  <rect x="3" y="2" width="13" height="10" rx="2" fill="#818CF8" shape-rendering="auto"/>
+  <rect x="0" y="5" width="13" height="10" rx="2" fill="#4338CA" shape-rendering="auto"/>
+  <rect x="2" y="7" width="8" height="2" fill="#E0E7FF"/>
+  <rect x="2" y="10" width="4" height="3" fill="#E0E7FF"/>
+</svg>
