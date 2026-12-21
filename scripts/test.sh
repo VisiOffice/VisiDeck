@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Run the headless deck tests natively against the pinned Dagda, then
-# the save, load and open scenarios as js_wasm32.
+# Run the headless deck tests natively against the pinned Dagda and
+# office-formats, then the save, load and open scenarios as js_wasm32.
 #
-#   ODIN         the Odin compiler to use (default: odin on PATH)
-#   DAGDA_REPO   see scripts/dagda.sh
+#   ODIN                  the Odin compiler to use (default: odin on PATH)
+#   DAGDA_REPO            see scripts/dagda.sh
+#   OFFICE_FORMATS_REPO   see scripts/office-formats.sh
 #   NODE         the Node.js that runs the js_wasm32 build (default: node
 #                on PATH; without one the build still runs, the run is
 #                reported as skipped)
@@ -14,30 +15,32 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 "$root/scripts/dagda.sh"
+"$root/scripts/office-formats.sh"
+office="$root/.deps/office-formats"
 mkdir -p "$root/build"
 cd "$root"
 for suite in deck edit_bridge export; do
-  "${ODIN:-odin}" test "tests/$suite" -collection:dagda=.deps/dagda -out:"build/${suite}_test" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "$@"
+  "${ODIN:-odin}" test "tests/$suite" -collection:dagda=.deps/dagda -collection:office=.deps/office-formats -out:"build/${suite}_test" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true "$@"
 done
 
 if command -v pdftotext >/dev/null; then
-  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pdf/test_export_pdf.py
+  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" python3 tests/export_pdf/test_export_pdf.py
 else
   echo "PDF CLI pdftotext test SKIPPED: 'pdftotext' was not found." >&2
 fi
 
-ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/export_pptx/test_export_pptx.py
+ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" python3 tests/export_pptx/test_export_pptx.py
 
 # The Windows editor and vdeck type-check here too, so a POSIX-only call
 # shows up before the Windows build (.github/workflows/windows.yml) runs.
 # A check does not link, so it needs nothing from Windows.
 for define in VISIDECK_VDECK=false VISIDECK_VDECK=true; do
-  "${ODIN:-odin}" check native -collection:dagda=.deps/dagda -target:windows_amd64 -define:"$define"
+  "${ODIN:-odin}" check native -collection:dagda=.deps/dagda -collection:office=.deps/office-formats -target:windows_amd64 -define:"$define"
 done
 
 # vdeck, the command-line converter, built as the package builds it and
 # run with no display.
-ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/native.sh" vdeck
+ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" "$root/scripts/native.sh" vdeck
 python3 tests/vdeck/test_vdeck.py build/vdeck
 
 # The static vdeck for server images must behave as build/vdeck does.
@@ -45,7 +48,7 @@ python3 tests/vdeck/test_vdeck.py build/vdeck
 # otherwise a build/vdeck-static already made from this commit is checked
 # with env -i, which takes seconds, and one from another commit is skipped.
 if [[ "${VDECK_STATIC:-}" == 1 ]]; then
-  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" "$root/scripts/vdeck-static.sh"
+  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" "$root/scripts/vdeck-static.sh"
   python3 tests/vdeck/test_vdeck_static.py build/vdeck build/vdeck-static --container "${CONTAINER:-podman}"
 elif [[ -x build/vdeck-static ]]; then
   python3 tests/vdeck/test_vdeck_static.py build/vdeck build/vdeck-static --if-current
@@ -54,9 +57,9 @@ fi
 # Hostile and broken .pptx files are refused, or imported within the
 # importer's limits, without a crash, hang or leak. PPTX_HOSTILE_ASAN=1
 # runs them again under -sanitize:address, which takes a few minutes.
-ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/pptx_hostile/run.py
+ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" python3 tests/pptx_hostile/run.py
 if [[ "${PPTX_HOSTILE_ASAN:-}" == 1 ]]; then
-  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" python3 tests/pptx_hostile/run.py --sanitize
+  ODIN="${ODIN:-odin}" DAGDA_DIR="$root/.deps/dagda" OFFICE_FORMATS_DIR="$office" python3 tests/pptx_hostile/run.py --sanitize
 fi
 
 # The codec and the bridge's open must behave the same in the browser

@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:math"
 import "core:strconv"
 import deck "../deck"
@@ -44,11 +43,11 @@ xform_flips :: proc(xf: Xform) -> (h, v: bool) {
 // given the one the group itself is read through. A missing chOff or
 // chExt, or an empty chExt, leaves that part unscaled and unmoved.
 // rotated reports a rotation the members are read without.
-group_xform :: proc(doc: ^xml.Document, group: xml.Element_ID, xf: Xform) -> (inner: Xform, rotated: bool) {
+group_xform :: proc(doc: ^Xml_Doc, group: Xml_Id, xf: Xform) -> (inner: Xform, rotated: bool) {
 	inner = xf
 	pr := xml_child(doc, group, "grpSpPr") or_return
 	x := xml_child(doc, pr, "xfrm") or_return
-	num :: proc(doc: ^xml.Document, el: xml.Element_ID, name: string, fallback: i64) -> i64 {
+	num :: proc(doc: ^Xml_Doc, el: Xml_Id, name: string, fallback: i64) -> i64 {
 		read: int
 		v, ok := strconv.parse_i64(xml_attr(doc, el, name), 10, &read)
 		return ok && read > 0 ? v : fallback

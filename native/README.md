@@ -1554,7 +1554,8 @@ pixels of both fields and in what the client sees.
 The run uses SDL's `dummy` video driver unless `SDL_VIDEODRIVER` says
 otherwise, so it needs no display. Set `VISIDECK_CAPTURE_DIR` to keep its PNGs.
 `DAGDA_DIR` points the build at a Dagda checkout other than the one
-`scripts/dagda.sh` fetches.
+`scripts/dagda.sh` fetches, and `OFFICE_FORMATS_DIR` at an office-formats
+checkout other than the one `scripts/office-formats.sh` fetches.
 
 The pinned host draws an outline around the row whose context menu is open.
 The native acceptance suite checks that the outline follows the row through

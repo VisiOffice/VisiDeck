@@ -1,6 +1,5 @@
 package export
 
-import "core:encoding/xml"
 import "core:math"
 import "core:strconv"
 import "core:strings"
@@ -14,15 +13,15 @@ import deck "../deck"
 // The theme's twelve colours in deck.Scheme_Slot order, and its heading
 // (major) and body (minor) Latin fonts.
 Pptx_Theme :: struct {
-	doc:    ^xml.Document,
+	doc:    ^Xml_Doc,
 	name:   string,
 	colors: [12]dagda.Color,
 	major:  string,
 	minor:  string,
 	// fmtScheme lists, as element IDs in doc, for fillRef, lnRef and bgRef.
-	fills:    [dynamic]xml.Element_ID,
-	lines:    [dynamic]xml.Element_ID,
-	bg_fills: [dynamic]xml.Element_ID,
+	fills:    [dynamic]Xml_Id,
+	lines:    [dynamic]Xml_Id,
+	bg_fills: [dynamic]Xml_Id,
 }
 
 // How colours in one master or layout resolve: the master's theme colours,
@@ -44,7 +43,7 @@ pptx_theme_destroy :: proc(t: ^Pptx_Theme) {
 	delete(t.fills)
 	delete(t.lines)
 	delete(t.bg_fills)
-	if t.doc != nil { xml.destroy(t.doc) }
+	if t.doc != nil { xml_free(t.doc) }
 	t^ = {}
 }
 
@@ -58,10 +57,10 @@ hex_color :: proc(token: string) -> (dagda.Color, bool) {
 
 // pptx_parse_theme reads a theme part's colour scheme, font scheme and
 // format scheme. The theme keeps doc and frees it in pptx_theme_destroy.
-pptx_parse_theme :: proc(doc: ^xml.Document) -> (t: Pptx_Theme) {
+pptx_parse_theme :: proc(doc: ^Xml_Doc) -> (t: Pptx_Theme) {
 	t.doc = doc
 	t.colors = deck.theme_colors(.Office_Light)
-	if doc == nil || len(doc.elements) == 0 { return }
+	if doc == nil || len(doc.nodes) == 0 { return }
 	t.name = xml_attr(doc, 0, "name")
 	elements, ok := xml_child(doc, 0, "themeElements")
 	if !ok { return }
@@ -85,12 +84,12 @@ pptx_parse_theme :: proc(doc: ^xml.Document) -> (t: Pptx_Theme) {
 	}
 	if format, found := xml_child(doc, elements, "fmtScheme"); found {
 		lists := [3]string{"fillStyleLst", "lnStyleLst", "bgFillStyleLst"}
-		outs := [3]^[dynamic]xml.Element_ID{&t.fills, &t.lines, &t.bg_fills}
+		outs := [3]^[dynamic]Xml_Id{&t.fills, &t.lines, &t.bg_fills}
 		for name, i in lists {
 			list, has := xml_child(doc, format, name)
 			if !has { continue }
-			for v in doc.elements[list].value {
-				if id, is_el := v.(xml.Element_ID); is_el { append(outs[i], id) }
+			for v := doc.nodes[list].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+				if id, is_el := xml_element(doc, v); is_el { append(outs[i], id) }
 			}
 		}
 	}
@@ -99,7 +98,7 @@ pptx_parse_theme :: proc(doc: ^xml.Document) -> (t: Pptx_Theme) {
 
 // pptx_color_map reads a p:clrMap (or a:overrideClrMapping): for each of
 // bg1 .. folHlink, the theme slot it shows.
-pptx_color_map :: proc(doc: ^xml.Document, el: xml.Element_ID) -> (cmap: [12]deck.Scheme_Slot) {
+pptx_color_map :: proc(doc: ^Xml_Doc, el: Xml_Id) -> (cmap: [12]deck.Scheme_Slot) {
 	cmap = deck.IDENTITY_COLOR_MAP
 	slots := PPTX_SLOT_NAMES
 	for role_name, role in PPTX_ROLE_NAMES {
@@ -115,11 +114,11 @@ pptx_color_map :: proc(doc: ^xml.Document, el: xml.Element_ID) -> (cmap: [12]dec
 COLOR_NAMES :: [6]string{"srgbClr", "schemeClr", "sysClr", "prstClr", "scrgbClr", "hslClr"}
 
 // color_element finds the colour choice inside a fill or a colour holder.
-color_element :: proc(doc: ^xml.Document, parent: xml.Element_ID) -> (xml.Element_ID, bool) {
-	for v in doc.elements[parent].value {
-		id, ok := v.(xml.Element_ID)
+color_element :: proc(doc: ^Xml_Doc, parent: Xml_Id) -> (Xml_Id, bool) {
+	for v := doc.nodes[parent].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		id, ok := xml_element(doc, v)
 		if !ok { continue }
-		name := xml_name(doc.elements[id].ident)
+		name := xml_tag(doc, id)
 		for c in COLOR_NAMES { if c == name { return id, true } }
 	}
 	return 0, false
@@ -180,12 +179,12 @@ PRESET_COLORS :: [?]struct { name: string, rgb: u32 }{
 // base_rgb is a colour element's colour before its modifiers. A scheme
 // colour needs cc; without one it fails.
 @(private = "file")
-base_rgb :: proc(doc: ^xml.Document, el: xml.Element_ID, cc: ^Pptx_Colors) -> (dagda.Color, bool) {
-	pct :: proc(doc: ^xml.Document, el: xml.Element_ID, key: string) -> f64 {
+base_rgb :: proc(doc: ^Xml_Doc, el: Xml_Id, cc: ^Pptx_Colors) -> (dagda.Color, bool) {
+	pct :: proc(doc: ^Xml_Doc, el: Xml_Id, key: string) -> f64 {
 		v, _ := strconv.parse_int(xml_attr(doc, el, key))
 		return f64(v) / 100000
 	}
-	switch xml_name(doc.elements[el].ident) {
+	switch xml_tag(doc, el) {
 	case "srgbClr":
 		return hex_color(xml_attr(doc, el, "val"))
 	case "sysClr":
@@ -251,16 +250,16 @@ scheme_value :: proc(val: string, cc: ^Pptx_Colors) -> (deck.Color_Value, bool) 
 // stays a scheme colour, lightened or darkened by the tint closest to its
 // luminance, tint and shade modifiers; any other colour is resolved. Other
 // modifiers are approximated and noted.
-pptx_color :: proc(doc: ^xml.Document, el: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (cv: deck.Color_Value, ok: bool) {
+pptx_color :: proc(doc: ^Xml_Doc, el: Xml_Id, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (cv: deck.Color_Value, ok: bool) {
 	alpha := 255
 	lum_mod, lum_off := 100000, 0
 	tint_v, shade_v := 100000, 100000
 	odd := false
-	for v in doc.elements[el].value {
-		m, is_el := v.(xml.Element_ID)
+	for v := doc.nodes[el].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		m, is_el := xml_element(doc, v)
 		if !is_el { continue }
 		n, _ := strconv.parse_int(xml_attr(doc, m, "val"))
-		switch xml_name(doc.elements[m].ident) {
+		switch xml_tag(doc, m) {
 		case "alpha": alpha = clamp((n * 255 + 50000) / 100000, 0, 255)
 		case "lumMod": lum_mod = n
 		case "lumOff": lum_off = n
@@ -270,7 +269,7 @@ pptx_color :: proc(doc: ^xml.Document, el: xml.Element_ID, cc: ^Pptx_Colors, rep
 		}
 	}
 	if odd { import_report_add(report, .Color_Adjustment, place) }
-	if xml_name(doc.elements[el].ident) == "schemeClr" {
+	if xml_tag(doc, el) == "schemeClr" {
 		base, known := scheme_value(xml_attr(doc, el, "val"), cc)
 		if !known { import_report_add(report, .Color_Adjustment, place) }
 		if base.kind == .Scheme {
@@ -320,7 +319,7 @@ pptx_resolve :: proc(cv: deck.Color_Value, cc: ^Pptx_Colors) -> dagda.Color {
 
 // pptx_color_in reads the colour choice inside parent (a solidFill, a
 // gradient stop, a fillRef and so on).
-pptx_color_in :: proc(doc: ^xml.Document, parent: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (deck.Color_Value, bool) {
+pptx_color_in :: proc(doc: ^Xml_Doc, parent: Xml_Id, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (deck.Color_Value, bool) {
 	el, found := color_element(doc, parent)
 	if !found { return {}, false }
 	return pptx_color(doc, el, cc, report, place)
@@ -337,7 +336,7 @@ pptx_ink :: proc(cv: deck.Color_Value, cc: ^Pptx_Colors) -> u32 {
 Pptx_Fill :: struct {
 	color: deck.Color_Value, // Transparent when there is no fill
 	found: bool,             // the element said something about the fill
-	blip:  xml.Element_ID,   // a picture fill's blipFill, when has_blip
+	blip:  Xml_Id,   // a picture fill's blipFill, when has_blip
 	has_blip: bool,
 	tiled: bool,
 }
@@ -345,12 +344,12 @@ Pptx_Fill :: struct {
 // pptx_fill reads the fill among parent's children (spPr, bgPr, ln, a
 // theme style list entry). Gradients become the average of their stops
 // and patterns their foreground colour, each noted in the report.
-pptx_fill :: proc(doc: ^xml.Document, parent: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (f: Pptx_Fill) {
+pptx_fill :: proc(doc: ^Xml_Doc, parent: Xml_Id, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (f: Pptx_Fill) {
 	f.color = deck.color_transparent()
-	for v in doc.elements[parent].value {
-		el, is_el := v.(xml.Element_ID)
+	for v := doc.nodes[parent].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		el, is_el := xml_element(doc, v)
 		if !is_el { continue }
-		switch xml_name(doc.elements[el].ident) {
+		switch xml_tag(doc, el) {
 		case "noFill":
 			f.found = true
 			return
@@ -385,14 +384,14 @@ pptx_fill :: proc(doc: ^xml.Document, parent: xml.Element_ID, cc: ^Pptx_Colors, 
 // A gradient's first colour: the stop at the lowest position (the first
 // listed when two share it), as a scheme colour where it is one.
 @(private = "file")
-gradient_first :: proc(doc: ^xml.Document, grad: xml.Element_ID, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> deck.Color_Value {
+gradient_first :: proc(doc: ^Xml_Doc, grad: Xml_Id, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> deck.Color_Value {
 	list, has := xml_child(doc, grad, "gsLst")
 	if !has { return deck.color_transparent() }
 	best := deck.color_transparent()
 	best_pos := max(int)
-	for v in doc.elements[list].value {
-		gs, is_el := v.(xml.Element_ID)
-		if !is_el || xml_name(doc.elements[gs].ident) != "gs" { continue }
+	for v := doc.nodes[list].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		gs, is_el := xml_element(doc, v)
+		if !is_el || xml_tag(doc, gs) != "gs" { continue }
 		pos, pos_ok := strconv.parse_int(xml_attr(doc, gs, "pos"))
 		if !pos_ok { pos = 0 }
 		if pos >= best_pos { continue }
@@ -418,7 +417,7 @@ pptx_theme_fill :: proc(theme: ^Pptx_Theme, idx: int, ph: deck.Color_Value, cc: 
 	// by wrapping: look at the entry directly.
 	el := list[at]
 	doc := theme.doc
-	switch xml_name(doc.elements[el].ident) {
+	switch xml_tag(doc, el) {
 	case "solidFill":
 		cv, ok := pptx_color_in(doc, el, &inner, report, place)
 		return {color = ok ? cv : ph, found = true}
@@ -466,7 +465,7 @@ pptx_font_index :: proc(fonts: ^deck.Font_Table, typeface: string, cc: ^Pptx_Col
 
 // pptx_character reads run properties (rPr, defRPr, endParaRPr): each
 // attribute present is an explicit setting, an absent one inherits.
-pptx_character :: proc(doc: ^xml.Document, pr: xml.Element_ID, fonts: ^deck.Font_Table, cc: ^Pptx_Colors, report: ^Import_Report, place: string, theme_fonts := false) -> (c: deck.Character) {
+pptx_character :: proc(doc: ^Xml_Doc, pr: Xml_Id, fonts: ^deck.Font_Table, cc: ^Pptx_Colors, report: ^Import_Report, place: string, theme_fonts := false) -> (c: deck.Character) {
 	set :: proc(c: ^deck.Character, bit: u8, on: bool) {
 		c.bits_mask |= bit
 		if on { c.bits |= bit } else { c.bits &~= bit }
@@ -506,7 +505,7 @@ pptx_character :: proc(doc: ^xml.Document, pr: xml.Element_ID, fonts: ^deck.Font
 
 // pptx_paragraph reads one level's paragraph properties (lvlNpPr or pPr).
 // size is the level's font size, for spacing given in lines.
-pptx_paragraph :: proc(doc: ^xml.Document, pr: xml.Element_ID, size: u16, report: ^Import_Report, place: string) -> (p: deck.Paragraph_Style) {
+pptx_paragraph :: proc(doc: ^Xml_Doc, pr: Xml_Id, size: u16, report: ^Import_Report, place: string) -> (p: deck.Paragraph_Style) {
 	switch xml_attr(doc, pr, "algn") {
 	case "l": p.mask |= deck.PARA_ALIGN; p.align = .Left
 	case "ctr": p.mask |= deck.PARA_ALIGN; p.align = .Center
@@ -536,7 +535,7 @@ pptx_paragraph :: proc(doc: ^xml.Document, pr: xml.Element_ID, size: u16, report
 			}
 		}
 	}
-	space :: proc(doc: ^xml.Document, holder: xml.Element_ID, pt: int) -> (u16, bool) {
+	space :: proc(doc: ^Xml_Doc, holder: Xml_Id, pt: int) -> (u16, bool) {
 		if pts, has := xml_child(doc, holder, "spcPts"); has {
 			if n, ok := strconv.parse_int(xml_attr(doc, pts, "val")); ok { return u16(clamp(n, 0, 40000)), true }
 		}
@@ -553,10 +552,10 @@ pptx_paragraph :: proc(doc: ^xml.Document, pr: xml.Element_ID, size: u16, report
 		p.mask |= deck.PARA_SPACE
 		p.space_before, p.space_after = before, after
 	}
-	for v in doc.elements[pr].value {
-		el, is_el := v.(xml.Element_ID)
+	for v := doc.nodes[pr].first_child; v >= 0; v = doc.nodes[v].next_sibling {
+		el, is_el := xml_element(doc, v)
 		if !is_el { continue }
-		switch xml_name(doc.elements[el].ident) {
+		switch xml_tag(doc, el) {
 		case "buNone":
 			p.mask |= deck.PARA_BULLET
 			p.bullet_kind = .None
@@ -588,7 +587,7 @@ pptx_paragraph :: proc(doc: ^xml.Document, pr: xml.Element_ID, size: u16, report
 
 // pptx_style_list reads a list style (lstStyle, titleStyle, bodyStyle,
 // otherStyle): levels 1 to 9.
-pptx_style_list :: proc(doc: ^xml.Document, list: xml.Element_ID, fonts: ^deck.Font_Table, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (out: deck.Text_Style_List) {
+pptx_style_list :: proc(doc: ^Xml_Doc, list: Xml_Id, fonts: ^deck.Font_Table, cc: ^Pptx_Colors, report: ^Import_Report, place: string) -> (out: deck.Text_Style_List) {
 	LEVEL_NAMES :: [9]string{"lvl1pPr", "lvl2pPr", "lvl3pPr", "lvl4pPr", "lvl5pPr", "lvl6pPr", "lvl7pPr", "lvl8pPr", "lvl9pPr"}
 	for name, i in LEVEL_NAMES {
 		pr, has := xml_child(doc, list, name)
@@ -634,7 +633,7 @@ merge_lists :: proc(over, under: deck.Text_Style_List) -> (out: deck.Text_Style_
 }
 
 // pptx_body_props reads a bodyPr's anchor and insets.
-pptx_body_props :: proc(doc: ^xml.Document, pr: xml.Element_ID) -> (bp: deck.Text_Body_Props) {
+pptx_body_props :: proc(doc: ^Xml_Doc, pr: Xml_Id) -> (bp: deck.Text_Body_Props) {
 	switch xml_attr(doc, pr, "anchor") {
 	case "t": bp.valign = .Top
 	case "ctr": bp.valign = .Middle

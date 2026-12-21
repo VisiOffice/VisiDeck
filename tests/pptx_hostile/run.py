@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 ODIN = os.environ.get("ODIN") or "odin"
 DAGDA_DIR = os.environ.get("DAGDA_DIR") or str(ROOT / ".deps" / "dagda")
+OFFICE_FORMATS_DIR = os.environ.get("OFFICE_FORMATS_DIR") or str(ROOT / ".deps" / "office-formats")
 BUILD = ROOT / "build"
 FIXTURES = BUILD / "pptx_hostile_fixtures"
 
@@ -43,7 +44,7 @@ ASAN_RSS_LIMIT = 6 * 1024 * 1024 * 1024
 
 def build_driver(sanitize: bool) -> Path:
     out = BUILD / ("pptx_hostile_asan" if sanitize else "pptx_hostile")
-    cmd = [ODIN, "build", str(HERE), f"-collection:dagda={DAGDA_DIR}", f"-out:{out}", "-o:speed" if not sanitize else "-debug"]
+    cmd = [ODIN, "build", str(HERE), f"-collection:dagda={DAGDA_DIR}", f"-collection:office={OFFICE_FORMATS_DIR}", f"-out:{out}", "-o:speed" if not sanitize else "-debug"]
     if sanitize:
         cmd.append("-sanitize:address")
     subprocess.run(cmd, check=True, cwd=ROOT)

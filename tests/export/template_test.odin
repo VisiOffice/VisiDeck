@@ -1,8 +1,8 @@
 package export_test
 
-import "core:encoding/xml"
 import "core:strings"
 import "core:testing"
+import "office:opc"
 import "dagda:dagda"
 import deck "../../deck"
 import exporter "../../export"
@@ -330,8 +330,8 @@ theme_and_style_parsing :: proc(t: ^testing.T) {
 		`<a:hlink><a:srgbClr val="0000EE"/></a:hlink><a:folHlink><a:srgbClr val="551A8B"/></a:folHlink></a:clrScheme>` +
 		`<a:fontScheme name="T"><a:majorFont><a:latin typeface="Heading Face"/></a:majorFont><a:minorFont><a:latin typeface="Body Face"/></a:minorFont></a:fontScheme>` +
 		`</a:themeElements></a:theme>`
-	doc, err := xml.parse(transmute([]u8)theme_xml)
-	if !testing.expect_value(t, err, xml.Error.None) { return }
+	doc, err := exporter.xml_parse_doc(transmute([]u8)theme_xml)
+	if !testing.expect_value(t, err, opc.Error.None) { return }
 	// The theme owns its document.
 	theme := exporter.pptx_parse_theme(doc)
 	defer exporter.pptx_theme_destroy(&theme)
@@ -344,9 +344,9 @@ theme_and_style_parsing :: proc(t: ^testing.T) {
 	testing.expect_value(t, theme.minor, "Body Face")
 
 	map_xml := `<p:clrMap xmlns:p="p" bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent2" accent2="accent1" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>`
-	mdoc, merr := xml.parse(transmute([]u8)map_xml)
-	if !testing.expect_value(t, merr, xml.Error.None) { return }
-	defer xml.destroy(mdoc)
+	mdoc, merr := exporter.xml_parse_doc(transmute([]u8)map_xml)
+	if !testing.expect_value(t, merr, opc.Error.None) { return }
+	defer exporter.xml_free(mdoc)
 	cmap := exporter.pptx_color_map(mdoc, 0)
 	testing.expect_value(t, cmap[deck.Color_Role.Bg1], deck.Scheme_Slot.Dk1)
 	testing.expect_value(t, cmap[deck.Color_Role.Tx2], deck.Scheme_Slot.Lt2)
@@ -355,9 +355,9 @@ theme_and_style_parsing :: proc(t: ^testing.T) {
 	style_xml := `<p:bodyStyle xmlns:p="p" xmlns:a="a"><a:lvl1pPr algn="ctr" marL="342900" indent="-342900"><a:buChar char="•"/>` +
 		`<a:defRPr sz="2800" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr>` +
 		`<a:lvl3pPr><a:buNone/><a:defRPr sz="1600" i="1"><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:defRPr></a:lvl3pPr></p:bodyStyle>`
-	sdoc, serr := xml.parse(transmute([]u8)style_xml)
-	if !testing.expect_value(t, serr, xml.Error.None) { return }
-	defer xml.destroy(sdoc)
+	sdoc, serr := exporter.xml_parse_doc(transmute([]u8)style_xml)
+	if !testing.expect_value(t, serr, opc.Error.None) { return }
+	defer exporter.xml_free(sdoc)
 	fonts: deck.Font_Table
 	cc := exporter.Pptx_Colors{colors = theme.colors, cmap = cmap}
 	list := exporter.pptx_style_list(sdoc, 0, &fonts, &cc, nil, "")

@@ -524,6 +524,7 @@ vdeck_load :: proc(o: ^Vdeck_Options, format: Vdeck_Format, data: []u8, doc: ^de
 // the importer's own (PPTX_LIMITS); no vdeck option raises them.
 vdeck_import_limit_reason :: proc(limit: exporter.Import_Limit) -> string {
 	l := exporter.PPTX_LIMITS
+	x := exporter.pptx_xml_limits(l)
 	switch limit {
 	case .Entries:
 		return fmt.tprintf("refused at the importer's Entries limit: more than %d parts in the file", l.entries)
@@ -533,6 +534,12 @@ vdeck_import_limit_reason :: proc(limit: exporter.Import_Limit) -> string {
 		return fmt.tprintf("refused at the importer's Part_Elements limit: one part with more than %d tags", l.part_elements)
 	case .Bytes:
 		return fmt.tprintf("refused at the importer's Bytes limit: more than %d MiB of text to read in all", l.xml_bytes / runtime.Megabyte)
+	case .Part_Depth:
+		return fmt.tprintf("refused at the importer's Part_Depth limit: one part with elements nested more than %d deep", x.max_depth)
+	case .Part_Attributes:
+		return fmt.tprintf("refused at the importer's Part_Attributes limit: one part with more than %d attributes on an element or %d in all", x.max_attrs_per_elem, x.max_total_attrs)
+	case .Part_Text:
+		return fmt.tprintf("refused at the importer's Part_Text limit: one part with an attribute over %d KiB", x.max_attr_bytes / runtime.Kilobyte)
 	case .None:
 	}
 	return "refused at one of the importer's limits"

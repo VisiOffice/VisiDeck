@@ -24,6 +24,9 @@
 #   ODIN                  the Odin compiler to use (default: odin on PATH)
 #   DAGDA_DIR             a Dagda checkout to build against
 #                         (default: .deps/dagda, see scripts/dagda.sh)
+#   OFFICE_FORMATS_DIR    an office-formats checkout to build against
+#                         (default: .deps/office-formats, see
+#                         scripts/office-formats.sh)
 #   SDL_VIDEODRIVER       video driver for the running window (default: dummy)
 #   VISIDECK_CAPTURE_DIR  if set, the acceptance run saves its PNGs there
 #
@@ -36,6 +39,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 if [[ -z "${DAGDA_DIR:-}" ]]; then
   "$root/scripts/dagda.sh"
   DAGDA_DIR="$root/.deps/dagda"
+fi
+if [[ -z "${OFFICE_FORMATS_DIR:-}" ]]; then
+  "$root/scripts/office-formats.sh"
+  OFFICE_FORMATS_DIR="$root/.deps/office-formats"
 fi
 odin=${ODIN:-odin}
 mkdir -p "$root/build"
@@ -51,6 +58,8 @@ else
   dagda_ver="$dagda_sha"
 fi
 build_defines=(
+  # office-formats reads and writes every .pptx (export/pptx_import.odin).
+  "-collection:office=$OFFICE_FORMATS_DIR"
   "-define:VISIDECK_VERSION=$version"
   "-define:VISIDECK_COMMIT=$commit"
   "-define:VISIDECK_DAGDA_VERSION=$dagda_ver"

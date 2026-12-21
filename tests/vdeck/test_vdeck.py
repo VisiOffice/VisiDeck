@@ -300,7 +300,8 @@ def test_import_limits():
         warnings.simplefilter("ignore")  # some fixtures repeat a ZIP member name on purpose
         built = make_fixtures.build()
     for fixture, limit in (("many-entries", "Entries"), ("bomb-huge-part", "Part_Size"),
-                           ("bomb-many-tags", "Part_Elements"), ("bomb-one-slide-200-times", "Bytes")):
+                           ("bomb-many-tags", "Part_Elements"), ("bomb-one-slide-200-times", "Bytes"),
+                           ("deep-xml-plain", "Part_Depth"), ("huge-attribute", "Part_Text")):
         res = run("info", "-", "--from", "pptx", stdin=built[fixture], timeout=90)
         check(f"{fixture}: exit 3", res.returncode == 3, f"got {res.returncode}: {res.stderr!r}")
         check(f"{fixture}: one line naming the {limit} limit",

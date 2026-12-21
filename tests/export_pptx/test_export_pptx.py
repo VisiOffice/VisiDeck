@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ODIN = os.environ.get("ODIN") or "odin"
 DAGDA_DIR = os.environ.get("DAGDA_DIR") or str(ROOT / ".deps" / "dagda")
+OFFICE_FORMATS_DIR = os.environ.get("OFFICE_FORMATS_DIR") or str(ROOT / ".deps" / "office-formats")
 FIXTURES = ROOT / "tests" / "fixtures"
 
 A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -568,7 +569,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="visideck-pptx-test-") as td:
         tmp = Path(td)
         cli = tmp / "export-pptx"
-        run([ODIN, "build", str(ROOT / "tests" / "export_pptx"), f"-collection:dagda={DAGDA_DIR}", f"-out:{cli}"])
+        run([ODIN, "build", str(ROOT / "tests" / "export_pptx"), f"-collection:dagda={DAGDA_DIR}", f"-collection:office={OFFICE_FORMATS_DIR}", f"-out:{cli}"])
         check_fixture(cli, tmp, "six-slides-v2.vdeck", EXPECTED_SIX_SLIDES)
         check_fixture(cli, tmp, "two-slides-body-v2.vdeck", EXPECTED_TWO_SLIDES)
         check_fixture(cli, tmp, "four-slides-v2.vdeck", EXPECTED_FOUR_SLIDES)
