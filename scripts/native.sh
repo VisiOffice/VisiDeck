@@ -60,6 +60,11 @@ fi
 build_defines=(
   # office-formats reads and writes every .pptx (export/pptx_import.odin).
   "-collection:office=$OFFICE_FORMATS_DIR"
+  # Leave out Dagda's bundled Inter. Without it every host, including
+  # the one PNG export builds, uses the system face as before: slide text
+  # that names no family, Present's bullet wrapping and the chrome metrics
+  # in native/chrome_text.odin all assume that face.
+  "-define:DAGDA_BUNDLED_FONT=false"
   "-define:VISIDECK_VERSION=$version"
   "-define:VISIDECK_COMMIT=$commit"
   "-define:VISIDECK_DAGDA_VERSION=$dagda_ver"
@@ -81,7 +86,8 @@ case "${1:-}" in
       -define:VISIDECK_PRESENT_CONTROLS_TIMEOUT_MS=1500 "${build_defines[@]}" "$@"
     "$odin" build native -collection:dagda="$DAGDA_DIR" -out:"$out/visideck" "${release_flags[@]}" "$@"
     "$odin" build "$DAGDA_DIR/examples/dagda-client" -collection:dagda="$DAGDA_DIR" -out:"$out/dagda-client"
-    "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure"
+    # measure must use the app's face, so it shares DAGDA_BUNDLED_FONT=false.
+    "$odin" build tests/native_window/measure -collection:dagda="$DAGDA_DIR" -out:"$out/measure" -define:DAGDA_BUNDLED_FONT=false
     export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}"
     export SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
     # A steady caret, so screenshots do not depend on the blink phase.
