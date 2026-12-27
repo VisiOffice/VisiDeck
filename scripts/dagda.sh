@@ -5,7 +5,7 @@
 #   DAGDA_REPO   where to clone from (a URL or a local clone)
 set -euo pipefail
 
-commit=66c08b6aefb6ad2cad9d5d3e829b9914e7545be7
+commit=ba867535ae43ebc4bf4a6f919799561f7bfe95f8
 repo=${DAGDA_REPO:-https://github.com/dagda-framework/dagda.git}
 root=$(cd "$(dirname "$0")/.." && pwd)
 dest="$root/.deps/dagda"
