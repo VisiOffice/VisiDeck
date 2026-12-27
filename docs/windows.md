@@ -117,7 +117,7 @@ bash scripts/dagda.sh
 bash scripts/office-formats.sh
 powershell -ExecutionPolicy Bypass -File .deps/dagda/scripts/setup-odin.ps1
 LIB='C:\vcpkg\installed\x64-windows\lib' MSYS_NO_PATHCONV=1 \
-  ODIN="$PWD/.deps/dagda/.tools/odin-dev-2026-12/odin.exe" DAGDA_DIR=.deps/dagda \
+  ODIN="$PWD/.deps/dagda/.tools/odin-dev-2026-12a/odin.exe" DAGDA_DIR=.deps/dagda \
   bash scripts/native.sh windows
 ```
 

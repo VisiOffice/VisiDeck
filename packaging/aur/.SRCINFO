@@ -18,13 +18,13 @@ pkgbase = visideck-git
 	depends = shared-mime-info
 	provides = visideck
 	conflicts = visideck
-	noextract = odin-linux-amd64-dev-2026-12.tar.gz
+	noextract = odin-linux-amd64-dev-2026-12a-christmas.tar.gz
 	options = !debug
 	source = visideck::git+https://github.com/VisiOffice/VisiDeck.git
 	source = dagda::git+https://github.com/dagda-framework/dagda.git
-	source = https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz
+	source = https://github.com/odin-lang/Odin/releases/download/dev-2026-12a/odin-linux-amd64-dev-2026-12a-christmas.tar.gz
 	sha256sums = SKIP
 	sha256sums = SKIP
-	sha256sums = ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01
+	sha256sums = 891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3
 
 pkgname = visideck-git

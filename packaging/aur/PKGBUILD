@@ -12,13 +12,13 @@ conflicts=('visideck')
 options=('!debug') # The native release build emits no debug symbols.
 
 # setup-odin.sh verifies this source against the selected Dagda revision's lockfile.
-_odin_version=dev-2026-12
-_odin_archive="odin-linux-amd64-${_odin_version}.tar.gz"
+_odin_version=dev-2026-12a
+_odin_archive="odin-linux-amd64-${_odin_version}-christmas.tar.gz"
 source=("visideck::git+${url}.git"
         'dagda::git+https://github.com/dagda-framework/dagda.git'
         'office-formats::git+https://github.com/VisiOffice/office-formats.git'
         "https://github.com/odin-lang/Odin/releases/download/${_odin_version}/${_odin_archive}")
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'ba6a84b22abf05827792352b859a573ddca5c25c7fd1743ca9194609b11fec01')
+sha256sums=('SKIP' 'SKIP' 'SKIP' '891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3')
 noextract=("$_odin_archive")
 
 pkgver() {
