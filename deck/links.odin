@@ -413,8 +413,7 @@ read_text_links :: proc(payload: []u8, text: string, f: ^Formatting, pool: ^Link
 		if !add_character(&out, at, end, style) { free_format(out); return .Alloc_Failed }
 		at = end
 	}
-	out.paragraphs, f.paragraphs = f.paragraphs, out.paragraphs
-	out.aligns, f.aligns = f.aligns, out.aligns
+	// Only the runs change: f keeps its own paragraphs and alignments.
 	out.runs, f.runs = f.runs, out.runs
 	free_format(out)
 	return .None
