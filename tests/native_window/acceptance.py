@@ -6452,7 +6452,15 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
                 w.click(*middle(caption))
             await_state(lambda: w.screenshot(f"caption-transparent-{focused}").count(patch, (226, 52, 131)) >= 90,
                         "photo visible through the editable caption")
-        for role, threshold in (("thumbnail.text_box", 2), ("present.text_box", 25)):
+        # White ink over the pink photo: pixels at least half way from the
+        # pink to white in every channel. Dagda's smooth text (light hinting,
+        # subpixel positions) never fully covers a pixel with the stem of a
+        # 40 pt caption shrunk to a thumbnail, so pure white is the wrong
+        # test there; a dark or missing caption leaves no such pixels.
+        pink = (226, 52, 131)
+        def whitened(p):
+            return all(c >= under + (255 - under) / 2 for c, under in zip(p, pink))
+        for role, threshold in (("thumbnail.text_box", 20), ("present.text_box", 25)):
             if role.startswith("present"):
                 w.click(*middle(agent.one(PRESENT_TOOLBAR_ROLE)))
             def white_caption():
@@ -6460,7 +6468,7 @@ def check_captioned_photo(binary: Path, client: Path, sock: Path, capture: Path,
                 if not boxes:
                     return False
                 image = w.screenshot(role)
-                return image.count(boxes[0]["bounds"], (255, 255, 255)) >= threshold
+                return sum(1 for _, _, p in image.pixels(boxes[0]["bounds"]) if whitened(p)) >= threshold
             await_state(white_caption, role + " shows white glyphs over the pink photo")
         w.key("escape")
         await_state(lambda: agent.any(SLIDE_ROLE), "editor after Present")
