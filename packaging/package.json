@@ -3,7 +3,7 @@
   "id": "com.visioffice.VisiDeck",
   "name": "VisiDeck",
   "executable": "visideck",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "publisher": "RegAtlas, LLC",
   "summary": "Create and present slide decks",
   "icons": [
