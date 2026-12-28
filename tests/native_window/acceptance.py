@@ -10392,9 +10392,12 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
                 w.control(f"appearance scheme={scheme}")
                 w.settle()
                 light = scheme == "light"
-                panel_rgb = (255, 255, 255) if light else (38, 43, 53)
-                primary = (37, 99, 235) if light else (47, 107, 224)
-                neutral = (255, 255, 255) if light else (42, 48, 59)
+                # Dagda's controls tokens since its v0.27 theme redesign:
+                # surface_raised (panel), accent (primary button) and
+                # control (neutral button), in light and dark.
+                panel_rgb = (255, 255, 255) if light else (37, 40, 47)
+                primary = (35, 95, 228) if light else (50, 106, 232)
+                neutral = (255, 255, 255) if light else (49, 52, 59)
 
                 def check(name, panel_role, buttons, primary_role):
                     elements = agent.elements()
@@ -10441,7 +10444,9 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
                     for role in buttons:
                         b = agent.one(role)["bounds"]
                         fill = primary if role == primary_role else neutral
-                        assert pixel(image, int(b["x"])+8, int(b["y"]+b["height"]/2)) == fill, role
+                        x, y = int(b["x"])+8, int(b["y"]+b["height"]/2)
+                        found = pixel(image, x, y)
+                        assert found == fill, (name, role, f"{width}x{height}", scheme, (x, y), b, found, fill)
                     return image
 
                 rec = check("recovery", "recovery.panel", ("recovery.restore", "recovery.discard", "recovery.later"), "recovery.restore")
