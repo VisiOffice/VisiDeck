@@ -1,0 +1,29 @@
+pkgbase = visideck
+	pkgdesc = Native slide editor and presentation viewer, with the vdeck converter
+	pkgver = 0.6.0
+	pkgrel = 1
+	url = https://github.com/VisiOffice/VisiDeck
+	arch = x86_64
+	license = AGPL-3.0-or-later
+	makedepends = git
+	makedepends = clang
+	makedepends = python
+	depends = glibc
+	depends = sdl3
+	depends = freetype2
+	depends = fontconfig
+	depends = ttf-liberation
+	depends = hicolor-icon-theme
+	conflicts = visideck-git
+	noextract = odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+	options = !debug
+	source = visideck::git+https://github.com/VisiOffice/VisiDeck.git#tag=v0.6.0
+	source = dagda::git+https://github.com/dagda-framework/dagda.git#commit=ba867535ae43ebc4bf4a6f919799561f7bfe95f8
+	source = office-formats::git+https://github.com/VisiOffice/office-formats.git#commit=743417fc6816ddfc4264e10467f8b09b8416614b
+	source = https://github.com/odin-lang/Odin/releases/download/dev-2026-12a/odin-linux-amd64-dev-2026-12a-christmas.tar.gz
+	sha256sums = SKIP
+	sha256sums = SKIP
+	sha256sums = SKIP
+	sha256sums = 891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3
+
+pkgname = visideck

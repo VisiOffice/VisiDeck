@@ -128,8 +128,8 @@ Save the restored deck to keep your changes in the document you choose.
 
 Both scripts accept a `PREFIX` environment variable for a different install
 root. Run `./tests/packaging/install.sh` to exercise installation, file launch
-and removal in a temporary prefix. The `visideck-git` Arch package recipe is
-in [packaging/aur](packaging/aur/).
+and removal in a temporary prefix. Arch package recipes for releases (`visideck`) and for `main`
+(`visideck-git`) are in [packaging/aur](packaging/aur/).
 
 Text can inherit the deck font (Design → Default Font) or use an explicit family, point size and colour. Format controls apply to selected text or the next text typed at the caret. An independent box’s size is the default for its runs. A shape can have a transparent fill or outline. These settings save in document format v9.
 
