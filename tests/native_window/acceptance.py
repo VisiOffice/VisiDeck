@@ -10392,9 +10392,12 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
                 w.control(f"appearance scheme={scheme}")
                 w.settle()
                 light = scheme == "light"
-                panel_rgb = (255, 255, 255) if light else (38, 43, 53)
-                primary = (37, 99, 235) if light else (47, 107, 224)
-                neutral = (255, 255, 255) if light else (42, 48, 59)
+                # Dagda's controls tokens since its v0.27 theme redesign:
+                # surface_raised (panel), accent (primary button) and
+                # control (neutral button), in light and dark.
+                panel_rgb = (255, 255, 255) if light else (37, 40, 47)
+                primary = (35, 95, 228) if light else (50, 106, 232)
+                neutral = (255, 255, 255) if light else (49, 52, 59)
 
                 def check(name, panel_role, buttons, primary_role):
                     elements = agent.elements()
@@ -10441,7 +10444,9 @@ def check_modal_dialogs(binary: Path, client: Path, sock: Path, capture: Path, t
                     for role in buttons:
                         b = agent.one(role)["bounds"]
                         fill = primary if role == primary_role else neutral
-                        assert pixel(image, int(b["x"])+8, int(b["y"]+b["height"]/2)) == fill, role
+                        x, y = int(b["x"])+8, int(b["y"]+b["height"]/2)
+                        found = pixel(image, x, y)
+                        assert found == fill, (name, role, f"{width}x{height}", scheme, (x, y), b, found, fill)
                     return image
 
                 rec = check("recovery", "recovery.panel", ("recovery.restore", "recovery.discard", "recovery.later"), "recovery.restore")
@@ -10654,10 +10659,12 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
     SLIDE_BG = (250, 251, 254)
     DASH_LIGHT = (164, 171, 182)
     ACCENT_DARK = (47, 107, 224)
-    LIGHT_SURFACE = (255, 255, 255)
-    DARK_SURFACE = (30, 34, 42)
+    # Dagda's controls tokens since its v0.27 theme redesign: surface (the
+    # menu bar) and control (the font dropdown), in light and dark.
+    LIGHT_SURFACE = (244, 245, 247)
+    DARK_SURFACE = (30, 32, 38)
     LIGHT_CONTROL = (255, 255, 255)
-    DARK_CONTROL = (42, 48, 59)
+    DARK_CONTROL = (49, 52, 59)
 
     def edge_thicknesses(image: Image, box: dict, target: tuple[int, int, int], tol: int = 18) -> dict[str, tuple[int, int, set[int]]]:
         """For each of the four sides (top, bottom, left, right), return
@@ -11917,11 +11924,13 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
         "text.bold", "text.italic", "text.underline",
         "text.bullets", "text.increase_indent", "text.decrease_indent",
         "text.font_menu", "text.size_menu", "text.color_menu",
+        "text.link", "text.open_link", "text.remove_link",
     ]
     PLAIN_FIELD_ROLES = [
         "text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
         "text.bold", "text.italic", "text.underline",
         "text.font_menu", "text.size_menu", "text.color_menu",
+        "text.link", "text.open_link", "text.remove_link",
     ]
 
     try:
@@ -11941,6 +11950,7 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
             "Bold", "Italic", "Underline",
             "Bullets", "Increase Indent", "Decrease Indent",
             "Font", "Size", "Text Color",
+            "Link…", "Open Link", "Remove Link",
         ], [e["text"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["text.cut"]["kind"] == "label"
@@ -15023,8 +15033,9 @@ def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir
     looks = {
         "ethereal": (rgb("060B1E"), rgb("040816")),
         "flexoki-light": (rgb("FFFCF0"), rgb("F2EFE4")),
-        "dark": (rgb("16191F"), rgb("1E222A")),
-        "light": (rgb("F4F5F7"), rgb("FFFFFF")),
+        # Dagda's sheet and surface tokens since its v0.27 theme redesign.
+        "dark": (rgb("16181C"), rgb("1E2026")),
+        "light": (rgb("FFFFFF"), rgb("F4F5F7")),
     }
     w = Window(binary, sock, capture_dir, doc, config_home=config, env=env)
     agent = Agent(client, sock)
