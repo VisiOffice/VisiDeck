@@ -10659,10 +10659,12 @@ def check_placeholder_frames(binary: Path, client: Path, sock: Path, capture: Pa
     SLIDE_BG = (250, 251, 254)
     DASH_LIGHT = (164, 171, 182)
     ACCENT_DARK = (47, 107, 224)
-    LIGHT_SURFACE = (255, 255, 255)
-    DARK_SURFACE = (30, 34, 42)
+    # Dagda's controls tokens since its v0.27 theme redesign: surface (the
+    # menu bar) and control (the font dropdown), in light and dark.
+    LIGHT_SURFACE = (244, 245, 247)
+    DARK_SURFACE = (30, 32, 38)
     LIGHT_CONTROL = (255, 255, 255)
-    DARK_CONTROL = (42, 48, 59)
+    DARK_CONTROL = (49, 52, 59)
 
     def edge_thicknesses(image: Image, box: dict, target: tuple[int, int, int], tol: int = 18) -> dict[str, tuple[int, int, set[int]]]:
         """For each of the four sides (top, bottom, left, right), return
