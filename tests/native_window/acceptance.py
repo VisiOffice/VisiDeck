@@ -15033,8 +15033,9 @@ def check_desktop_appearance(binary: Path, client: Path, sock: Path, capture_dir
     looks = {
         "ethereal": (rgb("060B1E"), rgb("040816")),
         "flexoki-light": (rgb("FFFCF0"), rgb("F2EFE4")),
-        "dark": (rgb("16191F"), rgb("1E222A")),
-        "light": (rgb("F4F5F7"), rgb("FFFFFF")),
+        # Dagda's sheet and surface tokens since its v0.27 theme redesign.
+        "dark": (rgb("16181C"), rgb("1E2026")),
+        "light": (rgb("FFFFFF"), rgb("F4F5F7")),
     }
     w = Window(binary, sock, capture_dir, doc, config_home=config, env=env)
     agent = Agent(client, sock)
