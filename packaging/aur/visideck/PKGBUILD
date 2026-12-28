@@ -1,0 +1,46 @@
+pkgname=visideck
+pkgver=0.6.0
+pkgrel=1
+pkgdesc='Native slide editor and presentation viewer, with the vdeck converter'
+arch=('x86_64')
+url='https://github.com/VisiOffice/VisiDeck'
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'sdl3' 'freetype2' 'fontconfig' 'ttf-liberation' 'hicolor-icon-theme')
+makedepends=('git' 'clang' 'python')
+conflicts=('visideck-git')
+options=('!debug') # The native release build emits no debug symbols.
+
+# The release tag pins VisiDeck; Dagda and office-formats are the commits
+# scripts/dagda.sh and scripts/office-formats.sh pin at that tag. The build
+# reads its version from the tag with git describe, so VisiDeck comes from
+# git, not a tarball. setup-odin.sh verifies the Odin archive against
+# Dagda's lockfile.
+_dagda_commit=ba867535ae43ebc4bf4a6f919799561f7bfe95f8
+_office_formats_commit=743417fc6816ddfc4264e10467f8b09b8416614b
+_odin_version=dev-2026-12a
+_odin_archive="odin-linux-amd64-${_odin_version}-christmas.tar.gz"
+source=("visideck::git+${url}.git#tag=v${pkgver}"
+        "dagda::git+https://github.com/dagda-framework/dagda.git#commit=${_dagda_commit}"
+        "office-formats::git+https://github.com/VisiOffice/office-formats.git#commit=${_office_formats_commit}"
+        "https://github.com/odin-lang/Odin/releases/download/${_odin_version}/${_odin_archive}")
+sha256sums=('SKIP' 'SKIP' 'SKIP' '891edd28dd430925b1d22de0d73e731eb9a74d049bf16ee50244e970b94c00c3')
+noextract=("$_odin_archive")
+
+prepare() {
+  cd "$srcdir/visideck"
+  DAGDA_REPO="$srcdir/dagda" ./scripts/dagda.sh
+  OFFICE_FORMATS_REPO="$srcdir/office-formats" ./scripts/office-formats.sh
+  bash .deps/dagda/scripts/setup-odin.sh "$srcdir/$_odin_archive"
+}
+
+build() {
+  cd "$srcdir/visideck"
+  DAGDA_DIR="$PWD/.deps/dagda" OFFICE_FORMATS_DIR="$PWD/.deps/office-formats" ODIN="$PWD/.deps/dagda/scripts/odin.sh" ./scripts/native.sh build "-path-prefix-map:$srcdir=."
+}
+
+package() {
+  cd "$srcdir/visideck"
+  source packaging/linux/files.sh
+  install_visideck_files "$PWD" "$pkgdir/usr"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE COPYING
+}
