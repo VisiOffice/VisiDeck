@@ -11924,11 +11924,13 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
         "text.bold", "text.italic", "text.underline",
         "text.bullets", "text.increase_indent", "text.decrease_indent",
         "text.font_menu", "text.size_menu", "text.color_menu",
+        "text.link", "text.open_link", "text.remove_link",
     ]
     PLAIN_FIELD_ROLES = [
         "text.cut", "text.copy", "text.paste", "text.paste_plain", "text.select_all",
         "text.bold", "text.italic", "text.underline",
         "text.font_menu", "text.size_menu", "text.color_menu",
+        "text.link", "text.open_link", "text.remove_link",
     ]
 
     try:
@@ -11948,6 +11950,7 @@ def check_text_editing_context_menu(binary: Path, client: Path, sock: Path, capt
             "Bold", "Italic", "Underline",
             "Bullets", "Increase Indent", "Decrease Indent",
             "Font", "Size", "Text Color",
+            "Link…", "Open Link", "Remove Link",
         ], [e["text"] for e in items]
         by_role = {e["role"]: e for e in items}
         assert by_role["text.cut"]["kind"] == "label"
