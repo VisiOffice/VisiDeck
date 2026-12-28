@@ -9373,12 +9373,20 @@ def check_text_placement(binary: Path, client: Path, sock: Path, capture_dir: Pa
     its top left by the editor's text insets, for a 16:9 deck, a 4:3 deck
     and an imported .pptx. The title and body get a 28-point size and their
     own colour, so every view draws them alike and each can be found.
-    Edges must agree within 3 pixels of a 1920-pixel-wide image: the editor's
-    own sheet is 825 pixels wide, so 3 is a little over one of its pixels.
+    Edges must agree within a little over one of the editor's own pixels:
+    3 pixels of a 1920-pixel-wide image on a 16:9 deck, where the editor's
+    sheet is 825 pixels wide, and 4 on a 4:3 deck, where it is 619 (#118).
+    The edges are those of the glyphs, and a font's hinting snaps the tops
+    of ascenders and i dots to its cap height at the editor's small size but
+    not at Present's or an export's: on a 4:3 deck Present's "k" stands a
+    pixel above its "S" where the editor's do not, though their baselines
+    agree to a fifth of a pixel. Nothing finer than the editor's pixel can be
+    told from its glyphs.
     A title its layout anchors at the bottom ends at the bottom of its box,
     less the same inset, in every export."""
     WIDE = 1920
     TOLERANCE = 3.0
+    EDITOR_SHEET_WIDTH = 825
 
     def commit(agent: "Agent", target: int, edit: str, argument: str) -> None:
         code, edits = agent.call("edits", str(target))
@@ -9438,6 +9446,9 @@ def check_text_placement(binary: Path, client: Path, sock: Path, capture_dir: Pa
             w.settle()
             shots = views(w, agent, name, choice)
             aspect = shots["png"][1]["height"] / shots["png"][1]["width"]
+            # A little over one of the editor's pixels, which grow as its
+            # sheet narrows.
+            tolerance = TOLERANCE * EDITOR_SHEET_WIDTH / shots["editor"][1]["width"]
             for ink in (PLACEMENT_TITLE_INK, PLACEMENT_BODY_INK):
                 image, sheet = shots["editor"]
                 want_top, want_left, _ = ink_extent(image, sheet, ink)
@@ -9445,7 +9456,7 @@ def check_text_placement(binary: Path, client: Path, sock: Path, capture_dir: Pa
                     image, sheet = shots[view]
                     top, left, _ = ink_extent(image, sheet, ink)
                     dy, dx = (top - want_top) * WIDE * aspect, (left - want_left) * WIDE
-                    assert abs(dy) <= TOLERANCE and abs(dx) <= TOLERANCE, (
+                    assert abs(dy) <= tolerance and abs(dx) <= tolerance, (
                         f"{name}: {view} draws the {'title' if ink == PLACEMENT_TITLE_INK else 'body'} "
                         f"{dx:+.1f}, {dy:+.1f} px from the editor at {WIDE} px wide ({image.path})")
             assert w.quit() == 0
