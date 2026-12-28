@@ -11,6 +11,7 @@ separate dagda-client process sees over the window's socket.
 SDL_VIDEODRIVER and SDL_RENDER_DRIVER are passed through unchanged.
 """
 
+import collections
 import datetime
 import hashlib
 import re
@@ -4443,6 +4444,24 @@ def check_slide_master(binary: Path, client: Path, sock: Path, capture: Path, tm
     def inked(shot, bounds, colour):
         return sum(1 for _, _, p in shot.pixels(bounds) if close(p, colour, 24))
 
+    def tinted(shot, bounds, colour):
+        # Pixels at least half way from the label's background to colour,
+        # and near the line between them. Dagda's smooth text never fully
+        # covers a pixel with a thumbnail label's 8.5 px glyphs, so no pixel
+        # reaches colour itself; text of another colour, black included,
+        # leaves the line (#123).
+        pixels = [p for _, _, p in shot.pixels(bounds)]
+        under = collections.Counter(pixels).most_common(1)[0][0]
+        span = [c - u for c, u in zip(colour, under)]
+        length = sum(d * d for d in span)
+
+        def on_way(p):
+            t = sum((a - u) * d for a, u, d in zip(p, under, span)) / length
+            off = sum((a - u - t * d) ** 2 for a, u, d in zip(p, under, span)) ** 0.5
+            return t >= 0.5 and off <= 24
+
+        return sum(1 for p in pixels if on_way(p))
+
     def master_title():
         return next(e for e in agent.elements("master.placeholder") if e["text"] == "Click to edit title style")
 
@@ -4484,7 +4503,7 @@ def check_slide_master(binary: Path, client: Path, sock: Path, capture: Path, tm
         assert inked(shot, agent.one(HEADLINE_ROLE)["bounds"], accent) > 50, shot.path
         for tile in agent.elements(TITLE_ROLE):
             label = thumbnail_title(agent, tile)
-            assert inked(shot, label["bounds"], accent) > 3, (label, shot.path)
+            assert tinted(shot, label["bounds"], accent) > 3, (label, shot.path)
 
         # Add a layout from the master's row, rename it, give it a picture
         # placeholder; New Slide offers it.
