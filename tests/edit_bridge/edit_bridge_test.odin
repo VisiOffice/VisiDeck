@@ -607,6 +607,24 @@ test_format_edits_preview_reject_stale_and_commit :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_agents_justify_paragraphs :: proc(t: ^testing.T) {
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)
+	defer deck.destroy(&d)
+	b: bridge.Bridge
+	testing.expect_value(t, bridge.init(&b, &d), deck.Error.None)
+	defer bridge.destroy(&b)
+	body := deck.body_field(deck.slide_by_id(&d, d.order[0]))
+	testing.expect(t, deck.commit(&d, {body.info.id, body.revision}, "one\ntwo", AGENT).changed)
+	arg := dagda.argument_text("4,4,justify")
+	testing.expect(t, bridge.commit(&b, {body.info.id, body.revision}, bridge.PARA_ALIGN, arg, AGENT).changed)
+	testing.expect_value(t, deck.alignment_at(body.format, 0), dagda.Label_H_Align.Left)
+	testing.expect_value(t, deck.alignment_at(body.format, 1), dagda.Label_H_Align.Justify)
+	bad := dagda.argument_text("0,0,justified")
+	testing.expect(t, !bridge.commit(&b, {body.info.id, body.revision}, bridge.PARA_ALIGN, bad, AGENT).changed)
+}
+
+@(test)
 test_agents_strike_through_text :: proc(t: ^testing.T) {
 	d: deck.Deck
 	testing.expect_value(t, deck.init(&d, {"One", "Two"}), deck.Error.None)

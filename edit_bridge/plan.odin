@@ -893,7 +893,7 @@ edit_label :: proc(d: ^deck.Deck, e: Proposed_Edit, buf: []u8) -> Edit_Label {
 		return {noun = fmt.bprintf(buf[128:], "%s text", noun), value = fmt.bprintf(buf, "%s", after_range(text))}
 	case PARA_ALIGN:
 		v := after_range(text)
-		word := v == "center" ? "Centered" : v == "right" ? "Right aligned" : "Left aligned"
+		word := v == "center" ? "Centered" : v == "right" ? "Right aligned" : v == "justify" ? "Justified" : "Left aligned"
 		return {noun = noun, value = word}
 	case EDIT_SET_BACKGROUND:
 		v := strings.trim_space(text)

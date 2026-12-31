@@ -384,8 +384,11 @@ import_text_body :: proc(d: ^Xml_Doc, body: Xml_Id, f: ^deck.Field, alloc: mem.A
 		default_style: deck.Character
 		prop, has_prop := xml_child(d, p, "pPr")
 		if has_prop {
-			key := xml_attr(d, prop, "algn")
-			if key == "ctr" || key == "r" { alignment = key == "ctr" ? .Center : .Right }
+			switch xml_attr(d, prop, "algn") {
+			case "ctr": alignment = .Center
+			case "r": alignment = .Right
+			case "just", "justLow", "dist", "thaiDist": alignment = .Justify
+			}
 		}
 		numbering := deck.Bullet_Kind.Inherit
 		if has_prop && !shape {

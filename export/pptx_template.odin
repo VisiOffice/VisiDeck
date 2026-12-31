@@ -427,9 +427,9 @@ tpl_text :: proc(t: ^Tpl, doc: ^Xml_Doc, body: Xml_Id, f: ^deck.Field, alloc: me
 		ps: deck.Paragraph_Style
 		if shape {
 			if align != .Center {
-				ps.mask, ps.align = deck.PARA_ALIGN, align == .Inherit || align == .Justify ? deck.Paragraph_Align.Left : align
+				ps.mask, ps.align = deck.PARA_ALIGN, align == .Inherit ? deck.Paragraph_Align.Left : align
 			}
-		} else if align == .Center || align == .Right {
+		} else if align == .Center || align == .Right || align == .Justify {
 			ps.mask, ps.align = deck.PARA_ALIGN, align
 		}
 		if numbering != .Inherit { ps.mask |= deck.PARA_BULLET; ps.bullet_kind = numbering }
