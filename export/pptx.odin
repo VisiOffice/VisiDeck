@@ -797,7 +797,7 @@ write_field_paragraphs :: proc(b: ^strings.Builder, field: ^deck.Field, size: in
 		end := start
 		for end<len(text) && text[end]!='\n' && text[end]!='\r' { end+=1 }
 		align := deck.is_shape_text(field) ? deck.shape_paragraph_align(field.format,paragraph) : deck.alignment_at(field.format,paragraph)
-		aligns := [dagda.Label_H_Align]string{.Left="l",.Center="ctr",.Right="r"}
+		aligns := [dagda.Label_H_Align]string{.Left="l",.Center="ctr",.Right="r",.Justify="just"}
 		fmt.sbprintf(b,`<a:p><a:pPr algn="%s"`,aligns[align])
 		at := start
 		level,prefix,_,bullet := deck.paragraph_list_item(field.format,paragraph,text[start:end])
