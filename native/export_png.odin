@@ -167,6 +167,7 @@ PNG_Render_Context :: struct {
 	images:        [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
 	label_styles:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Label_Style_Entry,
 	styled_texts:  [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Styled_Text_Entry,
+	wraps:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Object_Id,
 	text_families: [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP]dagda.Text_Family_Entry,
 	spans:         [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Style_Span,
 	aligns:        [2 + deck.MAX_SLIDE_SHAPES + deck.MAX_PLACEHOLDERS + FOOTER_IDS + BACKDROP_ART_CAP][dynamic]dagda.Text_Paragraph_Align,
@@ -262,6 +263,7 @@ png_render_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	ctx := (^PNG_Render_Context)(user_data)
 	shape_paths_reset(&ctx.paths)
 	n, _ := present_slide_elements(&ctx.target)
+	sync_wrap_targets(ctx.styled_texts[:], ctx.wraps[:])
 	return {size = present_canvas_size(ctx.target.doc), elements = ctx.elements[:n]}
 }
 
@@ -363,6 +365,7 @@ export_slide_png_bytes :: proc(
 		label_styles  = ctx.label_styles[:],
 		styled_texts  = ctx.styled_texts[:],
 		text_families = ctx.text_families[:],
+		wrap_text_targets = ctx.wraps[:],
 	}
 	data, ok := sdlhost.render_png(
 		png_render_canvas,

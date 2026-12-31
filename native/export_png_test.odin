@@ -573,3 +573,90 @@ png_fit_size_keeps_every_width_png_size_for_width_gives :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(private = "file")
+LONG_BODY :: "Quarterly results came in ahead of plan across every region, with the strongest growth in the new markets we opened this spring and steady retention elsewhere in the business."
+
+@(private = "file")
+Ink_Line :: struct { top, bottom, left, right: int }
+
+// The lines of text drawn in [x0, x1) x [y0, y1): runs of rows holding a
+// pixel away from the background, each with its leftmost and rightmost ink.
+@(private = "file")
+png_test_ink_lines :: proc(img: ^image.Image, bg: dagda.Color, x0, y0, x1, y1: int) -> (lines: [dynamic]Ink_Line) {
+	inside := false
+	for y in y0 ..< y1 {
+		left, right := -1, -1
+		for x in x0 ..< x1 {
+			if !png_test_color_close(png_test_pixel(img, x, y), bg, 40) {
+				if left < 0 { left = x }
+				right = x
+			}
+		}
+		if left < 0 {
+			inside = false
+			continue
+		}
+		if !inside {
+			append(&lines, Ink_Line{top = y, bottom = y, left = left, right = right})
+			inside = true
+			continue
+		}
+		l := &lines[len(lines) - 1]
+		l.bottom, l.left, l.right = y, min(l.left, left), max(l.right, right)
+	}
+	return
+}
+
+// A long body paragraph wraps at its box on the slide, as the desktop
+// editor, Present and vdeck draw it, and a justified one stretches every
+// line but its last to the box's right edge (#52).
+@(test)
+test_export_png_wraps_and_justifies_body_text :: proc(t: ^testing.T) {
+	for justify in ([2]bool{false, true}) {
+		doc: deck.Deck
+		if !testing.expect_value(t, deck.init(&doc, {"Results", ""}), deck.Error.None) { return }
+		defer deck.destroy(&doc)
+		s := deck.slide_by_id(&doc, doc.order[0])
+		// A content body, tall enough for every line.
+		testing.expect(t, deck.apply_layout(&doc, s.id, .Title_and_Content, PERSON).err == .None)
+		body := deck.body_field(s)
+		testing.expect(t, deck.commit(&doc, {body.info.id, body.revision}, LONG_BODY, PERSON).changed)
+		if justify {
+			testing.expect(t, deck.edit_format(&doc, {body.info.id, body.revision}, {align = .Justify}, PERSON).changed)
+		}
+		size := PNG_Size{1920, 1080}
+		data, err := export_slide_png_bytes(&doc, s.id, size)
+		if !testing.expect_value(t, err, exporter.Error.None) { return }
+		defer delete(data)
+		img, dec_err := png.load_from_bytes(data, {.alpha_add_if_missing})
+		if !testing.expectf(t, dec_err == nil && img != nil, "decode PNG: %v", dec_err) { return }
+		defer png.destroy(img)
+
+		// Where the body's text goes, in output pixels.
+		canvas := present_canvas_size(&doc)
+		k := f32(size.width) / canvas.width
+		area := deck.editor_text_area(body.rect, present_sheet_for(&doc), deck.slide_size_of(&doc))
+		text_left, text_right := int(area.x * k), int((area.x + area.width) * k)
+		box := deck.slide_bounds(body.rect, present_sheet_for(&doc), deck.slide_size_of(&doc))
+		lines := png_test_ink_lines(img, deck.palette(doc.theme).background, int(box.x * k), int(box.y * k), min(img.width, int((box.x + box.width) * k) + 1), min(img.height, int((box.y + box.height) * k)))
+		defer delete(lines)
+
+		how := justify ? "justified" : "left"
+		if !testing.expectf(t, len(lines) >= 3, "%s: the long body takes three lines or more, got %d", how, len(lines)) { continue }
+		tolerance := 12 // a glyph's side bearing, in pixels
+		for l, i in lines {
+			testing.expectf(t, l.right <= text_right + tolerance, "%s: line %d ends at %d, inside the text box (%d)", how, i, l.right, text_right)
+			testing.expectf(t, abs(l.left - lines[0].left) <= tolerance, "%s: line %d starts at %d, under line 0 (%d)", how, i, l.left, lines[0].left)
+		}
+		testing.expectf(t, abs(lines[0].left - text_left) <= tolerance, "%s: text starts at %d, the box's text edge %d", how, lines[0].left, text_left)
+		last := lines[len(lines) - 1]
+		if justify {
+			// Every line but the last reaches the right edge; the last sits left.
+			for l, i in lines[:len(lines) - 1] {
+				testing.expectf(t, l.right >= text_right - tolerance, "justified: line %d ends at %d, at the box's right edge %d", i, l.right, text_right)
+			}
+			testing.expectf(t, last.right < text_right - 4 * tolerance, "justified: the last line ends at %d, short of %d", last.right, text_right)
+		}
+	}
+}
