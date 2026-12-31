@@ -69,6 +69,7 @@ label_to_para_align :: proc(a: dagda.Label_H_Align) -> Paragraph_Align {
 	case .Left:   return .Left
 	case .Center: return .Center
 	case .Right:  return .Right
+	case .Justify: return .Justify
 	}
 	return .Left
 }
