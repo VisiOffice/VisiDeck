@@ -18,6 +18,24 @@ Format_View :: struct {
 	paste_plain: bool,
 	styled: []dagda.Styled_Text_Entry,
 	families: []sdlhost.Text_Family_Entry,
+	// The IDs in styled, for App.wrap_text_targets (sync_wrap_targets).
+	wraps: []dagda.Object_Id,
+}
+
+// sync_wrap_targets lists every label that has a styled-text entry in
+// wraps, the table an App or render_png reads as wrap_text_targets, and
+// clears the rest of it. Those labels are slide text (title, body, notes,
+// text boxes, placeholders, shape text and master art), and slide text wraps
+// at its box as it does in the PDF and .pptx exports; Dagda wraps only the
+// labels listed. A canvas builder calls it when it has filled styled.
+sync_wrap_targets :: proc(styled: []dagda.Styled_Text_Entry, wraps: []dagda.Object_Id) {
+	n := 0
+	for entry in styled {
+		if entry.id == 0 || n >= len(wraps) { continue }
+		wraps[n] = entry.id
+		n += 1
+	}
+	for &id in wraps[n:] { id = 0 }
 }
 
 canvas_character :: proc(c:deck.Character, scale:f32, fonts:^deck.Font_Table, link_color := LINK_DEFAULT_COLOR) -> dagda.Text_Style {

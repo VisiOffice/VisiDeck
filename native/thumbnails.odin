@@ -35,6 +35,7 @@ Canvas_Storage :: struct {
 	button_styles: [CHROME_BUTTONS_CAP]dagda.Button_Style_Entry,
 	a11y_nodes:    [CHROME_A11Y_CAP]sdlhost.Accessibility_Node,
 	styled:        [LAYER_STYLES]dagda.Styled_Text_Entry,
+	wraps:         [LAYER_STYLES]dagda.Object_Id,
 	// The slide's text (format.families), then the chrome's labels.
 	// The slide's, then chrome labels' and art text's (chrome_add_slide_family).
 	families:      [LAYER_STYLES + CHROME_LABELS_CAP + BACKDROP_LABELS + BACKDROP_ART_CAP]sdlhost.Text_Family_Entry,
@@ -215,6 +216,9 @@ thumbnail_elements :: proc(w: ^Window, s: ^deck.Slide, index, slot: int, sheet: 
 				valign    = i == 0 ? .Middle : .Top,
 				color     = looks[i].color,
 				font_size = max(5, sheet.width * (i == 0 ? 0.051 : 0.035) * looks[i].scale),
+				// The text wraps at its box on the card as on the slide;
+				// an editor-sized inset would take most of a card's width.
+				inset     = 0,
 			},
 		}
 		style := &w.label_styles[THUMB_STYLES_START + 2 * slot + i].style

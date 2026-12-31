@@ -861,6 +861,7 @@ window_init :: proc(w: ^Window, doc: ^deck.Deck, storage: ^Canvas_Storage) -> bo
 	w.shape_text.aligns = &storage.shape_aligns
 	w.label_styles = storage.labels[:]
 	w.format.styled = storage.styled[:]
+	w.format.wraps = storage.wraps[:]
 	w.format.families = storage.families[:LAYER_STYLES]
 	w.text_families = storage.families[:]
 	w.format.pending_runs = &storage.paste_runs
@@ -1370,6 +1371,7 @@ window_canvas :: proc(user_data: rawptr) -> dagda.Canvas {
 	w := (^Window)(user_data)
 	defer keyboard_sync(w)
 	defer chrome_field_styles_sync(w)
+	defer sync_wrap_targets(w.format.styled, w.format.wraps)
 	if vp, ok := sdlhost.current_viewport(); ok && vp.width > 0 && vp.height > 0 {
 		w.viewport = vp
 	} else if w.viewport.width <= 0 || w.viewport.height <= 0 {
@@ -1925,6 +1927,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		multiline_text_targets = w.multiline[:],
 		tab_text_targets      = w.tab_targets[:],
 		styled_texts          = w.format.styled[:],
+		wrap_text_targets     = w.format.wraps,
 		text_links            = w.links.present.table[:],
 		text_families         = w.text_families,
 		// The desktop's interface font for the chrome while following

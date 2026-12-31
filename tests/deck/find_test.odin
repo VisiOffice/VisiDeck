@@ -275,7 +275,10 @@ test_replace_all_preserves_full_paragraph_styles :: proc(t: ^testing.T) {
 	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 1), p0_style)
 	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 2), p1_style)
 	testing.expect_value(t, deck.paragraph_style_at(deck.body_field(s).format, 3), p1_style)
-	testing.expect_value(t, len(deck.body_field(s).format.aligns), 2)
+	// Paragraphs 0 and 1 are justified, 2 and 3 right aligned.
+	testing.expect_value(t, len(deck.body_field(s).format.aligns), 4)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 0), dagda.Label_H_Align.Justify)
+	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 1), dagda.Label_H_Align.Justify)
 	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 2), dagda.Label_H_Align.Right)
 	testing.expect_value(t, deck.alignment_at(deck.body_field(s).format, 3), dagda.Label_H_Align.Right)
 

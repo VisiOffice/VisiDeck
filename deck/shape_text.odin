@@ -146,6 +146,7 @@ shape_paragraph_align :: proc(f: Formatting, paragraph: int) -> dagda.Label_H_Al
 	#partial switch ps.align {
 	case .Left: return .Left
 	case .Right: return .Right
+	case .Justify: return .Justify
 	}
 	return .Center
 }

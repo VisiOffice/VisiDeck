@@ -76,8 +76,9 @@ label_to_para_align :: proc(a: dagda.Label_H_Align) -> Paragraph_Align {
 
 para_to_label_align :: proc(a: Paragraph_Align) -> (dagda.Label_H_Align, bool) {
 	#partial switch a {
-	case .Center: return .Center, true
-	case .Right:  return .Right, true
+	case .Center:  return .Center, true
+	case .Right:   return .Right, true
+	case .Justify: return .Justify, true
 	}
 	return .Left, false
 }

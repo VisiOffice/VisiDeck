@@ -18,7 +18,7 @@ is_format_edit :: proc(name:string) -> bool {
 }
 
 // UTF-8 byte range followed by bold|italic|underline|strikethrough,on|off or
-// left|center|right.
+// left|center|right|justify.
 format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: string, actor: deck.Actor, apply: bool) -> deck.Commit_Result {
 	f, e := deck.resolve(d, target)
 	if e != .None { return {err = e, revision = f != nil ? f.revision : 0} }
@@ -67,6 +67,7 @@ format_edit :: proc(d: ^deck.Deck, target: dagda.Action_Target, edit, argument: 
 		case "left":   op.align = .Left
 		case "center": op.align = .Center
 		case "right":  op.align = .Right
+		case "justify": op.align = .Justify
 		case:          return bad
 		}
 	}

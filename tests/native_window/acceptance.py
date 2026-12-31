@@ -6227,6 +6227,81 @@ def check_font_family_pixels(binary: Path, client: Path, sock: Path, capture: Pa
     print("[font families] editor, thumbnail, Present and PDF pixels distinguish inherited, explicit and missing faces")
 
 
+LONG_BODY = ("Quarterly results came in ahead of plan across every region, with the strongest growth "
+             "in the new markets we opened this spring and steady retention elsewhere in the business.")
+
+
+def ink_lines(image: Image, box: dict, background: tuple[int, int, int]) -> list[tuple[int, int, int, int]]:
+    """The lines of text painted in box: runs of rows with a pixel away
+    from the background, as (top, bottom, leftmost ink, rightmost ink)."""
+    x0, x1 = max(0, math.floor(box["x"])), min(image.width, math.ceil(box["x"] + box["width"]))
+    y0, y1 = max(0, math.floor(box["y"])), min(image.height, math.ceil(box["y"] + box["height"]))
+    lines, inside = [], False
+    for y in range(y0, y1):
+        row = image.rows[y]
+        xs = [x for x in range(x0, x1) if not close(row[x * image.bpp:x * image.bpp + 3], background, 40)]
+        if not xs:
+            inside = False
+            continue
+        if inside:
+            top, _, left, right = lines[-1]
+            lines[-1] = (top, y, min(left, xs[0]), max(right, xs[-1]))
+        else:
+            lines.append((y, y, xs[0], xs[-1]))
+            inside = True
+    return lines
+
+
+def check_long_body_wraps(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """A long body paragraph wraps at its box in the editor, its rail
+    thumbnail and Present, and a justified one reaches the box's right edge
+    on every line but its last (#52)."""
+    w = Window(binary, sock, capture)
+    agent = Agent(client, sock)
+
+    def commit(target, operation, value):
+        code, info = agent.call("edits", str(target))
+        assert code == 0, info
+        code, result = agent.call("commit", str(target), operation, str(info["revision"]), "text", value)
+        assert code == 0, result
+
+    def lines_in(image, role, index=0):
+        el = agent.elements(role)[index]
+        sheet = agent.elements(SLIDE_ROLE if role == BODY_ROLE else "thumbnail.background" if role.startswith("thumbnail") else "present.slide")[index]["bounds"]
+        background = image.rows[math.floor(sheet["y"]) + 3][(math.floor(sheet["x"]) + 3) * image.bpp:][:3]
+        return el["bounds"], ink_lines(image, el["bounds"], tuple(background))
+
+    try:
+        # The second slide's body is a content placeholder, tall enough
+        # for every line; the first slide's subtitle is not.
+        w.click(*middle(agent.elements(TITLE_ROLE)[1]))
+        await_state(lambda: agent.one(HEADLINE_ROLE)["text"] == "Next steps", "the second slide is selected")
+        field = agent.one(BODY_ROLE)["id"]
+        commit(field, EDIT, LONG_BODY)
+        for align in ("left", "justify"):
+            commit(field, "set_paragraph_alignment", f"0,0,{align}")
+            image = w.screenshot(f"long-body-{align}")
+            shown = {"editor": lines_in(image, BODY_ROLE), "thumbnail": lines_in(image, "thumbnail.body", 1)}
+            click_command(w, agent, agent.one(PRESENT_TOOLBAR_ROLE))
+            await_state(lambda: agent.any(PRESENT_BODY_ROLE), "Present shows the body")
+            shown["Present"] = lines_in(w.screenshot(f"long-body-{align}-present"), PRESENT_BODY_ROLE)
+            w.key("escape")
+            await_state(lambda: agent.any(BODY_ROLE), "editor after Present")
+            for surface, (box, lines) in shown.items():
+                assert len(lines) >= 2, (surface, align, "the long body takes one line", lines)
+                right = box["x"] + box["width"]
+                assert all(r <= right for _, _, _, r in lines), (surface, align, "a line runs past its box", box, lines)
+                assert all(abs(l - lines[0][2]) <= 3 for _, _, l, _ in lines), (surface, align, "lines start at different x", lines)
+                if align == "justify":
+                    # Every line but the last ends where the longest does: at the text's right edge.
+                    edge = max(r for _, _, _, r in lines)
+                    assert all(edge - r <= 3 for _, _, _, r in lines[:-1]), (surface, "a justified line ends short", lines)
+                    assert edge - lines[-1][3] > 8, (surface, "the justified last line is stretched", lines)
+    finally:
+        w.close()
+    print("[long body] a long body paragraph wraps in the editor, its thumbnail and Present, left aligned and justified; justified lines but the last reach the right edge")
+
+
 def check_caption_appearance(w, agent, doc, tmp, choice):
     def invoke(element):
         code, result = agent.call("invoke", str(element["id"]), "activate")
@@ -15406,6 +15481,7 @@ def main() -> int:
         check_more_shapes(binary, client, sock, capture_dir, tmp)
         check_key_dispatch(binary, client, sock, capture_dir, tmp)
         check_font_family_pixels(binary, client, sock, capture_dir, tmp)
+        check_long_body_wraps(binary, client, sock, capture_dir, tmp)
         check_captioned_photo(binary, client, sock, capture_dir, tmp)
         check_multi_selection(binary, client, sock, capture_dir, tmp)
         check_box_drag(binary, client, sock, capture_dir, tmp)

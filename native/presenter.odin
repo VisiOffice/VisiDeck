@@ -107,6 +107,7 @@ Audience_Window_State :: struct {
 	images:           [SHOW_SLIDE_GRAPHICS]sdlhost.Image_Source,
 	label_styles:     [SHOW_SLIDE_STYLES]dagda.Label_Style_Entry,
 	styled:           [SHOW_SLIDE_STYLES]dagda.Styled_Text_Entry,
+	wraps:            [SHOW_SLIDE_STYLES]dagda.Object_Id,
 	families:         [SHOW_SLIDE_STYLES]sdlhost.Text_Family_Entry,
 	span_storage:     [SHOW_SLIDE_STYLES][dynamic]dagda.Text_Style_Span,
 	aligns:           [SHOW_SLIDE_STYLES][dynamic]dagda.Text_Paragraph_Align,
@@ -141,6 +142,7 @@ Presenter_Window_State :: struct {
 	label_styles:      [2 * SHOW_SLIDE_STYLES + 32]dagda.Label_Style_Entry,
 	button_styles:     [16]dagda.Button_Style_Entry,
 	styled:            [2 * SHOW_SLIDE_STYLES + 8]dagda.Styled_Text_Entry,
+	wraps:             [2 * SHOW_SLIDE_STYLES + 8]dagda.Object_Id,
 	families:          [2 * SHOW_SLIDE_STYLES + 8]sdlhost.Text_Family_Entry,
 	span_storage:      [2 * SHOW_SLIDE_STYLES + 8][dynamic]dagda.Text_Style_Span,
 	aligns:            [2 * SHOW_SLIDE_STYLES + 8][dynamic]dagda.Text_Paragraph_Align,
@@ -294,6 +296,7 @@ audience_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &im in a.images { im = {} }
 	for &ls in a.label_styles { ls = {} }
 	for &st in a.styled { st = {} }
+	defer sync_wrap_targets(a.styled[:], a.wraps[:])
 	for &fm in a.families { fm = {} }
 	shape_paths_reset(&a.paths)
 	return show_audience_canvas(w, a.elements[:], a.graphics[:], a.images[:], a.label_styles[:], a.styled[:], a.families[:], a.span_storage[:], a.aligns[:], &a.picture_views, &a.bullets, a.position_buf[:], audience_controls_visible(a), &a.footer_texts, &a.paths, &a.links)
@@ -418,6 +421,7 @@ audience_window_app :: proc(a: ^Audience_Window_State) -> sdlhost.App {
 		images           = a.images[:],
 		label_styles     = a.label_styles[:],
 		styled_texts     = a.styled[:],
+		wrap_text_targets = a.wraps[:],
 		text_links       = a.links.table[:],
 		text_families    = a.families[:],
 	}
@@ -1131,6 +1135,7 @@ presenter_window_canvas :: proc(ud: rawptr) -> dagda.Canvas {
 	for &ls in p.label_styles { ls = {} }
 	for &bs in p.button_styles { bs = {} }
 	for &st in p.styled { st = {} }
+	defer sync_wrap_targets(p.styled[:], p.wraps[:])
 	for &fm in p.families { fm = {} }
 	shape_paths_reset(&p.paths)
 	for &sc in p.scroll_containers { sc = {} }
@@ -1221,6 +1226,7 @@ presenter_window_app :: proc(p: ^Presenter_Window_State) -> sdlhost.App {
 		label_styles        = p.label_styles[:],
 		button_styles       = p.button_styles[:],
 		styled_texts        = p.styled[:],
+		wrap_text_targets   = p.wraps[:],
 		text_links          = p.links.table[:],
 		text_families       = p.families[:],
 		scroll_containers   = p.scroll_containers[:],

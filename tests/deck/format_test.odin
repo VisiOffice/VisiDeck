@@ -175,3 +175,58 @@ test_list_change_preserves_each_paragraph_format_and_history :: proc(t: ^testing
 	testing.expect_value(t, string(f.text), "one\ntwo")
 	testing.expect_value(t, deck.style_at(f.format,4), deck.BOLD)
 }
+
+// A justified paragraph reaches Dagda's labels as Justify, as Center and
+// Right do, in a placeholder and in shape text (#52).
+@(test)
+test_justify_reaches_label_alignments :: proc(t: ^testing.T) {
+	la, ok := deck.para_to_label_align(.Justify)
+	testing.expect(t, ok)
+	testing.expect_value(t, la, dagda.Label_H_Align.Justify)
+	testing.expect_value(t, deck.label_to_para_align(.Justify), deck.Paragraph_Align.Justify)
+
+	d: deck.Deck
+	testing.expect_value(t, deck.init(&d, {"Title", "Second"}), deck.Error.None)
+	defer deck.destroy(&d)
+	s := deck.slide_by_id(&d, d.order[0])
+	f := deck.body_field(s)
+	testing.expect(t, deck.commit(&d, {f.info.id, f.revision}, "one\ntwo\nthree", PERSON).changed)
+	testing.expect(t, deck.edit_format(&d, {f.info.id, f.revision}, {start = 4, end = 5, align = .Justify}, PERSON).changed)
+	testing.expect_value(t, deck.alignment_at(f.format, 0), dagda.Label_H_Align.Left)
+	testing.expect_value(t, deck.alignment_at(f.format, 1), dagda.Label_H_Align.Justify)
+	testing.expect_value(t, deck.paragraph_style_at(f.format, 1).align, deck.Paragraph_Align.Justify)
+	if testing.expect_value(t, len(f.format.aligns), 1) {
+		testing.expect_value(t, f.format.aligns[0], dagda.Text_Paragraph_Align{paragraph = 1, align = .Justify})
+	}
+	// Rebuilt from the paragraph styles, as after loading a file.
+	testing.expect(t, deck.sync_aligns_from_paragraphs(&f.format))
+	testing.expect_value(t, len(f.format.aligns), 1)
+	// Undo and redo carry it.
+	testing.expect_value(t, deck.undo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.alignment_at(f.format, 1), dagda.Label_H_Align.Left)
+	testing.expect_value(t, deck.redo(&d, PERSON).err, deck.Error.None)
+	testing.expect_value(t, deck.alignment_at(f.format, 1), dagda.Label_H_Align.Justify)
+	// Saved and loaded.
+	data, saved := deck.save(&d)
+	defer delete(data)
+	testing.expect_value(t, saved, deck.Codec_Error.None)
+	testing.expect_value(t, deck.load(&d, data), deck.Codec_Error.None)
+	f = deck.body_field(deck.slide_by_id(&d, d.order[0]))
+	testing.expect_value(t, deck.alignment_at(f.format, 1), dagda.Label_H_Align.Justify)
+	if testing.expect_value(t, len(f.format.aligns), 1) {
+		testing.expect_value(t, f.format.aligns[0].align, dagda.Label_H_Align.Justify)
+	}
+
+	// Shape text, centred by default, takes Justify too.
+	shape := deck.Formatting{}
+	defer deck.free_format(shape)
+	testing.expect(t, deck.add_paragraph_style(&shape, 0, {mask = deck.PARA_ALIGN, align = .Justify}))
+	testing.expect_value(t, deck.shape_paragraph_align(shape, 0), dagda.Label_H_Align.Justify)
+	testing.expect_value(t, deck.shape_paragraph_align(shape, 1), dagda.Label_H_Align.Center)
+	out: [dynamic]dagda.Text_Paragraph_Align
+	defer delete(out)
+	deck.shape_paragraph_aligns(shape, &out)
+	if testing.expect_value(t, len(out), 1) {
+		testing.expect_value(t, out[0].align, dagda.Label_H_Align.Justify)
+	}
+}

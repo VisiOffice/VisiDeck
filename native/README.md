@@ -1596,10 +1596,17 @@ a driver.
 - The editor's slide and the rail's thumbnails share 128 labels a frame for
   master and layout art text; past that, thumbnails leave the rest of it
   out (shapes and pictures still draw).
-- Dagda's text styles have no character spacing, justified alignment,
-  line spacing or space before and after paragraphs (dagda-framework/dagda#323),
-  so VisiDeck offers none of them yet. Highlight uses one colour, yellow;
-  an imported highlight keeps its own colour.
+- Slide text wraps at its box, and a justified paragraph (from a .pptx,
+  the web editor or an agent's `set_paragraph_alignment` with `justify`)
+  is drawn justified in the editor, its thumbnails, Present and PNG export,
+  and written back as `algn="just"`. The desktop has no Justify command
+  yet, PDF export draws a justified paragraph left aligned, and Present's
+  bullet items, which it breaks into lines itself, are not justified.
+  Character spacing, line spacing and space before and after paragraphs
+  are kept but not drawn yet. Highlight uses one colour, yellow; an
+  imported highlight keeps its own colour.
+- Text taller than its box is cut off at the box's bottom edge rather
+  than running past it.
 - Dagda's editable text always lays out from the top, so the editor draws a
   text box's or placeholder's text at the top whatever its Vertical
   Alignment; thumbnails, Present, PDF and PPTX place it.
