@@ -124,7 +124,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $common = @('windows', '--installer', 'dagda', '--require-installer',
+          $common = @('windows', '--installer', 'dagda',
             '--setup-ui', 'build/dagda-setup-ui.exe', '--manifest', 'packaging/package.json',
             '--binary', 'build/visideck.exe', '--dll-dir', 'C:\vcpkg\installed\x64-windows\bin')
           python .deps/dagda/scripts/dagda-package.py @common --out dist/windows --version '${{ steps.version.outputs.version }}'

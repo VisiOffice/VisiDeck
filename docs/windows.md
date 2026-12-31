@@ -34,7 +34,7 @@ On every pull request, push to `main`, `v*` tag and published release:
    runs
 
    ```powershell
-   python .deps/dagda/scripts/dagda-package.py windows --installer dagda --require-installer `
+   python .deps/dagda/scripts/dagda-package.py windows --installer dagda `
      --setup-ui build/dagda-setup-ui.exe --manifest packaging/package.json `
      --binary build/visideck.exe --dll-dir C:\vcpkg\installed\x64-windows\bin `
      --out dist/windows --version <version>
