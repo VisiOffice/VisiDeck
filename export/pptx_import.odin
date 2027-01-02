@@ -1085,15 +1085,14 @@ import_pptx_limits :: proc(target: ^deck.Deck, bytes: []u8, report: ^Import_Repo
 // keep it and the slides are stretched to 16:9 instead.
 pptx_slide_size :: proc(pres: ^Xml_Doc) -> (cx, cy: i64, stretch: bool) {
 	cx, cy = i64(deck.SLIDE_WIDTH_EMU), i64(deck.SLIDE_HEIGHT_EMU)
-	for el, i in pres.nodes {
-		if xml_node_tag(el) != "sldSz" { continue }
-		x, ok_x := parse_i64(xml_attr(pres, Xml_Id(i), "cx"))
-		y, ok_y := parse_i64(xml_attr(pres, Xml_Id(i), "cy"))
-		if !ok_x || !ok_y || x <= 0 || y <= 0 { break }
-		cx, cy = x, y
-		stretch = x > i64(max(i32)) || y > i64(max(i32)) || !deck.valid_slide_dimensions(i32(x), i32(y))
-		break
-	}
+	if len(pres.nodes) == 0 { return }
+	sz := pml_child(pres, 0, "sldSz")
+	if sz < 0 { return }
+	x, ok_x := parse_i64(xml_attr(pres, sz, "cx"))
+	y, ok_y := parse_i64(xml_attr(pres, sz, "cy"))
+	if !ok_x || !ok_y || x <= 0 || y <= 0 { return }
+	cx, cy = x, y
+	stretch = x > i64(max(i32)) || y > i64(max(i32)) || !deck.valid_slide_dimensions(i32(x), i32(y))
 	return
 }
 
@@ -1113,14 +1112,15 @@ import_pptx_plain :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc, d:
 		}
 	}
 	count := 0
-	for el in pres.nodes {
-		if xml_node_tag(el) != "sldId" { continue }
+	// The slides are p:sldIdLst's entries. Sections (p14:sectionLst)
+	// only group them under names, which the deck has no place for: their
+	// slides are all in the list, so the grouping is left behind.
+	for id in pml_list(pres, "sldIdLst", "sldId") {
 		if count == deck.MAX_SLIDES {
 			import_report_add(report, .Too_Many_Slides, "")
 			continue
 		}
-		rid: string
-		rid = xml_rel_id(pres, el)
+		rid := xml_rel_id(pres, pres.nodes[id])
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
 		place := fmt.tprintf("on slide %d", count + 1)

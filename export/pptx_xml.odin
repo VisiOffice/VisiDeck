@@ -95,6 +95,34 @@ xml_node_attrs :: proc(d: ^Xml_Doc, n: opc.Xml_Node) -> []opc.Xml_Attr {
 	return d.attrs[n.attr_start:][:n.attr_count]
 }
 
+// pml_child is parent's first child element in the PresentationML
+// namespace named name (transitional or strict), or -1.
+pml_child :: proc(d: ^Xml_Doc, parent: Xml_Id, name: string) -> Xml_Id {
+	for id := d.nodes[parent].first_child; id >= 0; id = d.nodes[id].next_sibling {
+		n := &d.nodes[id]
+		if n.kind == .Element && n.ns == .P && n.local == name { return id }
+	}
+	return -1
+}
+
+// pml_list is the entries of one of the id lists under a PresentationML
+// part's root (p:sldIdLst > p:sldId in presentation.xml, p:sldMasterIdLst
+// > p:sldMasterId, p:sldLayoutIdLst > p:sldLayoutId in a master), in
+// order, allocated in the temp allocator. Only these name slides, masters
+// and layouts: an element of the same local name elsewhere, such as the
+// p14:sldId entries of a section list in the extension list, does not.
+pml_list :: proc(d: ^Xml_Doc, list, entry: string) -> []Xml_Id {
+	if len(d.nodes) == 0 || d.nodes[0].kind != .Element || d.nodes[0].ns != .P { return nil }
+	lst := pml_child(d, 0, list)
+	if lst < 0 { return nil }
+	out := make([dynamic]Xml_Id, context.temp_allocator)
+	for id := d.nodes[lst].first_child; id >= 0; id = d.nodes[id].next_sibling {
+		n := &d.nodes[id]
+		if n.kind == .Element && n.ns == .P && n.local == entry { append(&out, id) }
+	}
+	return out[:]
+}
+
 // xml_rel_id is a list entry's relationship id (r:id on p:sldId,
 // p:sldMasterId, p:sldLayoutId): its last namespaced "id" attribute.
 xml_rel_id :: proc(d: ^Xml_Doc, n: opc.Xml_Node) -> string {

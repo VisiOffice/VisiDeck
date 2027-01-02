@@ -79,8 +79,7 @@ Tpl :: struct {
 // Such files import exactly as they always have, keeping the deck's
 // built-in masters and layouts.
 pptx_is_plain :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc) -> bool {
-	masters := 0
-	for el in pres.nodes { if xml_node_tag(el) == "sldMasterId" { masters += 1 } }
+	masters := len(pml_list(pres, "sldMasterIdLst", "sldMasterId"))
 	if masters == 0 { return true }
 	if masters > 1 { return false }
 	master := related_part(rels, "ppt/presentation.xml", "", "/slideMaster")
@@ -1234,11 +1233,8 @@ tpl_master :: proc(t: ^Tpl, part: string, number: int) -> (m: deck.Master, ok: b
 	if !tpl_art(t, doc, rels, part, &t.masters[ti].cc, &t.masters[ti].theme, merge_lists(tm.styles[2], t.defaults), place, &m.art) { ok = false; return }
 	// Layouts in the master's own order.
 	count := 0
-	for el, i in doc.nodes {
-		if xml_node_tag(el) != "sldLayoutId" { continue }
-		rid := ""
-		rid = xml_rel_id(doc, el)
-		_ = i
+	for id in pml_list(doc, "sldLayoutIdLst", "sldLayoutId") {
+		rid := xml_rel_id(doc, doc.nodes[id])
 		target := related_part(rels, part, rid, "/slideLayout")
 		if target == "" { continue }
 		if count == deck.MAX_MASTER_LAYOUTS {
@@ -1392,22 +1388,18 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc,
 	if cx, cy, stretch := pptx_slide_size(pres); stretch {
 		t.sx, t.sy = f64(deck.SLIDE_WIDTH_EMU) / f64(cx), f64(deck.SLIDE_HEIGHT_EMU) / f64(cy)
 	}
-	for el, i in pres.nodes {
-		if xml_node_tag(el) != "defaultTextStyle" { continue }
-		t.defaults = pptx_style_list(pres, Xml_Id(i), &d.fonts, &Pptx_Colors{colors = deck.theme_colors(.Office_Light), cmap = deck.IDENTITY_COLOR_MAP}, nil, "")
+	if style := pml_child(pres, 0, "defaultTextStyle"); style >= 0 {
+		t.defaults = pptx_style_list(pres, style, &d.fonts, &Pptx_Colors{colors = deck.theme_colors(.Office_Light), cmap = deck.IDENTITY_COLOR_MAP}, nil, "")
 		// Its colours and fonts come from each master instead.
 		for &l in t.defaults { l.character.ink, l.character.family = 0, 0 }
-		break
 	}
 	// Masters, in the presentation's order.
 	masters: [dynamic]deck.Master
 	masters.allocator = d.allocator
 	keep := false
 	defer if !keep { deck.free_masters(&masters, d.allocator) }
-	for el in pres.nodes {
-		if xml_node_tag(el) != "sldMasterId" { continue }
-		rid := ""
-		rid = xml_rel_id(pres, el)
+	for id in pml_list(pres, "sldMasterIdLst", "sldMasterId") {
+		rid := xml_rel_id(pres, pres.nodes[id])
 		part := related_part(rels, main_part, rid, "/slideMaster")
 		if part == "" { continue }
 		if len(masters) == deck.MAX_MASTERS {
@@ -1438,14 +1430,14 @@ import_pptx_template :: proc(pkg: ^Pptx_Package, pres: ^Xml_Doc, rels: ^Xml_Doc,
 		}
 	}
 	slides := 0
-	for el in pres.nodes {
-		if xml_node_tag(el) != "sldId" { continue }
+	// The slides are p:sldIdLst's entries; sections are left behind, as
+	// in import_pptx_plain.
+	for id in pml_list(pres, "sldIdLst", "sldId") {
 		if slides == deck.MAX_SLIDES {
 			import_report_add(report, .Too_Many_Slides, "")
 			continue
 		}
-		rid: string
-		rid = xml_rel_id(pres, el)
+		rid := xml_rel_id(pres, pres.nodes[id])
 		if rid == "" { return false }
 		part := related_part(rels, main_part, rid, "/slide")
 		doc := pptx_xml(pkg, part)

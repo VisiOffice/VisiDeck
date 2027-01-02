@@ -7,7 +7,7 @@
 #   OFFICE_FORMATS_REPO   where to clone from (a URL or a local clone)
 set -euo pipefail
 
-commit=743417fc6816ddfc4264e10467f8b09b8416614b
+commit=a146b14e8880abb8722d78a1ab0e56121050ede0
 repo=${OFFICE_FORMATS_REPO:-https://github.com/VisiOffice/office-formats.git}
 root=$(cd "$(dirname "$0")/.." && pwd)
 dest="$root/.deps/office-formats"
