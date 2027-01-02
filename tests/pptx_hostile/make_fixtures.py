@@ -487,7 +487,7 @@ EXPECT = {
     "rich-content-template": "notes=Table,Chart,Diagram,OLE_Object,Media,Graphic_Frame",
     "rich-content-plain": "notes=Table,Chart,Diagram,OLE_Object,Media,Graphic_Frame",
     "group-scaled-plain": "exact=", "group-offset-plain": "exact=", "group-nested-plain": "exact=",
-    "group-flipped-plain": "exact=", "group-rotated-plain": "exact=Rotation", "group-inf-scale-plain": "ok",
+    "group-flipped-plain": "exact=", "group-rotated-plain": "exact=", "group-inf-scale-plain": "ok",
     "plain-rel-escapes": "notes=Picture_Missing",
     "picture-png-bad-idat": "notes=Picture_Format", "picture-png-bad-idat-plain": "notes=Picture_Format",
     "picture-png-huge-header": "notes=Picture_Format",
