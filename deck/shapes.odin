@@ -49,6 +49,9 @@ Shape :: struct {
 	// adjust values. None and all zero for every other shape.
 	geometry: Shape_Geometry,
 	adjust: [MAX_SHAPE_ADJUST]i32,
+	// Rotation and flip about the rectangle's centre (transform.odin). A
+	// line's flips are in its line_ends, so a line's are always false.
+	transform: Object_Transform,
 	locked: bool,
 	name: Name_Text,
 	hidden: bool,
@@ -195,6 +198,9 @@ valid_shape :: proc(s: Shape, slide_w: i32 = SLIDE_WIDTH_EMU, slide_h: i32 = SLI
 		return false
 	}
 	if s.crop != {} && (s.kind != .Picture || !valid_picture_crop(s.rect, s.crop)) {
+		return false
+	}
+	if !valid_transform(s.transform) || (s.kind == .Line && (s.transform.flip_h || s.transform.flip_v)) {
 		return false
 	}
 	if !valid_picture_alt(s) || !valid_shape_geometry(s) {

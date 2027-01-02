@@ -1249,7 +1249,10 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 	kinds := [deck.Shape_Kind]dagda.Element_Kind{.Rectangle = .Rectangle, .Ellipse = .Ellipse, .Line = .Line, .Picture = .Image}
 	for sh, i in s.shapes {
 		bounds := deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(doc))
-		if clip { bounds = thumbnail_clip(bounds, sheet) }
+		whole := bounds
+		// A turned object is placed whole, not cut to the sheet.
+		turned := deck.transformed(sh.transform)
+		if clip && !turned { bounds = thumbnail_clip(bounds, sheet) }
 		target.elements[n] = {info = {id = sh.id, role = roles[sh.kind]}, kind = kinds[sh.kind], bounds = bounds}
 		if !clip { target.elements[n].text = deck.picture_alt_text(sh) } // alt text names it (#28)
 		g := sdlhost.Graphic{
@@ -1274,7 +1277,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			size := deck.slide_size_of(doc)
 			full, visible := deck.picture_draw_rects(sh, size.x, size.y)
 			bounds = deck.slide_bounds(visible, sheet, size)
-			if clip { bounds = thumbnail_clip(bounds, sheet) }
+			if clip && !turned { bounds = thumbnail_clip(bounds, sheet) }
 			target.elements[n].bounds = bounds
 			source: sdlhost.Image_Source
 			was_pending := pic != nil && pic.validation == .Pending
@@ -1285,7 +1288,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 					width  = bounds.width * pic_scale,
 					height = bounds.height * pic_scale,
 				}
-				source = picture_view(target.picture_views, pic, full, visible, sample_bounds)
+				source = picture_view(target.picture_views, pic, full, visible, sample_bounds, picture_flip(sh))
 			}
 			if was_pending && pic.validation == .Invalid {
 				corrupt_picture = true
@@ -1297,6 +1300,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			target.images[i] = source
 			g.image_id = source.id
 		}
+		if turned { target.elements[n].bounds = turn_shape(target.paths, sh.id, sh, whole, target.elements[n].bounds, target.elements[n].kind) }
 		target.graphics[i] = g
 		n += 1
 	}
@@ -1315,6 +1319,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			if clip { area = thumbnail_clip(area, sheet) }
 			text := string(sh.text.text)
 			bounds, valign := shape_text_bounds(target.window, area, shape_text_valign(doc, s, &sh), text, px, false)
+			if deck.transformed(sh.transform) { bounds = turn_text(target.paths, id, sh.transform, deck.slide_bounds(sh.rect, sheet, deck.slide_size_of(doc)), bounds) }
 			target.label_styles[at] = {id = id, style = {box = .None, color = deck.shape_text_color(doc, s, &sh), font_size = px, valign = valign, align = .Center, inset = 0}}
 			present_set_styled(target, at, id, sh.text.format, text_scale)
 			if at < len(target.align_storage) {
@@ -1389,6 +1394,7 @@ present_slide_elements :: proc(target: ^Present_Slide_Target) -> (count: int, co
 			},
 		}
 		bounds, target.label_styles[at].style.valign = place_text(target.window, doc, s, f.info.id, bounds, string(f.text), target.label_styles[at].style.font_size.? or_else 0, .Top)
+		if t.box != nil && deck.transformed(t.box.transform) { bounds = turn_text(target.paths, id, t.box.transform, deck.slide_bounds(f.rect, sheet, deck.slide_size_of(doc)), bounds) }
 		present_set_styled(target, at, id, f.format, text_scale, &look, len(f.text))
 		target.elements[n] = {info = {id = id, role = t.box != nil ? slide_roles.text_box : slide_roles.placeholder}, kind = .Label, text = string(f.text), bounds = bounds}
 		n += 1

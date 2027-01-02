@@ -68,7 +68,7 @@ Command :: enum {
 	Rectangle, Ellipse, Line, Shapes_Menu, Picture, Text_Box, Symbol, Header_Footer, Date_Time, Slide_Number, Insert_Placeholder, Insert_Comment, Link, Remove_Link,
 	Office_Light, Office_Dark, Slate, Ocean, Sand, Default_Font, Format_Background, Slide_Size_Menu,
 	Bold, Italic, Underline, Strikethrough, Highlight, Clear_Formatting, Change_Case, Sentence_Case, Lowercase, Uppercase, Capitalize_Words, Align_Left, Align_Center, Align_Right, List_Menu, Bullets, Numbering, Increase_Indent, Decrease_Indent, Smaller_Text, Larger_Text, Font_Family, Point_Size, Text_Color, Shape_Fill, Shape_Outline, Text_Valign, Text_Top, Text_Middle, Text_Bottom,
-	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout,
+	Front, Back, Forward, Backward, Fill_Slide, Center_On_Slide, Middle_On_Slide, Align_Left_Edge, Align_Right_Edge, Align_Top, Align_Bottom, Distribute_Horizontal, Distribute_Vertical, Lock, Group, Ungroup, Stack_Layout, Rotate_Menu,
 	// Arrange's last items (#82); Crop and Fit's submenu follows them, outside
 	// every menu bar range.
 	Crop_Menu, Size_Position, Alt_Text,
@@ -77,6 +77,8 @@ Command :: enum {
 	Slide_Size_Wide, Slide_Size_Standard, Slide_Size_Custom,
 	// Insert > Shapes's submenu (#53), outside every menu bar range too.
 	Rounded_Rectangle, Triangle, Right_Arrow, Left_Arrow, Up_Arrow, Down_Arrow, Chevron, Star, Callout,
+	// Arrange > Rotate's submenu, outside every menu bar range too.
+	Rotate_Right, Rotate_Left, Flip_Horizontal, Flip_Vertical,
 	Getting_Started, Keyboard_Shortcuts, Report_Problem, About,
 }
 
@@ -105,6 +107,7 @@ MENU_TITLES :: [Menu]string {
 // menu lists them.
 COMMAND_MENU :: [Command]Menu {
 	.Align_Left_Edge = .Arrange, .Align_Right_Edge = .Arrange, .Align_Top = .Arrange, .Align_Bottom = .Arrange, .Distribute_Horizontal = .Arrange, .Distribute_Vertical = .Arrange, .Lock = .Arrange, .Group = .Arrange, .Ungroup = .Arrange, .Stack_Layout = .Arrange,
+	.Rotate_Menu = .Arrange, .Rotate_Right = .Format, .Rotate_Left = .Format, .Flip_Horizontal = .Format, .Flip_Vertical = .Format,
 	.Center_On_Slide=.Arrange, .Middle_On_Slide=.Arrange,
 	.Default_Font=.Design, .Format_Background=.Design, .Font_Family=.Format,.Point_Size=.Format,.Text_Color=.Format,.Shape_Fill=.Format,.Shape_Outline=.Format,
 	.Text_Valign=.Format, .Text_Top=.Format, .Text_Middle=.Format, .Text_Bottom=.Format,
@@ -166,6 +169,7 @@ TOOLBAR_COMMANDS :: [?]Command{.Undo, .Redo, .Format_Painter, .Add_Slide, .Prese
 // shows.
 COMMAND_ROLES :: [Command]string {
 	.Align_Left_Edge = "arrange.align_left_edge", .Align_Right_Edge = "arrange.align_right_edge", .Align_Top = "arrange.align_top", .Align_Bottom = "arrange.align_bottom", .Distribute_Horizontal = "arrange.distribute_horizontal", .Distribute_Vertical = "arrange.distribute_vertical", .Lock = "arrange.lock", .Group = "arrange.group", .Ungroup = "arrange.ungroup", .Stack_Layout = "arrange.stack_layout",
+	.Rotate_Menu = ROLE_ROTATE_MENU, .Rotate_Right = "arrange.rotate_right", .Rotate_Left = "arrange.rotate_left", .Flip_Horizontal = "arrange.flip_horizontal", .Flip_Vertical = "arrange.flip_vertical",
 	.Center_On_Slide="arrange.center_on_slide", .Middle_On_Slide="arrange.middle_on_slide",
 	.Default_Font="design.default_font",.Format_Background=ROLE_FORMAT_BACKGROUND,.Font_Family="format.font_family",.Point_Size="format.point_size",.Text_Color="format.text_color",.Shape_Fill="format.shape_fill",.Shape_Outline="format.shape_outline",
 	.Text_Valign=ROLE_TEXT_VALIGN_MENU, .Text_Top="format.text_top", .Text_Middle="format.text_middle", .Text_Bottom="format.text_bottom",
@@ -235,6 +239,7 @@ ROLE_CHANGE_CASE_MENU :: "format.change_case"
 ROLE_TEXT_VALIGN_MENU :: "format.vertical_alignment"
 ROLE_LIST_MENU :: "format.bullets_numbering"
 ROLE_CROP_MENU :: "picture.crop_menu"
+ROLE_ROTATE_MENU :: "arrange.rotate"
 ROLE_SIZE_MENU :: "format.size_position"
 
 FORMAT_MENU_COUNT :: int(Command.Change_Case) - int(Command.Bold) + 1 + int(Command.List_Menu) - int(Command.Align_Left) + 1 + int(Command.Shape_Outline) - int(Command.Smaller_Text) + 1 + 1
@@ -263,6 +268,7 @@ format_menu_sync :: proc(w: ^Window, checks: []dagda.Menu_Check) {
 		objs.submenus[LIST_SUBMENU_INDEX] = {item_id = command_id(w, .List_Menu)^, items = items[int(Command.Bullets):int(Command.Decrease_Indent) + 1]}
 		objs.submenus[TEXT_VALIGN_SUBMENU_INDEX] = {item_id = command_id(w, .Text_Valign)^, items = items[int(Command.Text_Top):int(Command.Text_Bottom) + 1]}
 		objs.submenus[CROP_SUBMENU_INDEX] = {item_id = command_id(w, .Crop_Menu)^, items = items[int(Command.Crop):int(Command.Reset_Picture) + 1]}
+		objs.submenus[ROTATE_SUBMENU_INDEX] = {item_id = command_id(w, .Rotate_Menu)^, items = items[int(Command.Rotate_Right):int(Command.Flip_Vertical) + 1]}
 	}
 }
 
@@ -412,6 +418,7 @@ command_id :: proc(w: ^Window, command: Command) -> ^dagda.Object_Id {
 		return &w.shapes.commands[command]
 	case .Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Shape_Delete, .Forward, .Backward, .Rectangle, .Ellipse, .Line, .Picture, .Text_Top, .Text_Middle, .Text_Bottom:
 		return &w.shapes.commands[command]
+	case .Rotate_Menu, .Rotate_Right, .Rotate_Left, .Flip_Horizontal, .Flip_Vertical: return &w.shapes.commands[command]
 	case .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom: return &w.shapes.commands[command]
 	case .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout: return &w.shapes.commands[command]
 	case .Office_Light, .Office_Dark, .Slate, .Ocean, .Sand: return &w.theme_ids[command_theme(command)]
@@ -571,6 +578,8 @@ command_available :: proc(w: ^Window, command: Command) -> bool {
 		return group_command_available(w, command)
 	case .Stack_Layout:
 		return stack_dialog_available(w)
+	case .Rotate_Menu, .Rotate_Right, .Rotate_Left, .Flip_Horizontal, .Flip_Vertical:
+		return transform_command_available(w, command)
 	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture:
 		return crop_command_available(w, command)
 	case .Size_Position:
@@ -751,6 +760,7 @@ command_label :: proc(w: ^Window, command: Command) -> string {
 	case .Group: return GROUP_LABEL
 	case .Ungroup: return UNGROUP_LABEL
 	case .Stack_Layout: return STACK_LAYOUT_LABEL
+	case .Rotate_Menu, .Rotate_Right, .Rotate_Left, .Flip_Horizontal, .Flip_Vertical: return transform_command_label(command)
 	case .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position:
 		return crop_command_label(command)
 	case .Alt_Text: return ALT_TEXT_MENU_LABEL
@@ -964,6 +974,9 @@ command_run :: proc(w: ^Window, command: Command, origin: sdlhost.Action_Origin)
 		return group_command(w, command, action_actor(origin))
 	case .Stack_Layout:
 		return stack_dialog_open(w)
+	case .Rotate_Menu: return false // The host opens the submenu.
+	case .Rotate_Right, .Rotate_Left, .Flip_Horizontal, .Flip_Vertical:
+		return transform_command(w, command, action_actor(origin))
 	case .Crop_Menu:
 		return false // The host opens the submenu.
 	case .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture:

@@ -6,7 +6,7 @@ import "dagda:dagda"
 // check only the properties they replace. A removal checks the whole object.
 Object_Edit :: struct {
 	id: dagda.Object_Id,
-	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign, Name, Hidden, Tree},
+	kind: enum {Geometry, Format, Clear, Presence, Paint, Shape, Lock, Valign, Name, Hidden, Tree, Transform},
 	rect, expected_rect: Box_Rect,
 	has_rect: bool,
 	format: Formatting,
@@ -20,6 +20,9 @@ Object_Edit :: struct {
 	name: Name_Text, // .Name: the name the next swap installs
 	hidden: bool, // .Hidden: the state the next swap installs
 	tree: Group_Tree, // .Tree: the slide's groups (and layers) the next swap installs
+	// .Transform: a text box's transform and rect the next swap installs,
+	// and the ones it expects (transform.odin).
+	transform, expected_transform: Object_Transform,
 	position, shape_position: int,
 	previous, next: dagda.Object_Id,
 	shape_previous, shape_next: dagda.Object_Id,
@@ -212,6 +215,11 @@ group_prepare :: proc(d: ^Deck, g: Object_Group) -> Error {
 			if flag == nil { return .Unknown_Object }
 			if flag^ == item.hidden { return .Stale_Revision }
 		case .Tree:
+		case .Transform:
+			b := text_box(s, item.id)
+			if b == nil || !b.live { return .Unknown_Object }
+			if b.transform != item.expected_transform || b.field.rect != item.expected_rect { return .Stale_Revision }
+			if b.locked { return .Object_Locked }
 		case .Format, .Clear, .Paint:
 			if f == nil && sh != nil { f = shape_text_field(sh) }
 			if f == nil || field_hash(f) != item.hash { return .Stale_Revision }
@@ -293,6 +301,11 @@ swap_group :: proc(d: ^Deck, g: Object_Group, kind: Change_Kind) {
 			_, flag := object_meta(s, item.id)
 			flag^, item.hidden = item.hidden, flag^
 		case .Tree:
+		case .Transform:
+			b := text_box(s, item.id)
+			b.transform, item.transform = item.transform, b.transform
+			b.field.rect, item.rect = item.rect, b.field.rect
+			item.expected_transform, item.expected_rect = b.transform, b.field.rect
 		case .Shape:
 			next_sh := item.shape
 			next_sh.revision = sh.revision

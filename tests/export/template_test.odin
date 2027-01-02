@@ -300,7 +300,12 @@ limits_and_fallbacks :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.slide_width, deck.SLIDE_4_3_WIDTH_EMU)
 	testing.expect_value(t, d.slide_height, deck.SLIDE_4_3_HEIGHT_EMU)
 	testing.expect_value(t, d.masters[0].placeholders[0].rect.x, 457_200)
-	for kind in ([?]exporter.Import_Note_Kind{.Vertical_Text, .Rotation, .Table, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
+	// A turned shape is kept turned, with no note.
+	testing.expect_value(t, report.notes[.Rotation].count, 0)
+	for sh in nth(&d, 0).shapes {
+		if sh.rect == {914_400, 914_400, 914_400, 914_400} { testing.expect_value(t, sh.transform, deck.Object_Transform{rotation = 2_700_000}) }
+	}
+	for kind in ([?]exporter.Import_Note_Kind{.Vertical_Text, .Table, .Shape_Geometry, .Line_Style, .Tiled_Background, .Slide_Color_Map}) {
 		testing.expectf(t, report.notes[kind].count == 1, "%v noted once, got %d", kind, report.notes[kind].count)
 		testing.expect_value(t, string(report.notes[kind].place[:report.notes[kind].place_len]), kind == .Too_Many_Masters ? "" : "on slide 1")
 	}

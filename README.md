@@ -56,6 +56,13 @@ editor hints. Pictures inserted from a file may be up to 25 MB each.
 or speech bubble; each holds text like a rectangle, and the yellow handle on a
 selected one reshapes it.
 
+**Arrange > Rotate** holds Rotate Right 90° (Alt+Right), Rotate Left 90°
+(Alt+Left), Flip Horizontally and Flip Vertically; they turn or mirror the selected
+shapes, pictures, lines and text boxes (a group turns as a whole), each in one
+undo step. Text turns with its object but is never mirrored. Rotation and flips
+from a .pptx are kept, drawn in the editor, Present, PNG and PDF, and written
+back on export; placeholders are drawn upright.
+
 For a captioned photo, choose Blank on an empty slide, insert a picture and
 choose **Arrange > Send to Back**. Choose **Insert > Text Box** and click to
 place the caption, or drag across the slide to size it. Click inside to type,

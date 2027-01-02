@@ -266,7 +266,7 @@ COMMAND_MENUS = {
     "shape.bring_forward": "Arrange", "shape.send_backward": "Arrange",
     **{f"arrange.{cmd}": "Arrange" for cmd in ("align_left_edge", "align_right_edge", "align_top",
                                                     "align_bottom", "distribute_horizontal", "distribute_vertical", "lock",
-                                                    "group", "ungroup", "stack_layout")},
+                                                    "group", "ungroup", "stack_layout", "rotate")},
     "arrange.center_on_slide": "Arrange", "arrange.middle_on_slide": "Arrange",
     "picture.fill_slide": "Arrange", "arrange.bring_to_front": "Arrange", "arrange.send_to_back": "Arrange",
     "file.new": "File",
@@ -326,6 +326,7 @@ COMMAND_SUBMENUS = {
     **{f"format.{case}": ("Format", "format.change_case") for case in ("sentence_case", "lowercase", "uppercase", "capitalize_words")},
     **{f"format.text_{where}": ("Format", "format.vertical_alignment") for where in ("top", "middle", "bottom")},
     **{f"format.{cmd}": ("Format", "format.bullets_numbering") for cmd in ("bullets", "numbering", "increase_indent", "decrease_indent")},
+    **{f"arrange.{cmd}": ("Arrange", "arrange.rotate") for cmd in ("rotate_right", "rotate_left", "flip_horizontal", "flip_vertical")},
 }
 # The toolbar's button for a command, which has a role of its own.
 TOOLBAR_ROLES = {"deck.undo": "toolbar.undo", "deck.redo": "toolbar.redo", "deck.add_slide": "toolbar.add_slide", "view.present": "toolbar.present"}
@@ -7433,6 +7434,69 @@ def check_object_lock(binary: Path, client: Path, sock: Path, capture: Path, tmp
     finally:
         w.close()
     print("[object lock] Arrange > Lock, lock indicator, refused drag/resize/nudge/delete, text editing, object menu Unlock, undo, save and reopen passed")
+
+
+def check_rotate_flip(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
+    """Arrange > Rotate's Rotate Right 90°, Rotate Left 90°, Flip
+    Horizontally and Flip Vertically: each is one undo step on the selected object, Alt+Left
+    turns it back, the selection frame follows the turn, and the turn is
+    saved and reopened."""
+    doc = tmp / "rotate.vdeck"
+    write_document(doc, [(1, 2, "Rotate")])
+    w = Window(binary, sock, capture, doc)
+    agent = Agent(client, sock)
+    roles = ("arrange.rotate", "arrange.rotate_right", "arrange.rotate_left", "arrange.flip_horizontal", "arrange.flip_vertical")
+
+    def frame():
+        w.settle()
+        return agent.one("box.frame")["canvas_bounds"]
+
+    def turned(a, b):
+        return abs(a["width"] - b["height"]) < 1.5 and abs(a["height"] - b["width"]) < 1.5
+
+    try:
+        for role in roles:
+            assert agent.one(role)["kind"] == "label", f"{role} is available with nothing selected"
+        click_command(w, agent, agent.one("insert.rectangle"))
+        w.click(*middle(agent.one("shape.rectangle")))
+        w.settle()
+        for role in roles:
+            assert agent.one(role)["kind"] == "button", f"{role} is not available on a rectangle"
+        upright = frame()
+        revision, depth = agent.status()
+        click_command(w, agent, agent.one("arrange.rotate_right"))
+        await_state(lambda: agent.status() == (revision + 1, depth + 1), "Rotate Right is one undo step")
+        assert agent.any("box.frame"), "the rectangle is still selected"
+        assert turned(frame(), upright), (frame(), upright)
+        w.screenshot("rotate-right")
+        w.key("alt+left")
+        await_state(lambda: agent.status() == (revision + 2, depth + 2), "Alt+Left is one undo step")
+        assert same_box(frame(), upright), (frame(), upright)
+        click_command(w, agent, agent.one("arrange.flip_horizontal"))
+        await_state(lambda: agent.status()[1] == depth + 3, "Flip Horizontally is one undo step")
+        click_command(w, agent, agent.one("arrange.flip_vertical"))
+        await_state(lambda: agent.status()[1] == depth + 4, "Flip Vertically is one undo step")
+        assert same_box(frame(), upright), "a flip moved the frame"
+        w.key("ctrl+z")
+        w.key("ctrl+z")
+        await_state(lambda: agent.status()[1] == depth + 2, "undo took the flips back")
+        click_command(w, agent, agent.one("arrange.rotate_left"))
+        await_state(lambda: agent.status()[1] == depth + 3, "Rotate Left is one undo step")
+        assert turned(frame(), upright)
+        w.key("ctrl+s")
+        w.settle()
+        assert agent.one(SAVE_STATUS_ROLE)["text"] == "Saved"
+        assert w.quit() == 0
+
+        # Reopened, it is still turned.
+        w = Window(binary, sock, capture, doc)
+        agent = Agent(client, sock)
+        w.click(*middle(agent.one("shape.rectangle")))
+        assert turned(frame(), upright), "the turn was not saved"
+        assert w.quit() == 0
+    finally:
+        w.close()
+    print("[rotate and flip] Arrange > Rotate Right/Left 90° and Flip Horizontally/Vertically, Alt+Left, undo, selection frame, save and reopen passed")
 
 
 def check_groups(binary: Path, client: Path, sock: Path, capture: Path, tmp: Path) -> None:
@@ -15487,6 +15551,7 @@ def main() -> int:
         check_box_drag(binary, client, sock, capture_dir, tmp)
         check_object_lock(binary, client, sock, capture_dir, tmp)
         check_groups(binary, client, sock, capture_dir, tmp)
+        check_rotate_flip(binary, client, sock, capture_dir, tmp)
         check_group_menus_and_pane_drag(binary, client, sock, capture_dir, tmp)
         check_group_ribbon_icons(binary, client, sock, capture_dir, tmp)
         check_stack_layout(binary, client, sock, capture_dir, tmp)

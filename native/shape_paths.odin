@@ -1,5 +1,6 @@
 package main
 
+import "core:math"
 import "dagda:dagda"
 import "dagda:dagda/sdlhost"
 import deck "../deck"
@@ -22,6 +23,10 @@ Shape_Paths :: struct {
 	entries: []sdlhost.Element_Path,
 	points:  []dagda.Point,
 	used, points_used: int,
+	// Turned objects' elements (transform.odin): the same views fill it,
+	// and their hosts borrow it as App.rotations.
+	rotations: []dagda.Element_Rotation,
+	rotations_used: int,
 	// The editor's outline element IDs: the shape's ID XOR mask.
 	mask: dagda.Object_Id,
 }
@@ -29,18 +34,22 @@ Shape_Paths :: struct {
 Shape_Path_Storage :: struct($N: int) {
 	entries: [N]sdlhost.Element_Path,
 	points:  [N * SHAPE_PATH_POINTS_EACH]dagda.Point,
+	// A shape and its text label each, and the text boxes.
+	rotations: [2 * N + deck.MAX_LAYERS]dagda.Element_Rotation,
 }
 
 shape_paths_bind :: proc(p: ^Shape_Paths, storage: ^Shape_Path_Storage($N)) {
 	p.entries, p.points = storage.entries[:], storage.points[:]
-	p.used, p.points_used = 0, 0
+	p.rotations = storage.rotations[:]
+	p.used, p.points_used, p.rotations_used = 0, 0, 0
 }
 
 // shape_paths_reset empties the table at the start of a frame.
 shape_paths_reset :: proc(p: ^Shape_Paths) {
 	if p == nil { return }
 	for &e in p.entries[:p.used] { e = {} }
-	p.used, p.points_used = 0, 0
+	for &r in p.rotations[:p.rotations_used] { r = {} }
+	p.used, p.points_used, p.rotations_used = 0, 0, 0
 }
 
 @(private = "file")
@@ -93,8 +102,22 @@ shape_path :: proc(p: ^Shape_Paths, id: dagda.Object_Id, sh: deck.Shape, rect: d
 	if n < 3 { return }
 	sx, sy := f64(rect.width) / f64(sh.rect.width), f64(rect.height) / f64(sh.rect.height)
 	poly: Poly
+	// A flip mirrors the outline in its box and a turn turns it about the
+	// box's centre (transform.odin), so the path needs no rotation of its own.
+	t := sh.transform
+	rad := deck.rotation_degrees(t) * math.PI / 180
+	cs, sn := math.cos(rad), math.sin(rad)
+	mx, my := f64(rect.x) + f64(rect.width) / 2, f64(rect.y) + f64(rect.height) / 2
 	for q, i in pts[:n] {
-		poly[i] = {rect.x + f32(q.x * sx), rect.y + f32(q.y * sy)}
+		px, py := q.x, q.y
+		if t.flip_h { px = f64(sh.rect.width) - px }
+		if t.flip_v { py = f64(sh.rect.height) - py }
+		x, y := f64(rect.x) + px * sx, f64(rect.y) + py * sy
+		if t.rotation != 0 {
+			dx, dy := x - mx, y - my
+			x, y = mx + dx * cs - dy * sn, my + dx * sn + dy * cs
+		}
+		poly[i] = {f32(x), f32(y)}
 	}
 	c, clipped := clip.?
 	if clipped {

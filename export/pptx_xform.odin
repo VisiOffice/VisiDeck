@@ -8,25 +8,54 @@ import deck "../deck"
 //
 // A group shape's xfrm places its box (off, ext) on its parent and says
 // which rectangle of child coordinates (chOff, chExt) that box shows, so
-// its members are scaled and moved by ext / chExt and off - chOff. Groups
-// nest, and each one's transform composes onto its parent's. A flipped
-// group mirrors its members' places within its box; a rotated one is
-// read as if upright, which the caller notes.
+// its members are scaled and moved by ext / chExt and off - chOff. A
+// flipped group mirrors its members within its box, and a rotated one
+// turns them about the box's centre. Groups nest, and each one's
+// transform composes onto its parent's.
+//
+// A member keeps its own rotation and flips, composed with its groups':
+// its centre goes exactly where the groups put it, its rotation adds the
+// groups' (turned the other way under an odd number of flips), its flips
+// add the groups' flips and its size is scaled by the groups' scales along
+// its own axes. That is exact unless a group scales across and down by
+// different amounts and something inside it is turned by other than a
+// half turn: a presentation tool then skews the member, which a box
+// cannot hold, and the member keeps its proportions instead.
 
-// Child coordinates to slide EMU: x' = ox + x * sx. A negative scale is a
-// flip: the edges swap.
-Xform :: struct { ox, oy, sx, sy: f64 }
+// Child coordinates to slide EMU: p = (a·x + c·y + ox, b·x + d·y + oy).
+// rot (clockwise, 60000ths of a degree) and the signed scales sx and sy
+// are the same map as a turn after a scale, for members' own boxes.
+Xform :: struct {
+	a, b, c, d, ox, oy: f64,
+	rot: i64,
+	sx, sy: f64,
+}
 
-XFORM_IDENTITY :: Xform{sx = 1, sy = 1}
+XFORM_IDENTITY :: Xform{a = 1, d = 1, sx = 1, sy = 1}
 
-// xform_box maps a box (x, y, cx, cy) in child coordinates through xf. ok
-// is false when the result does not fit a slide's coordinates.
+// xform_scale scales child coordinates by sx and sy, as a slide size
+// VisiDeck cannot keep is stretched to 16:9.
+xform_scale :: proc(sx, sy: f64) -> Xform {
+	return {a = sx, d = sy, sx = sx, sy = sy}
+}
+
+// xform_box maps a box (x, y, cx, cy) in child coordinates through xf: the
+// member's box before it turns. ok is false when the result does not fit a
+// slide's coordinates.
 xform_box :: proc(xf: Xform, x, y, cx, cy: i64) -> (r: deck.Box_Rect, ok: bool) {
 	if cx < 0 || cy < 0 { return {}, false }
-	x0, x1 := xf.ox + f64(x) * xf.sx, xf.ox + f64(x + cx) * xf.sx
-	y0, y1 := xf.oy + f64(y) * xf.sy, xf.oy + f64(y + cy) * xf.sy
-	fx, fy := min(x0, x1), min(y0, y1)
-	fw, fh := abs(x1 - x0), abs(y1 - y0)
+	fx, fy, fw, fh: f64
+	if xf.b == 0 && xf.c == 0 {
+		x0, x1 := xf.ox + f64(x) * xf.a, xf.ox + f64(x + cx) * xf.a
+		y0, y1 := xf.oy + f64(y) * xf.d, xf.oy + f64(y + cy) * xf.d
+		fx, fy = min(x0, x1), min(y0, y1)
+		fw, fh = abs(x1 - x0), abs(y1 - y0)
+	} else {
+		mx, my := f64(x) + f64(cx) / 2, f64(y) + f64(cy) / 2
+		px, py := xf.a * mx + xf.c * my + xf.ox, xf.b * mx + xf.d * my + xf.oy
+		fw, fh = f64(cx) * abs(xf.sx), f64(cy) * abs(xf.sy)
+		fx, fy = px - fw / 2, py - fh / 2
+	}
 	lim :: f64(max(i32) / 2)
 	// Written so NaN, from a group scale of inf * 0, fails too.
 	if !(abs(fx) <= lim && abs(fy) <= lim && fw >= 0 && fw <= lim && fh >= 0 && fh <= lim) { return {}, false }
@@ -39,14 +68,51 @@ xform_flips :: proc(xf: Xform) -> (h, v: bool) {
 	return xf.sx < 0, xf.sy < 0
 }
 
+// xfrm_transform reads an a:xfrm's own rot, flipH and flipV.
+xfrm_transform :: proc(doc: ^Xml_Doc, x: Xml_Id) -> (t: deck.Object_Transform) {
+	if rot, ok := strconv.parse_i64(xml_attr(doc, x, "rot")); ok { t.rotation = deck.normalize_rotation(rot % deck.FULL_TURN) }
+	t.flip_h = attr_on(xml_attr(doc, x, "flipH"))
+	t.flip_v = attr_on(xml_attr(doc, x, "flipV"))
+	return
+}
+
+// member_transform composes a member's own transform with its groups'.
+member_transform :: proc(xf: Xform, own: deck.Object_Transform) -> deck.Object_Transform {
+	t := own
+	flip_h, flip_v := xform_flips(xf)
+	mirrored := flip_h != flip_v
+	t.rotation = deck.normalize_rotation(xf.rot + (mirrored ? -i64(own.rotation) : i64(own.rotation)))
+	t.flip_h = own.flip_h != flip_h
+	t.flip_v = own.flip_v != flip_v
+	return t
+}
+
+// object_transform reads the transform of an sp, pic or cxnSp (its spPr's
+// xfrm) through its groups' xf.
+object_transform :: proc(doc: ^Xml_Doc, object: Xml_Id, xf: Xform) -> deck.Object_Transform {
+	own: deck.Object_Transform
+	if pr, has := xml_child(doc, object, "spPr"); has {
+		if x, has_x := xml_child(doc, pr, "xfrm"); has_x { own = xfrm_transform(doc, x) }
+	}
+	return member_transform(xf, own)
+}
+
+// line_transform takes a line's flips into which corners it runs between
+// (line_ends): a line's transform keeps only its rotation.
+line_transform :: proc(sh: ^deck.Shape, t: deck.Object_Transform) {
+	if t.flip_h { sh.line_ends ~= 5 }
+	if t.flip_v { sh.line_ends ~= 10 }
+	sh.transform = {rotation = t.rotation}
+}
+
 // group_xform is the transform a group shape's members are read through,
 // given the one the group itself is read through. A missing chOff or
 // chExt, or an empty chExt, leaves that part unscaled and unmoved.
-// rotated reports a rotation the members are read without.
-group_xform :: proc(doc: ^Xml_Doc, group: Xml_Id, xf: Xform) -> (inner: Xform, rotated: bool) {
-	inner = xf
-	pr := xml_child(doc, group, "grpSpPr") or_return
-	x := xml_child(doc, pr, "xfrm") or_return
+group_xform :: proc(doc: ^Xml_Doc, group: Xml_Id, xf: Xform) -> (inner: Xform) {
+	pr, has_pr := xml_child(doc, group, "grpSpPr")
+	if !has_pr { return xf }
+	x, has_x := xml_child(doc, pr, "xfrm")
+	if !has_x { return xf }
 	num :: proc(doc: ^Xml_Doc, el: Xml_Id, name: string, fallback: i64) -> i64 {
 		read: int
 		v, ok := strconv.parse_i64(xml_attr(doc, el, name), 10, &read)
@@ -64,11 +130,29 @@ group_xform :: proc(doc: ^Xml_Doc, group: Xml_Id, xf: Xform) -> (inner: Xform, r
 	// box, p = off + ext - (c - chOff) * k.
 	px, psx := f64(ox) - f64(cox) * kx, kx
 	py, psy := f64(oy) - f64(coy) * ky, ky
-	if attr_on(xml_attr(doc, x, "flipH")) { px, psx = f64(ox) + f64(cx) + f64(cox) * kx, -kx }
-	if attr_on(xml_attr(doc, x, "flipV")) { py, psy = f64(oy) + f64(cy) + f64(coy) * ky, -ky }
-	inner = {ox = xf.ox + xf.sx * px, oy = xf.oy + xf.sy * py, sx = xf.sx * psx, sy = xf.sy * psy}
-	if rot, ok := strconv.parse_int(xml_attr(doc, x, "rot")); ok && rot % 21_600_000 != 0 { rotated = true }
-	return inner, rotated
-
-	attr_on :: proc(v: string) -> bool { return v == "1" || v == "true" }
+	own := xfrm_transform(doc, x)
+	if own.flip_h { px, psx = f64(ox) + f64(cx) + f64(cox) * kx, -kx }
+	if own.flip_v { py, psy = f64(oy) + f64(cy) + f64(coy) * ky, -ky }
+	// Then turned about the box's centre: g = R·(diag·c + p - centre) + centre.
+	ga, gb, gc, gd, gx, gy := psx, 0.0, 0.0, psy, px, py
+	if own.rotation != 0 {
+		rad := f64(own.rotation) / 60_000 * math.PI / 180
+		cs, sn := math.cos(rad), math.sin(rad)
+		mx, my := f64(ox) + f64(cx) / 2, f64(oy) + f64(cy) / 2
+		ga, gb, gc, gd = cs * psx, sn * psx, -sn * psy, cs * psy
+		dx, dy := px - mx, py - my
+		gx, gy = mx + cs * dx - sn * dy, my + sn * dx + cs * dy
+	}
+	inner = {
+		a = xf.a * ga + xf.c * gb, b = xf.b * ga + xf.d * gb,
+		c = xf.a * gc + xf.c * gd, d = xf.b * gc + xf.d * gd,
+		ox = xf.a * gx + xf.c * gy + xf.ox, oy = xf.b * gx + xf.d * gy + xf.oy,
+		sx = xf.sx * psx, sy = xf.sy * psy,
+	}
+	flip_h, flip_v := xform_flips(xf)
+	inner.rot = i64(deck.normalize_rotation(xf.rot + (flip_h != flip_v ? -i64(own.rotation) : i64(own.rotation))))
+	return inner
 }
+
+@(private = "file")
+attr_on :: proc(v: string) -> bool { return v == "1" || v == "true" }

@@ -160,6 +160,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
 	{"Group", "ribbon.group.shape_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
+	{"Rotate", "ribbon.group.shape_rotate", .Columns, {{.Rotate_Right, .Small, 0}, {.Rotate_Left, .Small, 0}, {.Flip_Horizontal, .Small, 0}, {.Flip_Vertical, .Small, 0}}},
 	{"Size", "ribbon.group.shape_size", .Columns, {{.Size_Position, .Small, 0}}},
 }
 
@@ -172,6 +173,7 @@ RIBBON_ID_COUNT :: len(Command) + RIBBON_ENTRY_CAP * 5 + RIBBON_GROUP_CAP * 6 + 
 		{.Align_Top, .Icon, 2}, {.Middle_On_Slide, .Icon, 2}, {.Align_Bottom, .Icon, 2}, {.Distribute_Vertical, .Icon, 2},
 	}},
 	{"Group", "ribbon.group.picture_grouping", .Columns, {{.Group, .Small, 0}, {.Ungroup, .Small, 0}, {.Stack_Layout, .Small, 0}}},
+	{"Rotate", "ribbon.group.picture_rotate", .Columns, {{.Rotate_Right, .Small, 0}, {.Rotate_Left, .Small, 0}, {.Flip_Horizontal, .Small, 0}, {.Flip_Vertical, .Small, 0}}},
 	{"Accessibility", "ribbon.group.picture_accessibility", .Columns, {{.Alt_Text, .Small, 0}}},
 }
 

@@ -11,6 +11,8 @@ Text_Box :: struct {
 	live:         bool,
 	default_size: u16, // hundredths of a point (0 = inherit, 1..40000)
 	body_props:   Text_Body_Props,
+	// Rotation and flip about the box's centre (transform.odin).
+	transform:    Object_Transform,
 	locked:       bool,
 	name:         Name_Text,
 	hidden:       bool,
@@ -140,6 +142,9 @@ object_hash :: proc(s: ^Slide) -> u64 {
 			h = (h ~ u64(b.locked ? 1 : 0) ~ (u64(b.hidden ? 1 : 0) << 1) ~ text_hash(b.name.bytes[:b.name.length]) ~ text_hash(b.unknown_ext))*1099511628211
 			for v in ([4]i32{b.field.rect.x, b.field.rect.y, b.field.rect.width, b.field.rect.height}) {
 				h = (h ~ u64(u32(v)))*1099511628211
+			}
+			if b.transform != {} {
+				h = (h ~ u64(u32(b.transform.rotation)) ~ u64(b.transform.flip_h) << 32 ~ u64(b.transform.flip_v) << 33)*1099511628211
 			}
 		}
 	}

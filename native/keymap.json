@@ -19,6 +19,8 @@
   {"keys": "primary-shift-l", "action": "arrange.lock"},
   {"keys": "primary-g", "action": "arrange.group"},
   {"keys": "primary-shift-g", "action": "arrange.ungroup"},
+  {"keys": "alt-right", "action": "arrange.rotate_right"},
+  {"keys": "alt-left", "action": "arrange.rotate_left"},
   {"keys": "primary-a", "action": "object.select_all"},
   {"keys": "tab", "action": "object.next"},
   {"keys": "shift-tab", "action": "object.previous"},

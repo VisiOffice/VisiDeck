@@ -157,6 +157,12 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 			// top; a thumbnail is a label and can sit where the text does.
 			out[n-1].bounds, w.label_styles[at].style.valign = place_text(w, w.doc, s, f.info.id, out[n-1].bounds, string(f.text), max(4, box_pt*sheet_point_scale(w.doc, sheet)), .Top)
 		}
+		// A turned text box turns, except while its text is being edited:
+		// Dagda places the caret and selection in upright bounds.
+		if t.box != nil && deck.transformed(t.box.transform) && !(view == .Editor && w.format.selection.active && w.format.selection.id == id) {
+			whole := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
+			out[n-1].bounds = turn_text(&w.shape_paths, id, t.box.transform, whole, view == .Thumbnail ? out[n-1].bounds : whole)
+		}
 		// Read-only labels already use the box default from their label style.
 		default_size := view == .Editor ? (w.label_styles[at].style.font_size.? or_else 0) : 0
 		set_styled(w, at, id, f.format, sheet_point_scale(w.doc, sheet), default_size, len(f.text), &look)
@@ -214,6 +220,10 @@ finish_layers :: proc(w: ^Window, s: ^deck.Slide, sheet: dagda.Rect, out: []dagd
 		slot := object_menu_slot_for(w, doc_id)
 		if slot == nil || slot.kind != .Text { continue }
 		r := el.bounds
+		// A turned box is moved by the edges of the upright box around it.
+		if b := deck.text_box(s, doc_id); b != nil && b.transform.rotation != 0 {
+			r = deck.slide_bounds(deck.transformed_bounds(b.transform, b.field.rect), sheet, deck.slide_size_of(w.doc))
+		}
 		if r.width <= 0 || r.height <= 0 { continue }
 		bw := min(band, r.width * 0.5)
 		bh := min(band, r.height * 0.5)
@@ -273,7 +283,8 @@ SNAP_SUBMENU_INDEX :: 14 // View > Snap While Dragging
 CROP_SUBMENU_INDEX :: 15 // Arrange > Crop and Fit
 SLIDE_SIZE_SUBMENU_INDEX :: 16 // Design > Slide Size (slide_size.odin)
 SHAPES_SUBMENU_INDEX :: 17 // Insert > Shapes (shapes.odin)
-TEXT_SUBMENU_BASE :: 18
+ROTATE_SUBMENU_INDEX :: 18 // Arrange > Rotate (transform.odin)
+TEXT_SUBMENU_BASE :: 19
 ROW_SUBMENU_BASE :: TEXT_SUBMENU_BASE + TEXT_SUBMENU_COUNT
 OBJECT_SUBMENU_BASE :: ROW_SUBMENU_BASE + 2*OUTLINE_PAGE_SIZE
 

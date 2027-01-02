@@ -12,8 +12,8 @@ import exporter "../../export"
 // .pptx files not written by VisiDeck (#85): a group whose child transform
 // scales or moves its members comes in as a group with the transform
 // applied to them, nested groups compose their transforms, a flipped group
-// mirrors its members' places, and a rotated one is read upright with a
-// note.
+// mirrors its members' places and flips them, and a rotated one turns
+// them about its centre.
 
 @(private = "file")
 NS :: `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`
@@ -175,12 +175,18 @@ plain_import_rotated_group :: proc(t: ^testing.T) {
 	d: deck.Deck
 	defer deck.destroy(&d)
 	report: exporter.Import_Report
-	tree := group_sp(50, rect_sp(51, 0, 0, 914400, 914400), {0, 0}, {914400, 914400}, {0, 0}, {914400, 914400}, ` rot="5400000"`)
+	// A quarter turn of a 2 by 1 in group: the member on its left half
+	// turns about the group's centre to its top half, turned itself.
+	members := strings.concatenate({rect_sp(51, 0, 0, 914400, 914400), rect_sp(52, 914400, 0, 914400, 914400, "line")}, context.temp_allocator)
+	tree := group_sp(50, members, {0, 0}, {1828800, 914400}, {0, 0}, {1828800, 914400}, ` rot="5400000"`)
 	s := import_plain(t, tree, &d, &report)
 	if s == nil { return }
-	testing.expect_value(t, report.notes[.Rotation].count, 1)
-	testing.expect_value(t, exporter.import_report_count(&report), 1)
-	if !testing.expect_value(t, len(s.shapes), 1) { return }
+	testing.expect_value(t, exporter.import_report_count(&report), 0)
+	if !testing.expect_value(t, len(s.shapes), 2) { return }
 	testing.expect(t, deck.is_group(s, deck.group_of(s, s.shapes[0].id)), "a rotated group is still a group")
+	testing.expect_value(t, shape_rect(s, 0), deck.Box_Rect{457200, -457200, 914400, 914400})
+	testing.expect_value(t, s.shapes[0].transform, deck.Object_Transform{rotation = 5_400_000})
+	testing.expect_value(t, shape_rect(s, 1), deck.Box_Rect{457200, 457200, 914400, 914400})
+	testing.expect_value(t, s.shapes[1].transform, deck.Object_Transform{rotation = 5_400_000})
 	_ = dagda.Object_Id(0)
 }

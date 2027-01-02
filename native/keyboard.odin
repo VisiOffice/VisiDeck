@@ -811,6 +811,11 @@ command_access_key :: proc(w: ^Window, cmd: Command) -> rune {
 	case .Group:                 return 'g'
 	case .Ungroup:               return 'u'
 	case .Stack_Layout:          return 'a'
+	case .Rotate_Menu:           return 'e'
+	case .Rotate_Right:          return 'r'
+	case .Rotate_Left:           return 'l'
+	case .Flip_Horizontal:       return 'h'
+	case .Flip_Vertical:         return 'v'
 	// Help
 	case .Getting_Started:       return 'g'
 	case .Keyboard_Shortcuts:    return 'k'

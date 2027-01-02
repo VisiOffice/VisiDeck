@@ -107,12 +107,15 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 		}
 		id, role := sh.id, roles[sh.kind]
 		bounds := deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc))
+		whole := bounds
+		turned := deck.transformed(sh.transform)
 		at := i
 		if thumbnail {
 			id = id ~ w.thumbs.mask
 			names := [deck.Shape_Kind]string{.Rectangle="thumbnail.rectangle", .Ellipse="thumbnail.ellipse", .Picture="thumbnail.picture", .Line="thumbnail.line"}
 			role = names[sh.kind]
-			bounds = thumbnail_clip(bounds, sheet)
+			// A turned object is placed whole, not cut to the sheet.
+			if !turned { bounds = thumbnail_clip(bounds, sheet) }
 			at = THUMB_GRAPHIC_START + w.thumbs.graphics_used
 			w.thumbs.graphics_used += 1
 		}
@@ -169,9 +172,9 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			was_pending := pic.validation == .Pending
 			if pic.validation != .Invalid {
 				if thumbnail && (slide != w.selected || w.sorter.active) {
-					source = thumbnail_view(w.shapes.picture_views, pic, full, visible, bounds)
+					source = thumbnail_view(w.shapes.picture_views, pic, full, visible, bounds, picture_flip(sh))
 				} else {
-					source = picture_view(w.shapes.picture_views, pic, full, visible, bounds)
+					source = picture_view(w.shapes.picture_views, pic, full, visible, bounds, picture_flip(sh))
 				}
 			}
 			if was_pending && pic.validation == .Invalid { file_set_message(w, CORRUPT_PICTURE_MESSAGE) }
@@ -182,6 +185,7 @@ shape_elements :: proc(w: ^Window, slide: deck.Slide_Id, sheet: dagda.Rect, out:
 			w.shapes.images[at] = source
 			g.image_id = source.id
 		}
+		if turned { out[i].bounds = turn_shape(&w.shape_paths, id, sh, whole, out[i].bounds, out[i].kind) }
 		w.shapes.graphics[at] = g
 		if editor && w.painter.mode == .Off {
 			w.shapes.zones[i+2] = {id = sh.id, band = editor_edge_band(w), handle_size = editor_handle_size(w)}

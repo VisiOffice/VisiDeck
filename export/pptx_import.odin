@@ -661,9 +661,14 @@ pptx_locked :: proc(doc: ^Xml_Doc, nonvisual: Xml_Id, tag: string) -> bool {
 	return false
 }
 
-import_graphic :: proc(doc:^Xml_Doc,id:Xml_Id,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil,xf:=XFORM_IDENTITY) -> bool {
+import_graphic :: proc(doc:^Xml_Doc,id:Xml_Id,r:deck.Box_Rect,d:^deck.Deck,s:^deck.Slide,report:^Import_Report,place:string,locked:=false,made:^dagda.Object_Id=nil,xf:=XFORM_IDENTITY,connector:=false) -> bool {
 	props,ok:=xml_child(doc,id,"spPr"); if !ok { return true }
-	geom,found:=xml_child(doc,props,"prstGeom"); if !found { return true }
+	geom,found:=xml_child(doc,props,"prstGeom")
+	if connector && (!found || (xml_attr(doc,geom,"prst")!="line" && xml_attr(doc,geom,"prst")!="straightConnector1")) {
+		import_report_add(report,.Shape_Geometry,place)
+		return true
+	}
+	if !found { return true }
 	sh:=deck.Shape{rect=r,fill=deck.color_from_rgba(shape_paint(doc,props))}
 	switch xml_attr(doc,geom,"prst") {
 	case "rect","roundRect":
@@ -677,17 +682,11 @@ import_graphic :: proc(doc:^Xml_Doc,id:Xml_Id,r:deck.Box_Rect,d:^deck.Deck,s:^de
 		}
 		if xml_attr(doc,geom,"prst")=="roundRect" { sh.geometry=.Rounded_Rectangle }
 	case "ellipse": sh.kind=.Ellipse
-	case "line":
+	case "line","straightConnector1":
 		sh.kind=.Line
 		sh.line_ends=12
-		if xf,ok:=xml_child(doc,props,"xfrm");ok {
-			if xml_attr(doc,xf,"flipH")=="1" { sh.line_ends~=5 }
-			if xml_attr(doc,xf,"flipV")=="1" { sh.line_ends~=10 }
-		}
-		// In a flipped group a line runs the other way.
-		flip_h,flip_v:=xform_flips(xf)
-		if flip_h { sh.line_ends~=5 }
-		if flip_v { sh.line_ends~=10 }
+		// Its flips, and its groups', say which way it runs.
+		line_transform(&sh,object_transform(doc,id,xf))
 		if r.width==0 { sh.rect.width=1;sh.line_ends &~= 5 }
 		if r.height==0 { sh.rect.height=1;sh.line_ends &~= 10 }
 	case:
@@ -699,6 +698,7 @@ import_graphic :: proc(doc:^Xml_Doc,id:Xml_Id,r:deck.Box_Rect,d:^deck.Deck,s:^de
 		sh.geometry=g
 		sh.adjust=pptx_geometry_adjust(doc,geom,g,prst)
 	}
+	if sh.kind!=.Line { sh.transform=object_transform(doc,id,xf) }
 	if !deck.valid_rect_for_deck(d, sh.rect) { return true }
 	if ln,ok:=xml_child(doc,props,"ln");ok {
 		outline_c := shape_paint(doc,ln)
@@ -755,10 +755,8 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d:
 				continue
 			}
 			if depth >= pkg.limits.group_depth { import_report_add(report, .Group_Depth, place); continue }
-			// A group's transform scales and moves its members; a rotated
-			// group's members are read upright.
-			inner, rotated := group_xform(doc, id, xf)
-			if rotated { import_report_add(report, .Rotation, place) }
+			// A group's transform scales, moves, flips and turns its members.
+			inner := group_xform(doc, id, xf)
 			if _, e := append(groups, Tree_Group{id, group, depth}); e != nil { return false }
 			if !walk(pkg, doc, id, len(groups) - 1, depth + 1, inner, items, groups, report, place) { return false }
 		}
@@ -777,7 +775,9 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d:
 			// rest is noted.
 			switch kind {
 			case "graphicFrame": import_report_add(report, frame_note(doc, id), place)
-			case "cxnSp": import_report_add(report, .Shape_Geometry, place)
+			case "cxnSp":
+				// A straight connector is a line; the others are noted.
+				if placed && !import_graphic(doc, id, rect, d, s, report, place, false, &made, item.xf, connector = true) { return false }
 			case "AlternateContent", "contentPart": import_report_add(report, .Graphic_Frame, place)
 			}
 			if kind == "pic" && placed {
@@ -792,7 +792,7 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d:
 					import_picture_note(report, got, place)
 					continue
 				}
-				shape := deck.Shape{kind=.Picture, rect=rect}
+				shape := deck.Shape{kind=.Picture, rect=rect, transform=object_transform(doc, id, item.xf)}
 				if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
 					sides, readable := read_src_rect(doc, crop)
 					shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable, d)
@@ -838,10 +838,13 @@ import_slide_objects :: proc(pkg: ^Pptx_Package, part: string, doc: ^Xml_Doc, d:
 				if e != .None || !import_text_body(doc, tx, &deck.text_box(s, box).field, d.allocator,&d.fonts) { return false }
 				deck.text_box(s, box).locked = locked
 				deck.text_box(s, box).body_props.valign = pptx_anchor(doc, tx)
+				deck.text_box(s, box).transform = object_transform(doc, id, item.xf)
 				apply_cnvpr(doc, id, s, box)
 				made = box
 			} else if pr, yes := xml_child(doc, nv,"nvPr"); yes {
 				if ph, yes := xml_child(doc, pr,"ph"); yes {
+					// A placeholder is read upright (transform.odin).
+					if object_transform(doc, id, item.xf).rotation != 0 { import_report_add(report, .Rotation, place) }
 					f: ^deck.Field
 					ph_kind: deck.Placeholder_Type
 					switch xml_attr(doc, ph,"type") {

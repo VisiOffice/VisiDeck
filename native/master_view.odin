@@ -393,11 +393,12 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				li += 1
 				chrome_add_slide_family(w, id)
 				role := pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_TEXT_BOX
-				out[n] = {info = {id = id, role = role}, kind = .Label, text = string(obj.box.field.text), bounds = bounds}
+				out[n] = {info = {id = id, role = role}, kind = .Label, text = string(obj.box.field.text), bounds = turn_text(&w.shape_paths, id, obj.box.transform, bounds, bounds)}
 				n += 1
 				continue
 			}
 			sh := &obj.shape
+			whole := bounds
 			g := sdlhost.Graphic{
 				id            = id,
 				fill          = deck.resolve_color_in(m, l, sh.fill),
@@ -417,7 +418,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				size := deck.slide_size_of(w.doc)
 				full, visible := deck.picture_draw_rects(shown, size.x, size.y)
 				bounds = deck.slide_bounds(visible, sheet, size)
-				source := picture_view(w.shapes.picture_views, pic, full, visible, bounds)
+				source := picture_view(w.shapes.picture_views, pic, full, visible, bounds, picture_flip(sh^))
 				if len(source.bytes) == 0 { continue }
 				images[gi] = source
 				g.image_id = source.id
@@ -432,7 +433,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				}
 			}
 			if gi < len(graphics) { graphics[gi] = g; gi += 1 }
-			out[n] = {info = {id = id, role = pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_ART}, kind = kind, bounds = bounds}
+			out[n] = {info = {id = id, role = pass == 0 ? ROLE_MASTER_INHERITED : ROLE_MASTER_ART}, kind = kind, bounds = turn_shape(&w.shape_paths, id, sh^, whole, bounds, kind)}
 			n += 1
 			if deck.shape_takes_text(sh.kind) && sh.has_text && len(sh.text.text) > 0 && li < len(labels) {
 				tid := text_ids[i]
@@ -444,7 +445,7 @@ master_view_sheet_elements :: proc(w: ^Window, sheet: dagda.Rect, out: []dagda.C
 				labels[li] = {id = tid, style = {box = .None, color = rc.color, font_size = px, align = .Center, valign = .Middle, inset = 0}}
 				li += 1
 				chrome_add_slide_family(w, tid)
-				out[n] = {info = {id = tid, role = ROLE_MASTER_ART_TEXT}, kind = .Label, text = string(sh.text.text), bounds = area}
+				out[n] = {info = {id = tid, role = ROLE_MASTER_ART_TEXT}, kind = .Label, text = string(sh.text.text), bounds = turn_text(&w.shape_paths, tid, sh.transform, whole, area)}
 				n += 1
 			}
 		}
