@@ -18,6 +18,7 @@ Picture_View_Key :: struct {
 	rect: deck.Box_Rect, // where the whole image lies
 	visible: deck.Box_Rect, // the part of it shown (a crop, the slide)
 	width, height: int,
+	flip: u8, // mirrored across (bit 0) and up and down (bit 1): picture_flip
 }
 Decoded_Picture :: struct { img: ^image.Image, frame: u64 }
 Picture_View :: struct { source: sdlhost.Image_Source, frame: u64 }
@@ -111,13 +112,13 @@ decode_thumbnail :: proc(bytes: []u8, key: Picture_View_Key, cancelled: ^bool = 
 	defer image.destroy(img)
 	if err != nil || img == nil || img.channels != 4 || (img.depth != 8 && img.depth != 16) { return {}, false }
 	if cancelled != nil && sync.atomic_load(cancelled) { return {}, true }
-	return sample_picture(img, key.rect, key.visible, key.width, key.height), true
+	return sample_picture(img, key.rect, key.visible, key.width, key.height, key.flip), true
 }
 
-thumbnail_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect) -> sdlhost.Image_Source {
+thumbnail_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect, flip: u8 = 0) -> sdlhost.Image_Source {
 	rect, shown := full, visible
 	if visible == full { rect, shown = deck.SLIDE_RECT, deck.SLIDE_RECT }
-	key := Picture_View_Key{pic.hash, rect, shown, max(1, int(math.ceil(bounds.width))), max(1, int(math.ceil(bounds.height)))}
+	key := Picture_View_Key{pic.hash, rect, shown, max(1, int(math.ceil(bounds.width))), max(1, int(math.ceil(bounds.height))), flip}
 	if view, ok := v.views[key]; ok {
 		view.frame = v.frame
 		v.views[key] = view
@@ -140,14 +141,15 @@ thumbnail_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: dec
 	return source
 }
 
-picture_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect) -> sdlhost.Image_Source {
+picture_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.Box_Rect, bounds: dagda.Rect, flip: u8 = 0) -> sdlhost.Image_Source {
 	decoded := v.decoded[pic.hash]
-	if visible == full && pic.validation == .Verified && (decoded.img == nil || decoded.frame != v.frame) {
+	// A mirrored picture is always sampled, mirrored, at its size.
+	if flip == 0 && visible == full && pic.validation == .Verified && (decoded.img == nil || decoded.frame != v.frame) {
 		return {id=deck.get_u64(pic.hash[:], 0), bytes=pic.bytes, format=pic.bytes[0]==0x89 ? .PNG : .JPEG}
 	}
 	w := max(1, int(math.ceil(bounds.width)))
 	h := max(1, int(math.ceil(bounds.height)))
-	key := Picture_View_Key{pic.hash, full, visible, w, h}
+	key := Picture_View_Key{pic.hash, full, visible, w, h, flip}
 	if decoded.img == nil {
 		img, err := image.load_from_bytes(pic.bytes, {.alpha_add_if_missing})
 		if err != nil || img == nil || img.channels != 4 || (img.depth != 8 && img.depth != 16) {
@@ -160,7 +162,7 @@ picture_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.
 	}
 	decoded.frame = v.frame
 	v.decoded[pic.hash] = decoded
-	if visible == full {
+	if flip == 0 && visible == full {
 		img := decoded.img
 		if img.depth == 16 {
 			wide, _ := image.to_rgba16(img)
@@ -177,12 +179,12 @@ picture_view :: proc(v: ^Picture_Views, pic: ^deck.Picture, full, visible: deck.
 		v.views[key] = view
 		return view.source
 	}
-	source := sample_picture(decoded.img, full, visible, w, h)
+	source := sample_picture(decoded.img, full, visible, w, h, flip)
 	v.views[key] = {source, v.frame}
 	return source
 }
 
-sample_picture :: proc(img: ^image.Image, full, visible: deck.Box_Rect, w, h: int) -> sdlhost.Image_Source {
+sample_picture :: proc(img: ^image.Image, full, visible: deck.Box_Rect, w, h: int, flip: u8 = 0) -> sdlhost.Image_Source {
 	pixels, err := make([]u8, 4*w*h)
 	if err != nil { return {} }
 	// Sample at destination pixel centers, so fractional source pixels at a
@@ -193,9 +195,9 @@ sample_picture :: proc(img: ^image.Image, full, visible: deck.Box_Rect, w, h: in
 	}
 	wide, _ := image.to_rgba16(img)
 	for y in 0..<h {
-		sy := index(y, h, i64(visible.y)-i64(full.y), visible.height, full.height, img.height)
+		sy := index(flip & 2 != 0 ? h-1-y : y, h, i64(visible.y)-i64(full.y), visible.height, full.height, img.height)
 		for x in 0..<w {
-			sx := index(x, w, i64(visible.x)-i64(full.x), visible.width, full.width, img.width)
+			sx := index(flip & 1 != 0 ? w-1-x : x, w, i64(visible.x)-i64(full.x), visible.width, full.width, img.width)
 			i := sy*img.width+sx
 			dst := pixels[(y*w+x)*4:][:4]
 			if img.depth == 16 {

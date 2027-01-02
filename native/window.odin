@@ -618,7 +618,7 @@ view_ids :: proc(w: ^Window) -> (ids: [VIEW_ID_COUNT]^dagda.Object_Id, n: int) {
 		ids[n] = &w.debug_status_id
 		n += 1
 	}
-	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Strikethrough, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text, .Link, .Remove_Link, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom, .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout}) {
+	for command in ([?]Command{.Align_Left_Edge, .Align_Right_Edge, .Align_Top, .Align_Bottom, .Distribute_Horizontal, .Distribute_Vertical, .Lock, .Group, .Ungroup, .Stack_Layout, .Rotate_Menu, .Rotate_Right, .Rotate_Left, .Flip_Horizontal, .Flip_Vertical, .Center_On_Slide, .Middle_On_Slide, .Smaller_Text, .Larger_Text, .Text_Box, .Duplicate_Box, .Front, .Back, .Fill_Slide, .Rectangle, .Ellipse, .Line, .Picture, .Shape_Delete, .Forward, .Backward, .Text_Top, .Text_Middle, .Text_Bottom, .Strikethrough, .Highlight, .Clear_Formatting, .Change_Case, .Sentence_Case, .Lowercase, .Uppercase, .Capitalize_Words, .Numbering, .Text_Valign, .List_Menu, .Crop_Menu, .Crop, .Aspect_1_1, .Aspect_4_3, .Aspect_3_2, .Aspect_16_9, .Aspect_3_4, .Aspect_2_3, .Aspect_9_16, .Crop_Fill, .Crop_Fit, .Reset_Picture, .Size_Position, .Alt_Text, .Link, .Remove_Link, .Slide_Size_Menu, .Slide_Size_Wide, .Slide_Size_Standard, .Slide_Size_Custom, .Shapes_Menu, .Rounded_Rectangle, .Triangle, .Right_Arrow, .Left_Arrow, .Up_Arrow, .Down_Arrow, .Chevron, .Star, .Callout}) {
 		ids[n] = command_id(w, command)
 		n += 1
 	}
@@ -1901,6 +1901,7 @@ window_app :: proc(w: ^Window) -> sdlhost.App {
 		edge_zones            = w.shapes.zones[:],
 		graphics              = w.shapes.graphics[:],
 		paths                 = w.shape_paths.entries,
+		rotations             = w.shape_paths.rotations,
 		images                = w.app_images,
 		decoration_colors     = w.box.decorations[:],
 		editing_colors        = EDITING_COLORS,

@@ -149,10 +149,14 @@ box_sync :: proc(w: ^Window, title, body: deck.Field_Snapshot, headline: dagda.O
 
 box_bounds :: proc(w: ^Window, field: deck.Field_Snapshot) -> dagda.Rect {
 	r := preview_rect(w, field.object.id, field.rect)
+	// A turned object is framed by the upright box around it; its handles
+	// resize the object's own box.
+	t, _ := deck.object_transform(w.doc, field.object.id)
 	if _, sh, _ := deck.find_shape(w.doc, field.object.id); sh != nil && sh.kind == .Picture {
 		sw, sh_h := deck.slide_dimensions(w.doc)
 		r = deck.visible_picture_rect(r, sw, sh_h)
 	}
+	if t.rotation != 0 { r = deck.transformed_bounds(t, r) }
 	return deck.slide_bounds(r, editor_slide_bounds(w), deck.slide_size_of(w.doc))
 }
 

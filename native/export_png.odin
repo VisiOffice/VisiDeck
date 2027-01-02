@@ -361,6 +361,7 @@ export_slide_png_bytes :: proc(
 	tables := sdlhost.Render_Png_Tables{
 		graphics      = ctx.graphics[:],
 		paths         = ctx.paths.entries,
+		rotations     = ctx.paths.rotations,
 		images        = ctx.images[:],
 		label_styles  = ctx.label_styles[:],
 		styled_texts  = ctx.styled_texts[:],

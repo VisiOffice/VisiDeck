@@ -166,7 +166,13 @@ shape_text_element :: proc(w: ^Window, s: ^deck.Slide, sh: ^deck.Shape, rect: de
 	area := deck.slide_bounds(deck.shape_text_rect(w.doc, s, sh, rect), sheet, deck.slide_size_of(w.doc))
 	text := string(sh.text.text)
 	bounds, valign := shape_text_bounds(w, area, shape_text_valign(w.doc, s, sh), text, px, editing)
-	if thumbnail { bounds = thumbnail_clip(bounds, sheet) }
+	if deck.transformed(sh.transform) {
+		// Text being edited stays upright: Dagda places the caret and
+		// selection in upright bounds.
+		if !editing { bounds = turn_text(&w.shape_paths, id, sh.transform, deck.slide_bounds(rect, sheet, deck.slide_size_of(w.doc)), bounds) }
+	} else if thumbnail {
+		bounds = thumbnail_clip(bounds, sheet)
+	}
 	color := deck.shape_text_color(w.doc, s, sh)
 	w.label_styles[at] = {id = id, style = {box = .None, color = color, font_size = px, valign = valign, align = .Center, inset = 0}}
 	set_styled(w, at, id, sh.text.format, scale, editing ? px : 0, len(text))
