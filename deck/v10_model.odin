@@ -754,7 +754,7 @@ shape_equal :: proc(a, b: Shape, ignore_revision := false) -> bool {
 	if a.id != b.id || (!ignore_revision && a.revision != b.revision) || a.kind != b.kind ||
 	   a.rect != b.rect || a.fill != b.fill || a.outline != b.outline ||
 	   a.outline_width != b.outline_width || a.corner_radius != b.corner_radius ||
-	   a.line_ends != b.line_ends || a.image != b.image || a.crop != b.crop ||
+	   a.line_ends != b.line_ends || a.image != b.image || a.crop != b.crop || a.transform != b.transform ||
 	   a.decorative != b.decorative || string(a.alt_text) != string(b.alt_text) ||
 	   a.geometry != b.geometry || a.adjust != b.adjust ||
 	   a.locked != b.locked || a.hidden != b.hidden || !name_equal(a.name, b.name) ||
