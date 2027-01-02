@@ -167,7 +167,9 @@ parse_i64 :: proc(token: string) -> (i64, bool) {
 	return v, ok && read == len(token) && token != ""
 }
 
-// tpl_xfrm reads an a:xfrm (or p:xfrm) through the transform xf.
+// tpl_xfrm reads an a:xfrm (or p:xfrm) through the transform xf: the
+// object's box before it turns. rotated reports a rotation, own or from
+// its groups, for the objects read upright (placeholders).
 @(private = "file")
 tpl_xfrm :: proc(doc: ^Xml_Doc, x: Xml_Id, xf: Xform) -> (r: deck.Box_Rect, rotated: bool, ok: bool) {
 	off := xml_child(doc, x, "off") or_return
@@ -176,7 +178,7 @@ tpl_xfrm :: proc(doc: ^Xml_Doc, x: Xml_Id, xf: Xform) -> (r: deck.Box_Rect, rota
 	py := parse_i64(xml_attr(doc, off, "y")) or_return
 	cx := parse_i64(xml_attr(doc, ext, "cx")) or_return
 	cy := parse_i64(xml_attr(doc, ext, "cy")) or_return
-	if rot, has := strconv.parse_int(xml_attr(doc, x, "rot")); has && rot % 21_600_000 != 0 { rotated = true }
+	rotated = member_transform(xf, xfrm_transform(doc, x)).rotation != 0
 	r, ok = xform_box(xf, px, py, cx, cy)
 	return r, rotated, ok
 }
@@ -677,7 +679,7 @@ emit_shape :: proc(t: ^Tpl, sink: ^Sink, sh: deck.Shape, bytes: []u8, locked: bo
 // emit_box puts a text box in the sink, taking the field's text and
 // formatting.
 @(private = "file")
-emit_box :: proc(t: ^Tpl, sink: ^Sink, rect: deck.Box_Rect, field: ^deck.Field, size: u16, props: deck.Text_Body_Props, locked: bool) -> bool {
+emit_box :: proc(t: ^Tpl, sink: ^Sink, rect: deck.Box_Rect, field: ^deck.Field, size: u16, props: deck.Text_Body_Props, locked: bool, transform: deck.Object_Transform = {}) -> bool {
 	r := fit_slide(t, rect)
 	if sink.art != nil {
 		if len(sink.art) >= deck.MAX_ART_OBJECTS {
@@ -690,7 +692,7 @@ emit_box :: proc(t: ^Tpl, sink: ^Sink, rect: deck.Box_Rect, field: ^deck.Field, 
 		id := dagda.Object_Id(tpl_id(t))
 		box := deck.Text_Box{
 			field = {info = {id = id, role = deck.ROLE_TEXT_BOX}, text = field.text, format = field.format, rect = r},
-			live = true, default_size = size, body_props = props,
+			live = true, default_size = size, body_props = props, transform = transform,
 		}
 		field^ = {}
 		append(sink.art, deck.Art_Object{kind = .Text_Box, box = box})
@@ -711,6 +713,7 @@ emit_box :: proc(t: ^Tpl, sink: ^Sink, rect: deck.Box_Rect, field: ^deck.Field, 
 	field^ = {}
 	if size != 0 { box.default_size = size }
 	box.body_props = props
+	box.transform = transform
 	box.locked = locked
 	append(sink.order, id)
 	return true
@@ -735,9 +738,9 @@ other_inherit :: proc(sink: ^Sink, refs: Style_Refs) -> deck.Text_Style_List {
 // text, or a text box.
 @(private = "file")
 tpl_sp :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink) -> bool {
-	rect, rotated, placed := shape_xfrm(doc, id, xf)
+	rect, _, placed := shape_xfrm(doc, id, xf)
 	if !placed { return true }
-	if rotated { import_report_add(t.report, .Rotation, sink.place) }
+	transform := object_transform(doc, id, xf)
 	locked := locked_of(doc, id)
 	tx, has_tx := xml_child(doc, id, "txBody")
 	text_box := false
@@ -793,7 +796,7 @@ tpl_sp :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink) -> bo
 		}
 		props: deck.Text_Body_Props
 		if bp, has := xml_child(doc, tx, "bodyPr"); has { props = pptx_body_props(doc, bp) }
-		return emit_box(t, sink, rect, &field, size != 0 ? size : 1800, props, locked)
+		return emit_box(t, sink, rect, &field, size != 0 ? size : 1800, props, locked, transform)
 	}
 	if !visible { return true }
 	if !drawable {
@@ -805,21 +808,14 @@ tpl_sp :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink) -> bo
 		data: [dynamic]u8
 		defer delete(data)
 		if !tpl_picture(t, doc, blip.blip, sink.rels, sink.part, sink.place, &data) { return true }
-		return emit_shape(t, sink, {kind = .Picture, rect = fit_slide(t, rect)}, data[:], locked)
+		return emit_shape(t, sink, {kind = .Picture, rect = fit_slide(t, rect), transform = transform}, data[:], locked)
 	}
-	sh := deck.Shape{kind = kind, rect = rect, fill = fill, outline = outline, outline_width = outline.kind == .Transparent ? 0 : width}
+	sh := deck.Shape{kind = kind, rect = rect, fill = fill, outline = outline, outline_width = outline.kind == .Transparent ? 0 : width, transform = transform}
 	if kind == .Line {
 		sh.fill = deck.color_transparent()
 		sh.line_ends = 12
-		if xf_el, has := xml_child(doc, pr, "xfrm"); has {
-			if attr_true(xml_attr(doc, xf_el, "flipH")) { sh.line_ends ~= 5 }
-			if attr_true(xml_attr(doc, xf_el, "flipV")) { sh.line_ends ~= 10 }
-		}
-		// In a flipped group a line runs the other way.
-		if flip_h, flip_v := xform_flips(xf); flip_h || flip_v {
-			if flip_h { sh.line_ends ~= 5 }
-			if flip_v { sh.line_ends ~= 10 }
-		}
+		// Its flips, and its groups', say which way it runs.
+		line_transform(&sh, transform)
 		if rect.width == 0 { sh.rect.width = 1; sh.line_ends &~= 5 }
 		if rect.height == 0 { sh.rect.height = 1; sh.line_ends &~= 10 }
 	} else if prst == "roundRect" || prst == "flowChartAlternateProcess" {
@@ -864,13 +860,13 @@ tpl_pic :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, xf: Xform, sink: ^Sink, rect
 	rect, rotated, placed := shape_xfrm(doc, id, xf)
 	if r, has := rect_override.?; has && !placed { rect, placed = r, true }
 	if !placed { return true }
-	if rotated { import_report_add(t.report, .Rotation, sink.place) }
+	_ = rotated
 	fill, has_fill := xml_child(doc, id, "blipFill")
 	if !has_fill { return true }
 	data: [dynamic]u8
 	defer delete(data)
 	if !tpl_picture(t, doc, fill, sink.rels, sink.part, sink.place, &data) { return true }
-	shape := deck.Shape{kind = .Picture, rect = rect}
+	shape := deck.Shape{kind = .Picture, rect = rect, transform = object_transform(doc, id, xf)}
 	if crop, has_crop := xml_child(doc, fill, "srcRect"); has_crop {
 		sides, readable := read_src_rect(doc, crop)
 		shape.rect, shape.crop = picture_from_src_rect(rect, sides, readable, t.d)
@@ -938,8 +934,7 @@ tpl_tree :: proc(t: ^Tpl, doc: ^Xml_Doc, tree: Xml_Id, xf: Xform, sink: ^Sink, d
 		case "grpSp":
 			// Art on a master or layout has no groups: its group is taken apart.
 			if sink.slide == nil { import_report_add(t.report, .Group, sink.place) }
-			inner, rotated := group_xform(doc, id, xf)
-			if rotated { import_report_add(t.report, .Rotation, sink.place) }
+			inner := group_xform(doc, id, xf)
 			if !tpl_tree(t, doc, id, inner, sink, depth + 1) { return false }
 		case "graphicFrame":
 			import_report_add(t.report, frame_note(doc, id), sink.place)
@@ -1050,7 +1045,7 @@ tpl_slide_placeholder :: proc(t: ^Tpl, doc: ^Xml_Doc, id: Xml_Id, ph: Xml_Id, xf
 tpl_placeholders :: proc(t: ^Tpl, doc: ^Xml_Doc, cc: ^Pptx_Colors, master: ^Tpl_Master, model_master: ^deck.Master, out: ^[dynamic]Pptx_Ph, place: string) -> (master_phs: [dynamic]deck.Master_Placeholder, layout_phs: [dynamic]deck.Layout_Placeholder, ok: bool) {
 	alloc := t.d.allocator
 	master_phs.allocator, layout_phs.allocator = alloc, alloc
-	xf := Xform{sx = t.sx, sy = t.sy}
+	xf := xform_scale(t.sx, t.sy)
 	for el, i in doc.nodes {
 		if xml_node_tag(el) != "spTree" { continue }
 		for v := el.first_child; v >= 0; v = doc.nodes[v].next_sibling {
@@ -1115,7 +1110,7 @@ tpl_art :: proc(t: ^Tpl, doc: ^Xml_Doc, rels: ^Xml_Doc, part: string, cc: ^Pptx_
 	for el, i in doc.nodes {
 		if xml_node_tag(el) != "spTree" { continue }
 		_ = i
-		return tpl_tree(t, doc, Xml_Id(i), {sx = t.sx, sy = t.sy}, &sink)
+		return tpl_tree(t, doc, Xml_Id(i), xform_scale(t.sx, t.sy), &sink)
 	}
 	return true
 }
@@ -1317,7 +1312,7 @@ tpl_slide :: proc(t: ^Tpl, part: string, doc: ^Xml_Doc, number: int) -> bool {
 	pptx_links_in_begin(srels, d)
 	for el, i in doc.nodes {
 		if xml_node_tag(el) != "spTree" { continue }
-		if !tpl_tree(t, doc, Xml_Id(i), {sx = t.sx, sy = t.sy}, &sink) { pptx_links_in_end(); return false }
+		if !tpl_tree(t, doc, Xml_Id(i), xform_scale(t.sx, t.sy), &sink) { pptx_links_in_end(); return false }
 		break
 	}
 	pptx_links_in_end()

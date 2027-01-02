@@ -387,7 +387,7 @@ write_text_box :: proc(b: ^strings.Builder, p: Pptx_Paint, box: ^deck.Text_Box, 
 	}
 	strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
 	r := box.field.rect
-	write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
+	write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)}, box.transform)
 	strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"`)
 	// VisiDeck sets a text box's text at its edges unless it has insets.
 	write_insets(b, box.body_props.has_insets ? box.body_props.insets : {})

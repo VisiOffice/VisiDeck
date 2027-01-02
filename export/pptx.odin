@@ -153,8 +153,19 @@ xml_write_escaped :: proc(b: ^strings.Builder, text: string) {
 }
 
 @(private)
-write_xfrm :: proc(b: ^strings.Builder, box: PPTX_Box) {
-	fmt.sbprintf(b, `<a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>`, box.x, box.y, box.cx, box.cy)
+write_xfrm :: proc(b: ^strings.Builder, box: PPTX_Box, t: deck.Object_Transform = {}) {
+	strings.write_string(b, `<a:xfrm`)
+	write_xfrm_transform(b, t)
+	fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm>`, box.x, box.y, box.cx, box.cy)
+}
+
+// write_xfrm_transform writes an object's rotation and flips as a:xfrm's
+// rot, flipH and flipV attributes; none for an upright object.
+@(private)
+write_xfrm_transform :: proc(b: ^strings.Builder, t: deck.Object_Transform) {
+	if t.rotation != 0 { fmt.sbprintf(b, ` rot="%d"`, t.rotation) }
+	if t.flip_h { strings.write_string(b, ` flipH="1"`) }
+	if t.flip_v { strings.write_string(b, ` flipV="1"`) }
 }
 
 // --- Package XML builders ---
@@ -412,7 +423,7 @@ write_slide_shapes :: proc(
 			write_cnvpr(b, sp_id, sh.name, sh.hidden, pptx_shape_name(sh), i + 1)
 			write_shape_nv(b, sh.locked)
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
-			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)}, sh.transform)
 			if deck.is_preset(sh) {
 				write_preset_geometry(b, sh)
 			} else if sh.corner_radius > 0 || sh.geometry == .Rounded_Rectangle {
@@ -431,7 +442,7 @@ write_slide_shapes :: proc(
 			write_cnvpr(b, sp_id, sh.name, sh.hidden, "Ellipse", i + 1)
 			write_shape_nv(b, sh.locked)
 			strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr>`)
-			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)})
+			write_xfrm(b, {x = i64(sh.rect.x), y = i64(sh.rect.y), cx = i64(sh.rect.width), cy = i64(sh.rect.height)}, sh.transform)
 			strings.write_string(b, `<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>`)
 			write_shape_fill_and_line(b, p, sh, true)
 			strings.write_string(b, `</p:spPr>`)
@@ -470,12 +481,8 @@ write_slide_shapes :: proc(
 				write_shape_nv(b, sh.locked)
 				strings.write_string(b, `<p:nvPr/></p:nvSpPr><p:spPr><a:xfrm`)
 			}
-			if flip_h {
-				strings.write_string(b, ` flipH="1"`)
-			}
-			if flip_v {
-				strings.write_string(b, ` flipV="1"`)
-			}
+			// Which way it runs is its flips; a line's transform is a turn.
+			write_xfrm_transform(b, {rotation = sh.transform.rotation, flip_h = flip_h, flip_v = flip_v})
 			fmt.sbprintf(b, `><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom>`, box.x, box.y, box.cx, box.cy)
 			if p.scheme {
 				// A connector has no fill.
@@ -514,7 +521,7 @@ write_slide_shapes :: proc(
 				fmt.sbprintf(b, `<a:srcRect l="%d" t="%d" r="%d" b="%d"/>`, c[0], c[1], c[2], c[3])
 			}
 			strings.write_string(b, `<a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>`)
-			write_xfrm(b, {x=i64(visible.x), y=i64(visible.y), cx=i64(visible.width), cy=i64(visible.height)})
+			write_xfrm(b, {x=i64(visible.x), y=i64(visible.y), cx=i64(visible.width), cy=i64(visible.height)}, sh.transform)
 			strings.write_string(b, `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>` + "\n")
 		}
 	}
@@ -983,7 +990,7 @@ build_slide_xml :: proc(
 					strings.write_string(b, `<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>`)
 				}
 				r := box.field.rect
-				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)})
+				write_xfrm(b, {i64(r.x), i64(r.y), i64(r.width), i64(r.height)}, box.transform)
 				strings.write_string(b,`<a:noFill/></p:spPr><p:txBody>`)
 				pptx_anchor_body_pr(b, box.body_props.valign, ` lIns="0" tIns="0" rIns="0" bIns="0"`)
 				write_field_paragraphs(b, &box.field, int(box.default_size != 0 ? box.default_size : 2200), colors.body,fonts)

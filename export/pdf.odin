@@ -1008,6 +1008,33 @@ emit_pdf_ellipse_path :: proc(cb: ^strings.Builder, x, y, w, h: f32) {
 	fmt.sbprintf(cb, "%.2f %.2f %.2f %.2f %.2f %.2f c h\n", cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
 }
 
+// pdf_transform_begin turns and mirrors what follows about the centre of r,
+// as the object's transform draws it, in a q … Q of its own that
+// pdf_transform_end closes. For text it only turns: text is never
+// mirrored, and a vertical flip turns it upside down (deck.text_rotation).
+@(private = "file")
+pdf_transform_begin :: proc(cb: ^strings.Builder, d: ^deck.Deck, r: deck.Box_Rect, t: deck.Object_Transform, text := false) -> bool {
+	deg := text ? deck.text_rotation(t) : deck.rotation_degrees(t)
+	fx, fy := f64(1), f64(1)
+	if !text && t.flip_h { fx = -1 }
+	if !text && t.flip_v { fy = -1 }
+	if deg == 0 && fx == 1 && fy == 1 { return false }
+	// Clockwise on the slide is clockwise on the page, whose y runs up.
+	rad := deg * math.PI / 180
+	cs, sn := math.cos(rad), math.sin(rad)
+	a, b, c, dd := cs * fx, -sn * fx, sn * fy, cs * fy
+	cx := (f64(r.x) + f64(r.width) / 2) / f64(PDF_EMU_PER_PT)
+	cy := f64(pdf_page_height(d)) - (f64(r.y) + f64(r.height) / 2) / f64(PDF_EMU_PER_PT)
+	fmt.sbprintf(cb, "q %.5f %.5f %.5f %.5f %.3f %.3f cm\n", a, b, c, dd, cx - (a * cx + c * cy), cy - (b * cx + dd * cy))
+	return true
+}
+
+// pdf_transform_end closes what pdf_transform_begin opened.
+@(private = "file")
+pdf_transform_end :: proc(cb: ^strings.Builder, opened: bool) {
+	if opened { strings.write_string(cb, "Q\n") }
+}
+
 @(private = "file")
 emit_pdf_shapes :: proc(
 	d: ^deck.Deck,
@@ -1026,6 +1053,8 @@ emit_pdf_shapes :: proc(
 		if !(w > 0 && h > 0) {
 			continue
 		}
+		turned := pdf_transform_begin(cb, d, sh.rect, sh.transform)
+		defer pdf_transform_end(cb, turned)
 
 		switch sh.kind {
 		case .Picture:
@@ -1126,6 +1155,8 @@ emit_pdf_shape_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Buil
 	page := dagda.Rect{width = pdf_page_width(d), height = pdf_page_height(d)}
 	r := deck.slide_bounds(deck.shape_text_rect(d, slide, sh, sh.rect), page, deck.slide_size_of(d))
 	if !(r.width > 0 && r.height > 0) { return }
+	turned := pdf_transform_begin(cb, d, sh.rect, sh.transform, text = true)
+	defer pdf_transform_end(cb, turned)
 	size := f32(deck.shape_text_points(sh))
 	color := deck.shape_text_color(d, slide, sh)
 	lines: [dynamic]string
@@ -1170,6 +1201,7 @@ emit_pdf_art_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builde
 			if !(r.width > 0 && r.height > 0) { continue }
 			rc := deck.resolve_character(d, slide, 0, {}, default_size = box.default_size)
 			size := f32(rc.size) / 100
+			turned := pdf_transform_begin(cb, d, box.field.rect, box.transform, text = true)
 			fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d)-r.y-r.height, r.width, r.height)
 			write_pdf_color(cb, rc.color)
 			lines: [dynamic]string
@@ -1184,6 +1216,7 @@ emit_pdf_art_text :: proc(d: ^deck.Deck, slide: ^deck.Slide, cb: ^strings.Builde
 			}
 			delete(lines)
 			strings.write_string(cb, "Q\n")
+			pdf_transform_end(cb, turned)
 		}
 	}
 }
@@ -1348,6 +1381,8 @@ emit_slide_stream :: proc(
 				look := deck.Placeholder_Look{color = colors.body, scale = 1}
 				if t.placeholder != nil { look = deck.placeholder_look(d, slide, t.placeholder.kind, t.placeholder.index) }
 				size := f32(t.default_size) / 100.0 * (t.placeholder != nil ? 1 : look.scale)
+				turned := false
+				if box := deck.text_box(slide, id); box != nil { turned = pdf_transform_begin(cb, d, box.field.rect, box.transform, text = true) }
 				fmt.sbprintf(cb, "q %.2f %.2f %.2f %.2f re W n\n", r.x, pdf_page_height(d)-r.y-r.height, r.width, r.height)
 				write_pdf_color(cb, look.color)
 				lines: [dynamic]string
@@ -1364,6 +1399,7 @@ emit_slide_stream :: proc(
 				}
 				delete(lines)
 				strings.write_string(cb, "Q\n")
+				pdf_transform_end(cb, turned)
 			} else {
 				for sh, j in shapes {
 					if sh.id == id {
